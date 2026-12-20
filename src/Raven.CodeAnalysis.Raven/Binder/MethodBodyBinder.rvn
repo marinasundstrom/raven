@@ -1,0 +1,277 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder) : BlockBinder(methodSymbol, parent), OutParameterFlow {
+    private readonly field _methodSymbol: MethodSymbol = methodSymbol
+
+    override val Compilation: Compilation => {
+        if let compilation: Compilation = ParentBinder?.Compilation {
+            return compilation
+        }
+        if let assembly: SourceAssemblySymbol = _methodSymbol.ContainingAssembly {
+            return assembly.Compilation
+        }
+        return base.Compilation
+    }
+
+    override val SemanticModel: SemanticModel => {
+        if let model: SemanticModel = ParentBinder?.SemanticModel {
+            return model
+        }
+        if _methodSymbol.ContainingAssembly is SourceAssemblySymbol assembly &&
+            _methodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is SyntaxTree tree {
+            return assembly.Compilation.GetSemanticModel(tree)
+        }
+        return base.SemanticModel
+    }
+
+    override func BindBlockStatement(block: BlockStatementSyntax) -> BoundBlockStatement {
+        if !IsMethodLikeBodyBlock(block) {
+            return base.BindBlockStatement(block)
+        }
+        if let cached: BoundBlockStatement = TryGetCachedBoundNode(block) {
+            return cached
+        }
+
+        let prologue = BindNamedParameterPatterns(_methodSymbol)
+        var body = BindMethodBlock(block, prologue)
+        if InferAsyncReturnType(block, body) {
+            body = BindMethodBlock(block, prologue)
+        }
+        return FinalizeMethodBody(block, body)
+    }
+
+    private func BindMethodBlock(block: BlockStatementSyntax, prologue: ImmutableArray<BoundStatement>) -> BoundBlockStatement {
+        let body = base.BindBlockStatement(block)
+        if prologue.IsEmpty {
+            return body
+        }
+        return BoundBlockStatement(prologue.Concat(body.Statements), body.LocalsToDispose, body.IntroduceILScope)
+    }
+
+    private static func IsMethodLikeBodyBlock(block: BlockStatementSyntax) -> bool =>
+        block.Parent is BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax
+
+    protected override func BindArrowExpressionClause(clause: ArrowExpressionClauseSyntax) -> BoundNode {
+        if let cached: BoundBlockStatement = TryGetCachedBoundNode(clause) {
+            return cached
+        }
+        var bound = BindArrowExpressionClauseCore(clause)
+        if InferAsyncReturnType(clause, bound) {
+            bound = BindArrowExpressionClauseCore(clause)
+        }
+        return FinalizeMethodBody(clause, bound)
+    }
+
+    private func BindArrowExpressionClauseCore(clause: ArrowExpressionClauseSyntax) -> BoundBlockStatement {
+        let prologue = BindNamedParameterPatterns(_methodSymbol)
+        let expression = BindExpression(clause.Expression)
+        if expression is BoundBlockExpression block && clause.Expression is BlockSyntax {
+            return BoundBlockStatement(prologue.Concat(block.Statements), block.LocalsToDispose)
+        }
+
+        let statement: BoundStatement = if _methodSymbol.ReturnType.SpecialType == SpecialType.System_Unit {
+            BoundExpressionStatement(expression)
+        } else {
+            let target = GetTrailingExpressionTargetType(GetAsyncResultType())
+            var converted = expression
+            if expression.Type is TypeSymbol source && !target.ContainsErrorType() && !source.ContainsErrorType() {
+                if !IsAssignable(target, expression, out let conversion) {
+                    ReportCannotConvertFromTypeToType(
+                        source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        clause.Expression.GetLocation())
+                    converted = BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch)
+                } else if !SymbolEqualityComparer.Default.Equals(source, target) {
+                    converted = BoundConversionExpression(expression, target, conversion)
+                }
+            }
+
+            if ReportStructUnionReturnMayBeDefault(target, converted, clause.Expression) {
+                converted = BoundErrorExpression(target, null, BoundExpressionReason.OtherError)
+            }
+            BoundReturnStatement(ValidateByRefReturnExpression(_methodSymbol, converted, clause.Expression))
+        }
+        return BoundBlockStatement(prologue.Add(statement))
+    }
+
+    private func InferAsyncReturnType(syntax: SyntaxNode, bound: BoundBlockStatement) -> bool {
+        let method: SourceMethodSymbol = _methodSymbol else {
+            return false
+        }
+        if !method.RequiresAsyncReturnTypeInference || method.AsyncReturnTypeInferenceComplete {
+            return false
+        }
+        method.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(Compilation, bound))
+        method.CompleteAsyncReturnTypeInference()
+        RemoveCachedBoundNode(syntax)
+        return true
+    }
+
+    private func FinalizeMethodBody(bodySyntax: SyntaxNode, bound: BoundBlockStatement) -> BoundBlockStatement {
+        // Resolve once after inference, when the final signature is available.
+        let asyncResult = GetAsyncResultType()
+        let target = GetTrailingExpressionTargetType(asyncResult)
+        let trailing = bound.Statements.LastOrDefault()
+        if bodySyntax is BlockStatementSyntax blockSyntax && !_methodSymbol.IsIterator && trailing is not BoundExpressionStatement {
+            ReportMissingReturnIfNeeded(blockSyntax, bound, asyncResult ?? target)
+        }
+        ReportUnassignedOutParametersIfNeeded(bodySyntax, bound)
+
+        let unitType = Compilation.UnitTypeSymbol
+        if trailing is BoundExpressionStatement last && !_methodSymbol.IsIterator &&
+            _methodSymbol is not SourceMethodSymbol { ShouldDeferAsyncReturnDiagnostics: true } &&
+            (asyncResult is null || !SymbolEqualityComparer.Default.Equals(asyncResult, unitType)) &&
+            !SymbolEqualityComparer.Default.Equals(target, unitType) {
+            if !(last.Expression is BoundInvocationExpression call && BoundNodeFacts.IsTerminalRuntimeFault(call.Method)) &&
+                last.Expression.Type is TypeSymbol source &&
+                !_methodSymbol.ReturnType.ContainsErrorType() && !source.ContainsErrorType() &&
+                !IsAssignable(target, last.Expression, out _) {
+                let location = bodySyntax match {
+                    BlockStatementSyntax block when block.Statements.LastOrDefault() is ExpressionStatementSyntax expr =>
+                        expr.Expression.GetLocation()
+                    ArrowExpressionClauseSyntax arrow => arrow.Expression.GetLocation()
+                    _ => bodySyntax.GetLocation()
+                }
+                ReportCannotConvertFromTypeToType(
+                    source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    location)
+            }
+        }
+
+        if _methodSymbol is SourceMethodSymbol { IsAsync: true } asyncMethod {
+            AnalyzeAsyncBody(bodySyntax, asyncMethod, bound)
+        }
+        if _methodSymbol is SourceMethodSymbol { IsIterator: true } iteratorMethod {
+            RefSafetyDiagnosticReporter.ReportIteratorStorage(bound, iteratorMethod, _diagnostics)
+        }
+        RefSafetyDiagnosticReporter.Report(bound, bodySyntax.GetLocation(),
+            target.SpecialType != SpecialType.System_Unit, _diagnostics)
+        CacheBoundNode(bodySyntax, bound)
+        return bound
+    }
+
+    private func ReportMissingReturnIfNeeded(block: BlockStatementSyntax, bound: BoundBlockStatement, required: TypeSymbol) {
+        if required.ContainsErrorType() || required.SpecialType is SpecialType.System_Unit or SpecialType.System_Void {
+            return
+        }
+
+        // Lowering can turn trailing if/else branches into implicit returns.
+        if !object.ReferenceEquals(ImplicitReturnRewriter.RewriteIfNeeded(required, Compilation.UnitTypeSymbol, bound), bound) {
+            return
+        }
+        let flow = SemanticModel.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false)
+        if flow.Succeeded && flow.EndPointIsReachable {
+            DiagnosticBagExtensions.ReportNotAllCodePathsReturnAValue(_diagnostics, GetMissingReturnDiagnosticLocation(block))
+        }
+    }
+
+    private static func GetMissingReturnDiagnosticLocation(block: BlockStatementSyntax) -> Location =>
+        block.Parent match {
+            FunctionStatementSyntax function => function.Identifier.GetLocation()
+            MethodDeclarationSyntax method => method.Identifier.GetLocation()
+            OperatorDeclarationSyntax op => op.OperatorToken.GetLocation()
+            ConversionOperatorDeclarationSyntax conversion => conversion.ConversionKindKeyword.GetLocation()
+            _ => block.GetLocation()
+        }
+
+    private func AnalyzeAsyncBody(bodySyntax: SyntaxNode, asyncMethod: SourceMethodSymbol, bound: BoundBlockStatement) {
+        let containsAwait = AsyncLowerer.ContainsAwait(bound) ||
+            Raven.CodeAnalysis.Compilation.ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax)
+        asyncMethod.SetContainsAwait(containsAwait)
+
+        if containsAwait {
+            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bound, _diagnostics)
+            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, _diagnostics)
+        } else if !(asyncMethod.IsIterator &&
+            AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)) {
+            let description = AsyncDiagnosticUtilities.GetAsyncMemberDescription(asyncMethod)
+            let location = AsyncDiagnosticUtilities.GetAsyncKeywordLocation(asyncMethod, bodySyntax)
+            DiagnosticBagExtensions.ReportAsyncLacksAwait(_diagnostics, description, location)
+        }
+        AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics)
+    }
+
+    private func ReportUnassignedOutParametersIfNeeded(bodySyntax: SyntaxNode, bound: BoundBlockStatement) {
+        var outputs: ImmutableArray<ParameterSymbol>.Builder? = null
+        for parameter in _methodSymbol.Parameters {
+            if parameter.RefKind == RefKind.Out {
+                let builder = outputs ?? ImmutableArray.CreateBuilder<ParameterSymbol>()
+                builder.Add(parameter)
+                outputs = builder
+            }
+        }
+        if let builder: ImmutableArray<ParameterSymbol>.Builder = outputs {
+            OutParameterAssignmentAnalyzer.Analyze(self, builder.DrainToImmutable(), bound, _diagnostics,
+                _methodSymbol.Locations.FirstOrDefault() ?? Location.None, GetOutParameterDiagnosticLocation(bodySyntax))
+        }
+    }
+
+    private func GetOutParameterDiagnosticLocation(bodySyntax: SyntaxNode) -> Location => bodySyntax match {
+        BlockStatementSyntax block => GetMissingReturnDiagnosticLocation(block)
+        ArrowExpressionClauseSyntax arrow => arrow.GetLocation()
+        _ => _methodSymbol.Locations.FirstOrDefault() ?? Location.None
+    }
+
+    func OutParameterFlow.IsExhaustive(statement: BoundMatchStatement) -> bool {
+        let model = SemanticModel
+        let syntax: MatchStatementSyntax = model?.GetSyntax(statement) else {
+            return false
+        }
+        let evaluator = MatchExhaustivenessEvaluator(Compilation, model.TryGetCachedBoundNode)
+        return evaluator.Evaluate(syntax, statement, MatchExhaustivenessOptions(false)).IsExhaustive
+    }
+
+    func OutParameterFlow.CanCompleteNormally(statement: BoundStatement) -> bool {
+        let model = SemanticModel
+        let syntax: StatementSyntax = model?.GetSyntax(statement) else {
+            return true
+        }
+        let flow = model.AnalyzeControlFlowInternal(ControlFlowRegion(syntax), syntax, analyzeJumpPoints: false)
+        return flow.EndPointIsReachable
+    }
+
+    private func GetAsyncResultType() -> TypeSymbol? {
+        if !_methodSymbol.IsAsync {
+            return null
+        }
+        return AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, _methodSymbol.ReturnType)
+    }
+
+    private func GetTrailingExpressionTargetType(asyncResult: TypeSymbol?) -> TypeSymbol {
+        let returnType = _methodSymbol.ReturnType
+        let result: TypeSymbol = asyncResult else {
+            return returnType
+        }
+        if returnType is ErrorTypeSymbolImplementation ||
+            _methodSymbol is SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true } ||
+            AsyncReturnTypeUtilities.IsNonGenericTaskLike(returnType) {
+            return returnType
+        }
+        return result
+    }
+
+    override func GetOrBind(node: SyntaxNode) -> BoundNode {
+        lock _executionGate {
+            return GetOrBindCore(node)
+        }
+    }
+
+    private func GetOrBindCore(node: SyntaxNode) -> BoundNode {
+        if let cached: BoundNode = TryGetCachedBoundNode(node) {
+            return cached
+        }
+        return node match {
+            BlockStatementSyntax statement => BindBlockStatement(statement)
+            BlockSyntax block => BindBlock(block, allowReturn: true, isExpressionContext: false)
+            ArrowExpressionClauseSyntax arrow => BindArrowExpressionClause(arrow)
+            _ => base.GetOrBind(node)
+        }
+    }
+}

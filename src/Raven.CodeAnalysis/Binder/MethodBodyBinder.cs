@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -8,15 +6,9 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class MethodBodyBinder : BlockBinder, OutParameterFlow
+internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : BlockBinder(methodSymbol, parent), OutParameterFlow
 {
-    private readonly MethodSymbol _methodSymbol;
-
-    public MethodBodyBinder(MethodSymbol methodSymbol, Binder parent)
-        : base(methodSymbol, parent)
-    {
-        _methodSymbol = methodSymbol;
-    }
+    private readonly MethodSymbol _methodSymbol = methodSymbol;
 
     public override Compilation Compilation
     {
@@ -58,13 +50,17 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
             return cached;
 
         var prologue = BindNamedParameterPatterns(_methodSymbol);
-        BoundBlockStatement BindBody()
-        {
-            var body = base.BindBlockStatement(block);
-            return prologue.IsEmpty ? body : new BoundBlockStatement(prologue.Concat(body.Statements), body.LocalsToDispose, body.IntroduceILScope);
-        }
+        var body = BindMethodBlock(block, prologue);
+        if (InferAsyncReturnType(block, body))
+            body = BindMethodBlock(block, prologue);
 
-        return FinalizeMethodBody(block, BindBody(), BindBody);
+        return FinalizeMethodBody(block, body);
+    }
+
+    private BoundBlockStatement BindMethodBlock(BlockStatementSyntax block, ImmutableArray<BoundStatement> prologue)
+    {
+        var body = base.BindBlockStatement(block);
+        return prologue.IsEmpty ? body : new BoundBlockStatement(prologue.Concat(body.Statements), body.LocalsToDispose, body.IntroduceILScope);
     }
 
     private static bool IsMethodLikeBodyBlock(BlockStatementSyntax block)
@@ -84,7 +80,10 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
             return cached;
 
         var bound = BindArrowExpressionClauseCore(clause);
-        return FinalizeMethodBody(clause, bound, () => BindArrowExpressionClauseCore(clause));
+        if (InferAsyncReturnType(clause, bound))
+            bound = BindArrowExpressionClauseCore(clause);
+
+        return FinalizeMethodBody(clause, bound);
     }
 
     private BoundBlockStatement BindArrowExpressionClauseCore(ArrowExpressionClauseSyntax clause)
@@ -102,7 +101,7 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         }
         else
         {
-            var targetType = GetTrailingExpressionTargetType(_methodSymbol);
+            var targetType = GetTrailingExpressionTargetType(GetAsyncResultType());
             var convertedExpression = expression;
 
             if (convertedExpression.Type is { } sourceType &&
@@ -134,37 +133,42 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         return new BoundBlockStatement(prologue.Add(statement));
     }
 
-    private BoundBlockStatement FinalizeMethodBody(SyntaxNode bodySyntax, BoundBlockStatement bound, Func<BoundBlockStatement> rebind)
+    private bool InferAsyncReturnType(SyntaxNode syntax, BoundBlockStatement bound)
     {
-        if (_methodSymbol is SourceMethodSymbol
+        if (_methodSymbol is not SourceMethodSymbol
             {
                 RequiresAsyncReturnTypeInference: true,
                 AsyncReturnTypeInferenceComplete: false
             } sourceMethod)
-        {
-            var inferredReturnType = AsyncReturnTypeUtilities.InferAsyncReturnType(Compilation, bound);
-            sourceMethod.SetReturnType(inferredReturnType);
-            sourceMethod.CompleteAsyncReturnTypeInference();
+            return false;
 
-            RemoveCachedBoundNode(bodySyntax);
-            bound = rebind();
-        }
+        sourceMethod.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(Compilation, bound));
+        sourceMethod.CompleteAsyncReturnTypeInference();
+        RemoveCachedBoundNode(syntax);
+        return true;
+    }
 
-        ReportMissingReturnIfNeeded(bodySyntax, bound);
+    private BoundBlockStatement FinalizeMethodBody(SyntaxNode bodySyntax, BoundBlockStatement bound)
+    {
+        // Resolve once after inference, when the final signature is available.
+        var asyncResult = GetAsyncResultType();
+        var target = GetTrailingExpressionTargetType(asyncResult);
+        var trailing = bound.Statements.LastOrDefault() as BoundExpressionStatement;
+        if (bodySyntax is BlockStatementSyntax blockSyntax && !_methodSymbol.IsIterator && trailing is null)
+            ReportMissingReturnIfNeeded(blockSyntax, bound, asyncResult ?? target);
         ReportUnassignedOutParametersIfNeeded(bodySyntax, bound);
 
         var unit = Compilation.UnitTypeSymbol;
-        var skipTrailingExpressionCheck = _methodSymbol.IsIterator || ShouldSkipTrailingExpressionCheck(unit);
-
-        if (!skipTrailingExpressionCheck &&
-            !SymbolEqualityComparer.Default.Equals(GetTrailingExpressionTargetType(_methodSymbol), unit))
+        if (trailing is not null && !_methodSymbol.IsIterator &&
+            _methodSymbol is not SourceMethodSymbol { ShouldDeferAsyncReturnDiagnostics: true } &&
+            (asyncResult is null || !SymbolEqualityComparer.Default.Equals(asyncResult, unit)) &&
+            !SymbolEqualityComparer.Default.Equals(target, unit))
         {
-            if (bound.Statements.LastOrDefault() is BoundExpressionStatement exprStmt &&
-                !(exprStmt.Expression is BoundInvocationExpression invocation && BoundNodeFacts.IsTerminalRuntimeFault(invocation.Method)) &&
-                exprStmt.Expression.Type is TypeSymbol t &&
+            if (!(trailing.Expression is BoundInvocationExpression invocation && BoundNodeFacts.IsTerminalRuntimeFault(invocation.Method)) &&
+                trailing.Expression.Type is TypeSymbol t &&
                 !_methodSymbol.ReturnType.ContainsErrorType() &&
                 !t.ContainsErrorType() &&
-                !IsAssignable(GetTrailingExpressionTargetType(_methodSymbol), exprStmt.Expression, out _))
+                !IsAssignable(target, trailing.Expression, out _))
             {
                 var exprLocation = bodySyntax switch
                 {
@@ -175,7 +179,7 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
                 };
                 ReportCannotConvertFromTypeToType(
                     t.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    GetTrailingExpressionTargetType(_methodSymbol).ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                     exprLocation);
             }
         }
@@ -189,35 +193,17 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         RefSafetyDiagnosticReporter.Report(
             bound,
             bodySyntax.GetLocation(),
-            expressionResultEscapes: GetTrailingExpressionTargetType(_methodSymbol).SpecialType != SpecialType.System_Unit,
+            expressionResultEscapes: target.SpecialType != SpecialType.System_Unit,
             _diagnostics);
 
         CacheBoundNode(bodySyntax, bound);
         return bound;
     }
 
-    private void ReportMissingReturnIfNeeded(SyntaxNode bodySyntax, BoundBlockStatement bound)
+    private void ReportMissingReturnIfNeeded(BlockStatementSyntax blockSyntax, BoundBlockStatement bound, TypeSymbol requiredReturnType)
     {
-        if (bodySyntax is not BlockStatementSyntax blockSyntax)
-            return;
-
-        if (_methodSymbol.IsIterator)
-            return;
-
-        var requiredReturnType = _methodSymbol.IsAsync
-            ? AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, _methodSymbol.ReturnType) ?? GetTrailingExpressionTargetType(_methodSymbol)
-            : GetTrailingExpressionTargetType(_methodSymbol);
-
         if (requiredReturnType.ContainsErrorType() ||
             requiredReturnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-        {
-            return;
-        }
-
-        // Raven permits implicit trailing-expression returns for non-unit methods.
-        // If the final bound statement is an expression statement, trailing-expression
-        // validation will handle type compatibility diagnostics.
-        if (bound.Statements.LastOrDefault() is BoundExpressionStatement)
             return;
 
         // Lowering supports implicit returns from trailing if/else branches.
@@ -271,28 +257,6 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics);
     }
 
-    private bool ShouldSkipTrailingExpressionCheck(TypeSymbol unitType)
-    {
-        if (_methodSymbol is SourceMethodSymbol { ShouldDeferAsyncReturnDiagnostics: true })
-            return true;
-
-        if (!_methodSymbol.IsAsync)
-            return false;
-
-        var returnType = _methodSymbol.ReturnType;
-
-        if (returnType is ErrorTypeSymbolImplementation)
-            return false;
-
-        if (AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, returnType) is { } resultType)
-        {
-            if (resultType is not null && SymbolEqualityComparer.Default.Equals(resultType, unitType))
-                return true;
-        }
-
-        return false;
-    }
-
     private void ReportUnassignedOutParametersIfNeeded(SyntaxNode bodySyntax, BoundBlockStatement bound)
     {
         ImmutableArray<ParameterSymbol>.Builder? outputs = null;
@@ -303,7 +267,7 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         }
 
         if (outputs is not null)
-            OutParameterAssignmentAnalyzer.Analyze(this, outputs.ToImmutable(), bound, _diagnostics,
+            OutParameterAssignmentAnalyzer.Analyze(this, outputs.DrainToImmutable(), bound, _diagnostics,
                 _methodSymbol.Locations.FirstOrDefault() ?? Location.None, GetOutParameterDiagnosticLocation(bodySyntax));
     }
 
@@ -342,23 +306,19 @@ class MethodBodyBinder : BlockBinder, OutParameterFlow
         return flow.EndPointIsReachable;
     }
 
-    private TypeSymbol GetTrailingExpressionTargetType(MethodSymbol method)
-    {
-        if (method is SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true })
-            return method.ReturnType;
+    private TypeSymbol? GetAsyncResultType() => _methodSymbol.IsAsync
+        ? AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, _methodSymbol.ReturnType)
+        : null;
 
-        var returnType = method.ReturnType;
-        if (returnType is ErrorTypeSymbolImplementation)
+    private TypeSymbol GetTrailingExpressionTargetType(TypeSymbol? asyncResult)
+    {
+        var returnType = _methodSymbol.ReturnType;
+        if (asyncResult is null || returnType is ErrorTypeSymbolImplementation ||
+            _methodSymbol is SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true } ||
+            AsyncReturnTypeUtilities.IsNonGenericTaskLike(returnType))
             return returnType;
 
-        if (method.IsAsync &&
-            AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation: Compilation, asyncReturnType: returnType) is { } resultType &&
-            !AsyncReturnTypeUtilities.IsNonGenericTaskLike(returnType))
-        {
-            return resultType;
-        }
-
-        return returnType;
+        return asyncResult;
     }
 
     public override BoundNode GetOrBind(SyntaxNode node)

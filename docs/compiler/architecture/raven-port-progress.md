@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method body binding and async return validation (2026-12-20)
+
+Both method body binders now rebind blocks and expression bodies directly
+when async inference changes the signature. Ordinary binding avoids the
+rebind delegate and its captured state. Finalization computes the async
+result, trailing target and final statement once per body and shares them
+across return, conversion and reference safety checks.
+
+The .NET 11 baseline passed 256 method and reference safety cases plus 73
+async cases. Updated C# and hybrid runs passed identical sets of 329 focused
+tests and 7,452 parity tests. The Raven binder also passed all 329 focused
+cases with the C# out parameter analyzer. The combined run compiled the
+Raven binder, OutParameterFlow and assignment analyzer together, verified
+the assembly with ILVerify and routed construction, context lookup, body
+binding and cached queries to Raven. BlockBinder remains a C# dependency
+in this harness. No native neoCLR execution or standalone self-build was run.
+
 ## Reconcile nested collection patterns with main (2026-12-20)
 
 Integrated main through 561406c54 and the published port at ed70bea43.
