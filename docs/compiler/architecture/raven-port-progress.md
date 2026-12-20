@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable constructor delegation and base resolution (2026-12-20)
+
+Port explicit and implicit constructor resolution to LinearConstructorCall.
+Both implementations validate self and base arity before argument lowering,
+reject ambiguous implicit targets without throwing and look up a record copy
+constructor without first searching for a parameterless overload. Preserve
+implicit value zeroing and the imported Object base policy.
+
+On .NET 11, 7,161 C# parity cases, 352 focused cases and all 46 isolated
+Raven cases passed. A temporary C# compiler copy with the Raven helpers at
+90 call sites passed 300 cases. Both component builds passed IL verification.
+These tests include neoCLR planning on .NET without native runtime execution.
+
 ## Portable constructor initialization (2026-12-20)
 
 Extract declaration-constructor recognition and field initialization into

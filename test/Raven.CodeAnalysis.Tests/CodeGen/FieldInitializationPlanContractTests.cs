@@ -83,6 +83,86 @@ public sealed class FieldInitializationPlanContractTests
         Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(Field(owner, "Value", false, initializer)));
         var plan = FieldInitializationPlan.Create(method, owner).ToArray();
         Assert.Equal(defaultValueConstructor ? 1 : 0, plan.Length);
+        Assert.True(LinearConstructorCall.TryResolve(method, null, out var call, out var failure), failure);
+        Assert.True(call.IsSelf);
+        Assert.Equal(defaultValueConstructor, call.ZeroesStorage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SelfDelegationValidatesTheArgumentCount(bool valid)
+    {
+        var owner = Owner();
+        var method = Method(owner);
+        var target = Method(owner);
+        var argument = new BoundDefaultValueExpression(owner);
+        if (valid)
+            target.SetParameters([new SourceParameterSymbol("value", owner, target, owner, null, [], [])]);
+        method.SetConstructorInitializer(new BoundObjectCreationExpression(target, [argument]));
+
+        Assert.Equal(valid, LinearConstructorCall.TryResolve(method, null, out var call, out var failure));
+        if (valid)
+        {
+            Assert.Null(failure);
+            Assert.True(call.IsSelf);
+            Assert.Same(target, call.Target);
+            Assert.Same(argument, Assert.Single(call.Arguments));
+        }
+        else
+        {
+            Assert.Null(call.Target);
+            Assert.Equal("self constructor argument shape", failure);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, true, "direct base constructor unavailable")]
+    [InlineData(1, true, null)]
+    [InlineData(2, true, "direct base constructor unavailable")]
+    [InlineData(1, false, "class base initialization")]
+    public void ImplicitBaseCallRequiresOneSupportedTarget(int count, bool enabled, string? expectedFailure)
+    {
+        var owner = Owner();
+        var parent = Named("Fixture", "Parent");
+        Set(owner, "get_IsReferenceType", true);
+        Set(owner, "get_BaseType", parent);
+        var candidates = Enumerable.Range(0, count).Select(_ => Method(parent)).ToImmutableArray<Symbol>();
+        Set(parent, "GetMembers", candidates);
+        var capabilities = new EmissionCapabilities([], [], allowsLocalClassInheritance: enabled);
+
+        Assert.Equal(expectedFailure is null,
+            LinearConstructorCall.TryResolve(Method(owner), capabilities, out var call, out var failure));
+        Assert.Equal(expectedFailure, failure);
+        if (expectedFailure is null)
+        {
+            Assert.Same(Assert.Single(candidates), call.Target);
+            Assert.False(call.IsSelf);
+            Assert.Empty(call.Arguments);
+        }
+        else
+            Assert.Null(call.Target);
+    }
+
+    [Fact]
+    public void RecordCopyConstructorForwardsTheSourceToTheParentCopyConstructor()
+    {
+        var root = Make<Symbol>(SymbolKind.Namespace, "Root");
+        var parent = new SourceNamedTypeSymbol("Parent", null, TypeKind.Class, root, null, null, [], []);
+        var owner = new SourceNamedTypeSymbol("Child", parent, TypeKind.Class, root, null, null, [], []);
+        parent.RegisterRecordModifier(true);
+        owner.RegisterRecordModifier(true);
+        var target = Method(parent);
+        target.SetParameters([new SourceParameterSymbol("other", parent, target, parent, null, [], [])]);
+        var source = Method(owner);
+        var parameter = new SourceParameterSymbol("other", owner, source, owner, null, [], []);
+        source.SetParameters([parameter]);
+        var capabilities = new EmissionCapabilities([], [], allowsLocalClassInheritance: true);
+
+        Assert.True(LinearConstructorCall.TryResolve(source, capabilities, out var call, out var failure), failure);
+        Assert.Same(target, call.Target);
+        Assert.False(call.IsSelf);
+        Assert.Same(parameter, Assert.IsType<BoundParameterAccess>(Assert.Single(call.Arguments)).Parameter);
     }
 
     [Fact]

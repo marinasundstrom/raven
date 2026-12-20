@@ -1580,6 +1580,16 @@ static/instance filtering and constructor-parameter ownership without depending 
 Compilation. Host runtime tests and portable-plan admission are
 validation of these layers, not evidence of native neoCLR execution.
 
+The portable planner resolves constructor calls in `LinearConstructorCall`
+after binding has supplied optional arguments. Explicit `self(...)` and
+`base(...)` calls require one bound argument per target parameter. Implicit
+base calls require a unique parameterless instance constructor. A synthesized
+derived record copy constructor instead forwards its source to the unique
+matching parent copy constructor. Missing or ambiguous targets and mismatched
+argument counts produce a source-located planning failure before lowering the
+receiver or arguments. Delegation to the implicit value constructor still
+zeroes instance storage without calling a runtime method.
+
 ## Entry-point services (2026-11-14)
 
 Synthesized Program/Main symbols and EntryPointSignature consume internal

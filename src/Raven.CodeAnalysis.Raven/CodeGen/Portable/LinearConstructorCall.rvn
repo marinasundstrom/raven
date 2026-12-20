@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct LinearConstructorCall(
+    val Target: MethodSymbol?,
+    val Arguments: ImmutableArray<BoundExpression>,
+    val IsSelf: bool) {
+    internal val ZeroesStorage: bool => IsSelf &&
+        Target?.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol
+
+    internal static func TryResolve(source: MethodSymbol, capabilities: EmissionCapabilities?,
+        out call: LinearConstructorCall, [NotNullWhen(false)] out failure: string?) -> bool {
+        call = default
+        failure = null
+        if source is SourceMethodSymbol { DelegatesToSameTypeConstructor: true, ConstructorInitializer: {} delegated } {
+            let selfArguments = delegated.Arguments.ToImmutableArray()
+            if selfArguments.Length != delegated.Constructor.Parameters.Length {
+                failure = "self constructor argument shape"
+                return false
+            }
+            call = LinearConstructorCall(delegated.Constructor, selfArguments, true)
+            return true
+        }
+
+        if source.MethodKind != MethodKind.Constructor {
+            return true
+        }
+        let owner: NamedTypeSymbol = source.ContainingType else {
+            return true
+        }
+        if !owner.IsReferenceType {
+            return true
+        }
+        let parent: NamedTypeSymbol = owner.BaseType else {
+            return true
+        }
+        if parent.SpecialType == SpecialType.System_Object && !SourceTypePlan.IsSourceObjectRoot(parent) &&
+            !(SourceTypePlan.TryCreate(owner, out let plan, capabilities) && plan is { HasImportedObjectBase: true }) {
+            return true
+        }
+        if capabilities?.AllowsLocalClassInheritance != true {
+            failure = "class base initialization"
+            return false
+        }
+
+        var target: MethodSymbol? = null
+        var arguments = ImmutableArray<BoundExpression>.Empty
+        if source is SourceMethodSymbol { ConstructorInitializer: {} initializer } {
+            target = initializer.Constructor
+            arguments = initializer.Arguments.ToImmutableArray()
+        } else if source.DeclaringSyntaxReferences.IsEmpty &&
+            owner is SourceNamedTypeSymbol { IsRecord: true } &&
+            source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, owner) &&
+            parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } {
+            target = FindBaseConstructor(parent, true)
+            arguments = [BoundParameterAccess(source.Parameters[0])]
+        } else {
+            target = FindBaseConstructor(parent, false)
+        }
+
+        if target is not MethodSymbol selected || !SymbolEqualityComparer.Default.Equals(selected.ContainingType, parent) {
+            failure = "direct base constructor unavailable"
+            return false
+        }
+        if arguments.Length != selected.Parameters.Length {
+            failure = "base constructor argument shape"
+            return false
+        }
+        call = LinearConstructorCall(selected, arguments, false)
+        return true
+    }
+
+    private static func FindBaseConstructor(parent: NamedTypeSymbol, copy: bool) -> MethodSymbol? {
+        let candidates: IEnumerable<MethodSymbol> = if copy {
+            parent.Constructors
+        } else {
+            parent.GetMembers().OfType<MethodSymbol>()
+        }
+        var found: MethodSymbol? = null
+        for candidate in candidates {
+            if candidate.IsStatic || candidate.MethodKind != MethodKind.Constructor {
+                continue
+            }
+            let parameters = candidate.Parameters
+            if copy {
+                if parameters.Length != 1 || !SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), parent) {
+                    continue
+                }
+            } else if !parameters.IsEmpty {
+                continue
+            }
+            if found is not null {
+                return null
+            }
+            found = candidate
+        }
+        return found
+    }
+}

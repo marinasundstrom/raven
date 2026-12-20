@@ -125,46 +125,25 @@ internal sealed class LinearMethodBody(
             : Reject("lowered block body unavailable", bodySyntax);
         bool LowerBaseInitializer()
         {
-            if (source is SourceMethodSymbol { DelegatesToSameTypeConstructor: true, ConstructorInitializer: { } selfInitializer })
+            if (!LinearConstructorCall.TryResolve(source, capabilities, out var call, out var detail))
+                return Reject(detail, bodySyntax);
+            if (call.Target is not { } target)
+                return true;
+            if (call.ZeroesStorage)
             {
-                if (selfInitializer.Constructor.OriginalDefinition?.UnderlyingSymbol is Symbols.SynthesizedDefaultValueTypeConstructorSymbol)
-                {
-                    // The implicit value constructor has no callable runtime method.
-                    // Zero owned storage in the shared plan, before the constructor body.
-                    var unitType = model.Compilation.GetSpecialType(SpecialType.System_Unit);
-                    foreach (var assignment in LinearBodyInitialization.ZeroFields(source, unitType))
-                        if (!LowerStatements(assignment)) return false;
-                    return true;
-                }
-                Add(LinearInstructionKind.Receiver, bodySyntax);
-                var selfArguments = selfInitializer.Arguments.ToArray();
-                for (int i = 0; i < selfArguments.Length; i++)
-                    if (!LowerValue(selfArguments[i], selfInitializer.Constructor.Parameters[i].Type)) return false;
-                Add(LinearInstructionKind.DirectInstanceCall, bodySyntax, method: selfInitializer.Constructor);
+                // The implicit value constructor has no callable runtime method.
+                var unitType = model.Compilation.GetSpecialType(SpecialType.System_Unit);
+                foreach (var assignment in LinearBodyInitialization.ZeroFields(source, unitType))
+                    if (!LowerStatements(assignment)) return false;
                 return true;
             }
-            if (source.MethodKind != MethodKind.Constructor || source.ContainingType is not { IsReferenceType: true, BaseType: { } parent } || parent.SpecialType == SpecialType.System_Object && !SourceTypePlan.IsSourceObjectRoot(parent) &&
-                !(SourceTypePlan.TryCreate(source.ContainingType, out var ownerPlan, capabilities) && ownerPlan!.HasImportedObjectBase)) return true;
-            if (capabilities?.AllowsLocalClassInheritance != true) return Reject("class base initialization", bodySyntax);
-            var initializer = (source as SourceMethodSymbol)?.ConstructorInitializer;
-            var target = initializer?.Constructor ?? parent.GetMembers().OfType<MethodSymbol>()
-                .SingleOrDefault(m => m.MethodKind == MethodKind.Constructor && m.Parameters.Length == 0 && !m.IsStatic);
-            var arguments = initializer?.Arguments.ToArray() ?? [];
-            if (initializer is null && source.DeclaringSyntaxReferences.IsEmpty &&
-                source.ContainingType is SourceNamedTypeSymbol { IsRecord: true } record &&
-                source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, record) &&
-                parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true })
-            {
-                target = parent.Constructors.SingleOrDefault(m => !m.IsStatic && m.Parameters.Length == 1 &&
-                    SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), parent));
-                arguments = [new BoundParameterAccess(source.Parameters[0])];
-            }
-            if (target is null || !SymbolEqualityComparer.Default.Equals(target.ContainingType, parent)) return Reject("direct base constructor unavailable", bodySyntax);
-            if (arguments.Length != target.Parameters.Length) return Reject("base constructor argument shape", bodySyntax);
+
             Add(LinearInstructionKind.Receiver, bodySyntax);
-            for (int i = 0; i < arguments.Length; i++)
-                if (!LowerValue(arguments[i], target.Parameters[i].Type)) return false;
-            Add(LinearInstructionKind.BaseConstructorCall, bodySyntax, method: target);
+            var parameters = target.Parameters;
+            for (var i = 0; i < call.Arguments.Length; i++)
+                if (!LowerValue(call.Arguments[i], parameters[i].Type)) return false;
+            Add(call.IsSelf ? LinearInstructionKind.DirectInstanceCall : LinearInstructionKind.BaseConstructorCall,
+                bodySyntax, method: target);
             return true;
         }
         if (success && capabilities is not null)

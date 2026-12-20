@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable constructor lowering now rejects mismatched bound `self(...)`
+  arguments and ambiguous implicit base constructor targets before emission.
+
 - On .NET, a lambda returned as `object` now remains a callable delegate.
   Only a conversion to `Expression<TDelegate>` builds an expression tree.
 
