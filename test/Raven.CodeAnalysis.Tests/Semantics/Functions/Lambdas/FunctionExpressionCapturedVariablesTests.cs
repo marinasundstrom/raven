@@ -9,6 +9,40 @@ public class FunctionExpressionCapturedVariablesTests
 {
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedLocalFunctionCapturesLambdaParameter(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Runner {
+                static func Run(seed: int) -> int {
+                    let outer = (offset: int) -> int => {
+                        func Read() -> int => offset
+                        return Read() + seed
+                    }
+                    return outer(2)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedCaptures", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var lambda = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Single();
+        var local = lambda.DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var offset = Assert.IsAssignableFrom<ParameterSymbol>(Assert.Single(model.GetCapturedVariables(local)));
+        Assert.Equal("offset", offset.Name);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(local));
+        Assert.Equal("offset", Assert.Single(model.GetCapturedVariables(method)).Name);
+        Assert.Equal("seed", Assert.Single(model.GetCapturedVariables(lambda)).Name);
+        Assert.True(model.IsCapturedVariable(offset));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("static", "")]
     [InlineData("", "static")]
     public void LocalFunctionCannotCaptureSelfAcrossStaticBoundary(string outerModifier, string localModifier)

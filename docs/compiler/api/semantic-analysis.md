@@ -542,6 +542,12 @@ Closure-aware tooling can query capture data directly from `SemanticModel`:
 - `IsCapturedVariable(Symbol)` reports whether a local/parameter is captured by
   any closure in the current syntax tree.
 
+When a local function is declared inside a lambda, querying the function
+by syntax or method symbol returns its own captures. For example, if the
+function reads a lambda parameter and the lambda separately reads a method
+parameter, only the lambda parameter appears in the function's capture set.
+This holds before and after collecting diagnostics.
+
 A local function also captures the enclosing variables it needs to call another
 local function or convert it to a delegate. Declaration order does not affect
 this set. A callee's own parameters and locals belong to that invocation.

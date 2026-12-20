@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `SemanticModel.GetCapturedVariables` reporting the enclosing lambda's
+  captures for a local function declared inside it.
+
 - Fixed functions in namespace blocks losing their namespace when the same
   file contained executable statements. Qualified calls could report `RAV0234`.
 

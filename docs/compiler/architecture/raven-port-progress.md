@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port capture queries and respect nested local function boundaries (2026-12-20)
+
+A local function inside a lambda reported the enclosing lambda's captures
+both before and after diagnostics. Both implementations now stop at the
+local function declaration. They avoid rebinding the same contextual root
+twice and compare declaration locations without nested predicate closures.
+Raven uses typed bindings for nullable syntax and bound bodies.
+
+The .NET 11 baseline passed 82 focused and 121 adjacent cases. Both new
+query orders failed before the fix. The C# and IL-verified Raven hybrid
+builds passed identical sets of 84 focused, 121 adjacent and 7,494 parity
+cases. These checks cover semantic queries on .NET without native neoCLR
+execution or a standalone self-build.
+
 ## Port runnable file-scope classification and preserve namespace functions (2026-12-20)
 
 A function inside a block namespace was treated as a local function when
