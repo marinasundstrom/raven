@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
@@ -30,35 +29,12 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         block = ConditionalCallRewriter.Rewrite(block);
         block = RewriteIteratorsIfNeeded(containingSymbol, block);
 
-        // Promote implicit returns (last expression or if/else in a value-returning method)
-        // before structural lowering so the lowered IL sees explicit BoundReturnStatements.
-        block = RewriteImplicitReturnIfNeeded(containingSymbol, block);
-
         var lowerer = CreateLowerer(containingSymbol);
-        var lowered = (BoundBlockStatement)lowerer.VisitStatement(block);
-        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
-            lowered = (BoundBlockStatement)lowerer.RewriteScopeExitCleanup(lowered);
-        return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
-    }
+        // Promote implicit returns before structural lowering changes the final statement.
+        if (containingSymbol is MethodSymbol { ReturnType: { } returnType })
+            block = ImplicitReturnRewriter.RewriteIfNeeded(returnType, lowerer._context.UnitTypeSymbol, block);
 
-    private static BoundBlockStatement RewriteImplicitReturnIfNeeded(Symbol symbol, BoundBlockStatement body)
-    {
-        TypeSymbol? returnType = symbol switch
-        {
-            MethodSymbol m => m.ReturnType,
-            _ => null
-        };
-
-        if (returnType is null)
-            return body;
-
-        if (symbol.ContainingAssembly is not SourceAssemblySymbol sourceAssembly)
-            return body;
-
-        var compilation = sourceAssembly.Compilation;
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-
-        return ImplicitReturnRewriter.RewriteIfNeeded(returnType, unitType, body);
+        return lowerer.Finish((BoundBlockStatement)lowerer.VisitStatement(block));
     }
 
     public static BoundStatement LowerStatement(Symbol containingSymbol, BoundStatement statement)
@@ -68,29 +44,29 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
             statement = RewriteIteratorsIfNeeded(containingSymbol, block);
 
         var lowerer = CreateLowerer(containingSymbol);
-        var lowered = (BoundStatement)lowerer.VisitStatement(statement);
-        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
-            lowered = (BoundStatement)lowerer.RewriteScopeExitCleanup(lowered);
-        return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
+        return lowerer.Finish(lowerer.VisitStatement(statement));
     }
 
     public static BoundExpression LowerExpression(Symbol containingSymbol, BoundExpression expression)
     {
         expression = ConditionalCallRewriter.Rewrite(expression);
         var lowerer = CreateLowerer(containingSymbol);
-        var lowered = (BoundExpression)lowerer.VisitExpression(expression)!;
-        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
-            lowered = (BoundExpression)lowerer.RewriteScopeExitCleanup(lowered);
-        return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
+        return lowerer.Finish(lowerer.VisitExpression(expression)!);
+    }
+
+    private T Finish<T>(T lowered) where T : BoundNode
+    {
+        if (_context.DisposalContract is { UseExceptionHandling: false })
+            lowered = (T)RewriteScopeExitCleanup(lowered);
+        return BoundTreeOptimizer.Optimize(_containingSymbol, lowered);
     }
 
     private static Lowerer CreateLowerer(Symbol containingSymbol)
     {
-        if (containingSymbol.ContainingAssembly is not SourceAssemblySymbol sourceAssembly)
+        if (containingSymbol.ContainingAssembly is not SourceAssemblySymbol { Services: LoweringContext context })
             throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
-        var compilation = sourceAssembly.Compilation;
-        return new Lowerer(containingSymbol, compilation, compilation.LoweringTrace);
+        return new Lowerer(containingSymbol, context, context.LoweringTrace);
     }
 
     private LabelSymbol CreateLabel(string prefix)
@@ -110,9 +86,6 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         return new SourceLocalSymbol(name, type, isMutable, _containingSymbol, containingType, containingNamespace,
             [Location.None], Array.Empty<SyntaxReference>());
     }
-
-    private Compilation GetCompilation() =>
-        _context as Compilation ?? throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
     private static BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol? targetType, BinaryOperatorServices compilation)
     {
@@ -139,18 +112,16 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
         if (_containingSymbol is not MethodSymbol containingMethod
             || visited.Expression is null
-            || !TryGetAsyncStateMachine(containingMethod, out var stateMachine, out var moveNextMethod)
-            || !SymbolEqualityComparer.Default.Equals(containingMethod, moveNextMethod))
+            || GetMoveNextMachine(containingMethod) is not { } stateMachine)
         {
             return visited;
         }
 
-        var compilation = GetCompilation();
         var builderMembers = stateMachine.GetBuilderMembers(containingMethod);
         var method = builderMembers.SetResult;
         var argument = visited.Expression is BoundUnitExpression ? null : visited.Expression;
         if (argument is not null && method is { Parameters.Length: 1 })
-            argument = ApplyConversionIfNeeded(argument, method.Parameters[0].Type, compilation);
+            argument = ApplyConversionIfNeeded(argument, method.Parameters[0].Type, _context.Operators);
 
         var setResultStatement = AsyncCompletionLowering.SetResult(stateMachine, builderMembers.BuilderField, method, argument);
         if (setResultStatement is null)
@@ -158,7 +129,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
         var statements = new BoundStatement[]
         {
-            AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, -2, compilation.UnitTypeSymbol),
+            AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, -2, _context.UnitTypeSymbol),
             setResultStatement,
             new BoundReturnStatement(null)
         };
@@ -166,31 +137,16 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         return new BoundBlockStatement(statements);
     }
 
-    private static bool TryGetAsyncStateMachine(
-        MethodSymbol containingMethod,
-        out SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        out MethodSymbol moveNextMethod)
+    private static SynthesizedAsyncStateMachineTypeSymbol? GetMoveNextMachine(MethodSymbol method)
     {
-        stateMachine = null!;
-        moveNextMethod = null!;
-
-        if (containingMethod.ContainingType is SynthesizedAsyncStateMachineTypeSymbol direct)
+        var comparer = SymbolEqualityComparer.Default;
+        return method.ContainingType switch
         {
-            stateMachine = direct;
-            moveNextMethod = direct.MoveNextMethod;
-            return true;
-        }
-
-        if (containingMethod.ContainingType is ConstructedNamedTypeSymbol constructed
-            && constructed.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol constructedStateMachine)
-        {
-            var constructedMembers = constructedStateMachine.GetConstructedMembers(containingMethod);
-            stateMachine = constructedStateMachine;
-            moveNextMethod = constructedMembers.MoveNext;
-            return true;
-        }
-
-        return false;
+            SynthesizedAsyncStateMachineTypeSymbol direct when comparer.Equals(method, direct.MoveNextMethod) => direct,
+            ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol machine }
+                when comparer.Equals(method, machine.GetConstructedMembers(method).MoveNext) => machine,
+            _ => null
+        };
     }
 
     private ObjectCreationLowering ObjectCreation => new(this, this, _context.Operators);

@@ -3,6 +3,9 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class FunctionExpressionLowerer {
+    static func Rewrite(lambda: BoundFunctionExpression, containingSymbol: Symbol) -> BoundFunctionExpression =>
+        Rewrite(lambda, containingSymbol, Lowerer.LowerBlock, Lowerer.LowerExpression)
+
     internal static func Rewrite(lambda: BoundFunctionExpression, containingSymbol: Symbol,
         lowerBlock: (Symbol, BoundBlockStatement) -> BoundBlockStatement,
         lowerExpression: (Symbol, BoundExpression) -> BoundExpression) -> BoundFunctionExpression {

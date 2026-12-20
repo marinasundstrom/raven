@@ -269,6 +269,19 @@ still identifies the original parameter and source location.
 
 ## Lowering visitor
 
+`LowerBlock` handles a method or lambda body. `LowerStatement` also accepts
+a block, but leaves its trailing expression as a statement. Only the body
+entry point promotes eligible trailing values to returns. Both paths handle
+iterator bodies before structural rewriting. `LowerExpression` runs the same
+visitor for standalone expressions. Nested functions enter lowering with
+their own symbol and return type.
+
+All three entry points remove omitted conditional calls before rewriting
+their arguments. After visiting the body, the shared final step performs
+scope-exit cleanup when required and then runs the optimizer. The return
+visitor completes an async builder only for its own state machine’s
+`MoveNext`, including a constructed generic machine.
+
 Each lowering visitor owns its label and temporary counters. The source
 compilation supplies `LoweringContext`, which extends `UseLoweringServices`
 and provides canonical unit, null and error types through `BoundNodeTypeProvider`.
@@ -280,8 +293,9 @@ a source assembly.
 The visitor delegates expression rewrites to the individual lowering
 components. They visit nested expressions through the same visitor, so a
 dictionary entry, for example, applies the same conditional-call rules as
-a standalone expression. Other C# lowering paths still need the compilation
-for conversions, runtime contracts and synthesized members.
+a standalone expression. The visitor obtains its lowering context
+from the source assembly’s services. The compiler host supplies target types,
+operator classification and runtime contracts through this interface.
 
 ### Blocks and resource cleanup
 

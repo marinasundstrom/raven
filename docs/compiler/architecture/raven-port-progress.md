@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lowering entry points and async return handling (2026-12-20)
+
+Port LowerBlock, LowerStatement, LowerExpression, iterator dispatch, nested
+function visitors and MoveNext return handling. Resolve LoweringContext
+once from the source assembly. Both implementations share a final cleanup
+and optimization step and promote implicit returns only for function bodies.
+Keep the Raven context declaration separate from its consumers so the
+bootstrap host can supply the same contract during component verification.
+
+On .NET 11, 7,129 C# parity cases and 229 focused tests passed. The Raven
+visitor and context passed IL verification and 130 shared tests against
+current C# dependencies. A second isolated build used the C# context
+interface and forwarded the static Lowerer entry points in a temporary
+bootstrap assembly to the Raven visitor. All 129 selected runtime cases
+passed in both runs, including async lambdas, iterators, cleanup, portable
+loops, expression trees and matches. The test process loaded both temporary
+assemblies. The normal bootstrap build remained unchanged by forwarding.
+The hybrid run still uses C# binding, emission and several lowering helpers.
+It does not establish a self-build or native neoCLR execution.
+
 ## Match visitor and unmatched value handling (2026-12-20)
 
 Port statement and expression match dispatch and provide result conversions

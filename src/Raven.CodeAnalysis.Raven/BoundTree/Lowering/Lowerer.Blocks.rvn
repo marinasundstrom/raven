@@ -2,26 +2,6 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Targets.*
 
-internal interface LoweringContext : UseLoweringServices {
-    val Operators: BinaryOperatorServices { get; }
-
-    val HasIterationContract: bool { get; }
-
-    val HasPropagationContract: bool { get; }
-
-    val LoweringTrace: ILoweringTraceSink? { get; }
-
-    func GetLockMethods() -> LockMethods?
-
-    val MatchFailureType: NamedTypeSymbol? { get; }
-
-    val ExpressionFactoryType: NamedTypeSymbol? { get; }
-
-    val ExpressionParameterType: NamedTypeSymbol? { get; }
-
-    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int, fixedLength: int?) -> TypeSymbol
-}
-
 internal partial class Lowerer : BlockLoweringServices, ScopeExitServices, ObjectCreationLoweringServices {
     override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
         return BlockLowering(self, self).Lower(node, ObjectCreation,

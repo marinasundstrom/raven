@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class Lowerer {
+    static func LowerBlock(containingSymbol: Symbol, block: BoundBlockStatement) -> BoundBlockStatement {
+        let rewritten = RewriteIteratorsIfNeeded(containingSymbol, ConditionalCallRewriter.Rewrite(block))
+        let lowerer = CreateLowerer(containingSymbol)
+        // Promote implicit returns before structural lowering changes the final statement.
+        let body = if containingSymbol is MethodSymbol { ReturnType: { } returnType } {
+            ImplicitReturnRewriter.RewriteIfNeeded(returnType, lowerer._context.UnitTypeSymbol, rewritten)
+        } else {
+            rewritten
+        }
+        return lowerer.Finish((BoundBlockStatement)lowerer.VisitStatement(body))
+    }
+
+    static func LowerStatement(containingSymbol: Symbol, statement: BoundStatement) -> BoundStatement {
+        let rewritten = ConditionalCallRewriter.Rewrite(statement)
+        let body = if let block: BoundBlockStatement = rewritten {
+            RewriteIteratorsIfNeeded(containingSymbol, block)
+        } else {
+            rewritten
+        }
+        let lowerer = CreateLowerer(containingSymbol)
+        return lowerer.Finish(lowerer.VisitStatement(body))
+    }
+
+    static func LowerExpression(containingSymbol: Symbol, expression: BoundExpression) -> BoundExpression {
+        let rewritten = ConditionalCallRewriter.Rewrite(expression)
+        let lowerer = CreateLowerer(containingSymbol)
+        return lowerer.Finish(lowerer.VisitExpression(rewritten)!)
+    }
+
+    private func Finish<T>(lowered: T) -> T where T: BoundNode {
+        let result = if _context.DisposalContract is { UseExceptionHandling: false } {
+            (T)RewriteScopeExitCleanup(lowered)
+        } else {
+            lowered
+        }
+        return BoundTreeOptimizer.Optimize(_containingSymbol, result)
+    }
+
+    private static func CreateLowerer(containingSymbol: Symbol) -> Lowerer {
+        if containingSymbol.ContainingAssembly is SourceAssemblySymbol { Services: LoweringContext context } {
+            return Lowerer(containingSymbol, context, context.LoweringTrace)
+        }
+        throw InvalidOperationException("Lowering requires a source assembly containing symbol.")
+    }
+
+    private static func RewriteIteratorsIfNeeded(containingSymbol: Symbol, block: BoundBlockStatement) -> BoundBlockStatement {
+        return containingSymbol match {
+            SourceMethodSymbol method when IteratorLowerer.ShouldRewrite(method, block) => IteratorLowerer.Rewrite(method, block)
+            SourceLambdaSymbol lambda when IteratorLowerer.ShouldRewrite(lambda, block) => IteratorLowerer.Rewrite(lambda, block)
+            _ => block
+        }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? =>
+        FunctionExpressionLowerer.Rewrite(node, _containingSymbol)
+}
