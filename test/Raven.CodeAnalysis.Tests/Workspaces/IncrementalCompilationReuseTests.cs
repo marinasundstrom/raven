@@ -2738,8 +2738,41 @@ public sealed class IncrementalCompilationReuseTests
     }
 
     [Fact, Trait("Target", "Shared")]
-    public void FunctionExpressionRebindRoot_MovedLambdaIgnoresAnotherStatementAtItsOldSpan()
+    public void InterestBindingRoot_ExtendedQueryDoesNotReplaceStatementRoot()
     {
+        var tree = SyntaxTree.ParseText("class C { func Run() -> int { let x = 1; return x } }");
+        var compilation = Compilation.Create("roots", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var variable = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var statement = variable.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!;
+        var block = variable.FirstAncestorOrSelf<BlockStatementSyntax>()!;
+
+        Assert.Equal(statement.Span, model.GetInterestBindingRootDescriptorForTesting(variable, false)?.Span);
+        Assert.Equal(block.Span, model.GetInterestBindingRootDescriptorForTesting(variable, true)?.Span);
+        Assert.Equal(statement.Span, model.GetInterestBindingRootDescriptorForTesting(variable, false)?.Span);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("lambda")]
+    [InlineData("statement")]
+    [InlineData("context")]
+    [InlineData("anchor")]
+    public void FunctionExpressionRebindRoot_MovedLambdaIgnoresAnotherStatementAtItsOldSpan(string query)
+    {
+        TextSpan Lookup(SemanticModel model, FunctionExpressionSyntax function)
+        {
+            var variable = function.FirstAncestorOrSelf<VariableDeclaratorSyntax>()!;
+            return query switch
+            {
+                "lambda" => model.GetFunctionExpressionRebindRootDescriptorForTesting(function).Span,
+                "statement" => model.GetInterestBindingRootDescriptorForTesting(variable, false)!.Value.Span,
+                "context" => model.GetContextualBindingRootDescriptorForTesting(variable).Span,
+                "anchor" => model.GetBinderParentAnchorDescriptorForTesting(variable)!.Value.Span,
+                _ => throw new System.ArgumentOutOfRangeException(nameof(query))
+            };
+        }
+
         const string source = """
             class Edited {
                 func Pad() -> int { 1 }
@@ -2765,8 +2798,7 @@ public sealed class IncrementalCompilationReuseTests
         var initial = workspace.GetCompilation(projectId);
         var tree = initial.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
         var function = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Last();
-        var original = initial.GetSemanticModel(tree).GetFunctionExpressionRebindRootDescriptorForTesting(function);
-        Assert.Equal(SyntaxKind.LocalDeclarationStatement, original.Kind);
+        var original = Lookup(initial.GetSemanticModel(tree), function);
 
         // Move Before's declaration onto Stable's old span without editing either method.
         var shift = source.IndexOf("func Stable", System.StringComparison.Ordinal) -
@@ -2777,14 +2809,24 @@ public sealed class IncrementalCompilationReuseTests
         var updatedTree = updated.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
         var functions = updatedTree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().ToArray();
         Assert.Equal(2, functions.Length);
-        Assert.Equal(original.Span, functions[0].FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span);
-        Assert.True(updated.HasTransferredFunctionExpressionRebindRootDescriptorForTesting(functions[1]));
+        var variable = functions[1].FirstAncestorOrSelf<VariableDeclaratorSyntax>()!;
+        Assert.True(query switch
+        {
+            "lambda" => updated.HasTransferredFunctionExpressionRebindRootDescriptorForTesting(functions[1]),
+            "statement" => updated.HasTransferredInterestBindingRootDescriptorForTesting(variable),
+            "context" => updated.HasTransferredContextualBindingRootDescriptorForTesting(variable),
+            "anchor" => updated.HasTransferredBinderParentAnchorDescriptorForTesting(variable),
+            _ => false
+        });
 
         var model = updated.GetSemanticModel(updatedTree);
-        var expected = functions[1].FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span;
-        var descriptor = model.GetFunctionExpressionRebindRootDescriptorForTesting(functions[1]);
-        Assert.Equal(expected, descriptor.Span);
-        Assert.Equal(descriptor, model.GetFunctionExpressionRebindRootDescriptorForTesting(functions[1]));
+        Assert.Equal(original, Lookup(model, functions[0]));
+        var expected = query is "lambda" or "statement"
+            ? variable.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span
+            : variable.FirstAncestorOrSelf<BlockStatementSyntax>()!.Span;
+        Assert.NotEqual(original, expected);
+        Assert.Equal(expected, Lookup(model, functions[1]));
+        Assert.Equal(expected, Lookup(model, functions[1]));
     }
 
     [Fact]

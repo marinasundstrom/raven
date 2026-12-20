@@ -12211,105 +12211,6 @@ public partial class SemanticModel : MacroLoweringServices
         }
     }
 
-    private SyntaxNode? GetInterestBindingRoot(SyntaxNode node, bool includeExtendedExecutableRoots)
-    {
-        if (!includeExtendedExecutableRoots &&
-            Compilation.TryGetInterestBindingRootDescriptor(node, out var cachedDescriptor) &&
-            TryResolveInterestBindingRootDescriptor(node.SyntaxTree.GetRoot(), cachedDescriptor, out var cachedRoot))
-        {
-            return cachedRoot;
-        }
-
-        SyntaxNode? root = null;
-        if (includeExtendedExecutableRoots)
-        {
-            root = node.AncestorsAndSelf().FirstOrDefault(current =>
-                current is BlockStatementSyntax &&
-                current.Parent is BaseMethodDeclarationSyntax or FunctionStatementSyntax or MacroDeclarationSyntax or AccessorDeclarationSyntax);
-
-            root ??= node.AncestorsAndSelf().FirstOrDefault(current =>
-                current is IfStatementSyntax or IfPatternStatementSyntax or WhileStatementSyntax or WhilePatternStatementSyntax or ForStatementSyntax);
-        }
-
-        root ??= node.AncestorsAndSelf().FirstOrDefault(current =>
-            current is StatementSyntax or ArrowExpressionClauseSyntax);
-
-        if (root is not null)
-        {
-            Compilation.StoreInterestBindingRootDescriptor(
-                node,
-                new Compilation.InterestBindingRootDescriptor(root.Span, root.Kind));
-        }
-
-        return root;
-    }
-
-    private static bool TryResolveInterestBindingRootDescriptor(
-        SyntaxNode treeRoot,
-        Compilation.InterestBindingRootDescriptor descriptor,
-        out SyntaxNode root)
-    {
-        var candidate = treeRoot.FindNode(descriptor.Span, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
-        {
-            if (current.Kind == descriptor.Kind && current.Span == descriptor.Span)
-            {
-                root = current;
-                return true;
-            }
-        }
-
-        root = null!;
-        return false;
-    }
-
-    private bool TryGetExecutableOwner(SyntaxNode node, out SyntaxNode owner)
-    {
-        if (Compilation.TryGetExecutableOwnerDescriptor(node, out var cachedDescriptor) &&
-            TryResolveExecutableOwnerDescriptor(node.SyntaxTree.GetRoot(), cachedDescriptor, out owner))
-        {
-            return !ReferenceEquals(owner, node);
-        }
-
-        owner = node.AncestorsAndSelf().FirstOrDefault(static current =>
-            current is FunctionExpressionSyntax
-                or FunctionStatementSyntax
-                or MacroDeclarationSyntax
-                or BaseMethodDeclarationSyntax
-                or BaseConstructorDeclarationSyntax
-                or ParameterlessConstructorDeclarationSyntax
-                or AccessorDeclarationSyntax
-                or PropertyDeclarationSyntax
-                or EventDeclarationSyntax
-                or GlobalStatementSyntax
-                or CompilationUnitSyntax)
-            ?? node;
-
-        Compilation.StoreExecutableOwnerDescriptor(
-            node,
-            new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind));
-        return !ReferenceEquals(owner, node);
-    }
-
-    private static bool TryResolveExecutableOwnerDescriptor(
-        SyntaxNode treeRoot,
-        Compilation.ExecutableOwnerDescriptor descriptor,
-        out SyntaxNode owner)
-    {
-        var candidate = treeRoot.FindNode(descriptor.Span, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
-        {
-            if (current.Kind == descriptor.Kind && current.Span == descriptor.Span)
-            {
-                owner = current;
-                return true;
-            }
-        }
-
-        owner = null!;
-        return false;
-    }
-
     internal TypedConstant GetConstantValue(ExpressionSyntax expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -12759,82 +12660,6 @@ public partial class SemanticModel : MacroLoweringServices
         return loweredNode;
     }
 
-    private static bool IsMemberInitializerExpression(SyntaxNode node)
-        => node is ExpressionSyntax
-        {
-            Parent: EqualsValueClauseSyntax
-            {
-                Parent: PropertyDeclarationSyntax or VariableDeclaratorSyntax
-                { Parent: VariableDeclarationSyntax { Parent: FieldDeclarationSyntax or ConstDeclarationSyntax } }
-            }
-        };
-
-    private bool TryGetContextualBindingRoot(SyntaxNode node, out SyntaxNode root)
-    {
-        if (Compilation.TryGetContextualBindingRootDescriptor(node, out var cachedDescriptor) &&
-            TryResolveContextualBindingRootDescriptor(node.SyntaxTree.GetRoot(), cachedDescriptor, out root) &&
-            !ReferenceEquals(root, node))
-        {
-            return true;
-        }
-
-        if (node is CompilationUnitSyntax)
-        {
-            root = node;
-            return false;
-        }
-
-        var enclosingIf = node.AncestorsAndSelf().OfType<IfStatementSyntax>().FirstOrDefault();
-        if (enclosingIf is not null)
-        {
-            root = enclosingIf;
-            return true;
-        }
-
-        var enclosingIfPattern = node.AncestorsAndSelf().OfType<IfPatternStatementSyntax>().FirstOrDefault();
-        if (enclosingIfPattern is not null)
-        {
-            root = enclosingIfPattern;
-            return true;
-        }
-
-        var enclosingIfPatternExpression = node.AncestorsAndSelf().OfType<IfPatternExpressionSyntax>().FirstOrDefault();
-        if (enclosingIfPatternExpression is not null &&
-            !ReferenceEquals(enclosingIfPatternExpression, node))
-        {
-            root = enclosingIfPatternExpression;
-            return true;
-        }
-
-        var enclosingWhile = node.AncestorsAndSelf().OfType<WhileStatementSyntax>().FirstOrDefault();
-        if (enclosingWhile is not null)
-        {
-            root = enclosingWhile;
-            return true;
-        }
-
-        var enclosingWhilePattern = node.AncestorsAndSelf().OfType<WhilePatternStatementSyntax>().FirstOrDefault();
-        if (enclosingWhilePattern is not null)
-        {
-            root = enclosingWhilePattern;
-            return true;
-        }
-
-        // Binding a node in isolation can drop scope/flow context (locals, overload shape).
-        // Prefer binding the enclosing executable scope first.
-        root = node.AncestorsAndSelf().OfType<BlockStatementSyntax>().FirstOrDefault()
-               ?? node.AncestorsAndSelf().OfType<ArrowExpressionClauseSyntax>().FirstOrDefault()
-               ?? node.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault()
-               ?? node.AncestorsAndSelf().OfType<ExpressionSyntax>().FirstOrDefault(IsMemberInitializerExpression)
-               ?? node.AncestorsAndSelf().OfType<CompilationUnitSyntax>().FirstOrDefault()
-               ?? node;
-
-        Compilation.StoreContextualBindingRootDescriptor(
-            node,
-            new Compilation.ContextualBindingRootDescriptor(root.Span, root.Kind));
-        return !ReferenceEquals(root, node);
-    }
-
     private BoundNode BindContextualRootForSemanticQuery(SyntaxNode contextualRoot)
     {
         if (contextualRoot is GlobalStatementSyntax globalStatement)
@@ -12896,25 +12721,6 @@ public partial class SemanticModel : MacroLoweringServices
             _ = TryGetContextualBoundFunctionExpression(functionExpression, out _);
             break;
         }
-    }
-
-    private static bool TryResolveContextualBindingRootDescriptor(
-        SyntaxNode treeRoot,
-        Compilation.ContextualBindingRootDescriptor descriptor,
-        out SyntaxNode root)
-    {
-        var candidate = treeRoot.FindNode(descriptor.Span, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
-        {
-            if (current.Kind == descriptor.Kind && current.Span == descriptor.Span)
-            {
-                root = current;
-                return true;
-            }
-        }
-
-        root = null!;
-        return false;
     }
 
     private void ClearCachedSemanticState(SyntaxNode node)
@@ -13022,43 +12828,10 @@ public partial class SemanticModel : MacroLoweringServices
         return false;
     }
 
-    internal Compilation.ContextualBindingRootDescriptor GetContextualBindingRootDescriptorForTesting(SyntaxNode node)
-    {
-        if (!TryGetContextualBindingRoot(node, out var root))
-            return new Compilation.ContextualBindingRootDescriptor(node.Span, node.Kind);
-
-        return new Compilation.ContextualBindingRootDescriptor(root.Span, root.Kind);
-    }
-
-    internal Compilation.InterestBindingRootDescriptor? GetInterestBindingRootDescriptorForTesting(
-        SyntaxNode node,
-        bool includeExtendedExecutableRoots)
-    {
-        var root = GetInterestBindingRoot(node, includeExtendedExecutableRoots);
-        return root is null
-            ? null
-            : new Compilation.InterestBindingRootDescriptor(root.Span, root.Kind);
-    }
-
-    internal Compilation.ExecutableOwnerDescriptor GetExecutableOwnerDescriptorForTesting(SyntaxNode node)
-    {
-        if (!TryGetExecutableOwner(node, out var owner))
-            return new Compilation.ExecutableOwnerDescriptor(node.Span, node.Kind);
-
-        return new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind);
-    }
-
     internal NodeInterestSymbolDescriptor? GetNodeInterestSymbolDescriptorForTesting(SyntaxNode node)
     {
         return Compilation.TryGetNodeInterestSymbolDescriptor(node, out var descriptor)
             ? descriptor
-            : null;
-    }
-
-    internal Compilation.BinderParentAnchorDescriptor? GetBinderParentAnchorDescriptorForTesting(SyntaxNode node)
-    {
-        return TryGetBinderParentAnchor(node, out var anchor)
-            ? new Compilation.BinderParentAnchorDescriptor(anchor.Span, anchor.Kind)
             : null;
     }
 
@@ -14150,110 +13923,6 @@ public partial class SemanticModel : MacroLoweringServices
         return type is null
             ? "<null>"
             : type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-    }
-
-    private static bool CanUseStructuralBinderCache(SyntaxNode node)
-    {
-        return node is
-            CompilationUnitSyntax or
-            BaseNamespaceDeclarationSyntax or
-            TypeDeclarationSyntax or
-            InterfaceDeclarationSyntax or
-            ExtensionDeclarationSyntax or
-            UnionDeclarationSyntax or
-            EnumDeclarationSyntax or
-            DelegateDeclarationSyntax or
-            MethodDeclarationSyntax or
-            ConstructorDeclarationSyntax or
-            OperatorDeclarationSyntax or
-            ConversionOperatorDeclarationSyntax or
-            FunctionStatementSyntax or
-            MacroDeclarationSyntax or
-            AccessorDeclarationSyntax or
-            PropertyDeclarationSyntax or
-            EventDeclarationSyntax or
-            IndexerDeclarationSyntax;
-    }
-
-    private bool TryGetBinderParentAnchor(SyntaxNode node, out SyntaxNode anchor)
-    {
-        if (node.Parent is null)
-        {
-            anchor = null!;
-            return false;
-        }
-
-        if (Compilation.TryGetBinderParentAnchorDescriptor(node, out var cachedDescriptor) &&
-            TryResolveBinderParentAnchorDescriptor(node.SyntaxTree.GetRoot(), cachedDescriptor, out anchor))
-        {
-            return true;
-        }
-
-        if (TryComputeBinderParentAnchor(node, out anchor))
-        {
-            Compilation.StoreBinderParentAnchorDescriptor(
-                node,
-                new Compilation.BinderParentAnchorDescriptor(anchor.Span, anchor.Kind));
-            return true;
-        }
-
-        anchor = null!;
-        return false;
-    }
-
-    private static bool TryComputeBinderParentAnchor(SyntaxNode node, out SyntaxNode anchor)
-    {
-        for (var current = node.Parent; current is not null; current = current.Parent)
-        {
-            if (CreatesDistinctBinder(current) || CanUseStructuralBinderCache(current))
-            {
-                anchor = current;
-                return true;
-            }
-        }
-
-        anchor = null!;
-        return false;
-    }
-
-    private static bool TryResolveBinderParentAnchorDescriptor(
-        SyntaxNode treeRoot,
-        Compilation.BinderParentAnchorDescriptor descriptor,
-        out SyntaxNode anchor)
-    {
-        var candidate = treeRoot.FindNode(descriptor.Span, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
-        {
-            if (current.Kind == descriptor.Kind && current.Span == descriptor.Span)
-            {
-                anchor = current;
-                return true;
-            }
-        }
-
-        anchor = null!;
-        return false;
-    }
-
-    private static bool CreatesDistinctBinder(SyntaxNode node)
-    {
-        return node is
-            ConstructorInitializerSyntax or
-            AttributeListSyntax or
-            AttributeSyntax or
-            BlockSyntax or
-            BlockStatementSyntax or
-            ArrowExpressionClauseSyntax or
-            IfExpressionSyntax or
-            IfPatternExpressionSyntax or
-            IfStatementSyntax or
-            IfPatternStatementSyntax or
-            ElseExpressionClauseSyntax or
-            WhileStatementSyntax or
-            WhilePatternStatementSyntax or
-            ForStatementSyntax or
-            FunctionStatementSyntax or
-            MacroDeclarationSyntax;
     }
 
     private bool TryResolveMethodSymbolForDeclaration(SyntaxNode declaration, out MethodSymbol methodSymbol)

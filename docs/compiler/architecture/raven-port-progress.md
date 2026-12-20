@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port binding roots and isolate statement queries (2026-12-20)
+
+Ported statement and contextual binding roots and binder parent anchors.
+Both implementations now validate cached spans against the queried node’s
+ancestors. After an edit, another method can occupy the old span. A request
+for the whole block also leaves the ordinary statement cache intact.
+
+Four new regression cases failed before the fix. All 291 focused C# tests
+passed on both the .NET C# compiler and the temporary hybrid host using the
+IL-verified Raven methods. All 7,426 C# parity tests passed. These checks
+cover the component on .NET only.
+
 ## Port lambda binding roots and reject unrelated transferred spans (2026-12-20)
 
 The regression moved an unchanged lambda and put another method's statement

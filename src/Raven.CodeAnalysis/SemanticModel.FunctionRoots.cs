@@ -8,17 +8,9 @@ public partial class SemanticModel
 {
     private SyntaxNode GetFunctionExpressionRebindRoot(FunctionExpressionSyntax functionExpression)
     {
-        // A transferred span can now identify a different method's statement.
-        // Only the function itself or one of its ancestors can be its binding root.
         if (Compilation.TryGetFunctionExpressionRebindRootDescriptor(functionExpression, out var cached) &&
-            cached.Span.Contains(functionExpression.Span))
-        {
-            for (SyntaxNode? node = functionExpression; node is not null; node = node.Parent)
-            {
-                if (node.Kind == cached.Kind && node.Span == cached.Span)
-                    return node;
-            }
-        }
+            FindBindingAncestor(functionExpression, cached.Span, cached.Kind) is { } cachedRoot)
+            return cachedRoot;
 
         var root = FindFunctionExpressionRebindRoot(functionExpression);
         Compilation.StoreFunctionExpressionRebindRootDescriptor(functionExpression,

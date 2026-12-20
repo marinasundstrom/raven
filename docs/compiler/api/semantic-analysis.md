@@ -24,6 +24,12 @@ statement of the same kind at its old position. If the cached span and kind
 do not match the current ancestor chain, the model finds the binding context
 again and records its current span.
 
+The same ancestry check applies to statement and contextual binding roots
+and executable owners. A parent binder anchor must be a strict ancestor.
+An extended query can request an enclosing executable body or control
+statement. It leaves the cached statement-only result untouched so the
+order of these queries cannot change the chosen scope.
+
 ---
 
 ## Recursive type resolution

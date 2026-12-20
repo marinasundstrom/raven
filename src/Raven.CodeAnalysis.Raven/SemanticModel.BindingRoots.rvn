@@ -1,0 +1,233 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    // A transferred span can now identify a different method's statement.
+    // Reuse only nodes on the current query's path to the root.
+    private static func FindBindingAncestor(node: SyntaxNode, span: TextSpan, kind: SyntaxKind) -> SyntaxNode? {
+        if !span.Contains(node.Span) {
+            return null
+        }
+
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            if current.Kind == kind && current.Span == span {
+                return current
+            }
+            ancestor = current.Parent
+        }
+
+        return null
+    }
+
+    private func GetInterestBindingRoot(node: SyntaxNode, includeExtendedExecutableRoots: bool) -> SyntaxNode? {
+        if !includeExtendedExecutableRoots && Compilation.TryGetInterestBindingRootDescriptor(node, out let cached) {
+            if let cachedRoot: SyntaxNode = FindBindingAncestor(node, cached.Span, cached.Kind) {
+                return cachedRoot
+            }
+        }
+
+        var statement: SyntaxNode? = null
+        var control: SyntaxNode? = null
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            if includeExtendedExecutableRoots && current is BlockStatementSyntax &&
+                current.Parent is BaseMethodDeclarationSyntax or FunctionStatementSyntax or MacroDeclarationSyntax or AccessorDeclarationSyntax {
+                return current
+            }
+
+            if control is null && current is IfStatementSyntax or IfPatternStatementSyntax or WhileStatementSyntax or WhilePatternStatementSyntax or ForStatementSyntax {
+                control = current
+            }
+
+            if statement is null && current is StatementSyntax or ArrowExpressionClauseSyntax {
+                statement = current
+                if !includeExtendedExecutableRoots {
+                    break
+                }
+            }
+            ancestor = current.Parent
+        }
+
+        // Extended queries must never replace a statement-only entry with its enclosing block.
+        if includeExtendedExecutableRoots {
+            return control ?? statement
+        }
+
+        if let root: SyntaxNode = statement {
+            Compilation.StoreInterestBindingRootDescriptor(node, Compilation.InterestBindingRootDescriptor(root.Span, root.Kind))
+        }
+        return statement
+    }
+
+    private func TryGetExecutableOwner(node: SyntaxNode, out owner: SyntaxNode) -> bool {
+        if Compilation.TryGetExecutableOwnerDescriptor(node, out let cached) {
+            if let cachedOwner: SyntaxNode = FindBindingAncestor(node, cached.Span, cached.Kind) {
+                owner = cachedOwner
+                return !object.ReferenceEquals(owner, node)
+            }
+        }
+
+        owner = node
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            if current is FunctionExpressionSyntax or FunctionStatementSyntax or MacroDeclarationSyntax or
+                BaseMethodDeclarationSyntax or BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or
+                AccessorDeclarationSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax or GlobalStatementSyntax or CompilationUnitSyntax {
+                owner = current
+                break
+            }
+            ancestor = current.Parent
+        }
+
+        Compilation.StoreExecutableOwnerDescriptor(node, Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind))
+        return !object.ReferenceEquals(owner, node)
+    }
+
+    private static func IsMemberInitializerExpression(node: SyntaxNode) -> bool =>
+        node is ExpressionSyntax {
+            Parent: EqualsValueClauseSyntax {
+                Parent: PropertyDeclarationSyntax or VariableDeclaratorSyntax {
+                    Parent: VariableDeclarationSyntax { Parent: FieldDeclarationSyntax or ConstDeclarationSyntax }
+                }
+            }
+        }
+
+    private func TryGetContextualBindingRoot(node: SyntaxNode, out root: SyntaxNode) -> bool {
+        if Compilation.TryGetContextualBindingRootDescriptor(node, out let cached) {
+            if FindBindingAncestor(node, cached.Span, cached.Kind) is SyntaxNode cachedRoot && !object.ReferenceEquals(cachedRoot, node) {
+                root = cachedRoot
+                return true
+            }
+        }
+
+        if node is CompilationUnitSyntax {
+            root = node
+            return false
+        }
+
+        // Preserve the established priority across kinds and the nearest match within each kind.
+        var ifPattern: SyntaxNode? = null
+        var ifExpression: SyntaxNode? = null
+        var whileStatement: SyntaxNode? = null
+        var whilePattern: SyntaxNode? = null
+        var block: SyntaxNode? = null
+        var arrow: SyntaxNode? = null
+        var globalStatement: SyntaxNode? = null
+        var initializer: SyntaxNode? = null
+        var compilationUnit: SyntaxNode? = null
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            match current {
+                IfStatementSyntax => {
+                    root = current
+                    return true
+                }
+                IfPatternStatementSyntax => ifPattern ??= current
+                IfPatternExpressionSyntax when node is not IfPatternExpressionSyntax => ifExpression ??= current
+                WhileStatementSyntax => whileStatement ??= current
+                WhilePatternStatementSyntax => whilePattern ??= current
+                BlockStatementSyntax => block ??= current
+                ArrowExpressionClauseSyntax => arrow ??= current
+                GlobalStatementSyntax => globalStatement ??= current
+                ExpressionSyntax when initializer is null && IsMemberInitializerExpression(current) => initializer = current
+                CompilationUnitSyntax => compilationUnit = current
+                _ => ()
+            }
+            ancestor = current.Parent
+        }
+
+        if let control: SyntaxNode = (ifPattern ?? ifExpression ?? whileStatement ?? whilePattern) {
+            root = control
+            return true
+        }
+
+        root = block ?? arrow ?? globalStatement ?? initializer ?? compilationUnit ?? node
+        Compilation.StoreContextualBindingRootDescriptor(node, Compilation.ContextualBindingRootDescriptor(root.Span, root.Kind))
+        return !object.ReferenceEquals(root, node)
+    }
+
+    private func TryGetBinderParentAnchor(node: SyntaxNode, [NotNullWhen(true)] out anchor: SyntaxNode?) -> bool {
+        let parent: SyntaxNode = node.Parent else {
+            anchor = null
+            return false
+        }
+
+        if Compilation.TryGetBinderParentAnchorDescriptor(node, out let cached) {
+            if let cachedAnchor: SyntaxNode = FindBindingAncestor(parent, cached.Span, cached.Kind) {
+                anchor = cachedAnchor
+                return true
+            }
+        }
+
+        if TryComputeBinderParentAnchor(node, out anchor) && anchor is SyntaxNode computed {
+            Compilation.StoreBinderParentAnchorDescriptor(node, Compilation.BinderParentAnchorDescriptor(computed.Span, computed.Kind))
+            return true
+        }
+
+        anchor = null
+        return false
+    }
+
+    private static func TryComputeBinderParentAnchor(node: SyntaxNode, [NotNullWhen(true)] out anchor: SyntaxNode?) -> bool {
+        var ancestor = node.Parent
+        while let current: SyntaxNode = ancestor {
+            if CreatesDistinctBinder(current) || CanUseStructuralBinderCache(current) {
+                anchor = current
+                return true
+            }
+            ancestor = current.Parent
+        }
+
+        anchor = null
+        return false
+    }
+
+    private static func CanUseStructuralBinderCache(node: SyntaxNode) -> bool =>
+        node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax or
+            InterfaceDeclarationSyntax or ExtensionDeclarationSyntax or UnionDeclarationSyntax or
+            EnumDeclarationSyntax or DelegateDeclarationSyntax or MethodDeclarationSyntax or
+            ConstructorDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or
+            FunctionStatementSyntax or MacroDeclarationSyntax or AccessorDeclarationSyntax or
+            PropertyDeclarationSyntax or EventDeclarationSyntax or IndexerDeclarationSyntax
+
+    private static func CreatesDistinctBinder(node: SyntaxNode) -> bool =>
+        node is ConstructorInitializerSyntax or AttributeListSyntax or AttributeSyntax or BlockSyntax or
+            BlockStatementSyntax or ArrowExpressionClauseSyntax or IfExpressionSyntax or IfPatternExpressionSyntax or
+            IfStatementSyntax or IfPatternStatementSyntax or ElseExpressionClauseSyntax or WhileStatementSyntax or
+            WhilePatternStatementSyntax or ForStatementSyntax or FunctionStatementSyntax or MacroDeclarationSyntax
+
+    internal func GetContextualBindingRootDescriptorForTesting(node: SyntaxNode) -> Compilation.ContextualBindingRootDescriptor {
+        if !TryGetContextualBindingRoot(node, out let root) {
+            return Compilation.ContextualBindingRootDescriptor(node.Span, node.Kind)
+        }
+
+        return Compilation.ContextualBindingRootDescriptor(root.Span, root.Kind)
+    }
+
+    internal func GetInterestBindingRootDescriptorForTesting(node: SyntaxNode,
+        includeExtendedExecutableRoots: bool) -> Compilation.InterestBindingRootDescriptor? {
+        let root: SyntaxNode = GetInterestBindingRoot(node, includeExtendedExecutableRoots) else {
+            return null
+        }
+        return Compilation.InterestBindingRootDescriptor(root.Span, root.Kind)
+    }
+
+    internal func GetExecutableOwnerDescriptorForTesting(node: SyntaxNode) -> Compilation.ExecutableOwnerDescriptor {
+        if !TryGetExecutableOwner(node, out let owner) {
+            return Compilation.ExecutableOwnerDescriptor(node.Span, node.Kind)
+        }
+
+        return Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind)
+    }
+
+    internal func GetBinderParentAnchorDescriptorForTesting(node: SyntaxNode) -> Compilation.BinderParentAnchorDescriptor? {
+        if TryGetBinderParentAnchor(node, out let result) && result is SyntaxNode anchor {
+            return Compilation.BinderParentAnchorDescriptor(anchor.Span, anchor.Kind)
+        }
+        return null
+    }
+}

@@ -6,16 +6,9 @@ import Raven.CodeAnalysis.Text.*
 
 public open partial class SemanticModel {
     private func GetFunctionExpressionRebindRoot(functionExpression: FunctionExpressionSyntax) -> SyntaxNode {
-        // A transferred span can now identify a different method's statement.
-        // Only the function itself or one of its ancestors can be its binding root.
-        if Compilation.TryGetFunctionExpressionRebindRootDescriptor(functionExpression, out let cached) &&
-            cached.Span.Contains(functionExpression.Span) {
-            var current: SyntaxNode? = functionExpression
-            while let node: SyntaxNode = current {
-                if node.Kind == cached.Kind && node.Span == cached.Span {
-                    return node
-                }
-                current = node.Parent
+        if Compilation.TryGetFunctionExpressionRebindRootDescriptor(functionExpression, out let cached) {
+            if let cachedRoot: SyntaxNode = FindBindingAncestor(functionExpression, cached.Span, cached.Kind) {
+                return cachedRoot
             }
         }
 
