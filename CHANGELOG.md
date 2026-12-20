@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed false `RAV0269` diagnostics when a successful match guard, a `for`
+  collection expression or a guaranteed Boolean operand assigns an `out`
+  parameter before a normal exit.
+
 - Fixed async extension getters incorrectly reporting `RAV2704` for valid
   task-like property types. The compiler now checks the declared return type.
 

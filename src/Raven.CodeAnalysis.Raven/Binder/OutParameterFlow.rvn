@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis
+
+internal interface OutParameterFlow {
+    func IsExhaustive(statement: BoundMatchStatement) -> bool
+
+    func CanCompleteNormally(statement: BoundStatement) -> bool
+}

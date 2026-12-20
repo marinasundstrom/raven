@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port out parameter assignment analysis (2026-12-20)
+
+The C# and Raven analyzers share the same flow rules. MethodBodyBinder
+supplies statement exhaustiveness and loop reachability through OutParameterFlow.
+Methods without out parameters avoid building a parameter list. Break and
+catch paths merge as they are visited, without retaining lists of exit states.
+
+Successful guards contribute assignments to their selected match arms.
+A for loop evaluates the collection even if no iteration runs. Short-circuit
+expressions carry assignments only along paths that evaluate the operand.
+Eight regression cases cover both guaranteed and skipped assignments.
+Five failed before the fix, including an extra RAV0269 on a guarded return.
+
+Raven required a typed `let … else` binding to pass a nullable expression to
+the walker after a match. An early null return alone still produced RAV1503
+and RAV1509 at that call. Revisit flow narrowing across matches separately.
+
+The original 167 focused tests passed. On .NET 11 the C# and hybrid runs
+passed identical sets of 175 focused and 7,449 parity cases. The hybrid
+host routed Analyze to the IL-verified Raven implementation using the C#
+flow interface. Coverage includes a neoCLR semantic check. Native execution
+and a standalone Raven compiler build remain untested.
+
 ## Port method scope binding and simplify parameter lookup (2026-12-20)
 
 MethodBinder in C# and Raven looks up method type parameters directly

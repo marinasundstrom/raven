@@ -89,13 +89,17 @@ Parameter types and `ref`/`out` modifiers participate in overload resolution.
 An `out` parameter must be assigned on every normal method exit. Evaluating a
 return expression happens before this check: a direct call that forwards the
 parameter as `out` assigns it when that call returns normally. A call only on the
-right side of `&&` or `||` does not guarantee assignment because it may be skipped.
+right side of `&&` or `||` guarantees assignment only if it must execute, as in
+`true && TryRead(out value)` or `false || TryRead(out value)`.
 A forwarding call on the left side does guarantee assignment on normal completion,
 including when the complete boolean expression is returned.
 Inside a conditional or loop, assignment follows the executed path. For
 `flag && TryRead(out value)`, the true branch can rely on `value` being
 assigned. For `flag || TryRead(out value)`, the false branch has that guarantee.
-A loop exit via `break` contributes its own assignment state.
+A selected match arm inherits assignments guaranteed by its successful guard.
+Other arms cannot assume the guard ran. A `for` loop evaluates its collection
+even when the body never runs. Assignments from that evaluation carry past the
+loop. A loop exit via `break` contributes its own assignment state.
 
 `val` and `var` binding keywords are not used on ordinary function parameters.
 Primary-constructor parameter promotion is the exception, where `val` and `var`

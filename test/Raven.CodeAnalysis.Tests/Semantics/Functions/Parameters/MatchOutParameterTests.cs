@@ -16,9 +16,36 @@ public sealed class MatchOutParameterTests
     [InlineData("flag match { true when Set(out value) => true; _ => false }", false)]
     [InlineData("if flag { Set(out value) } else { Set(out value) }", true)]
     [InlineData("if flag { value = 1; true } else { false }", false)]
+    [InlineData("true && Set(out value)", true)]
+    [InlineData("false || Set(out value)", true)]
+    [InlineData("false && Set(out value)", false)]
+    [InlineData("true || Set(out value)", false)]
     public void EveryNormallyReturningArmMustAssign(string expression, bool valid)
     {
         var compilation = Create(expression, TargetPlatform.DotNet);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (valid)
+            Assert.Empty(errors);
+        else
+            Assert.Equal("RAV0269", Assert.Single(errors).Id);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("match flag { true when Set(out value) => return; _ => { value = 0 } }", true)]
+    [InlineData("match flag { true when Set(out value) => return; _ => {} }", false)]
+    [InlineData("for item in Items(out value) { break }", true)]
+    [InlineData("for item in [1, 2] { value = item }", false)]
+    public void StatementFlowIncludesExecutedGuardsAndCollectionEvaluation(string statement, bool valid)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Set(out value: int) -> bool { value = 42; return true }
+                static func Items(out value: int) -> int[] { value = 42; return [] }
+                static func Test(flag: bool, out value: int) { {{statement}} }
+            }
+            """);
+        var compilation = Compilation.Create("OutStatement", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         if (valid)
             Assert.Empty(errors);

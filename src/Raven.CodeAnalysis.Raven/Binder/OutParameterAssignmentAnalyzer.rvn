@@ -1,0 +1,328 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class OutParameterAssignmentAnalyzer(flow: OutParameterFlow, outParameters: ImmutableArray<ParameterSymbol>, diagnostics: DiagnosticBag, returnLocation: Location) {
+    private readonly field _breakExits: Stack<AnalysisState> = Stack<AnalysisState>()
+
+    internal static func Analyze(flow: OutParameterFlow, outParameters: ImmutableArray<ParameterSymbol>,
+        body: BoundBlockStatement, diagnostics: DiagnosticBag, returnLocation: Location, exitLocation: Location) {
+        let analyzer = OutParameterAssignmentAnalyzer(flow, outParameters, diagnostics, returnLocation)
+        let state = analyzer.AnalyzeStatements(body.Statements,
+            ImmutableHashSet<ParameterSymbol>.Empty.WithComparer(SymbolEqualityComparer.Default))
+        if state.CompletesNormally {
+            analyzer.ReportMissing(state.Assigned, exitLocation)
+        }
+    }
+
+    private func AnalyzeStatement(statement: BoundStatement, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        statement match {
+            BoundBlockStatement block => return AnalyzeStatements(block.Statements, assigned)
+            BoundExpressionStatement expr => return AnalyzeExpression(expr.Expression, assigned)
+            BoundAssignmentStatement assignment => return AnalysisState(MarkAssignedExpression(assignment.Expression, assigned), true)
+            BoundLocalDeclarationStatement declaration => {
+                var state = AnalysisState(assigned, true)
+                for declarator in declaration.Declarators {
+                    if !state.CompletesNormally {
+                        break
+                    }
+                    if let initializer: BoundExpression = declarator.Initializer {
+                        state = AnalyzeExpression(initializer, state.Assigned)
+                    }
+                }
+                return state
+            }
+            BoundReturnStatement ret => return AnalyzeReturn(ret.Expression, assigned)
+            BoundThrowStatement or BoundContinueStatement => return AnalysisState(assigned, false)
+            BoundBreakStatement => return RecordBreak(assigned)
+            BoundIfStatement conditional => return AnalyzeIf(conditional, assigned)
+            BoundWhileStatement whileStatement => {
+                let condition = AnalyzeCondition(whileStatement.Condition, assigned)
+                var exit = condition.WhenFalse
+                if condition.WhenTrue.CompletesNormally {
+                    let breaks = AnalyzeLoopBody(whileStatement.Body, condition.WhenTrue.Assigned)
+                    exit = Merge(exit, breaks)
+                }
+                return AnalysisState(exit.Assigned, exit.CompletesNormally && flow.CanCompleteNormally(whileStatement))
+            }
+            BoundLoopStatement loopStatement => return AnalyzeLoopBody(loopStatement.Body, assigned)
+            BoundForStatement forStatement => {
+                // The collection is evaluated even if the body never runs.
+                let collection = AnalyzeExpression(forStatement.Collection, assigned)
+                if collection.CompletesNormally {
+                    AnalyzeLoopBody(forStatement.Body, collection.Assigned)
+                }
+                return collection
+            }
+            BoundMatchStatement selection => return AnalyzeMatch(selection.Expression, selection.Arms, assigned, flow.IsExhaustive(selection))
+            BoundLockStatement locked => return AnalyzeStatement(locked.Body, MarkAssignedExpression(locked.Expression, assigned))
+            BoundTryStatement attempt => return AnalyzeTry(attempt, assigned)
+            _ => return AnalysisState(assigned, true)
+        }
+    }
+
+    private func AnalyzeLoopBody(body: BoundStatement, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        _breakExits.Push(AnalysisState(assigned, false))
+        AnalyzeStatement(body, assigned)
+        return _breakExits.Pop()
+    }
+
+    private func RecordBreak(assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        if _breakExits.Count > 0 {
+            _breakExits.Push(Merge(_breakExits.Pop(), AnalysisState(assigned, true)))
+        }
+        return AnalysisState(assigned, false)
+    }
+
+    private func AnalyzeIf(conditional: BoundIfStatement, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        let condition = AnalyzeCondition(conditional.Condition, assigned)
+        let thenState = if condition.WhenTrue.CompletesNormally {
+            AnalyzeStatement(conditional.ThenNode, condition.WhenTrue.Assigned)
+        } else {
+            condition.WhenTrue
+        }
+        var elseState = condition.WhenFalse
+        if elseState.CompletesNormally && conditional.ElseNode is BoundStatement alternative {
+            elseState = AnalyzeStatement(alternative, elseState.Assigned)
+        }
+        return Merge(thenState, elseState)
+    }
+
+    private func AnalyzeCondition(expression: BoundExpression, assigned: ImmutableHashSet<ParameterSymbol>) -> Condition {
+        expression match {
+            BoundLiteralExpression { Value: bool value } => return Condition(AnalysisState(assigned, value), AnalysisState(assigned, !value))
+            BoundParenthesizedExpression grouped => return AnalyzeCondition(grouped.Expression, assigned)
+            BoundConversionExpression { IsIdentity: true } conversion => return AnalyzeCondition(conversion.Expression, assigned)
+            BoundUnaryExpression { Operator: { OperatorKind: BoundUnaryOperatorKind.LogicalNot } } negation => {
+                let operand = AnalyzeCondition(negation.Operand, assigned)
+                return Condition(operand.WhenFalse, operand.WhenTrue)
+            }
+            BoundBinaryExpression { Operator: { OperatorKind: BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr } } binary => {
+                let left = AnalyzeCondition(binary.Left, assigned)
+                let isAnd = binary.Operator.OperatorKind == BinaryOperatorKind.LogicalAnd
+                let evaluateRight = if isAnd {
+                    left.WhenTrue
+                } else {
+                    left.WhenFalse
+                }
+                if !evaluateRight.CompletesNormally {
+                    return left
+                }
+                let right = AnalyzeCondition(binary.Right, evaluateRight.Assigned)
+                // Only paths that evaluated the right operand inherit its assignments.
+                return if isAnd {
+                    Condition(right.WhenTrue, Merge(left.WhenFalse, right.WhenFalse))
+                } else {
+                    Condition(Merge(left.WhenTrue, right.WhenTrue), right.WhenFalse)
+                }
+            }
+            _ => {
+                let state = AnalyzeExpression(expression, assigned)
+                return Condition(state, state)
+            }
+        }
+    }
+
+    private static func Merge(left: AnalysisState, right: AnalysisState) -> AnalysisState {
+        if !left.CompletesNormally {
+            return right
+        }
+        if !right.CompletesNormally {
+            return left
+        }
+        return AnalysisState(left.Assigned.Intersect(right.Assigned), true)
+    }
+
+    private func AnalyzeTry(attempt: BoundTryStatement, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        var result = AnalyzeStatements(attempt.TryBlock.Statements, assigned)
+        for clause in attempt.CatchClauses {
+            result = Merge(result, AnalyzeStatements(clause.Block.Statements, assigned))
+        }
+
+        let cleanup: BoundBlockStatement = attempt.FinallyBlock else {
+            return result
+        }
+        let entry = if result.CompletesNormally {
+            result.Assigned
+        } else {
+            assigned
+        }
+        let finalState = AnalyzeStatements(cleanup.Statements, entry)
+        return AnalysisState(finalState.Assigned, result.CompletesNormally && finalState.CompletesNormally)
+    }
+
+    private func AnalyzeMatch(expression: BoundExpression, arms: ImmutableArray<BoundMatchArm>,
+        assigned: ImmutableHashSet<ParameterSymbol>, exhaustive: bool) -> AnalysisState {
+        let input = AnalyzeExpression(expression, assigned)
+        if !input.CompletesNormally {
+            return input
+        }
+
+        // Only a non-exhaustive statement can fall through without selecting an arm.
+        var result = AnalysisState(input.Assigned, !exhaustive)
+        for arm in arms {
+            let entry = if let guard: BoundExpression = arm.Guard {
+                AnalyzeCondition(guard, input.Assigned).WhenTrue
+            } else {
+                input
+            }
+            if entry.CompletesNormally {
+                result = Merge(result, AnalyzeExpression(arm.Expression, entry.Assigned))
+            }
+        }
+        return result
+    }
+
+    private func AnalyzeExpression(expression: BoundExpression, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        expression match {
+            BoundParenthesizedExpression grouped => return AnalyzeExpression(grouped.Expression, assigned)
+            BoundConversionExpression conversion => return AnalyzeExpression(conversion.Expression, assigned)
+            BoundIfExpression conditional => {
+                let condition = AnalyzeCondition(conditional.Condition, assigned)
+                let thenState = if condition.WhenTrue.CompletesNormally {
+                    AnalyzeExpression(conditional.ThenBranch, condition.WhenTrue.Assigned)
+                } else {
+                    condition.WhenTrue
+                }
+                var elseState = condition.WhenFalse
+                if elseState.CompletesNormally && conditional.ElseBranch is BoundExpression alternative {
+                    elseState = AnalyzeExpression(alternative, elseState.Assigned)
+                }
+                return Merge(thenState, elseState)
+            }
+            BoundMatchExpression selection => return AnalyzeMatch(selection.Expression, selection.Arms, assigned, true)
+            BoundBinaryExpression { Operator: { OperatorKind: BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr } } binary => {
+                let paths = AnalyzeCondition(binary, assigned)
+                return Merge(paths.WhenTrue, paths.WhenFalse)
+            }
+            BoundBlockExpression block => return AnalyzeStatements(block.Statements, assigned)
+            BoundReturnExpression ret => return AnalyzeReturn(ret.Expression, assigned)
+            BoundInvocationExpression call when BoundNodeFacts.IsTerminalRuntimeFault(call.Method) => return AnalysisState(assigned, false)
+            BoundThrowExpression or BoundContinueExpression => return AnalysisState(assigned, false)
+            BoundBreakExpression => return RecordBreak(assigned)
+            BoundYieldExpression yielded => return AnalysisState(MarkAssignedExpression(yielded.Expression, assigned), true)
+            BoundRequiredResultExpression required => return AnalyzeExpression(required.Operand, assigned)
+            _ => return AnalysisState(MarkAssignedExpression(expression, assigned), true)
+        }
+    }
+
+    private func AnalyzeReturn(expression: BoundExpression?, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        // A call can assign forwarded out storage while producing the return value.
+        let state = if let value: BoundExpression = expression {
+            AnalyzeExpression(value, assigned)
+        } else {
+            AnalysisState(assigned, true)
+        }
+        if state.CompletesNormally {
+            ReportMissing(state.Assigned, returnLocation)
+        }
+        return AnalysisState(state.Assigned, false)
+    }
+
+    private func AnalyzeStatements(statements: IEnumerable<BoundStatement>, assigned: ImmutableHashSet<ParameterSymbol>) -> AnalysisState {
+        var current = AnalysisState(assigned, true)
+        for statement in statements {
+            if !current.CompletesNormally {
+                break
+            }
+            current = AnalyzeStatement(statement, current.Assigned)
+        }
+        return current
+    }
+
+    private func MarkAssignedExpression(expression: BoundExpression?, assigned: ImmutableHashSet<ParameterSymbol>) -> ImmutableHashSet<ParameterSymbol> {
+        let node: BoundExpression = expression else {
+            return assigned
+        }
+
+        var result = assigned
+        node match {
+            BoundParenthesizedExpression grouped => return MarkAssignedExpression(grouped.Expression, assigned)
+            BoundConversionExpression conversion => return MarkAssignedExpression(conversion.Expression, assigned)
+            BoundUnaryExpression unary => return MarkAssignedExpression(unary.Operand, assigned)
+            BoundBinaryExpression binary => {
+                let afterLeft = MarkAssignedExpression(binary.Left, assigned)
+                if binary.Operator.OperatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr {
+                    return afterLeft
+                }
+                return MarkAssignedExpression(binary.Right, afterLeft)
+            }
+            BoundByRefAssignmentExpression { Reference: BoundParameterAccess access } => return MarkAssignedParameter(access.Parameter, assigned)
+            BoundParameterAssignmentExpression assignment => return MarkAssignedParameter(assignment.Parameter, assigned)
+            BoundInvocationExpression call => {
+                // Only out arguments guarantee assignment on normal return.
+                let parameters = call.Method.Parameters
+                var index = if call.ExtensionReceiver is null {
+                    0
+                } else {
+                    1
+                }
+                for argument in call.Arguments {
+                    if index >= parameters.Length {
+                        break
+                    }
+                    let parameter = parameters[index]
+                    index++
+                    if parameter.RefKind != RefKind.Out {
+                        continue
+                    }
+                    let forwarded: ParameterSymbol? = argument match {
+                        BoundAddressOfExpression { Symbol: ParameterSymbol symbol } => symbol
+                        BoundParameterAccess parameterAccess => parameterAccess.Parameter
+                        _ => null
+                    }
+                    if let target: ParameterSymbol = forwarded {
+                        result = MarkAssignedParameter(target, result)
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        let collector = AssignedOutParameterCollector(self, result)
+        collector.VisitExpression(node)
+        return collector.Assigned
+    }
+
+    private func MarkAssignedParameter(parameter: ParameterSymbol, assigned: ImmutableHashSet<ParameterSymbol>) -> ImmutableHashSet<ParameterSymbol> {
+        for output in outParameters {
+            if SymbolEqualityComparer.Default.Equals(output, parameter) {
+                return assigned.Add(output)
+            }
+        }
+        return assigned
+    }
+
+    private func ReportMissing(assigned: ImmutableHashSet<ParameterSymbol>, location: Location) {
+        for parameter in outParameters {
+            if !assigned.Contains(parameter) {
+                DiagnosticBagExtensions.ReportUnassignedOutParameter(diagnostics, parameter.Name, location)
+            }
+        }
+    }
+
+    private readonly record struct AnalysisState(Assigned: ImmutableHashSet<ParameterSymbol>, CompletesNormally: bool)
+
+    private readonly record struct Condition(WhenTrue: AnalysisState, WhenFalse: AnalysisState)
+
+    private class AssignedOutParameterCollector(analyzer: OutParameterAssignmentAnalyzer, assigned: ImmutableHashSet<ParameterSymbol>) : BoundTreeWalker {
+        val Assigned: ImmutableHashSet<ParameterSymbol> { get; private set; } = assigned
+
+        override func VisitParameterAssignmentExpression(node: BoundParameterAssignmentExpression) {
+            base.VisitParameterAssignmentExpression(node)
+            Assigned = analyzer.MarkAssignedParameter(node.Parameter, Assigned)
+        }
+
+        override func VisitByRefAssignmentExpression(node: BoundByRefAssignmentExpression) {
+            base.VisitByRefAssignmentExpression(node)
+            if let access: BoundParameterAccess = node.Reference {
+                Assigned = analyzer.MarkAssignedParameter(access.Parameter, Assigned)
+            }
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) {
+        }
+    }
+}
