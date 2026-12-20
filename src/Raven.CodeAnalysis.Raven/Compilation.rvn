@@ -29,6 +29,7 @@ public open partial class Compilation {
         let name = assemblyName ?? string.Empty
         AssemblyName = if string.IsNullOrWhiteSpace(name) { "assembly" } else { name }
         SyntaxTrees = syntaxTrees
+        _semanticModels = SemanticModelStore<SemanticModel>(syntaxTrees, func(tree) => SemanticModel(self, tree))
         MacroSyntaxTrees = macroSyntaxTrees
         _references = references
         _macroReferences = macroReferences

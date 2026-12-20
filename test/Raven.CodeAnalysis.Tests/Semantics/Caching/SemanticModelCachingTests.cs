@@ -30,6 +30,23 @@ public sealed class SemanticModelCachingTests : CompilationTestBase
     }
 
     [Fact, Trait("Target", "Shared")]
+    public void ExistingModelLookupDoesNotRunSetupOrPublishTransientModels()
+    {
+        var tree = SyntaxTree.ParseText("class Owner {}");
+        var compilation = Compilation.Create("Lookup", [tree]);
+        Assert.False(compilation.TryGetExistingSemanticModel(tree, out var missing));
+        Assert.Null(missing);
+        Assert.False(compilation.IsSetupComplete);
+
+        Assert.True(compilation.TryGetSemanticModelForDeclarationBinding(tree, out var model));
+        Assert.Same(model, compilation.GetSemanticModel(tree));
+        var transient = compilation.CreateTransientSemanticModel(tree);
+        Assert.NotSame(model, transient);
+        Assert.True(compilation.TryGetExistingSemanticModel(tree, out var existing));
+        Assert.Same(model, existing);
+    }
+
+    [Fact, Trait("Target", "Shared")]
     public void GetSemanticModel_RegisteredGeneratedTreeKeepsOwnerBeforeTextProjection()
     {
         var owner = SyntaxTree.ParseText("class Owner {}");
@@ -39,9 +56,13 @@ public sealed class SemanticModelCachingTests : CompilationTestBase
         var model = compilation.GetSemanticModel(owner);
         compilation.RegisterGeneratedSyntaxTree(generated, model);
 
+        Assert.True(compilation.TryGetExistingSemanticModel(generated, out var existing));
+        Assert.Same(model, existing);
+        Assert.Same(model, compilation.CreateTransientSemanticModel(generated));
         Assert.Same(model, compilation.GetSemanticModel(generated));
         Assert.Same(model, compilation.GetSemanticModel(generated, 0));
         Assert.Same(model, compilation.GetSemanticModel(generated, generated.Length));
+        Assert.Throws<ArgumentOutOfRangeException>(() => compilation.GetSemanticModel(generated, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => compilation.GetSemanticModel(generated, generated.Length + 1));
     }
 

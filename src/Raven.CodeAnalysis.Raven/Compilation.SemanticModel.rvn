@@ -1,0 +1,89 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _semanticModels: SemanticModelStore<SemanticModel>
+
+    func GetSemanticModel(syntaxTree: SyntaxTree) -> SemanticModel {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        if TryGetSemanticModel(syntaxTree, out let candidate) && candidate is {} model {
+            return model
+        }
+        throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+    }
+
+    /// Gets the model that owns an authored position, including local macro projections.
+    func GetSemanticModel(syntaxTree: SyntaxTree, position: int) -> SemanticModel {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        if position < 0 || position > syntaxTree.Length {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+
+        // A registered generated tree already has an owner, even if its text matches another tree.
+        if TryGetSemanticModel(syntaxTree, out let candidate) && candidate is {} model {
+            return model
+        }
+        let projected: SyntaxTree = _semanticModels.FindProjection(syntaxTree, position, MacroSyntaxTrees) else {
+            throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+        }
+        return GetSemanticModel(projected)
+    }
+
+    internal func TryGetSemanticModel(syntaxTree: SyntaxTree,
+        [NotNullWhen(true)] out semanticModel: SemanticModel?) -> bool {
+        EnsureSetup()
+        if MacroSyntaxTrees.Contains(syntaxTree) {
+            return _macroSignatureCompilation!.TryGetSemanticModel(syntaxTree, out semanticModel)
+        }
+
+        semanticModel = _semanticModels.GetOrCreate(syntaxTree)
+        return semanticModel is not null
+    }
+
+    internal func TryGetExistingSemanticModel(syntaxTree: SyntaxTree,
+        [NotNullWhen(true)] out semanticModel: SemanticModel?) -> bool {
+        if MacroSyntaxTrees.Contains(syntaxTree) && _macroSignatureCompilation is {} signatures {
+            return signatures.TryGetExistingSemanticModel(syntaxTree, out semanticModel)
+        }
+
+        semanticModel = _semanticModels.GetExisting(syntaxTree)
+        return semanticModel is not null
+    }
+
+    internal func GetObservedMacroFilePaths() -> ImmutableArray<string> =>
+        _semanticModels.SourceModels
+            .Concat(_semanticModels.GeneratedModels)
+            .SelectMany(static func(model) => model.GetObservedMacroFilePaths())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+
+    internal func TryGetSemanticModelForDeclarationBinding(syntaxTree: SyntaxTree,
+        [NotNullWhen(true)] out semanticModel: SemanticModel?) -> bool =>
+        TryGetSemanticModel(syntaxTree, out semanticModel)
+
+    internal func CreateTransientSemanticModel(syntaxTree: SyntaxTree) -> SemanticModel {
+        EnsureSetup()
+        if MacroSyntaxTrees.Contains(syntaxTree) {
+            return _macroSignatureCompilation!.CreateTransientSemanticModel(syntaxTree)
+        }
+
+        EnsureSourceDeclarationsComplete()
+        return _semanticModels.CreateTransient(syntaxTree)
+            ?? throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+    }
+
+    internal func RegisterGeneratedSyntaxTree(syntaxTree: SyntaxTree, semanticModel: SemanticModel) {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        ArgumentNullException.ThrowIfNull(semanticModel, nameof(semanticModel))
+        _semanticModels.RegisterGenerated(syntaxTree, semanticModel)
+    }
+
+    private func EnsureSemanticModelsCreated() =>
+        _semanticModels.EnsureCreated(Options.PerformanceInstrumentation.Setup)
+}

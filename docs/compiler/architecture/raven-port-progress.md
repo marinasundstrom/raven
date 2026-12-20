@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect compilation trees to semantic models (2026-12-20)
+
+Port the compilation store initialization, direct and position-based
+lookup, macro signature routing, generated ownership, transient models,
+declaration lookup, bulk creation and observed file aggregation. Test that
+cold reads leave setup alone and transient reads preserve the published
+owner. Include negative positions and generated transient lookups.
+
+On .NET 11, 114 C# tests passed on the bootstrap and again through nine
+IL-verified Raven methods in a temporary assembly. The harness forwarded
+the compilation fields, setup and declaration services to the C# host.
+It used the C# constructor and model store. The Raven constructor wiring
+still needs integrated validation. Two RAV0403 warnings refer to the
+macro signature compilation after setup. Native neoCLR was not run.
+
 ## Port source callable lowering and semantic model access (2026-12-20)
 
 Port the declaration check and body lookup into the Raven callable plan.
