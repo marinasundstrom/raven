@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port delegate completion and unify nested and namespace signatures (2026-12-20)
+
+Both declaration scopes use one completion path. Source method construction
+already registers the constructor and Invoke, so avoid scanning all members
+after creating each symbol. Preserve these symbols across diagnostic queries.
+Recover missing types with RAV0921, mark ref and out writable and recheck
+scoped value restrictions when completion follows member discovery.
+
+Seven of eight new cases failed before the fix. On .NET 11 the C# host and
+the host using Raven’s type member binder passed the same 100 focused and
+7,444 parity cases. IL verification passed. The semantic model still calls
+the shared completion entry point from C#. Native neoCLR was not exercised.
+
 ## Port operator declarations and recover incomplete parameters (2026-12-20)
 
 Both implementations share one signature path for operators and conversions.

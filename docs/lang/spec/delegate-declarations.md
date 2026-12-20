@@ -30,8 +30,10 @@ delegate Changed(value: int)
 ```
 
 Delegate declarations may be generic and use the same constraints as other
-type declarations. Parameters retain their `ref`, `out`, `in`, and `scoped`
-modifiers.
+type declarations. Every parameter requires an explicit type. Parameters
+retain their `ref`, `out`, `in`, and `scoped` modifiers. The usual
+[scoped parameter rules](ref-structs-and-ref-safety.md#scoped-parameters-and-locals)
+apply at both namespace and nested scope.
 
 At namespace scope, delegates default to `internal`; use `public` to export one
 from the assembly. A delegate nested inside another type defaults to `public`.

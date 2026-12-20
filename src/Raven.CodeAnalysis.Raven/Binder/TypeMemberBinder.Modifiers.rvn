@@ -155,4 +155,10 @@ internal open partial class TypeMemberBinder {
             isAbstract = false
         }
     }
+
+    private func ReportMemberNameMatchesContainingTypeIfNeeded(memberName: string, location: Location) -> () {
+        if memberName == _containingType.Name {
+            DiagnosticBagExtensions.ReportMemberNameCannotMatchContainingType(_diagnostics, memberName, _containingType.Name, location)
+        }
+    }
 }

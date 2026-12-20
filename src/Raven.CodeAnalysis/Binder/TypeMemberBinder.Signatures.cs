@@ -14,7 +14,7 @@ internal partial class TypeMemberBinder
             ? TypeParameterInitializer.CreateReceiverParameters(methodSymbol, _containingType)
             : ImmutableArray<TypeParameterSymbol>.Empty;
 
-    private TypeSymbol ResolveTypeSyntaxForSignature(
+    private static TypeSymbol ResolveTypeSyntaxForSignature(
         Binder binder,
         TypeSyntax typeSyntax,
         RefKind refKindHint,
@@ -23,7 +23,7 @@ internal partial class TypeMemberBinder
         return binder.BindTypeSyntaxAndReport(typeSyntax, options, refKindHint);
     }
 
-    private TypeSymbol ResolveParameterTypeSyntaxForSignature(
+    private static TypeSymbol ResolveParameterTypeSyntaxForSignature(
         Binder binder,
         TypeSyntax typeSyntax,
         RefKind refKind,

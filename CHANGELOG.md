@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed crashes on untyped delegate parameters. Namespace and nested
+  delegates now agree on writable `ref` and `out` parameters and retain
+  invalid `scoped` diagnostics after symbol queries.
+
 - Fixed a crash when an operator or conversion parameter lacks a type.
   Raven now reports `RAV0921` at the parameter name and preserves the
   incomplete signature for semantic queries.

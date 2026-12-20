@@ -1035,6 +1035,15 @@ local function body retains its own control-flow analysis and diagnostics.
 This is shared .NET/neoCLR compiler behavior; no target encoding changes.
 
 
+### Delegate parameter discovery
+
+Namespace and nested delegates use the same signature binder. Querying the
+delegate before diagnostics preserves its constructor and `Invoke` method.
+An untyped parameter retains its position with `TypeKind.Error` and reports
+`RAV0921`. The `IsMutable` flag is set for `ref` and `out` parameters.
+A `scoped` value parameter must have a ref-like type even when a query
+has already created the signature.
+
 ### Missing operator parameter types
 
 `GetDeclaredSymbol` preserves an operator or conversion method and its

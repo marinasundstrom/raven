@@ -14,11 +14,11 @@ internal open partial class TypeMemberBinder {
             ImmutableArray<TypeParameterSymbol>.Empty
         }
 
-    private func ResolveTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKindHint: RefKind,
+    private static func ResolveTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKindHint: RefKind,
         options: Binder.TypeResolutionOptions? = null) -> TypeSymbol =>
         binder.BindTypeSyntaxAndReport(typeSyntax, options, refKindHint)
 
-    private func ResolveParameterTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKind: RefKind,
+    private static func ResolveParameterTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKind: RefKind,
         options: Binder.TypeResolutionOptions? = null) -> TypeSymbol {
         let boundTypeSyntax = if RefKindFacts.IsByRef(refKind) && typeSyntax is ByRefTypeSyntax byRefType {
             byRefType.ElementType

@@ -182,4 +182,10 @@ internal partial class TypeMemberBinder
             isAbstract = false;
         }
     }
+
+    private void ReportMemberNameMatchesContainingTypeIfNeeded(string memberName, Location location)
+    {
+        if (string.Equals(memberName, _containingType.Name, StringComparison.Ordinal))
+            _diagnostics.ReportMemberNameCannotMatchContainingType(memberName, _containingType.Name, location);
+    }
 }
