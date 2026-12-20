@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 using Raven.CodeAnalysis.Semantics.Tests;
@@ -11,6 +12,89 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Binding;
 
 public sealed class SignatureSkeletonBindingTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void PreliminaryField_RepeatedDeclarationPreservesIdentityAndModifiers()
+    {
+        var tree = SyntaxTree.ParseText("class Container { private static readonly field count: int }");
+        var compilation = Compilation.Create("FieldContract", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<FieldDeclarationSyntax>().Single();
+        Assert.True(compilation.TryGetDeclaredTypeSymbol(declaration.Parent!, out var owner));
+        MemberSignatureDeclarationPass.DeclareFieldSignature(model, declaration);
+        var field = Assert.IsAssignableFrom<FieldSymbol>(Assert.Single(owner.GetDeclaredMembersWithoutEnsuring("count")));
+        Assert.Equal(SpecialType.System_Int32, field.Type.SpecialType);
+        Assert.Equal(Accessibility.Private, field.DeclaredAccessibility);
+        Assert.True(field.IsStatic);
+        Assert.True(field.IsReadOnly);
+        MemberSignatureDeclarationPass.DeclareFieldSignature(model, declaration);
+        Assert.Same(field, Assert.Single(owner.GetDeclaredMembersWithoutEnsuring("count")));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Container { val Value: int { get; init; } }")]
+    [InlineData("class Container { val Value: int { private set; } }")]
+    [InlineData("class Container { val Value: int { get; private set; } }")]
+    [InlineData("interface Container { var Value: int }")]
+    [InlineData("interface Container { val Value: int => 1 }")]
+    public void PreliminaryPropertyContract_MatchesFullBinding(string source) => CheckPropertyContract(source);
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_PreliminaryPropertyContract_PreservesAsyncGetter()
+        => CheckPropertyContract("import System.Threading.Tasks.*\nclass Container { val Value: Task<int> { async get => await Task.FromResult(1) } }");
+
+    private static void CheckPropertyContract(string source)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("PropertyContract", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclarePropertySignature(model, declaration);
+        Assert.True(compilation.TryGetPropertySymbol(declaration, out var property));
+        var getter = AccessorContract(property.GetMethod);
+        var setter = AccessorContract(property.SetMethod);
+
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var bound = Assert.IsAssignableFrom<PropertySymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Equal(AccessorContract(bound.GetMethod), getter);
+        Assert.Equal(AccessorContract(bound.SetMethod), setter);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("interface Container { event Changed: System.Action; }", true)]
+    [InlineData("open class Container { virtual event Changed: System.Action; }", false)]
+    public void DotNet_PreliminaryEventContract_MatchesFullBinding(string source, bool isAbstract)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("EventContract", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<EventDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareEventSignature(model, declaration);
+        Assert.True(compilation.TryGetEventSymbol(declaration, out var symbol));
+        Assert.True(symbol.AddMethod!.IsVirtual);
+        Assert.True(symbol.RemoveMethod!.IsVirtual);
+        Assert.Equal(isAbstract, symbol.AddMethod.IsAbstract);
+        Assert.Equal(isAbstract, symbol.RemoveMethod.IsAbstract);
+        var add = AccessorContract(symbol.AddMethod);
+        var remove = AccessorContract(symbol.RemoveMethod);
+
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var bound = Assert.IsAssignableFrom<EventSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Equal(!isAbstract, Assert.IsType<SourceEventSymbol>(bound).IsAutoEvent);
+        Assert.Same(bound, bound.AddMethod!.ContainingSymbol);
+        Assert.Same(bound, bound.RemoveMethod!.ContainingSymbol);
+        Assert.Equal(AccessorContract(bound.AddMethod), add);
+        Assert.Equal(AccessorContract(bound.RemoveMethod), remove);
+    }
+
+    private static (MethodKind Kind, Accessibility Access, bool Abstract, bool Virtual, bool Async)? AccessorContract(MethodSymbol? method)
+        => method is null ? null : (method.MethodKind, method.DeclaredAccessibility, method.IsAbstract, method.IsVirtual, method.IsAsync);
+
     [Theory, Trait("Target", "Shared")]
     [InlineData("namespace Contracts", "class Item {}\nclass Item<T> {}", "")]
     [InlineData("namespace Contracts", "class Item<T> {}\nclass Item {}", "")]

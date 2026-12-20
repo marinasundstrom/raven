@@ -728,7 +728,7 @@ C# consumers need only implement the interface's declared abstract members. This
 is a shared CLI-emitter correction; native neoCLR code generation is not validated
 by the modern .NET runtime tests.
 
-### Preliminary property override contracts
+### Preliminary property and event contracts
 
 Source property accessor signatures retain declared abstract, virtual, override
 and final modifiers before full property binding. Bodyless interface properties
@@ -741,8 +741,19 @@ declarations before enumerating candidates, retaining constructed generic base
 substitution. Cold `GetDeclaredSymbol` and diagnostics-first queries follow the
 same rules. Modifier validation, override association and body binding remain owned
 by the full member binder. This is shared language binding before target-specific
-encoding; .NET remains the default. The corresponding Raven signature pass has
-not yet been ported and must preserve this contract when translated.
+encoding. .NET remains the default.
+
+Both compiler sources preserve explicit accessor accessibility, async
+getters and the distinction between `init` and `set`. For example,
+`val Status: int { private set; }` exposes its implicit getter and private
+setter before the property body is bound. Shorthand interface properties
+expose abstract accessors. Default interface implementations retain their
+virtual dispatch semantics.
+
+Preliminary event accessors carry the event’s inheritance modifiers.
+Full binding completes the matching source event in place so the published
+symbol owns its accessors and any synthesized backing field. Partial,
+extension and explicit interface events still require the full binder.
 
 Preliminary named-type lookup checks enclosing namespaces after the current
 scope and its effective imports, without jumping from the current scope directly

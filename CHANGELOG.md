@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed early semantic queries losing init-only accessors, restricted setter
+  visibility, implicit getters, async getters and interface dispatch flags.
+  Event queries now retain accessor modifiers and the backing field created
+  during full binding.
+
 - Fixed `if ready then Start() else Wait()` and the corresponding `if let`
   form incorrectly reporting RAV1019 before `else`.
 

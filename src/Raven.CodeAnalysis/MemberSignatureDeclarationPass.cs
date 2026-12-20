@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 
-using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -11,440 +7,228 @@ namespace Raven.CodeAnalysis;
 
 internal static partial class MemberSignatureDeclarationPass
 {
-    public static void DeclarePropertySignature(
-        SemanticModel semanticModel,
-        PropertyDeclarationSyntax propertyDeclaration)
+    public static void DeclarePropertySignature(SemanticModel semanticModel, PropertyDeclarationSyntax propertyDeclaration)
     {
         var compilation = semanticModel.Compilation;
+        var retry = compilation.TryGetPropertySymbol(propertyDeclaration, out var existing);
+        if (retry && (existing is not SourcePropertySymbol source || !source.Type.ContainsErrorType()))
+            return;
 
-        SourcePropertySymbol? existingProperty = null;
-        if (compilation.TryGetPropertySymbol(propertyDeclaration, out var existingSymbol))
+        if (PropertyOwner(compilation, propertyDeclaration) is not { } owner)
+            return;
+
+        var syntax = propertyDeclaration.Type.Type;
+        var type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner);
+        if (retry && type.ContainsErrorType())
+            return;
+
+        var modifiers = propertyDeclaration.Modifiers;
+        var property = new SourcePropertySymbol(propertyDeclaration.Identifier.ValueText, type, owner, owner,
+            owner.ContainingNamespace, [propertyDeclaration.GetLocation()], [propertyDeclaration.GetReference()],
+            isStatic: Has(modifiers, SyntaxKind.StaticKeyword),
+            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public));
+        if (Has(modifiers, SyntaxKind.RequiredKeyword))
+            property.MarkAsRequired();
+
+        var mutable = propertyDeclaration.BindingKeyword.Kind == SyntaxKind.VarKeyword;
+        property.SetMutability(mutable);
+        var list = propertyDeclaration.AccessorList;
+        AccessorDeclarationSyntax? getter = null;
+        AccessorDeclarationSyntax? writer = null;
+        var noBodies = propertyDeclaration.ExpressionBody is null;
+        var allBodies = propertyDeclaration.ExpressionBody is not null;
+        if (list is not null)
         {
-            if (existingSymbol is not SourcePropertySymbol existingSourceProperty ||
-                !existingSourceProperty.Type.ContainsErrorType())
+            allBodies = true;
+            foreach (var accessor in list.Accessors)
             {
-                return;
+                var hasBody = accessor.Body is not null || accessor.ExpressionBody is not null;
+                noBodies &= !hasBody;
+                allBodies &= hasBody;
+                if (accessor.Kind == SyntaxKind.GetAccessorDeclaration)
+                {
+                    getter ??= accessor;
+                    CheckAsyncGetter(semanticModel, accessor, type, syntax);
+                }
+                else if (accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration)
+                    writer ??= accessor;
             }
-
-            existingProperty = existingSourceProperty;
         }
 
-        if (existingProperty is not null &&
-            !existingProperty.Type.ContainsErrorType())
-        {
-            return;
-        }
-
-        if (GetContainingDeclaredType(compilation, propertyDeclaration) is not { } containingType)
-            return;
-
-        // Extension and explicit-interface properties need accessor/receiver/interface
-        // state from the full binder before their symbols are reliable.
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } ||
-            propertyDeclaration.ExplicitInterfaceSpecifier is not null ||
-            propertyDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword))
-        {
-            return;
-        }
-
-        if (!HasExplicitPropertyTypeAnnotation(propertyDeclaration))
-            return;
-
-        var propertyTypeSyntax = propertyDeclaration.Type.Type;
-        var propertyType = ResolveSkeletonType(semanticModel, propertyTypeSyntax, compilation.ErrorTypeSymbol, containingType);
-        if (existingProperty is not null &&
-            propertyType.ContainsErrorType())
-        {
-            return;
-        }
-
-        var isStatic = propertyDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var propertyAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            propertyDeclaration.Modifiers,
-            Accessibility.Public);
-        var propertySymbol = new SourcePropertySymbol(
-            propertyDeclaration.Identifier.ValueText,
-            propertyType,
-            containingType,
-            containingType,
-            containingType.ContainingNamespace,
-            [propertyDeclaration.GetLocation()],
-            [propertyDeclaration.GetReference()],
-            isStatic: isStatic,
-            declaredAccessibility: propertyAccessibility);
-
-        if (propertyDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.RequiredKeyword))
-            propertySymbol.MarkAsRequired();
-
-        ReportAsyncAccessorReturnTypeDiagnostics(
-            semanticModel,
-            propertyDeclaration.AccessorList?.Accessors,
-            propertyType,
-            propertyTypeSyntax);
-
-        var explicitGetter = propertyDeclaration.AccessorList?.Accessors
-            .FirstOrDefault(static accessor => accessor.Kind == SyntaxKind.GetAccessorDeclaration);
-        var explicitSetter = propertyDeclaration.AccessorList?.Accessors
-            .FirstOrDefault(static accessor => accessor.Kind == SyntaxKind.SetAccessorDeclaration);
-        var implicitGetter = propertyDeclaration.AccessorList is null ||
-            propertyDeclaration.ExpressionBody is not null;
-        var implicitSetter = propertyDeclaration.AccessorList is null &&
-            propertyDeclaration.BindingKeyword.Kind == SyntaxKind.VarKeyword;
-        SyntaxNode? getterSyntax = explicitGetter is not null
-            ? explicitGetter
-            : implicitGetter ? propertyDeclaration : null;
-        SyntaxNode? setterSyntax = explicitSetter is not null
-            ? explicitSetter
-            : implicitSetter ? propertyDeclaration : null;
-
-        propertySymbol.SetMutability(propertyDeclaration.BindingKeyword.Kind == SyntaxKind.VarKeyword);
-        propertySymbol.SetAccessors(
-            CreatePropertyAccessorSymbol(
-                propertyDeclaration,
-                getterSyntax,
-                propertySymbol,
-                containingType,
-                MethodKind.PropertyGet,
-                "get_" + propertySymbol.Name,
-                propertyType,
-                propertyAccessibility),
-            CreatePropertyAccessorSymbol(
-                propertyDeclaration,
-                setterSyntax,
-                propertySymbol,
-                containingType,
-                MethodKind.PropertySet,
-                "set_" + propertySymbol.Name,
-                compilation.GetSpecialType(SpecialType.System_Unit),
-                propertyAccessibility));
-        compilation.RegisterPropertySymbol(propertyDeclaration, propertySymbol);
+        var isAbstract = Has(modifiers, SyntaxKind.AbstractKeyword) || owner.TypeKind == TypeKind.Interface && noBodies;
+        var factory = new AccessorFactory(compilation, propertyDeclaration, owner, property, type, isAbstract, allBodies);
+        var implicitStorage = (list is null || list.IsMissing) && propertyDeclaration.ExpressionBody is null;
+        var needsGetter = getter is not null || implicitStorage || propertyDeclaration.ExpressionBody is not null ||
+            !isAbstract && owner.TypeKind != TypeKind.Interface && (noBodies || PropertyDeclarationFacts.UsesField(propertyDeclaration));
+        var setterKind = writer?.Kind == SyntaxKind.InitAccessorDeclaration ? MethodKind.InitOnly : MethodKind.PropertySet;
+        property.SetAccessors(
+            needsGetter ? factory.Create(getter, MethodKind.PropertyGet, "get_") : null,
+            writer is not null || implicitStorage && mutable ? factory.Create(writer, setterKind, "set_") : null);
+        compilation.RegisterPropertySymbol(propertyDeclaration, property);
     }
 
-    public static void DeclareIndexerSignature(
-        SemanticModel semanticModel,
-        IndexerDeclarationSyntax indexerDeclaration)
+    private static SourceNamedTypeSymbol? PropertyOwner(Compilation compilation, BasePropertyDeclarationSyntax declaration)
+    {
+        // Receiver and interface identities and partial members require the full binder.
+        if (declaration.ExplicitInterfaceSpecifier is not null || Has(declaration.Modifiers, SyntaxKind.PartialKeyword) ||
+            !PropertyDeclarationFacts.HasExplicitType(declaration))
+            return null;
+
+        var owner = GetContainingDeclaredType(compilation, declaration);
+        return owner is { IsExtensionDeclaration: false } ? owner : null;
+    }
+
+    public static void DeclareIndexerSignature(SemanticModel semanticModel, IndexerDeclarationSyntax indexerDeclaration)
     {
         var compilation = semanticModel.Compilation;
-
-        if (GetContainingDeclaredType(compilation, indexerDeclaration) is not { } containingType)
-            return;
-
-        // Extension and explicit-interface indexers need receiver/interface state
-        // from the full binder before their symbols are reliable.
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } ||
-            indexerDeclaration.ExplicitInterfaceSpecifier is not null ||
-            indexerDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword))
-        {
-            return;
-        }
-
-        if (!HasExplicitPropertyTypeAnnotation(indexerDeclaration))
+        if (PropertyOwner(compilation, indexerDeclaration) is not { } owner)
             return;
 
         foreach (var parameter in indexerDeclaration.ParameterList.Parameters)
         {
             if (parameter.TypeAnnotation is null)
-            {
-                semanticModel.ReportDeclarationParameterTypeAnnotationRequired(
-                    parameter.Identifier.ValueText,
-                    parameter.Identifier.GetLocation());
-            }
+                semanticModel.ReportDeclarationParameterTypeAnnotationRequired(parameter.Identifier.ValueText, parameter.Identifier.GetLocation());
 
             if (parameter.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-            {
-                semanticModel.ReportDeclarationParameterBindingKeywordNotAllowed(
-                    parameter.BindingKeyword.Text,
-                    parameter.Identifier.ValueText,
-                    parameter.BindingKeyword.GetLocation());
-            }
+                semanticModel.ReportDeclarationParameterBindingKeywordNotAllowed(parameter.BindingKeyword.Text,
+                    parameter.Identifier.ValueText, parameter.BindingKeyword.GetLocation());
         }
 
-        var propertyTypeSyntax = indexerDeclaration.Type.Type;
-        var propertyType = ResolveSkeletonType(semanticModel, propertyTypeSyntax, compilation.ErrorTypeSymbol, containingType);
-        if (propertyType.TypeKind == TypeKind.Error &&
-            propertyTypeSyntax is IdentifierNameSyntax identifierName)
-        {
-            semanticModel.ReportDeclarationNameDoesNotExist(
-                identifierName.Identifier.ValueText,
-                propertyTypeSyntax.GetLocation());
-        }
+        var syntax = indexerDeclaration.Type.Type;
+        var type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner);
+        if (type.TypeKind == TypeKind.Error && syntax is IdentifierNameSyntax identifier)
+            semanticModel.ReportDeclarationNameDoesNotExist(identifier.Identifier.ValueText, syntax.GetLocation());
 
-        ReportAsyncAccessorReturnTypeDiagnostics(
-            semanticModel,
-            indexerDeclaration.AccessorList?.Accessors,
-            propertyType,
-            propertyTypeSyntax);
+        if (indexerDeclaration.AccessorList is { } list)
+            foreach (var accessor in list.Accessors)
+                if (accessor.Kind == SyntaxKind.GetAccessorDeclaration)
+                    CheckAsyncGetter(semanticModel, accessor, type, syntax);
     }
 
-    public static void DeclareFieldSignature(
-        SemanticModel semanticModel,
-        FieldDeclarationSyntax fieldDeclaration)
+    private static void CheckAsyncGetter(SemanticModel model, AccessorDeclarationSyntax getter, TypeSymbol type, TypeSyntax syntax)
+    {
+        if (!Has(getter.Modifiers, SyntaxKind.AsyncKeyword) || AsyncReturnTypeUtilities.IsValidAsyncReturnType(type, allowErrorType: false))
+            return;
+
+        var display = type.TypeKind == TypeKind.Error ? syntax.ToString() : type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        var suggested = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(model.Compilation, type);
+        model.ReportDeclarationAsyncReturnTypeMustBeTaskLike(display, suggested, syntax.GetLocation());
+    }
+
+    public static void DeclareFieldSignature(SemanticModel semanticModel, FieldDeclarationSyntax fieldDeclaration)
     {
         var compilation = semanticModel.Compilation;
-
-        if (GetContainingDeclaredType(compilation, fieldDeclaration) is not { } containingType)
+        if (GetContainingDeclaredType(compilation, fieldDeclaration) is not { IsExtensionDeclaration: false } owner)
             return;
 
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
-            return;
-
-        var isStatic = fieldDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var isReadonly = fieldDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.ReadonlyKeyword);
-        var isRequired = fieldDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.RequiredKeyword);
-        var fieldAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            fieldDeclaration.Modifiers,
-            Accessibility.Public);
-
+        var modifiers = fieldDeclaration.Modifiers;
+        var isStatic = Has(modifiers, SyntaxKind.StaticKeyword);
+        var mutable = !Has(modifiers, SyntaxKind.ReadonlyKeyword);
+        var required = Has(modifiers, SyntaxKind.RequiredKeyword);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public);
         foreach (var declarator in fieldDeclaration.Declaration.Declarators)
         {
-            if (declarator.Initializer is not null ||
-                declarator.TypeAnnotation?.Type is not { } typeSyntax ||
-                containingType.GetDeclaredMembersWithoutEnsuring(declarator.Identifier.ValueText)
-                    .OfType<FieldSymbol>()
-                    .Any(field => SymbolDeclarationUtilities.HasDeclaringSpan(field, declarator)))
-            {
-                continue;
-            }
-
-            var fieldType = ResolveSkeletonType(semanticModel, typeSyntax, compilation.ErrorTypeSymbol, containingType);
-            if (fieldType.TypeKind == TypeKind.Error)
+            if (declarator.Initializer is not null || declarator.TypeAnnotation?.Type is not { } syntax ||
+                FieldDeclared(owner, declarator))
                 continue;
 
-            var isMutable = fieldDeclaration.FieldKeyword.Kind switch
-            {
-                SyntaxKind.FieldKeyword => !isReadonly,
-                _ => !isReadonly,
-            };
+            var type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner);
+            if (type.TypeKind == TypeKind.Error)
+                continue;
 
-            var fieldSymbol = new SourceFieldSymbol(
-                declarator.Identifier.ValueText,
-                fieldType,
-                isStatic: isStatic,
-                isMutable: isMutable,
-                isConst: false,
-                constantValue: null!,
-                containingType,
-                containingType,
-                containingType.ContainingNamespace,
-                [declarator.GetLocation()],
-                [declarator.GetReference(), fieldDeclaration.GetReference()],
-                initializer: null,
-                declaredAccessibility: fieldAccessibility);
-
-            if (isRequired)
-                fieldSymbol.MarkAsRequired();
+            var field = new SourceFieldSymbol(declarator.Identifier.ValueText, type, isStatic, mutable, false, null,
+                owner, owner, owner.ContainingNamespace, [declarator.GetLocation()],
+                [declarator.GetReference(), fieldDeclaration.GetReference()], declaredAccessibility: accessibility);
+            if (required)
+                field.MarkAsRequired();
         }
     }
 
-    private static void ReportAsyncAccessorReturnTypeDiagnostics(
-        SemanticModel semanticModel,
-        SyntaxList<AccessorDeclarationSyntax>? accessors,
-        TypeSymbol propertyType,
-        TypeSyntax propertyTypeSyntax)
+    private static bool FieldDeclared(SourceNamedTypeSymbol owner, VariableDeclaratorSyntax declarator)
     {
-        if (accessors is null)
-            return;
+        foreach (var member in owner.GetDeclaredMembersWithoutEnsuring(declarator.Identifier.ValueText))
+            if (member is FieldSymbol field && SymbolDeclarationUtilities.HasDeclaringSpan(field, declarator))
+                return true;
 
-        foreach (var accessor in accessors)
-        {
-            var isAsyncGetter = accessor.Kind == SyntaxKind.GetAccessorDeclaration &&
-                accessor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword);
-            if (!isAsyncGetter)
-                continue;
-
-            if (AsyncReturnTypeUtilities.IsValidAsyncReturnType(propertyType, allowErrorType: false))
-                continue;
-
-            var display = propertyType.TypeKind == TypeKind.Error
-                ? propertyTypeSyntax.ToString()
-                : propertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            var suggestedReturnType = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(
-                semanticModel.Compilation,
-                propertyType);
-            semanticModel.ReportDeclarationAsyncReturnTypeMustBeTaskLike(
-                display,
-                suggestedReturnType,
-                propertyTypeSyntax.GetLocation());
-        }
+        return false;
     }
 
-    public static void DeclareEventSignature(
-        SemanticModel semanticModel,
-        EventDeclarationSyntax eventDeclaration)
+    public static void DeclareEventSignature(SemanticModel semanticModel, EventDeclarationSyntax eventDeclaration)
     {
         var compilation = semanticModel.Compilation;
-
-        if (compilation.TryGetEventSymbol(eventDeclaration, out _))
+        var modifiers = eventDeclaration.Modifiers;
+        if (compilation.TryGetEventSymbol(eventDeclaration, out _) || eventDeclaration.ExplicitInterfaceSpecifier is not null ||
+            Has(modifiers, SyntaxKind.PartialKeyword) ||
+            GetContainingDeclaredType(compilation, eventDeclaration) is not { IsExtensionDeclaration: false } owner)
             return;
 
-        if (GetContainingDeclaredType(compilation, eventDeclaration) is not { } containingType)
+        var type = ResolveSkeletonType(semanticModel, eventDeclaration.Type.Type, compilation.ErrorTypeSymbol, owner);
+        if (type.TypeKind == TypeKind.Error)
             return;
 
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } ||
-            eventDeclaration.ExplicitInterfaceSpecifier is not null ||
-            eventDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword))
+        var symbol = new SourceEventSymbol(eventDeclaration.Identifier.ValueText, type, owner, owner, owner.ContainingNamespace,
+            [eventDeclaration.GetLocation()], [eventDeclaration.GetReference()], isStatic: Has(modifiers, SyntaxKind.StaticKeyword),
+            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public));
+
+        AccessorDeclarationSyntax? adder = null;
+        AccessorDeclarationSyntax? remover = null;
+        var allBodies = false;
+        if (eventDeclaration.AccessorList is { } list)
         {
-            return;
+            allBodies = true;
+            foreach (var accessor in list.Accessors)
+            {
+                allBodies &= accessor.Body is not null || accessor.ExpressionBody is not null;
+                if (accessor.Kind == SyntaxKind.AddAccessorDeclaration)
+                    adder ??= accessor;
+                else if (accessor.Kind == SyntaxKind.RemoveAccessorDeclaration)
+                    remover ??= accessor;
+            }
         }
 
-        var eventType = ResolveSkeletonType(semanticModel, eventDeclaration.Type.Type, compilation.ErrorTypeSymbol, containingType);
-        if (eventType.TypeKind == TypeKind.Error)
-            return;
-
-        var isStatic = eventDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var eventAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            eventDeclaration.Modifiers,
-            Accessibility.Public);
-        var eventSymbol = new SourceEventSymbol(
-            eventDeclaration.Identifier.ValueText,
-            eventType,
-            containingType,
-            containingType,
-            containingType.ContainingNamespace,
-            [eventDeclaration.GetLocation()],
-            [eventDeclaration.GetReference()],
-            isStatic: isStatic,
-            declaredAccessibility: eventAccessibility);
-
-        eventSymbol.SetAccessors(
-            CreateEventAccessorSymbol(
-                compilation,
-                eventDeclaration,
-                eventDeclaration.AccessorList?.Accessors.FirstOrDefault(static accessor => accessor.Kind == SyntaxKind.AddAccessorDeclaration),
-                eventSymbol,
-                containingType,
-                MethodKind.EventAdd,
-                "add_" + eventSymbol.Name,
-                eventType,
-                eventAccessibility),
-            CreateEventAccessorSymbol(
-                compilation,
-                eventDeclaration,
-                eventDeclaration.AccessorList?.Accessors.FirstOrDefault(static accessor => accessor.Kind == SyntaxKind.RemoveAccessorDeclaration),
-                eventSymbol,
-                containingType,
-                MethodKind.EventRemove,
-                "remove_" + eventSymbol.Name,
-                eventType,
-                eventAccessibility));
-        compilation.RegisterEventSymbol(eventDeclaration, eventSymbol);
+        var isAbstract = Has(modifiers, SyntaxKind.AbstractKeyword) ||
+            owner.TypeKind == TypeKind.Interface && !symbol.IsStatic && !allBodies;
+        var factory = new AccessorFactory(compilation, eventDeclaration, owner, symbol, type, isAbstract, allBodies);
+        symbol.SetAccessors(factory.Create(adder, MethodKind.EventAdd, "add_"), factory.Create(remover, MethodKind.EventRemove, "remove_"));
+        compilation.RegisterEventSymbol(eventDeclaration, symbol);
     }
 
-    private static SourceMethodSymbol? CreatePropertyAccessorSymbol(
-        PropertyDeclarationSyntax propertyDeclaration,
-        SyntaxNode? accessorDeclaration,
-        SourcePropertySymbol propertySymbol,
-        NamedTypeSymbol containingType,
-        MethodKind methodKind,
-        string name,
-        TypeSymbol returnType,
-        Accessibility accessibility)
+    private static bool Has(SyntaxTokenList modifiers, SyntaxKind kind)
     {
-        if (accessorDeclaration is null)
-            return null;
+        foreach (var modifier in modifiers)
+            if (modifier.Kind == kind)
+                return true;
 
-        var modifiers = propertyDeclaration.Modifiers;
-        var isAbstract = modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AbstractKeyword)
-            || containingType.TypeKind == TypeKind.Interface && propertyDeclaration.ExpressionBody is null
-                && propertyDeclaration.AccessorList is { } interfaceAccessors
-                && interfaceAccessors.Accessors.All(static accessor => accessor.Body is null && accessor.ExpressionBody is null);
+        return false;
+    }
 
-        var methodSymbol = new SourceMethodSymbol(
-            name,
-            returnType,
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            propertySymbol,
-            containingType,
-            containingType.ContainingNamespace,
-            [accessorDeclaration.GetLocation()],
-            [accessorDeclaration.GetReference()],
-            isStatic: propertySymbol.IsStatic,
-            isVirtual: modifiers.Any(static modifier => modifier.Kind == SyntaxKind.VirtualKeyword),
-            isOverride: modifiers.Any(static modifier => modifier.Kind == SyntaxKind.OverrideKeyword),
-            isSealed: modifiers.Any(static modifier => modifier.Kind is SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword),
-            isAbstract: isAbstract,
-            methodKind: methodKind,
-            declaredAccessibility: accessibility);
-
-        if (methodKind == MethodKind.PropertySet)
+    private readonly struct AccessorFactory(Compilation compilation, MemberDeclarationSyntax declaration,
+        SourceNamedTypeSymbol owner, Symbol member, TypeSymbol type, bool isAbstract, bool allBodies)
+    {
+        internal SourceMethodSymbol Create(AccessorDeclarationSyntax? accessor, MethodKind kind, string prefix)
         {
-            methodSymbol.SetParameters([
-                new SourceParameterSymbol(
-                    "value",
-                    propertySymbol.Type,
-                    methodSymbol,
-                    containingType,
-                    containingType.ContainingNamespace,
-                    [propertyDeclaration.GetLocation()],
-                    [propertyDeclaration.GetReference()])
-            ]);
+            var syntax = (SyntaxNode?)accessor ?? declaration;
+            var accessibility = accessor is not null && member is PropertySymbol
+                ? AccessibilityUtilities.DetermineAccessibility(accessor.Modifiers, member.DeclaredAccessibility)
+                : member.DeclaredAccessibility;
+            var modifiers = declaration.Modifiers;
+            var isSealed = Has(modifiers, SyntaxKind.SealedKeyword) || Has(modifiers, SyntaxKind.FinalKeyword);
+            var isVirtual = Has(modifiers, SyntaxKind.VirtualKeyword) ||
+                owner.TypeKind == TypeKind.Interface && !member.IsStatic && allBodies && !isSealed && accessibility != Accessibility.Private;
+            var getter = kind == MethodKind.PropertyGet;
+            var result = getter ? type : compilation.GetSpecialType(SpecialType.System_Unit);
+            var method = new SourceMethodSymbol(prefix + member.Name, result, ImmutableArray<SourceParameterSymbol>.Empty,
+                member, owner, owner.ContainingNamespace, [syntax.GetLocation()], [syntax.GetReference()],
+                isStatic: member.IsStatic, methodKind: kind, isAsync: accessor is not null && Has(accessor.Modifiers, SyntaxKind.AsyncKeyword),
+                isVirtual: isVirtual, isOverride: Has(modifiers, SyntaxKind.OverrideKeyword), isSealed: isSealed,
+                isAbstract: isAbstract, declaredAccessibility: accessibility);
+
+            if (!getter)
+                method.SetParameters([new SourceParameterSymbol("value", type, method, owner, owner.ContainingNamespace,
+                    [declaration.GetLocation()], [declaration.GetReference()])]);
+
+            method.MarkSignatureSkeleton();
+            return method;
         }
-
-        methodSymbol.MarkSignatureSkeleton();
-        return methodSymbol;
-    }
-
-    private static SourceMethodSymbol CreateEventAccessorSymbol(
-        Compilation compilation,
-        EventDeclarationSyntax eventDeclaration,
-        AccessorDeclarationSyntax? accessorDeclaration,
-        SourceEventSymbol eventSymbol,
-        NamedTypeSymbol containingType,
-        MethodKind methodKind,
-        string name,
-        TypeSymbol eventType,
-        Accessibility accessibility)
-    {
-        var location = accessorDeclaration?.GetLocation() ?? eventDeclaration.GetLocation();
-        var reference = accessorDeclaration?.GetReference() ?? eventDeclaration.GetReference();
-        var methodSymbol = new SourceMethodSymbol(
-            name,
-            compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            eventSymbol,
-            containingType,
-            containingType.ContainingNamespace,
-            [location],
-            [reference],
-            isStatic: eventSymbol.IsStatic,
-            methodKind: methodKind,
-            declaredAccessibility: accessibility);
-
-        methodSymbol.SetParameters([
-            new SourceParameterSymbol(
-                "value",
-                eventType,
-                methodSymbol,
-                containingType,
-                containingType.ContainingNamespace,
-                [eventDeclaration.GetLocation()],
-                [eventDeclaration.GetReference()])
-        ]);
-
-        return methodSymbol;
-    }
-
-    private static bool HasExplicitPropertyTypeAnnotation(PropertyDeclarationSyntax propertyDeclaration)
-    {
-        if (propertyDeclaration.Type.ColonToken.IsMissing)
-            return false;
-
-        return propertyDeclaration.Type.Type switch
-        {
-            IdentifierNameSyntax { Identifier.IsMissing: true } => false,
-            _ => true
-        };
-    }
-
-    private static bool HasExplicitPropertyTypeAnnotation(IndexerDeclarationSyntax indexerDeclaration)
-    {
-        if (indexerDeclaration.Type.ColonToken.IsMissing)
-            return false;
-
-        return indexerDeclaration.Type.Type switch
-        {
-            IdentifierNameSyntax { Identifier.IsMissing: true } => false,
-            _ => true
-        };
     }
 }

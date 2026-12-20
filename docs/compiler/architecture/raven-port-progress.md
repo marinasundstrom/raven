@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Complete the preliminary member signature pass (2026-12-20)
+
+Ported property, indexer, field and event declarations. Both sources now
+use matching syntax checks for annotations and contextual field references.
+Early queries preserve init-only and restricted setters, implicit storage
+getters, async and interface getter flags and event dispatch modifiers. Full
+binding reuses the event already published for the same declaration so
+accessors and backing storage belong to the symbol observed by callers.
+
+Eight new accessor cases failed on the reference compiler before repair.
+On .NET 11 the C# build and 7,429 C# parity cases passed. The same 414
+focused and 65 adjacent cases plus a direct field identity check passed on
+both C# and a temporary .NET host routing all seven declaration entry points
+through verified Raven IL. Full member binding remains C#. This does not
+exercise native neoCLR. A separate malformed indexer probe exposed a null
+dereference in full binding on both runs and follows separately.
+
 ## Preserve else after inline statement bodies (2026-12-20)
 
 The method port exposed RAV1019 on a nested inline conditional. Both

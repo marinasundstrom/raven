@@ -17,7 +17,7 @@ internal partial class TypeMemberBinder : Binder
         // accessor methods as *method-owned* type parameters. We must bind the declared property type (e.g. Optional<T>)
         // against that lowered identity, otherwise the property type will leak Optional<T> at use sites.
         var propertyTypeSyntax = propertyDecl.Type.Type;
-        var hasExplicitTypeAnnotation = HasExplicitPropertyTypeAnnotation(propertyDecl);
+        var hasExplicitTypeAnnotation = PropertyDeclarationFacts.HasExplicitType(propertyDecl);
         var canInferTypeFromInitializer =
             !hasExplicitTypeAnnotation &&
             propertyDecl.Initializer is not null &&
@@ -334,7 +334,7 @@ internal partial class TypeMemberBinder : Binder
 
         var hasAutoAccessorList = propertyDecl.AccessorList is { IsMissing: false } accessorList &&
             accessorList.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
-        var usesFieldKeyword = UsesAutoPropertyFieldKeyword(propertyDecl);
+        var usesFieldKeyword = PropertyDeclarationFacts.UsesField(propertyDecl);
         var hasNoDeclaredAccessorList = propertyDecl.AccessorList is null || propertyDecl.AccessorList.IsMissing;
         var isPrivateInitializerOnlyStoredProperty =
             sourcePropertySymbol is not null &&
@@ -585,20 +585,11 @@ internal partial class TypeMemberBinder : Binder
                 if (!isGet && !isSet && !isInit)
                     continue;
 
-                static Accessibility? GetExplicitAccessorAccessibility(SyntaxTokenList mods)
-                {
-                    return mods.Any(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.PrivateKeyword or
-                        SyntaxKind.ProtectedKeyword or SyntaxKind.InternalKeyword)
-                        ? AccessibilityUtilities.DetermineAccessibility(mods, Accessibility.Public)
-                        : null;
-                }
-
                 // Accessor accessibility defaults to the property's accessibility unless explicitly overridden.
                 // For explicit interface implementations we always force private.
-                var explicitAccessorAccessibility = GetExplicitAccessorAccessibility(accessor.Modifiers);
                 var accessorAccessibility = explicitInterfaceType is not null
                     ? Accessibility.Private
-                    : explicitAccessorAccessibility ?? propertyAccessibility;
+                    : AccessibilityUtilities.DetermineAccessibility(accessor.Modifiers, propertyAccessibility);
 
                 if (isGet)
                     getterAccessibility ??= accessorAccessibility;
@@ -1323,41 +1314,6 @@ internal partial class TypeMemberBinder : Binder
             Accessibility.Internal => 3,
             Accessibility.ProtectedOrInternal => 4,
             _ => 5,
-        };
-    }
-
-    private static bool UsesAutoPropertyFieldKeyword(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.AccessorList is { } accessorList)
-        {
-            foreach (var accessor in accessorList.Accessors)
-            {
-                if (accessor.Body is { } body &&
-                    body.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.Text == "field"))
-                {
-                    return true;
-                }
-
-                if (accessor.ExpressionBody is { } expressionBody &&
-                    expressionBody.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.Text == "field"))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HasExplicitPropertyTypeAnnotation(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.Type.ColonToken.IsMissing)
-            return false;
-
-        return propertyDecl.Type.Type switch
-        {
-            IdentifierNameSyntax { Identifier.IsMissing: true } => false,
-            _ => true
         };
     }
 

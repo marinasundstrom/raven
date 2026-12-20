@@ -3127,17 +3127,24 @@ internal partial class TypeMemberBinder : Binder
                 isStatic, isAbstract, ref isVirtual, isSealed, eventName, identifierToken.GetLocation());
         }
 
-        var eventSymbol = new SourceEventSymbol(
-            eventName,
-            eventType,
-            _containingType,
-            _containingType,
-            CurrentNamespace!.AsSourceNamespace(),
-            [eventDecl.GetLocation()],
-            [eventDecl.GetReference()],
-            isStatic: isStatic,
-            metadataName: metadataName,
-            declaredAccessibility: eventAccessibility);
+        // Complete the event already published by the declaration pass. A second
+        // symbol for the same syntax would leave its backing field on a discarded copy.
+        var eventSymbol = !isPartial && !isExtensionContainer && explicitInterfaceType is null &&
+            Compilation.TryGetEventSymbol(eventDecl, out var registered) &&
+            registered is SourceEventSymbol existing && ReferenceEquals(existing.ContainingType, _containingType) &&
+            SymbolEqualityComparer.Default.Equals(existing.Type, eventType)
+            ? existing
+            : new SourceEventSymbol(
+                eventName,
+                eventType,
+                _containingType,
+                _containingType,
+                CurrentNamespace!.AsSourceNamespace(),
+                [eventDecl.GetLocation()],
+                [eventDecl.GetReference()],
+                isStatic: isStatic,
+                metadataName: metadataName,
+                declaredAccessibility: eventAccessibility);
 
         if (isExtensionMember)
             eventSymbol.MarkDeclaredInExtension(receiverType);
@@ -3158,7 +3165,7 @@ internal partial class TypeMemberBinder : Binder
 
             if (isAutoEvent)
             {
-                var backingField = new SourceFieldSymbol(
+                var backingField = eventSymbol.BackingField ?? new SourceFieldSymbol(
                     $"<{eventSymbol.Name}>k__BackingField",
                     eventType,
                     isStatic: isStatic,
@@ -3944,14 +3951,6 @@ internal partial class TypeMemberBinder : Binder
 
         if (indexerDecl.AccessorList is not null)
         {
-            static Accessibility? GetExplicitAccessorAccessibility(SyntaxTokenList mods)
-            {
-                return mods.Any(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.PrivateKeyword or
-                    SyntaxKind.ProtectedKeyword or SyntaxKind.InternalKeyword)
-                    ? AccessibilityUtilities.DetermineAccessibility(mods, Accessibility.Public)
-                    : null;
-            }
-
             static int GetAccessibilityRank(Accessibility accessibility)
             {
                 return accessibility switch
@@ -3980,10 +3979,9 @@ internal partial class TypeMemberBinder : Binder
                 if (!isGet && !isSet && !isInit)
                     continue;
 
-                var explicitAccessorAccessibility = GetExplicitAccessorAccessibility(accessor.Modifiers);
                 var accessorAccessibility = explicitInterfaceType is not null
                     ? Accessibility.Private
-                    : explicitAccessorAccessibility ?? indexerAccessibility;
+                    : AccessibilityUtilities.DetermineAccessibility(accessor.Modifiers, indexerAccessibility);
 
                 if (isGet)
                     getterAccessibility ??= accessorAccessibility;
