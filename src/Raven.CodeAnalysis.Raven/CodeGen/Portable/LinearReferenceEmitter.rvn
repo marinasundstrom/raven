@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearReferenceEmitter {
+    func ReferenceSyntax(expression: BoundExpression) -> SyntaxNode
+
+    func PointerValue(expression: BoundExpression) -> bool
+
+    func ArrayAddress(access: BoundArrayAccessExpression) -> bool
+
+    func FieldReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool
+
+    func RejectReference(detail: string, syntax: SyntaxNode) -> bool
+}

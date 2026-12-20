@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearReferences(private val source: MethodSymbol, private val frame: LinearBodyFrame,
+    private val types: LinearBodyTypes, private val members: LinearBodyMembers,
+    private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder) {
+    internal func FieldAddress<T>(ref emitter: T, receiver: BoundExpression?, member: FieldSymbol, syntax: SyntaxNode) -> bool where T: LinearReferenceEmitter {
+        if types.Capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || member.IsReadOnly ||
+            member.ContainingType is not NamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol } owner || !members.SupportsField(member) {
+            return emitter.RejectReference("unsupported mutable source field address", syntax)
+        }
+        if !emitter.FieldReceiver(receiver, owner, syntax) {
+            return false
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.FieldAddress, syntax, Field: member))
+        return true
+    }
+
+    internal func Indirect<T>(ref emitter: T, expression: BoundExpression) -> bool where T: LinearReferenceEmitter {
+        // A pointer already holds the address. Do not address its storage.
+        if expression.Type is PointerTypeSymbol && expression is not BoundAddressOfExpression {
+            if types.Capabilities?.AllowsUnmanagedPointers != true {
+                return emitter.RejectReference("target does not support unmanaged pointers", emitter.ReferenceSyntax(expression))
+            }
+            return emitter.PointerValue(expression)
+        }
+        return Lower<T>(ref emitter, expression)
+    }
+
+    internal func Lower<T>(ref emitter: T, expression: BoundExpression) -> bool where T: LinearReferenceEmitter {
+        let syntax = emitter.ReferenceSyntax(expression)
+        if types.Capabilities is not EmissionCapabilities { AllowsManagedReferences: true } target {
+            return emitter.RejectReference("target does not support managed references", syntax)
+        }
+        if expression is BoundLocalAccess { Type: AddressTypeSymbol } referenceLocal &&
+            locals.TryGetSlot(referenceLocal.Local, out let referenceSlot) {
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, referenceSlot)
+            return true
+        }
+
+        var symbol: Symbol? = null
+        if let address: BoundAddressOfExpression = expression {
+            let storage = address.Storage
+            if storage is BoundSelfExpression && !frame.IsStatic {
+                builder.Emit(LinearInstructionKind.Receiver, syntax)
+                return true
+            }
+            if let array: BoundArrayAccessExpression = storage {
+                return emitter.ArrayAddress(array)
+            }
+            if let dereference: BoundDereferenceExpression = storage {
+                return Indirect<T>(ref emitter, dereference.Reference)
+            }
+            symbol = address.Symbol
+            if let member: FieldSymbol = symbol {
+                let receiver = if let access: BoundFieldAccess = storage {
+                    access.Receiver
+                } else {
+                    address.Receiver
+                }
+                return FieldAddress<T>(ref emitter, receiver, member, syntax)
+            }
+        } else if let access: BoundParameterAccess = expression {
+            symbol = access.Parameter
+        }
+
+        if let local: LocalSymbol = symbol {
+            if !locals.TryGetSlot(local, out var slot) {
+                // Inline out declarations have no declaration statement.
+                if !SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, source) ||
+                    !types.TryType(local.Type, false, out let localType) || !target.Allows(localType) {
+                    return emitter.RejectReference("unsupported or captured addressed local", syntax)
+                }
+                slot = locals.Reserve(localType)
+                locals.Bind(local, slot)
+            }
+            builder.Emit(LinearInstructionKind.LocalAddress, syntax, slot)
+            return true
+        }
+        if let parameter: ParameterSymbol = symbol {
+            let kind = parameter.RefKind
+            if kind == RefKind.None && target.Allows(LinearInstructionKind.ArgumentAddress) {
+                let ordinal = frame.ArgumentIndex(parameter)
+                if ordinal < 0 {
+                    return emitter.RejectReference("captured value parameter address", syntax)
+                }
+                builder.Emit(LinearInstructionKind.ArgumentAddress, syntax, ordinal)
+                return true
+            }
+            if kind == RefKind.Ref || kind == RefKind.Out {
+                let ordinal = frame.ArgumentIndex(parameter)
+                if ordinal < 0 {
+                    return emitter.RejectReference("captured reference parameter", syntax)
+                }
+                builder.Emit(LinearInstructionKind.Argument, syntax, ordinal)
+                return true
+            }
+        }
+        return emitter.RejectReference("only owned locals or ref/out parameter addresses: " + expression.GetType().Name + " (" + (symbol?.ToDisplayString() ?? "") + ")", syntax)
+    }
+}

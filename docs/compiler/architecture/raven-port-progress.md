@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable reference lowering (2026-12-20)
+
+Moved managed reference and indirect address lowering into parallel
+`LinearReferences` helpers. Pointer dereferences use the pointer value.
+Addressed locals reuse their frame slots, including inline out declarations.
+The lowering session supplies source locations, field receivers, array
+addresses, pointer values and failures through a constrained ref emitter.
+
+On .NET 11 all 155 baseline cases, 163 focused C# cases and 7,282 C#
+parity cases passed. The eight new shared tests passed against the isolated
+Raven component. The temporary hybrid host redirected 208 references and
+passed the 155 baseline cases. Both Raven component assemblies passed IL
+verification. This does not establish a self-build or native neoCLR execution.
+
 ## Portable array lowering (2026-12-20)
 
 Moved array reads, addresses, stores, creation, literals and range
