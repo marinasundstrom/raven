@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly record struct EffectiveMemberDeclaration(EffectiveSyntax: MemberDeclarationSyntax,
+        OriginalSyntax: MemberDeclarationSyntax? = null)
+
+    private func GetEffectiveTypeMembers(typeDeclaration: TypeDeclarationSyntax) -> ImmutableArray<EffectiveMemberDeclaration> {
+        let builder = ImmutableArray.CreateBuilder<EffectiveMemberDeclaration>(typeDeclaration.Members.Count)
+        for member in typeDeclaration.Members {
+            AppendExpandedMember(builder, member, typeDeclaration)
+        }
+
+        for list in typeDeclaration.AttributeLists {
+            for attribute in list.Attributes {
+                if !attribute.IsMacroAttribute() {
+                    continue
+                }
+                let expansion: MacroExpansionResult = GetMacroExpansion(attribute) else {
+                    continue
+                }
+                for introduced in expansion.IntroducedMembers {
+                    RegisterMacroContainingTypeSyntax(introduced, typeDeclaration)
+                    builder.Add(EffectiveMemberDeclaration(introduced))
+                }
+            }
+        }
+        return builder.DrainToImmutable()
+    }
+
+    private func AppendExpandedMember(builder: ImmutableArray<EffectiveMemberDeclaration>.Builder,
+        member: MemberDeclarationSyntax, containingType: TypeDeclarationSyntax) {
+        if member is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax {
+            let expansion = GetFreestandingMacroExpansion(member, CancellationToken.None)
+            if expansion is not FreestandingMacroExpansionResult result || (!result.HasMemberExpansion && result.Node is null) {
+                builder.Add(EffectiveMemberDeclaration(member))
+                return
+            }
+
+            let expandedMembers = if result.HasMemberExpansion {
+                result.Members
+            } else if let generated: MemberDeclarationSyntax = result.Node {
+                ImmutableArray.Create<MemberDeclarationSyntax>(generated)
+            } else {
+                ImmutableArray<MemberDeclarationSyntax>.Empty
+            }
+            if expandedMembers.Length > 0 {
+                RegisterMacroReplacementSyntaxTrees(member, expandedMembers)
+            }
+            for generatedMember in expandedMembers {
+                RegisterMacroContainingTypeSyntax(generatedMember, containingType)
+                builder.Add(EffectiveMemberDeclaration(generatedMember))
+            }
+            return
+        }
+
+        var effective = member
+        var peers: List<MemberDeclarationSyntax>? = null
+        for list in member.AttributeLists {
+            for attribute in list.Attributes {
+                if !attribute.IsMacroAttribute() {
+                    continue
+                }
+                let expansion: MacroExpansionResult = GetMacroExpansion(attribute) else {
+                    continue
+                }
+                for introduced in expansion.IntroducedMembers {
+                    RegisterMacroContainingTypeSyntax(introduced, containingType)
+                    builder.Add(EffectiveMemberDeclaration(introduced))
+                }
+                if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
+                    effective = replacement
+                    RegisterMacroReplacementSyntaxTrees(member,
+                        [replacement, ...expansion.IntroducedMembers, ...expansion.PeerDeclarations])
+                    RegisterMacroContainingTypeSyntax(replacement, containingType)
+                }
+                for peer in expansion.PeerDeclarations {
+                    RegisterMacroContainingTypeSyntax(peer, containingType)
+                    let pending = peers ?? List<MemberDeclarationSyntax>()
+                    peers = pending
+                    pending.Add(peer)
+                }
+            }
+        }
+
+        builder.Add(EffectiveMemberDeclaration(effective, member))
+        if let pending: List<MemberDeclarationSyntax> = peers {
+            for peer in pending {
+                builder.Add(EffectiveMemberDeclaration(peer))
+            }
+        }
+    }
+}

@@ -15,8 +15,6 @@ public open partial class SemanticModel : NamespaceMacroModel {
 
     private readonly field _freestandingMacroExpansionCache = ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>()
 
-    private readonly field _macroReplacementSyntaxMap = ConcurrentDictionary<SyntaxNode, SyntaxNode>()
-
     private field _expandedRoot: CompilationUnitSyntax?
 
     private readonly field _declarationDiagnostics = DiagnosticBag()

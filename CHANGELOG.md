@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Macro replacement lookup now distinguishes repeated occurrences of shared
+  syntax and keeps mappings separate across syntax trees. A generated member
+  can no longer redirect a query for the same syntax in another tree.
+
 - neoCLR source-core builds now resolve escaped module names consistently
   when declaring types and values. The compiler no longer creates a second
   namespace named after the escaped spelling.

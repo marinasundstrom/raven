@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,8 +25,8 @@ public partial class SemanticModel : MacroLoweringServices
     private readonly ConcurrentDictionary<SyntaxNode, ImmutableDictionary<AttributeSyntax, MacroExpansionResult?>> _macroExpansionCache = new();
     private readonly ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> _freestandingMacroExpansionCache = new();
     private readonly ConcurrentDictionary<AttributeSyntax, ImmutableArray<SyntaxNode>> _expandedDeclarationCache = new();
-    private readonly ConcurrentDictionary<SyntaxNode, SyntaxNode> _macroReplacementSyntaxMap = new();
-    private readonly ConcurrentDictionary<BaseTypeDeclarationSyntax, BaseTypeDeclarationSyntax> _macroContainingTypeSyntaxMap = new();
+    private readonly ConcurrentDictionary<MacroSyntaxKey, SyntaxNode> _macroReplacementSyntaxMap = new();
+    private readonly ConcurrentDictionary<MacroSyntaxKey, BaseTypeDeclarationSyntax> _macroContainingTypeSyntaxMap = new();
     private readonly ConcurrentDictionary<SyntaxNode, ImmutableArray<MacroFragmentRegion>> _macroFragmentRegionCache = new();
     private readonly ConcurrentDictionary<SyntaxNode, ImmutableArray<MacroTokenInfo>> _macroTokenInfoCache = new();
     private readonly ConcurrentDictionary<SyntaxNode, MacroInputSnapshot> _macroInputSnapshotCache = new();
@@ -9469,12 +9470,18 @@ public partial class SemanticModel : MacroLoweringServices
                 entry.Result?.FileDependencies ?? ImmutableArray<MacroFileDependency>.Empty)
             .Select(static dependency => dependency.Path);
 
-    internal bool TryGetMacroReplacementSyntax(SyntaxNode node, out SyntaxNode replacement)
-        => _macroReplacementSyntaxMap.TryGetValue(node, out replacement!);
+    // A green node may occur more than once or be shared across syntax trees.
+    private readonly record struct MacroSyntaxKey(object Owner, GreenNode Green, int Position);
+
+    private static MacroSyntaxKey GetMacroSyntaxKey(SyntaxNode node)
+        => new((object?)node.SyntaxTree ?? node, node.Green, node.Position);
+
+    internal bool TryGetMacroReplacementSyntax(SyntaxNode node, [NotNullWhen(true)] out SyntaxNode? replacement)
+        => _macroReplacementSyntaxMap.TryGetValue(GetMacroSyntaxKey(node), out replacement);
 
     private void EnsureContainingFreestandingMacroReplacementSyntax(SyntaxNode node)
     {
-        if (_macroReplacementSyntaxMap.ContainsKey(node))
+        if (_macroReplacementSyntaxMap.ContainsKey(GetMacroSyntaxKey(node)))
             return;
 
         var invocation = node.Ancestors()
@@ -9489,7 +9496,7 @@ public partial class SemanticModel : MacroLoweringServices
     }
 
     internal void RegisterMacroReplacementSyntax(SyntaxNode original, SyntaxNode replacement)
-        => _macroReplacementSyntaxMap[original] = replacement;
+        => _macroReplacementSyntaxMap[GetMacroSyntaxKey(original)] = replacement;
 
     internal void RegisterMacroReplacementSyntaxTree(SyntaxNode originalRoot, SyntaxNode replacementRoot)
     {
@@ -9501,18 +9508,14 @@ public partial class SemanticModel : MacroLoweringServices
         ArgumentNullException.ThrowIfNull(originalRoot);
         ArgumentNullException.ThrowIfNull(replacementRoots);
 
-        var replacementRootArray = replacementRoots
-            .Where(static root => root is not null)
-            .ToArray();
-
-        if (replacementRootArray.Length == 0)
-            return;
-
-        RegisterMacroReplacementSyntax(originalRoot, replacementRootArray[0]);
-
-        var replacementLookup = new Dictionary<object, Queue<SyntaxNode>>(ReferenceEqualityComparer.Instance);
-        foreach (var replacementRoot in replacementRootArray)
+        SyntaxNode? firstRoot = null;
+        var replacementLookup = new Dictionary<GreenNode, Queue<SyntaxNode>>(ReferenceEqualityComparer.Instance);
+        foreach (var replacementRoot in replacementRoots)
         {
+            if (replacementRoot is null)
+                continue;
+
+            firstRoot ??= replacementRoot;
             foreach (var replacementNode in replacementRoot.DescendantNodesAndSelf())
             {
                 if (!replacementLookup.TryGetValue(replacementNode.Green, out var matches))
@@ -9525,11 +9528,12 @@ public partial class SemanticModel : MacroLoweringServices
             }
         }
 
-        foreach (var originalNode in originalRoot.DescendantNodesAndSelf())
-        {
-            if (ReferenceEquals(originalNode, originalRoot))
-                continue;
+        if (firstRoot is null)
+            return;
 
+        RegisterMacroReplacementSyntax(originalRoot, firstRoot);
+        foreach (var originalNode in originalRoot.DescendantNodes())
+        {
             if (!replacementLookup.TryGetValue(originalNode.Green, out var matches) || matches.Count == 0)
                 continue;
 
@@ -9537,11 +9541,11 @@ public partial class SemanticModel : MacroLoweringServices
         }
     }
 
-    internal bool TryGetMacroContainingTypeSyntax(BaseTypeDeclarationSyntax generatedType, out BaseTypeDeclarationSyntax containingType)
-        => _macroContainingTypeSyntaxMap.TryGetValue(generatedType, out containingType!);
+    internal bool TryGetMacroContainingTypeSyntax(BaseTypeDeclarationSyntax generatedType, [NotNullWhen(true)] out BaseTypeDeclarationSyntax? containingType)
+        => _macroContainingTypeSyntaxMap.TryGetValue(GetMacroSyntaxKey(generatedType), out containingType);
 
     internal void RegisterMacroContainingTypeSyntax(BaseTypeDeclarationSyntax generatedType, BaseTypeDeclarationSyntax containingType)
-        => _macroContainingTypeSyntaxMap[generatedType] = containingType;
+        => _macroContainingTypeSyntaxMap[GetMacroSyntaxKey(generatedType)] = containingType;
 
     /// <summary>
     /// Gets type information about an expression.

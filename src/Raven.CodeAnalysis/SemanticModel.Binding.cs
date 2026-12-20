@@ -1310,33 +1310,35 @@ public partial class SemanticModel
 
     private ImmutableArray<EffectiveMemberDeclaration> GetEffectiveTypeMembers(TypeDeclarationSyntax typeDeclaration)
     {
-        var builder = ImmutableArray.CreateBuilder<EffectiveMemberDeclaration>();
+        var builder = ImmutableArray.CreateBuilder<EffectiveMemberDeclaration>(typeDeclaration.Members.Count);
 
         foreach (var member in typeDeclaration.Members)
-            AppendExpandedMember(builder, member);
+            AppendExpandedMember(builder, member, typeDeclaration);
 
-        foreach (var attribute in typeDeclaration.AttributeLists.SelectMany(static list => list.Attributes))
-        {
-            if (!attribute.IsMacroAttribute())
-                continue;
-
-            var expansion = GetMacroExpansion(attribute);
-            if (expansion is null)
-                continue;
-
-            foreach (var introducedMember in expansion.IntroducedMembers)
+        foreach (var list in typeDeclaration.AttributeLists)
+            foreach (var attribute in list.Attributes)
             {
-                RegisterMacroContainingTypeSyntax(introducedMember, typeDeclaration);
-                builder.Add(new EffectiveMemberDeclaration(introducedMember));
-            }
-        }
+                if (!attribute.IsMacroAttribute())
+                    continue;
 
-        return builder.ToImmutable();
+                var expansion = GetMacroExpansion(attribute);
+                if (expansion is null)
+                    continue;
+
+                foreach (var introducedMember in expansion.IntroducedMembers)
+                {
+                    RegisterMacroContainingTypeSyntax(introducedMember, typeDeclaration);
+                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
+                }
+            }
+
+        return builder.DrainToImmutable();
     }
 
     private void AppendExpandedMember(
         ImmutableArray<EffectiveMemberDeclaration>.Builder builder,
-        MemberDeclarationSyntax member)
+        MemberDeclarationSyntax member,
+        TypeDeclarationSyntax containingType)
     {
         if (member is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax)
         {
@@ -1355,7 +1357,6 @@ public partial class SemanticModel
             if (expandedMembers.Length > 0)
                 RegisterMacroReplacementSyntaxTrees(member, expandedMembers);
 
-            var containingType = (TypeDeclarationSyntax)member.Parent!;
             foreach (var generatedMember in expandedMembers)
             {
                 RegisterMacroContainingTypeSyntax(generatedMember, containingType);
@@ -1366,40 +1367,44 @@ public partial class SemanticModel
         }
 
         MemberDeclarationSyntax effectiveMember = member;
-        var peerDeclarations = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>();
+        List<MemberDeclarationSyntax>? peerDeclarations = null;
 
-        foreach (var attribute in member.AttributeLists.SelectMany(static list => list.Attributes))
-        {
-            if (!attribute.IsMacroAttribute())
-                continue;
-
-            var expansion = GetMacroExpansion(attribute);
-            if (expansion is null)
-                continue;
-
-            foreach (var introducedMember in expansion.IntroducedMembers)
+        foreach (var list in member.AttributeLists)
+            foreach (var attribute in list.Attributes)
             {
-                RegisterMacroContainingTypeSyntax(introducedMember, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
-                builder.Add(new EffectiveMemberDeclaration(introducedMember));
-            }
+                if (!attribute.IsMacroAttribute())
+                    continue;
 
-            if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
-            {
-                effectiveMember = replacementMember;
-                RegisterMacroReplacementSyntaxTrees(
-                    member,
-                    [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
-                RegisterMacroContainingTypeSyntax(replacementMember, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
-            }
+                var expansion = GetMacroExpansion(attribute);
+                if (expansion is null)
+                    continue;
 
-            foreach (var peerDeclaration in expansion.PeerDeclarations)
-            {
-                RegisterMacroContainingTypeSyntax(peerDeclaration, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
-                peerDeclarations.Add(peerDeclaration);
+                foreach (var introducedMember in expansion.IntroducedMembers)
+                {
+                    RegisterMacroContainingTypeSyntax(introducedMember, containingType);
+                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
+                }
+
+                if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
+                {
+                    effectiveMember = replacementMember;
+                    RegisterMacroReplacementSyntaxTrees(
+                        member,
+                        [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
+                    RegisterMacroContainingTypeSyntax(replacementMember, containingType);
+                }
+
+                foreach (var peerDeclaration in expansion.PeerDeclarations)
+                {
+                    RegisterMacroContainingTypeSyntax(peerDeclaration, containingType);
+                    (peerDeclarations ??= []).Add(peerDeclaration);
+                }
             }
-        }
 
         builder.Add(new EffectiveMemberDeclaration(effectiveMember, member));
+
+        if (peerDeclarations is null)
+            return;
 
         foreach (var peerDeclaration in peerDeclarations)
             builder.Add(new EffectiveMemberDeclaration(peerDeclaration));
@@ -5298,7 +5303,7 @@ public partial class SemanticModel
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
         var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
         var parentType = (NamedTypeSymbol)classBinder.ContainingSymbol;
-        var effectiveMembers = GetEffectiveTypeMembers(classDecl).ToArray();
+        var effectiveMembers = GetEffectiveTypeMembers(classDecl);
 
         foreach (var effectiveMember in effectiveMembers)
         {

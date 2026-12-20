@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Macro replacement identity (2026-12-20)
+
+Syntax equality alone conflated repeated children of the same parent and
+nodes from separate trees built over one green root. Both semantic models
+now key replacement and containing-type mappings by owner, green node and
+position. An attached node uses its syntax tree as the owner. Detached
+syntax keeps the node as its owner so that its parent context still matters.
+General syntax equality is unchanged.
+
+Two shared `MacroExpansionContractTests` reproduced the collisions. One
+pairs three occurrences with two replacements and leaves the third unmapped.
+The other checks that a second tree cannot see the first tree’s mappings.
+
 ## Escaped modules in the neoCLR source core (2026-12-20)
 
 The deferred value pass used the source spelling of a module name after the

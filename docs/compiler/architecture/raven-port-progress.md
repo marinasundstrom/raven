@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port effective type members and macro replacement identity (2026-12-20)
+
+Raven now discovers members from attached and freestanding macros and
+maps generated syntax to authored declarations. Both implementations
+allocate peer storage only when needed, pass the known containing type
+through expansion and avoid copying replacement roots and effective members
+into additional arrays. Replacement and containing-type mappings now
+distinguish repeated syntax by owner, green node and position.
+
+The .NET 11 baseline passed 236 focused tests. Two new mapping tests
+failed on the original C# compiler. After the fix, C# and the IL-verified
+hybrid passed identical sets of 238 focused, 24 macro code generation and
+7,460 parity tests. The hybrid used C# macro execution and shared record
+types. A separate IL-verified probe exercised the Raven records directly,
+including repeated syntax, introduced members, replacement and peer order,
+and original declaration links. No native neoCLR execution, standalone
+bootstrap or allocation benchmark was performed.
+
 ## Port member signature coordination and sealed hierarchy completion (2026-12-20)
 
 Raven coordinates per-tree and on-demand type signatures, dispatches member

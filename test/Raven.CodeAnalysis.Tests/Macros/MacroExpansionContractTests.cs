@@ -9,6 +9,50 @@ namespace Raven.CodeAnalysis.Tests.Macros;
 [Trait("Target", "Shared")]
 public sealed class MacroExpansionContractTests
 {
+    [Fact]
+    public void ReplacementMapPairsRepeatedSyntaxAcrossRootsInSourceOrder()
+    {
+        var tree = SyntaxTree.ParseText("");
+        var model = Compilation.Create("Test", [tree]).GetSemanticModel(tree);
+        var value = SyntaxFactory.IdentifierName("value");
+        var statement = SyntaxFactory.ExpressionStatement(value);
+        var original = SyntaxFactory.Block(SyntaxFactory.List<StatementSyntax>([statement, statement, statement]));
+        var first = SyntaxFactory.ExpressionStatement(value);
+        var second = SyntaxFactory.ExpressionStatement(value);
+
+        model.RegisterMacroReplacementSyntaxTrees(original, [first, second]);
+
+        Assert.True(model.TryGetMacroReplacementSyntax(original, out var root));
+        Assert.Same(first, root);
+        var uses = original.DescendantNodes().OfType<IdentifierNameSyntax>().ToArray();
+        Assert.Equal(3, uses.Length);
+        Assert.True(model.TryGetMacroReplacementSyntax(uses[0], out var firstUse));
+        Assert.Same(first, firstUse.Parent);
+        Assert.True(model.TryGetMacroReplacementSyntax(uses[1], out var secondUse));
+        Assert.Same(second, secondUse.Parent);
+        Assert.False(model.TryGetMacroReplacementSyntax(uses[2], out _));
+    }
+
+    [Fact]
+    public void ReplacementMapKeepsDifferentTreesWithSharedSyntaxSeparate()
+    {
+        var root = SyntaxTree.ParseText("class C {}").GetRoot();
+        var tree = SyntaxTree.Create(root, filePath: "a.rvn");
+        var other = SyntaxTree.Create(root, filePath: "b.rvn");
+        var model = Compilation.Create("Test", [tree]).GetSemanticModel(tree);
+        var original = Assert.IsType<ClassDeclarationSyntax>(tree.GetRoot().Members[0]);
+        var unrelated = Assert.IsType<ClassDeclarationSyntax>(other.GetRoot().Members[0]);
+        var replacement = Assert.IsType<ClassDeclarationSyntax>(SyntaxFactory.ParseMemberDeclaration("class D {}"));
+
+        model.RegisterMacroReplacementSyntax(original, replacement);
+        model.RegisterMacroContainingTypeSyntax(original, replacement);
+
+        Assert.True(model.TryGetMacroReplacementSyntax(tree.GetRoot().Members[0], out var mapped));
+        Assert.Same(replacement, mapped);
+        Assert.False(model.TryGetMacroReplacementSyntax(unrelated, out _));
+        Assert.False(model.TryGetMacroContainingTypeSyntax(unrelated, out _));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

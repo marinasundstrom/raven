@@ -503,6 +503,12 @@ because lowering can move the diagnostic span.
 
 ### Macro identities
 
+When a macro reuses authored syntax, the semantic model pairs occurrences
+in source order across replacement roots. The original root maps to the
+first replacement root. Reusing the same green node at another position
+or in a different tree does not transfer a replacement or a generated
+member’s containing type to that occurrence.
+
 `MacroSymbol.Name` is the declared short name. `MacroSymbol.CanonicalName` includes
 the complete containing namespace or logical module path: a macro `Identity` in
 `Outer.Inner` reports `Outer.Inner.Identity`. A global macro reports `Identity`.
