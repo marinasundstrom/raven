@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Union case deconstruction (2026-12-20)
+
+Constructing a method symbol registers it on the case immediately. Checking
+the output count after creating the method left an empty `Deconstruct()`
+on cases with only by-reference inputs. Both implementations count stored
+inputs while creating properties, then build the outputs in declaration
+order without searching the case members again.
+
+`UnionCaseDeconstruct_RequiresStoredPayload` covers by-reference and empty
+cases. `UnionCaseDeconstruct_SkipsByRefInputsAndAssignsLaterPayload` checks
+a stored payload following a by-reference input.
+
 ## Generic case payload projection (2026-12-20)
 
 Case binding previously traversed named type arguments, which missed

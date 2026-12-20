@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port named union case construction and payload binding (2026-12-20)
+
+Both implementations bind positional and field payloads, project generic
+parameters, create constructor parameters and stored properties, and
+register case types on the union. A private readonly record struct replaces
+the temporary ten-element tuple. The binder sizes the arrays from syntax,
+reuses syntax references and derives deconstruction outputs directly from
+stored inputs. Cases without stored payloads no longer get an empty method.
+
+The .NET 11 baseline passed 300 tests. The new by-reference regression
+failed on the previous compiler. The C# and IL-verified Raven hybrid runs
+passed identical sets of 301 focused tests, 87 emission and interop tests
+and 7,494 parity tests. The hybrid routed RegisterUnionCases through Raven.
+No native neoCLR execution or standalone self-build was performed.
+
 ## Port generic union case projection and semantic type substitution (2026-12-20)
 
 Cases discover parameters in first-use order and project them onto the case.

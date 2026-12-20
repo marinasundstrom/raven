@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed union cases with only by-reference inputs generating an empty
+  `Deconstruct()` method. Only stored payloads contribute outputs.
+
 - Fixed generic union cases so tuple elements and function signatures use
   the case’s own type parameters. On neoCLR, cases now retain parameters
   referenced only inside structural tuples and functions.

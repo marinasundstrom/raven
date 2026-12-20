@@ -392,10 +392,10 @@ let err = Result<int, string>.Failure("boom")
 Console.WriteLine(ok)
 ```
 
-Each case struct also exposes its payload via `get`-only properties and a
-`Deconstruct(out ...)` method matching the payload order. These synthesized
-members make deconstruction and positional patterns available in Raven and
-improve interoperability with other .NET languages.
+Each stored case payload has a getter-only property. A case with at least
+one stored payload also has a `Deconstruct(out ...)` method whose outputs
+follow declaration order. By-reference constructor inputs do not produce
+properties or deconstruction outputs.
 
 Pattern matching exhaustively checks every case; see
 [Pattern matching](pattern-matching.md) for case-pattern forms (unqualified

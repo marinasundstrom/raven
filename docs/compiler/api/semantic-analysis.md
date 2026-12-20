@@ -92,6 +92,11 @@ declaration is queried first. They expose the non-null content types.
 `ContentMayBeNull` is true if any part allows null. Each payload field
 retains its declared storage type.
 
+`UnionCaseTypeSymbol.ConstructorParameters` includes by-reference inputs.
+Only stored inputs produce getter-only properties and corresponding
+`Deconstruct` outputs. A case with no stored inputs has no synthesized
+`Deconstruct` method.
+
 A generic union case declares the type parameters referenced by its payload,
 in order of first use. For example, in `Choice<T, U, V>`, a case with payload
 `(left: U, right: T)` has parameters `U` and `T`. The tuple elements refer to

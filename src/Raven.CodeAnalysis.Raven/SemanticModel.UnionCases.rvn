@@ -1,0 +1,218 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly record struct UnionCaseInput(Syntax: SyntaxNode, Name: string, Location: Location, Type: TypeSymbol,
+        RefKind: RefKind, DefaultValue: ParameterDefaults.Evaluation, IsVarParams: bool, HasImplicitName: bool)
+
+    private func RegisterUnionCases(declaration: UnionDeclarationSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol) {
+        if let memberTypes: UnionMemberTypeListSyntax = declaration.MemberTypes {
+            RegisterUnionMemberTypes(memberTypes, binder, symbol)
+            return
+        }
+
+        let ns = NamespaceSymbolExtensions.AsSourceNamespace(binder.CurrentNamespace) ??
+            NamespaceSymbolExtensions.AsSourceNamespace(symbol.ContainingNamespace)
+        let cases = symbol.DeclaredCaseTypes.ToList()
+        let types = symbol.MemberTypes.ToList()
+        let payloads = symbol.PayloadFields.OfType<SourceFieldSymbol>().ToList()
+        let kind = if symbol.TypeKind == TypeKind.Struct then TypeKind.Struct else TypeKind.Class
+        let baseType = GetUnionBaseType(kind)
+        let known: HashSet<TypeParameterSymbol>? = if symbol.TypeParameters.IsDefaultOrEmpty {
+            null
+        } else {
+            HashSet<TypeParameterSymbol>(symbol.TypeParameters, SymbolEqualityComparer.Default)
+        }
+        for member in declaration.Members {
+            let clause: CaseDeclarationSyntax = member else {
+                continue
+            }
+            if TryGetUnionCaseSymbol(clause, out _) {
+                continue
+            }
+
+            let location = clause.GetLocation()
+            let reference = clause.GetReference()
+            let owner = SourceUnionCaseTypeSymbol(clause.Identifier.ValueText, cases.Count, symbol,
+                symbol.GetMetadataCaseContainer(), baseType, kind, symbol, symbol, ns, [location], [reference],
+                symbol.DeclaredAccessibility)
+            let inputs = BindUnionCaseInputs(clause, binder, symbol)
+            var map: Dictionary<TypeParameterSymbol, TypeSymbol>? = null
+            var caseType: TypeSymbol = owner
+            if inputs.Length > 0 && known is HashSet<TypeParameterSymbol> parameters {
+                let used = List<TypeParameterSymbol>()
+                let seen = HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default)
+                for input in inputs {
+                    CollectUnionCaseTypeParameters(input.Type, parameters, used, seen)
+                }
+
+                if used.Count > 0 {
+                    map = ProjectUnionCaseTypeParameters(owner, used, location, reference)
+                    caseType = owner.Construct(used.Cast<TypeSymbol>().ToArray())
+                }
+            }
+
+            SynthesizeUnionCaseConstructor(owner, inputs, map, location, reference)
+            if Compilation.Options.SynthesizeStructuralToString {
+                SynthesizeUnionToString(owner, location)
+                SynthesizeUnionFormatHelper(owner, location)
+            }
+
+            RegisterUnionCaseSymbol(clause, owner)
+            cases.Add(owner)
+            types.Add(caseType)
+            payloads.Add(RegisterUnionPayload(symbol, caseType, caseType, location, reference))
+        }
+
+        symbol.SetCases(cases)
+        symbol.SetVariants(cases.Cast<TypeSymbol>())
+        symbol.SetMemberTypes(types)
+        symbol.SetPayloadFields(payloads)
+    }
+
+    private func BindUnionCaseInputs(clause: CaseDeclarationSyntax, binder: UnionDeclarationBinder,
+        symbol: SourceUnionSymbol) -> UnionCaseInput[] {
+        let count = clause.ParameterList?.Parameters.Count ?? clause.FieldClause?.Fields.Count ?? 0
+        if count == 0 {
+            return []
+        }
+
+        let inputs = UnionCaseInput[](count)
+        var seenOptional = false
+        let display = "${symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.${clause.Identifier.ValueText}"
+        if let list: ParameterListSyntax = clause.ParameterList {
+            let parameters = list.Parameters
+            let unnamed = parameters[0].Identifier.IsMissing
+            var mixed = false
+            for i in 0..count {
+                let syntax = parameters[i]
+                let identifier = syntax.Identifier
+                if !mixed && identifier.IsMissing != unnamed {
+                    DiagnosticBagExtensions.ReportUnionCasePayloadStyleMixed(_declarationDiagnostics, clause.Identifier.ValueText, list.GetLocation())
+                    mixed = true
+                }
+
+                let keyword = syntax.BindingKeyword
+                if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                    DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_declarationDiagnostics, keyword.Text, identifier.ValueText, keyword.GetLocation())
+                }
+
+                let typeSyntax = syntax.TypeAnnotation?.Type
+                let refKind = ParameterSyntaxUtilities.GetRefKind(syntax)
+                let name = UnionFacts.GetCaseParameterName(identifier.ValueText, i, count)
+                let location = if identifier.IsMissing {
+                    typeSyntax?.GetLocation() ?? syntax.GetLocation()
+                } else {
+                    identifier.GetLocation()
+                }
+                let bound: TypeSyntax? = if RefKindFacts.IsByRef(refKind) && typeSyntax is ByRefTypeSyntax byRef {
+                    byRef.ElementType
+                } else {
+                    typeSyntax
+                }
+                let declared: TypeSymbol = if let annotation: TypeSyntax = bound {
+                    binder.BindTypeSyntaxAndReport(annotation, additionalDiagnostics: _declarationDiagnostics)
+                } else {
+                    Compilation.ErrorTypeSymbol
+                }
+                let type = VariadicParameters.Normalize(Compilation, syntax, declared, name, binder.Diagnostics, out let variadic)
+                TypeMemberBinder.ValidateTypeAccessibility(type, symbol.DeclaredAccessibility, symbol.ContainingType,
+                    "union case", display, "parameter '${name}'", _declarationDiagnostics, typeSyntax?.GetLocation() ?? location)
+                let value = ParameterDefaults.Process(syntax, type, name, binder.Diagnostics, ref seenOptional, context: binder)
+                inputs[i] = UnionCaseInput(syntax, name, location, type, refKind, value, variadic, identifier.IsMissing)
+            }
+        } else if let fields: CaseFieldClauseSyntax = clause.FieldClause {
+            var index = 0
+            for @field in fields.Fields {
+                let name = @field.Identifier.ValueText
+                let location = @field.Identifier.GetLocation()
+                let typeSyntax = @field.TypeAnnotation.Type
+                let type = binder.BindTypeSyntaxAndReport(typeSyntax, additionalDiagnostics: _declarationDiagnostics)
+                TypeMemberBinder.ValidateTypeAccessibility(type, symbol.DeclaredAccessibility, symbol.ContainingType,
+                    "union case", display, "field '${name}'", _declarationDiagnostics, typeSyntax.GetLocation())
+                let value = ParameterDefaults.Process(@field.Initializer, type, name, location, binder.Diagnostics,
+                    ref seenOptional, requireTrailingOptional: false, context: binder)
+                inputs[index] = UnionCaseInput(@field, name, location, type, RefKind.None, value, false, false)
+                index += 1
+            }
+        }
+
+        return inputs
+    }
+
+    private func SynthesizeUnionCaseConstructor(owner: SourceUnionCaseTypeSymbol, inputs: UnionCaseInput[],
+        map: Dictionary<TypeParameterSymbol, TypeSymbol>?, location: Location, reference: SyntaxReference) {
+        let ns = owner.ContainingNamespace
+        let unitType = Compilation.GetSpecialType(SpecialType.System_Unit)
+        let constructor = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [location], [reference], isStatic: false, methodKind: MethodKind.Constructor,
+            declaredAccessibility: Accessibility.Public)
+        let parameters = SourceParameterSymbol[](inputs.Length)
+        var stored = 0
+        for i in 0..inputs.Length {
+            let input = inputs[i]
+            let type = if let substitutions: Dictionary<TypeParameterSymbol, TypeSymbol> = map {
+                SubstituteTypeParameters(input.Type, substitutions)
+            } else {
+                input.Type
+            }
+            let syntaxReference = input.Syntax.GetReference()
+            let value = input.DefaultValue
+            let parameter = SourceParameterSymbol(input.Name, type, constructor, owner, ns, [input.Location],
+                [syntaxReference], input.RefKind, value.HasExplicitDefaultValue, value.ExplicitDefaultValue,
+                input.RefKind is RefKind.Ref or RefKind.Out, input.IsVarParams, hasImplicitName: input.HasImplicitName)
+            parameters[i] = parameter
+            if input.RefKind == RefKind.None {
+                SynthesizeUnionCaseProperty(owner, parameter, input.Syntax.GetLocation(), syntaxReference)
+                stored += 1
+            }
+        }
+
+        constructor.SetParameters(parameters)
+        owner.SetConstructorParameters(parameters)
+        if stored == 0 {
+            return
+        }
+
+        let method = SourceMethodSymbol("Deconstruct", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [], [], isStatic: false, methodKind: MethodKind.Ordinary,
+            declaredAccessibility: Accessibility.Public)
+        let outputs = SourceParameterSymbol[](stored)
+        var index = 0
+        for parameter in parameters {
+            if parameter.RefKind != RefKind.None {
+                continue
+            }
+
+            let name = UnionFacts.GetCasePropertyName(parameter.Name)
+            outputs[index] = SourceParameterSymbol(name, parameter.Type, method, owner, ns,
+                [location], [reference], refKind: RefKind.Out)
+            index += 1
+        }
+
+        method.SetParameters(outputs)
+    }
+
+    private static func SynthesizeUnionCaseProperty(owner: SourceUnionCaseTypeSymbol, parameter: SourceParameterSymbol,
+        location: Location, reference: SyntaxReference) {
+        let ns = owner.ContainingNamespace
+        let type = parameter.Type
+        let name = UnionFacts.GetCasePropertyName(parameter.Name)
+        let backing = SourceFieldSymbol("<${parameter.Name}>k__BackingField", type, isStatic: false,
+            isMutable: parameter.IsMutable, isConst: false, constantValue: null, owner, owner, ns,
+            [location], [reference], BoundParameterAccess(parameter), declaredAccessibility: Accessibility.Private)
+        let property = SourcePropertySymbol(name, type, owner, owner, ns, [location], [reference],
+            declaredAccessibility: Accessibility.Public)
+        let getter = SourceMethodSymbol("get_${name}", type, ImmutableArray<SourceParameterSymbol>.Empty,
+            property, owner, ns, [location], [reference], isStatic: false, methodKind: MethodKind.PropertyGet,
+            declaredAccessibility: Accessibility.Public)
+        property.SetBackingField(backing)
+        property.MarkSynthesizedBackingFieldAccessors()
+        property.SetAccessors(getter, null)
+    }
+}

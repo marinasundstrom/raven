@@ -2216,6 +2216,25 @@ union Result {
         Assert.Contains("Symbol=Result.Ok.get_Value() -> int", output);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void UnionCaseDeconstruct_RequiresStoredPayload()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union Result {
+                case Borrowed(ref input: int)
+                case Empty
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var result = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var borrowed = result.DeclaredCaseTypes.Single(c => c.Name == "Borrowed");
+        Assert.Equal(RefKind.Ref, Assert.Single(borrowed.ConstructorParameters).RefKind);
+        Assert.Empty(borrowed.GetMembers("Input"));
+        Assert.All(result.DeclaredCaseTypes, c => Assert.Empty(c.GetMembers("Deconstruct")));
+    }
+
     [Fact]
     [Trait("Target", "Shared")]
     public void UnionCaseDeconstruct_SkipsByRefInputsAndAssignsLaterPayload()
