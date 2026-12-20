@@ -297,6 +297,11 @@ Classic async lowering (runtime-async off):
   state-machine fields. It evaluates initializers in declaration order even
   when only some locals move to fields. Rewriting an ordinary initializer
   preserves its fixed-address and pinning information.
+- In classic .NET async methods, a return in statement or expression
+  position evaluates its value before publishing completion. When cleanup
+  must run first, both forms branch to the same completion label. A jump
+  disposes hoisted resources only for scopes it leaves. Turning a block
+  expression into a statement or return keeps its scope and disposal locals.
 - Classic .NET async lowering rewrites catch patterns and `when` guards
   using the same state-machine storage as the handler body. For a `try`
   expression, lowering records the suspension count before visiting the

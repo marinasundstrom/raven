@@ -117,7 +117,7 @@ public sealed class AsyncSuspensionLoweringTests
         Assert.Empty(Assert.Single(visitor.GetDispatches()).GuardPath);
     }
 
-    private static (SynthesizedAsyncStateMachineTypeSymbol Machine,
+    internal static (SynthesizedAsyncStateMachineTypeSymbol Machine,
         SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers Builder, Func<TypeSymbol, BoundAwaitExpression> Await)
         Create(bool heap, bool byRef, bool cancellation)
     {

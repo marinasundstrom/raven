@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve the original block scope when a classic .NET async method uses
+  a block expression as a statement or return value.
+
 - Fix classic .NET async emission when a catch filter reads a method
   parameter after `await`. Suspended `try` expressions now retain the
   operand block’s scope and disposal locals.

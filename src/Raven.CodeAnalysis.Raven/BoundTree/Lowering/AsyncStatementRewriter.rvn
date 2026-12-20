@@ -1,0 +1,173 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncStatementRewriter(
+    machine: SynthesizedAsyncStateMachineTypeSymbol,
+    builder: SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers,
+    deferCompletion: bool,
+    propagateCancellation: bool,
+    operators: BinaryOperatorServices,
+    disposal: UseLoweringServices) : AsyncAwaitRewriter(machine, builder, propagateCancellation, operators) {
+    private val _cleanup = AsyncCleanupLowering(disposal, machine)
+
+    private val _unit: TypeSymbol = disposal.UnitTypeSymbol
+
+    internal val CompletionLabel: LabelSymbolImplementation? { get; } = if deferCompletion {
+        AsyncProtectedRegionExitLabelSymbol("complete", machine.MoveNextMethod, machine, machine.ContainingNamespace,
+            [Location.None], [])
+    } else {
+        null
+    }
+
+    internal val CompletionResult: SourceLocalSymbol? { get; } =
+        if deferCompletion && builder.SetResult is MethodSymbol { Parameters.Length: 1 } method {
+            SourceLocalSymbol("\$asyncCompletionResult", machine.SubstituteStateMachineTypeParameters(method.Parameters[0].Type),
+                true, machine.MoveNextMethod, machine, machine.ContainingNamespace, [Location.None], [])
+        } else {
+            null
+        }
+
+    internal func Rewrite(body: BoundBlockStatement) -> BoundBlockStatement {
+        ArgumentNullException.ThrowIfNull(body)
+        Storage.Capture(body)
+        return RewriteBlock(body, appendCleanup: false)
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode => RewriteBlock(node, appendCleanup: true)
+
+    private func RewriteBlock(node: BoundBlockStatement, appendCleanup: bool) -> BoundBlockStatement {
+        let statements = List<BoundStatement>()
+        let scopes = Storage.Scopes
+        let depth = scopes.Count
+        scopes.Enter(node.LocalsToDispose)
+        try {
+            for statement in node.Statements {
+                let rewritten = VisitStatement(statement)
+                if rewritten is BoundBlockStatement { LocalsToDispose.IsEmpty: true } block {
+                    statements.AddRange(block.Statements)
+                } else {
+                    statements.Add(rewritten)
+                }
+            }
+
+            // The outermost scope is cleaned up by the shared completion path.
+            if appendCleanup && scopes.Count > depth {
+                Storage.AppendCleanup(_cleanup, statements, depth)
+            }
+        } finally {
+            scopes.Exit(node.LocalsToDispose)
+        }
+
+        return BoundBlockStatement(statements, Storage.FilterLocalsToDispose(node.LocalsToDispose), node.IntroduceILScope)
+    }
+
+    private func Transfer(target: LabelSymbol, branch: BoundGotoStatement? = null) -> BoundBlockStatement? {
+        let depth = Storage.Scopes.RetainedDepth(target)
+        if depth == Storage.Scopes.Count {
+            return null
+        }
+
+        let statements = List<BoundStatement>()
+        Storage.AppendCleanup(_cleanup, statements, depth)
+        if statements.Count == 0 {
+            return null
+        }
+
+        statements.Add(branch ?? BoundGotoStatement(target))
+        return BoundBlockStatement(statements)
+    }
+
+    override func VisitGotoStatement(node: BoundGotoStatement) -> BoundNode {
+        if let transfer: BoundBlockStatement = Transfer(node.Target, node) {
+            return transfer
+        }
+        return node
+    }
+
+    override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) -> BoundNode {
+        let condition = VisitExpression(node.Condition) ?? node.Condition
+        let transfer: BoundBlockStatement = Transfer(node.Target) else {
+            return node.Update(node.Target, condition, node.JumpIfTrue)
+        }
+
+        return if node.JumpIfTrue {
+            BoundIfStatement(condition, transfer)
+        } else {
+            BoundIfStatement(condition, BoundBlockStatement([]), transfer)
+        }
+    }
+
+    override func VisitExpressionStatement(node: BoundExpressionStatement) -> BoundNode {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        if let block: BoundBlockExpression = expression {
+            return BoundBlockStatement(block.Statements, block.LocalsToDispose, block.IntroduceILScope)
+        }
+        return node.Update(expression)
+    }
+
+    override func VisitReturnExpression(node: BoundReturnExpression) -> BoundNode {
+        // A return in expression position must also complete the void MoveNext method.
+        let block = Complete(node.Expression)
+        return BoundBlockExpression(block.Statements, node.Type!, block.LocalsToDispose, block.IntroduceILScope)
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode => Complete(node.Expression)
+
+    private func Complete(expression: BoundExpression?) -> BoundBlockStatement {
+        var value = VisitExpression(expression) ?? expression
+        let statements = List<BoundStatement>(4)
+        var locals = ImmutableArray<LocalSymbol>.Empty
+        var scope = true
+        if let block: BoundBlockExpression = value {
+            locals = block.LocalsToDispose
+            scope = block.IntroduceILScope
+            statements.AddRange(block.Statements)
+            value = null
+            if statements.Count > 0 && statements[statements.Count - 1] is BoundExpressionStatement tail {
+                value = tail.Expression
+                statements.RemoveAt(statements.Count - 1)
+            }
+        }
+
+        if AsyncCompletionLowering.IsEmpty(value, builder.SetResult is MethodSymbol { Parameters.Length: 1 }) {
+            value = null
+        }
+
+        // Evaluate control flow before loading the builder receiver for SetResult.
+        if value is BoundExpression item && item is not BoundLocalAccess {
+            let name = if item is BoundMatchExpression {
+                "\$matchReturnResult"
+            } else {
+                "\$asyncReturnResult"
+            }
+            let type = Substituter.VisitType(item.Type ?? machine.Services.ErrorTypeSymbol)
+            let local = SourceLocalSymbol(name, type, true, machine.MoveNextMethod, machine,
+                machine.ContainingNamespace, [Location.None], [])
+            statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, item)]))
+            value = BoundLocalAccess(local)
+        }
+
+        if let label: LabelSymbolImplementation = CompletionLabel {
+            if CompletionResult is SourceLocalSymbol result && value is BoundExpression payload {
+                statements.Add(BoundAssignmentStatement(BoundLocalAssignmentExpression(
+                    result, BoundLocalAccess(result), payload, _unit)))
+            }
+
+            // Leave handlers and disposal scopes before publishing completion.
+            statements.Add(BoundGotoStatement(label))
+        } else {
+            statements.Add(AsyncCompletionLowering.AssignState(machine, machine.StateField, -2, _unit))
+            if let call: BoundExpressionStatement = AsyncCompletionLowering.SetResult(machine, builder.BuilderField, builder.SetResult, value) {
+                statements.Add(call)
+            }
+            statements.Add(BoundReturnStatement(null))
+        }
+
+        return BoundBlockStatement(statements, locals, scope)
+    }
+}

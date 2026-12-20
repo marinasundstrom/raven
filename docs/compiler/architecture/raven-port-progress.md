@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async statements, scope exits and returns (2026-12-20)
+
+Extract AsyncStatementRewriter in both sources. Reuse generated visitors
+for ordinary branches, assignments and loops. Preserve block scope and
+disposal locals when rewriting expression statements and both forms of
+return. Share result materialization across match and ordinary expressions.
+Restore the active disposal scope even when a nested rewrite fails.
+
+On .NET 11, 7,067 C# parity tests and 213 focused tests passed. The isolated
+Raven component passed IL verification and 272 shared tests using the earlier
+dictionary visitor adapter. Nine new shared cases cover immediate and deferred
+completion, expression and statement returns, and conditional jumps within
+and out of a disposal scope. Full Raven integration and native neoCLR
+execution remain unverified.
+
 ## Await rewriting and protected try expressions (2026-12-20)
 
 Port AsyncAwaitRewriter and move await substitution, protected-region tracking
