@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Lambda parameters now use the same constant evaluation and conversion
+  checks as named functions. Early semantic queries preserve the default
+  value before the lambda body is bound.
+
 - Fixed `GetDeclaredSymbol` returning the wrong owner for a local function
   parameter inside a single-parameter lambda.
 

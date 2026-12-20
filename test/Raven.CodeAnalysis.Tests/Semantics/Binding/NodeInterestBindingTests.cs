@@ -287,6 +287,42 @@ class C {
         Assert.Equal("Format", symbol.ContainingSymbol?.Name);
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_LambdaParameterDefaultsAreAvailableBeforeBinding()
+        => AssertLambdaParameterDefaults(TargetPlatform.DotNet);
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrWithHostReferences_LambdaParameterDefaultsAreAvailableBeforeBinding()
+        => AssertLambdaParameterDefaults(TargetPlatform.NeoCLR);
+
+    private static void AssertLambdaParameterDefaults(TargetPlatform target)
+    {
+        const string source = """
+            class Container {
+                func Provide() -> unit {
+                    let f = (name: string, age: int = 20 + 1) => age
+                }
+            }
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("lambda-defaults", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var lambda = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var parameters = lambda.ParameterList.Parameters;
+        var optional = Assert.IsAssignableFrom<ParameterSymbol>(model.GetFunctionExpressionParameterSymbol(parameters[1]));
+        Assert.True(optional.HasExplicitDefaultValue);
+        Assert.Equal(21, optional.ExplicitDefaultValue);
+        Assert.False(model.GetFunctionExpressionParameterSymbol(parameters[0])!.HasExplicitDefaultValue);
+        Assert.False(model.HasCachedBoundNodeForTesting(lambda));
+
+        var bound = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambda));
+        var boundParameter = bound.Parameters.ElementAt(1);
+        Assert.True(boundParameter.HasExplicitDefaultValue);
+        Assert.Equal(optional.ExplicitDefaultValue, boundParameter.ExplicitDefaultValue);
+        Assert.Equal(21, model.GetFunctionExpressionParameterSymbol(parameters[1])!.ExplicitDefaultValue);
+    }
+
     [Fact]
     public void TryGetFunctionExpressionSymbol_ReturnsContextualParameterType()
     {

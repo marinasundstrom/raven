@@ -1,0 +1,205 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax: ParameterSyntax,
+        out parameterSymbol: ParameterSymbol?, allowCandidateLookup: bool = true) -> bool {
+        let metrics = Compilation.PerformanceInstrumentation.FunctionExpressionParameters
+        metrics.RecordFastAttempt()
+        parameterSymbol = null
+
+        let functionExpression: FunctionExpressionSyntax = GetFunctionParameterOwner(parameterSyntax) else {
+            return false
+        }
+        if !TryGetFunctionParameterIndex(functionExpression, parameterSyntax, out let parameterIndex) {
+            return false
+        }
+
+        if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedFunction &&
+            cachedFunction.Parameters.ElementAtOrDefault(parameterIndex) is ParameterSymbol cachedBoundParameter &&
+            cachedBoundParameter.Type is TypeSymbol cachedType && cachedType.TypeKind != TypeKind.Error &&
+            !ContainsTypeParameter(cachedType) && !ContainsErrorTypeShallow(cachedType) {
+            parameterSymbol = cachedBoundParameter
+            metrics.RecordFastBoundCacheHit()
+            return true
+        }
+
+        var refKind = RefKind.None
+        var hasExplicitDefaultValue = false
+        var explicitDefaultValue: object? = null
+        var isVarParams = false
+        let parameterType: TypeSymbol = if let typeSyntax: TypeSyntax = parameterSyntax.TypeAnnotation?.Type {
+            refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax)
+            if TryGetAvailableFunctionParameterType(typeSyntax, out let annotation) &&
+                annotation is TypeSymbol annotatedType && annotatedType.TypeKind != TypeKind.Error {
+                annotatedType
+            } else {
+                Compilation.ErrorTypeSymbol
+            }
+        } else {
+            if _functionExpressionSymbolCache.TryGetValue(functionExpression, out let cachedSymbol) &&
+                !FunctionExpressionSymbolContainsErrorShallow(cachedSymbol) &&
+                parameterIndex < cachedSymbol.Parameters.Length &&
+                cachedSymbol.Parameters[parameterIndex] is ParameterSymbol cachedParameter &&
+                cachedParameter.Type is TypeSymbol parameterTypeFromCache &&
+                parameterTypeFromCache.TypeKind != TypeKind.Error && !ContainsTypeParameter(parameterTypeFromCache) {
+                parameterSymbol = cachedParameter
+                metrics.RecordFastSymbolCacheHit()
+                return true
+            }
+
+            if !TryGetAvailableOrCachedFunctionExpressionDelegateType(functionExpression, out let delegateType, allowCandidateLookup) {
+                return false
+            }
+            let namedDelegate: NamedTypeSymbol = delegateType else {
+                return false
+            }
+            if !TryGetCallableDelegateParameter(namedDelegate, parameterIndex, out let inferred, out refKind,
+                out hasExplicitDefaultValue, out explicitDefaultValue, out isVarParams) {
+                return false
+            }
+            let inferredType: TypeSymbol = inferred else {
+                return false
+            }
+            if inferredType.TypeKind == TypeKind.Error || ContainsTypeParameter(inferredType) {
+                return false
+            }
+            inferredType
+        }
+
+        if let clause: EqualsValueClauseSyntax = parameterSyntax.DefaultValue {
+            let context: Binder? = if clause.Value is LiteralExpressionSyntax {
+                null
+            } else {
+                GetBinderForIncrementalSemanticQuery(functionExpression)
+            }
+            let evaluated = TypeMemberBinder.EvaluateParameterDefaultValue(clause, parameterType, context)
+            hasExplicitDefaultValue = evaluated.Success
+            explicitDefaultValue = evaluated.Value
+        }
+
+        let containingSymbol = TryGetAvailableContainingSymbol(functionExpression) ?? Compilation.GlobalNamespace
+        let containingType = containingSymbol as NamedTypeSymbol
+        let containingNamespace = (containingSymbol as NamespaceSymbol) ?? containingSymbol.ContainingNamespace
+        let isMutable = parameterSyntax.BindingKeyword.Kind == SyntaxKind.VarKeyword
+        parameterSymbol = SourceParameterSymbol(parameterSyntax.Identifier.ValueText, parameterType,
+            containingSymbol, containingType, containingNamespace,
+            [parameterSyntax.GetLocation()], [parameterSyntax.GetReference()],
+            refKind, hasExplicitDefaultValue, explicitDefaultValue, isMutable, isVarParams)
+        metrics.RecordFastDelegateHit()
+        return true
+    }
+
+    private static func TryGetCallableDelegateParameter(delegateType: NamedTypeSymbol, parameterIndex: int,
+        [NotNullWhen(true)] out parameterType: TypeSymbol?, out refKind: RefKind,
+        out hasExplicitDefaultValue: bool, out explicitDefaultValue: object?, out isVarParams: bool) -> bool {
+        parameterType = null
+        refKind = RefKind.None
+        hasExplicitDefaultValue = false
+        explicitDefaultValue = null
+        isVarParams = false
+
+        if let invokeMethod: MethodSymbol = delegateType.GetDelegateInvokeMethod() {
+            if parameterIndex < 0 || parameterIndex >= invokeMethod.Parameters.Length {
+                return false
+            }
+            let parameter = invokeMethod.Parameters[parameterIndex]
+            parameterType = parameter.Type
+            refKind = parameter.RefKind
+            hasExplicitDefaultValue = parameter.HasExplicitDefaultValue
+            explicitDefaultValue = parameter.ExplicitDefaultValue
+            isVarParams = parameter.IsVarParams
+            return parameterType is not null
+        }
+
+        if delegateType.TypeKind != TypeKind.Delegate || parameterIndex < 0 {
+            return false
+        }
+
+        // A shallow Func signature stores its result last. Index the original
+        // arguments rather than copying all parameters for a single lookup.
+        let definition = (delegateType.OriginalDefinition as NamedTypeSymbol) ?? delegateType
+        let isFunc = definition.Name == "Func" || definition.MetadataName.StartsWith("Func`", StringComparison.Ordinal)
+        if !isFunc && definition.Name != "Action" && !definition.MetadataName.StartsWith("Action`", StringComparison.Ordinal) {
+            return false
+        }
+
+        let arguments = TypeSubstitution.GetShallowTypeArguments(delegateType)
+        if arguments.IsDefaultOrEmpty || parameterIndex >= arguments.Length - (if isFunc then 1 else 0) {
+            return false
+        }
+        parameterType = arguments[parameterIndex]
+        return parameterType is not null
+    }
+
+    private func TryGetAvailableFunctionParameterType(typeSyntax: TypeSyntax, [NotNullWhen(true)] out resolved: TypeSymbol?) -> bool {
+        if TryGetAvailablePredefinedTypeInfo(typeSyntax, out let predefinedInfo) &&
+            (predefinedInfo.Type ?? predefinedInfo.ConvertedType) is TypeSymbol predefined {
+            resolved = predefined
+            return true
+        }
+
+        if let typeName: SimpleNameSyntax = typeSyntax {
+            if TryLookupImportedTypeBySyntax(typeName, out let imported) &&
+                TryConstructAvailableNamedType(typeName, imported, out resolved) {
+                return true
+            }
+            if TryLookupAvailableTypeFromBinder(typeName, out let binderType) &&
+                TryConstructAvailableNamedType(typeName, binderType, out resolved) {
+                return true
+            }
+        }
+
+        if TryGetAvailableTypeInfo(typeSyntax, out let info) &&
+            (info.Type ?? info.ConvertedType) is TypeSymbol available {
+            resolved = available
+            return true
+        }
+
+        if let simpleName: SimpleNameSyntax = typeSyntax {
+            return TryResolveAvailableNamedTypeSyntax(simpleName, out resolved)
+        }
+
+        resolved = null
+        return false
+    }
+
+    private func TryResolveAvailableNamedTypeSyntax(typeName: SimpleNameSyntax, out resolved: TypeSymbol?) -> bool {
+        let arity = if let generic: GenericNameSyntax = typeName then generic.TypeArgumentList.Arguments.Count else 0
+        if !TryLookupAvailableNamedType(typeName.Identifier.ValueText, arity, out let namedType) || namedType is null {
+            resolved = null
+            return false
+        }
+        return TryConstructAvailableNamedType(typeName, namedType, out resolved)
+    }
+
+    private func TryConstructAvailableNamedType(typeName: SimpleNameSyntax, candidate: TypeSymbol?,
+        [NotNullWhen(true)] out resolved: TypeSymbol?) -> bool {
+        resolved = null
+        let namedType: NamedTypeSymbol = candidate else {
+            return false
+        }
+        if namedType.TypeKind == TypeKind.Error {
+            return false
+        }
+        if let generic: GenericNameSyntax = typeName {
+            let arity = generic.TypeArgumentList.Arguments.Count
+            if namedType.TypeParameters.Length != arity {
+                return false
+            }
+            let typeArguments = ResolveAvailableTypeArguments(generic.TypeArgumentList)
+            if typeArguments.IsDefault || typeArguments.Length != arity {
+                return false
+            }
+            resolved = namedType.Construct(typeArguments.ToArray())
+            return true
+        }
+        resolved = namedType
+        return true
+    }
+}

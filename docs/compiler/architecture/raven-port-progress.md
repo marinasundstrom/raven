@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port fast lambda parameter queries and preserve constant defaults (2026-12-20)
+
+Ported early parameter lookup, callable signature projection and available
+type construction. The shallow Func fallback now indexes type arguments
+without copying the parameter list. Both semantic models use the existing
+parameter default evaluator. Literal queries avoid acquiring a binder.
+
+The two new target cases first failed because the early query lost the
+default. Calling the syntax-only evaluator still missed arithmetic. Lambda
+binding now uses the named parameter processor, including conversion
+diagnostics. The syntax-only evaluator keeps its existing contract.
+The C# host still supplies TypeMemberBinder and the full lambda binder
+until their ports land.
+
+Compared the 362 passing case names on C# and the temporary hybrid host
+with 97 IL-verified Raven semantic model methods. Both reported 21 for
+20 + 1 before and after binding, without binding the body on the first
+query. Both diagnosed incompatible defaults. The 7,426 C# parity checks
+passed. The neoCLR checks used .NET host references.
+
 ## Port lambda parameter queries and preserve nested parameter ownership (2026-12-20)
 
 The fast and contextual paths now look up the direct lambda declaration

@@ -243,30 +243,17 @@ partial class BlockBinder : LambdaReturnServices
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
 
-            var hasExplicitDefaultValue = false;
-            object explicitDefaultValue = null;
-
-            var defaultValue = parameterSyntax.DefaultValue;
-            if (defaultValue?.Value is null)
+            var defaults = TypeMemberBinder.ParameterDefaultProcessingResult.None;
+            if (parameterSyntax.DefaultValue is not null)
             {
-                if (seenOptionalParameter)
-                {
-                    _diagnostics.ReportOptionalParameterMustBeTrailing(
-                        GetLambdaParameterNameForDiagnostics(parameterSyntax, index),
-                        GetLambdaParameterLocation(parameterSyntax));
-                }
+                defaults = TypeMemberBinder.ProcessParameterDefault(parameterSyntax, parameterType,
+                    GetLambdaParameterNameForDiagnostics(parameterSyntax, index), _diagnostics, ref seenOptionalParameter, lambdaBinder);
             }
-            else
+            else if (seenOptionalParameter)
             {
-                // A syntactic default establishes optional ordering even when its
-                // value is invalid. Conversion validation remains in the selected
-                // lambda binding path rather than candidate replay.
-                seenOptionalParameter = true;
-                if (ConstantValueEvaluator.TryEvaluate(defaultValue.Value, out var evaluated))
-                {
-                    hasExplicitDefaultValue = true;
-                    explicitDefaultValue = evaluated;
-                }
+                _diagnostics.ReportOptionalParameterMustBeTrailing(
+                    GetLambdaParameterNameForDiagnostics(parameterSyntax, index),
+                    GetLambdaParameterLocation(parameterSyntax));
             }
 
             var parameterName = GetLambdaParameterSymbolName(parameterSyntax, index);
@@ -281,8 +268,8 @@ partial class BlockBinder : LambdaReturnServices
                 [parameterLocation],
                 GetDeclaringSyntaxReferences(parameterSyntax),
                 refKind,
-                hasExplicitDefaultValue,
-                explicitDefaultValue,
+                defaults.HasExplicitDefaultValue,
+                defaults.ExplicitDefaultValue,
                 isMutable: isMutable,
                 scopedKind: ParameterSyntaxUtilities.GetScopedKind(parameterSyntax, parameterType, _diagnostics)
             );

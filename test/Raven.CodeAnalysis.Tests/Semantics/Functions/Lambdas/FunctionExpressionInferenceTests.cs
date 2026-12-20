@@ -2030,6 +2030,16 @@ class C {
 public class FunctionExpressionInferenceDiagnosticsTests : DiagnosticTestBase
 {
     [Fact]
+    public void Lambda_DefaultWithIncompatibleType_ReportsConversionDiagnostic()
+    {
+        const string code = """let f = (age: int = "wrong") => age""";
+        CreateVerifier(code, [
+            new DiagnosticResult(CompilerDiagnostics.ParameterDefaultValueCannotConvert.Id)
+                .WithAnySpan().WithArguments("age", "int")
+        ]).Verify();
+    }
+
+    [Fact]
     public void Lambda_RequiredParameterAfterOptionalParameter_ReportsDiagnostic()
     {
         const string code = "let f = (first: int = 1, second: int) => second";

@@ -208,6 +208,12 @@ parameters must appear after required parameters. A final variadic parameter
 (`params values: int[]` or `values: int[] ...`) may follow optional parameters;
 omitting it supplies an empty parameter collection.
 
+Lambda parameters follow the same rules for default expressions as named
+functions. For example, `(age: int = 20 + 1) => age` declares a default of
+`21`. A nonconstant default reports RAV0318 and an incompatible constant
+reports RAV0319. The callable type at an invocation determines which
+arguments may be omitted.
+
 Default expressions must be compile-time constants and must be implicitly
 convertible to the parameter type. This includes literals such as numbers,
 strings, and `null`, parenthesized literals, and unary `+` or `-` applied to

@@ -312,6 +312,13 @@ For a local function declared inside a lambda, `GetDeclaredSymbol` on a
 local function parameter returns the parameter owned by the local function.
 Querying the outer lambda first leaves this ownership unchanged.
 
+`GetFunctionExpressionParameterSymbol` evaluates a lambda parameter’s
+constant default even before the lambda body is bound. For example, the
+second parameter of `(name: string, age: int = 20 + 1) => age` reports
+`HasExplicitDefaultValue` and an `ExplicitDefaultValue` of `21`. This query
+uses the same constant evaluator as binding. Conversion diagnostics remain
+the responsibility of the binder.
+
 Generic invocation queries infer a synchronous lambda's result from its body
 when the delegate result is a still-unfixed method type parameter. The binder
 preserves parameter hints without converting `match` arms prematurely to that
