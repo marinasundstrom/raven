@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -209,6 +211,81 @@ public sealed class LinearMethodBodyContractTests
         Set(source, "get_IsGenericMethod", false);
         locals.Unbind(local);
         Assert.False(locals.TryCompositionLocal(source, access, capabilities, out _));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, true, true, false)]
+    public void ArgumentSlotsAccountForTheActualReceiver(bool sourceStatic, bool lambda, bool forceInstance, bool expectedStatic)
+    {
+        var source = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+        Set(source, "get_IsStatic", sourceStatic);
+        Set(source, "get_Parameters", ImmutableArray.Create(parameter));
+        var type = Integer();
+        var function = lambda ? new BoundFunctionExpression([], type, new BoundDefaultValueExpression(type), source, type, [], []) : null;
+        var frame = new LinearBodyFrame(source, function, forceInstance);
+
+        Assert.Equal(expectedStatic, frame.IsStatic);
+        Assert.Equal(expectedStatic ? 0 : 1, frame.ArgumentIndex(parameter));
+        Assert.Equal(-1, frame.CaptureIndex(parameter));
+        Set(source, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        Assert.Equal(-1, frame.ArgumentIndex(parameter));
+    }
+
+    [Fact]
+    public void CaptureSnapshotKeepsReceiverAndBaseInTheSameSlot()
+    {
+        var source = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var owner = Named("App", "Example.Child");
+        var parent = Named("App", "Example.Parent");
+        Set(owner, "get_BaseType", parent);
+        Set(source, "get_ContainingType", owner);
+        var local = Make<LocalSymbol>(SymbolKind.Local, "value");
+        Symbol[] captures = [local, owner];
+        var function = new BoundFunctionExpression([], owner, new BoundSelfExpression(owner), source, owner, captures, []);
+        var frame = new LinearBodyFrame(source, function, false);
+        captures[1] = parent;
+
+        Assert.False(frame.IsStatic);
+        Assert.Equal(0, frame.CaptureIndex(local));
+        Assert.Equal(1, frame.ReceiverIndex(owner));
+        Assert.Equal(1, frame.BaseReceiverIndex(parent));
+        Assert.Equal(-1, frame.ReceiverIndex(null));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void FunctionResultPreservesExpressionAndCleanup(bool returnsUnit, bool blockBody)
+    {
+        var source = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var result = Integer();
+        if (returnsUnit)
+            Set(result, "get_SpecialType", SpecialType.System_Unit);
+        var resource = Make<LocalSymbol>(SymbolKind.Local, "resource");
+        var expression = new BoundDefaultValueExpression(result);
+        var original = new BoundExpressionStatement(expression);
+        BoundExpression body = blockBody ? new BoundBlockExpression([original], result, [resource]) : expression;
+        var function = new BoundFunctionExpression([], result, body, source, result, [], []);
+
+        var block = LinearBodyFrame.FunctionBlock(function);
+        var statement = Assert.Single(block.Statements);
+        if (returnsUnit)
+            Assert.Same(expression, Assert.IsType<BoundExpressionStatement>(statement).Expression);
+        else
+            Assert.Same(expression, Assert.IsType<BoundReturnStatement>(statement).Expression);
+        if (body is BoundBlockExpression input)
+        {
+            Assert.Same(resource, Assert.Single(block.LocalsToDispose));
+            Assert.Same(original, Assert.Single(input.Statements));
+        }
+        else
+            Assert.Empty(block.LocalsToDispose);
     }
 
     private static NamedTypeSymbol Integer()

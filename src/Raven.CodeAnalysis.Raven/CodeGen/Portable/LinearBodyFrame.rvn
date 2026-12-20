@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct LinearBodyFrame {
+    private readonly field _source: MethodSymbol
+
+    private readonly field _captures: ImmutableArray<Symbol>
+
+    internal val IsStatic: bool { get; }
+
+    internal init(source: MethodSymbol, function: BoundFunctionExpression?, forceInstance: bool) {
+        _source = source
+        if let body: BoundFunctionExpression = function {
+            _captures = body.CapturedVariables.ToImmutableArray()
+            IsStatic = _captures.IsEmpty && !forceInstance
+        } else {
+            _captures = ImmutableArray<Symbol>.Empty
+            IsStatic = source.IsStatic
+        }
+    }
+
+    internal func ArgumentIndex(parameter: ParameterSymbol) -> int {
+        let ordinal = _source.Parameters.IndexOf(parameter, SymbolEqualityComparer.Default)
+        return if ordinal < 0 || IsStatic {
+            ordinal
+        } else {
+            ordinal + 1
+        }
+    }
+
+    internal func CaptureIndex(symbol: Symbol) -> int =>
+        _captures.IndexOf(symbol, SymbolEqualityComparer.Default)
+
+    internal func ReceiverIndex(receiver: TypeSymbol?) -> int {
+        for i in 0.._captures.Length {
+            if let owner: NamedTypeSymbol = _captures[i] {
+                if SymbolEqualityComparer.Default.Equals(owner, receiver) {
+                    return i
+                }
+            }
+        }
+        return -1
+    }
+
+    internal func BaseReceiverIndex(baseType: TypeSymbol?) -> int {
+        for i in 0.._captures.Length {
+            let owner: NamedTypeSymbol = _captures[i] else {
+                continue
+            }
+            if SymbolEqualityComparer.Default.Equals(owner, _source.ContainingType) &&
+                SymbolEqualityComparer.Default.Equals(owner.BaseType, baseType) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    internal static func FunctionBlock(function: BoundFunctionExpression) -> BoundBlockStatement {
+        let returnsUnit = function.ReturnType.SpecialType == SpecialType.System_Unit
+        if let block: BoundBlockExpression = function.Body {
+            var statements = block.Statements.ToImmutableArray()
+            if !returnsUnit && !statements.IsEmpty {
+                let index = statements.Length - 1
+                if let last: BoundExpressionStatement = statements[index] {
+                    statements = statements.SetItem(index, BoundReturnStatement(last.Expression))
+                }
+            }
+            return BoundBlockStatement(statements, block.LocalsToDispose)
+        }
+
+        let statement: BoundStatement = if returnsUnit {
+            BoundExpressionStatement(function.Body)
+        } else {
+            BoundReturnStatement(function.Body)
+        }
+        return BoundBlockStatement([statement])
+    }
+}

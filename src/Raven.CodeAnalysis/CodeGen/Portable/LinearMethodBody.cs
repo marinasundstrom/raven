@@ -78,8 +78,7 @@ internal sealed class LinearMethodBody(
     internal static bool TryLower(MethodSymbol source, SemanticModel model, SyntaxNode bodySyntax,
         Func<BoundInvocationExpression, bool> permitsConsoleWrite, out LinearMethodBody? lowered, out LinearBodyFailure? failure, EmissionCapabilities? capabilities = null, BoundFunctionExpression? functionBody = null, BoundBlockStatement? preparedBody = null, bool forceFunctionInstance = false)
     {
-        var captures = functionBody?.CapturedVariables.ToArray() ?? [];
-        var isStaticBody = functionBody is not null ? captures.Length == 0 && !forceFunctionInstance : source.IsStatic;
+        var frame = new LinearBodyFrame(source, functionBody, forceFunctionInstance);
         var bodyTypes = new LinearBodyTypes(model.Compilation, capabilities);
         bool ReturnsValue(MethodSymbol method) => bodyTypes.ReturnsValue(method);
         bool TryType(TypeSymbol type, bool result, out EmissionType value) => bodyTypes.TryType(type, result, out value);
@@ -103,7 +102,7 @@ internal sealed class LinearMethodBody(
             (bodySyntax is ClassDeclarationSyntax or StructDeclarationSyntax ||
              bodySyntax is RecordDeclarationSyntax &&
                 (!source.DeclaringSyntaxReferences.IsEmpty || source is SynthesizedDefaultValueTypeConstructorSymbol));
-        var body = preparedBody ?? (functionBody is not null ? FunctionBlock(functionBody) : declarationConstructor
+        var body = preparedBody ?? (functionBody is not null ? LinearBodyFrame.FunctionBlock(functionBody) : declarationConstructor
             ? new BoundBlockStatement([]) : model.Compilation.TryGetSynthesizedMethodBody(source, BoundTreeView.Lowered, out var synthesized) && synthesized is not null
             ? synthesized : bodySyntax is ArrowExpressionClauseSyntax
             ? model.GetBoundNode(bodySyntax, BoundTreeView.Original) is BoundBlockStatement arrowBody
@@ -209,20 +208,6 @@ internal sealed class LinearMethodBody(
         lowered = success ? new(instructions.ToImmutable(), locals.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
         failure = rejected;
         return success;
-
-        static BoundBlockStatement FunctionBlock(BoundFunctionExpression function)
-        {
-            if (function.Body is BoundBlockExpression block)
-            {
-                var statements = block.Statements.ToImmutableArray();
-                if (statements.Length > 0 && statements[^1] is BoundExpressionStatement last &&
-                    function.ReturnType.SpecialType != SpecialType.System_Unit)
-                    statements = statements.SetItem(statements.Length - 1, new BoundReturnStatement(last.Expression));
-                return new BoundBlockStatement(statements, block.LocalsToDispose);
-            }
-            return new BoundBlockStatement(function.ReturnType.SpecialType == SpecialType.System_Unit
-                ? [new BoundExpressionStatement(function.Body)] : [new BoundReturnStatement(function.Body)]);
-        }
 
         bool Reject(string detail, SyntaxNode syntax)
         {
@@ -1196,7 +1181,7 @@ internal sealed class LinearMethodBody(
                 if (capabilities?.AllowsManagedReferences != true ||
                     !(capabilities.Allows(EmissionDeclarationKind.ValueType) && SourceTypePlan.TryCreate(owner, out _, capabilities) || capabilities.AllowsExternalValueInstanceCalls && CallableSignature.IsExternalValue(owner, capabilities.AllowsNestedExternalTypes, capabilities.AllowsInternalExternalSymbols)))
                     return Reject("target does not support value receivers", syntax);
-                if (!isStaticBody && SymbolEqualityComparer.Default.Equals(source.ContainingType, owner) &&
+                if (!frame.IsStatic && SymbolEqualityComparer.Default.Equals(source.ContainingType, owner) &&
                     receiver is null or BoundSelfExpression)
                 {
                     Add(LinearInstructionKind.Receiver, syntax); return true;
@@ -1208,10 +1193,10 @@ internal sealed class LinearMethodBody(
                     // defensive local copy, never an address into closure storage.
                     BoundLocalAccess local when local.Type is NamedTypeSymbol valueType &&
                         (capabilities.AllowsValueCapture(valueType) || TryType(valueType, false, out var captureType) && captureType.Primitive is not null) &&
-                        captures.Any(c => SymbolEqualityComparer.Default.Equals(c, local.Local)) => TemporaryReceiver(local, syntax),
+                        frame.CaptureIndex(local.Local) >= 0 => TemporaryReceiver(local, syntax),
                     BoundParameterAccess parameter when parameter.Type is NamedTypeSymbol valueType &&
                         (capabilities.AllowsValueCapture(valueType) || TryType(valueType, false, out var captureType) && captureType.Primitive is not null) &&
-                        captures.Any(c => SymbolEqualityComparer.Default.Equals(c, parameter.Parameter)) => TemporaryReceiver(parameter, syntax),
+                        frame.CaptureIndex(parameter.Parameter) >= 0 => TemporaryReceiver(parameter, syntax),
                     BoundLocalAccess local => LowerReference(new BoundAddressOfExpression(local)),
                     BoundArrayAccessExpression array => ArrayElementAddress(array),
                     BoundParameterAccess parameter => LowerReference(parameter),
@@ -1249,13 +1234,13 @@ internal sealed class LinearMethodBody(
                     instructions.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: owner));
                 return true;
             }
-            var selfCapture = Array.FindIndex(captures, capture => capture is NamedTypeSymbol type && SymbolEqualityComparer.Default.Equals(type, owner));
+            var selfCapture = frame.ReceiverIndex(owner);
             if (selfCapture >= 0)
             {
                 Add(LinearInstructionKind.LoadCapture, syntax, selfCapture);
                 return true;
             }
-            if (!isStaticBody && owner.IsReferenceType &&
+            if (!frame.IsStatic && owner.IsReferenceType &&
                 source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol { ThisField: { } originalReceiver } &&
                 SymbolEqualityComparer.Default.Equals(originalReceiver.Type, owner))
             {
@@ -1265,7 +1250,7 @@ internal sealed class LinearMethodBody(
                 instructions.Add(new(LinearInstructionKind.LoadField, syntax, Field: originalReceiver));
                 return true;
             }
-            if (isStaticBody || !SymbolEqualityComparer.Default.Equals(source.ContainingType, owner)) return Reject("implicit receiver unavailable", syntax);
+            if (frame.IsStatic || !SymbolEqualityComparer.Default.Equals(source.ContainingType, owner)) return Reject("implicit receiver unavailable", syntax);
             Add(LinearInstructionKind.Receiver, syntax); return true;
         }
 
@@ -1515,7 +1500,7 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.LoadLocal, Syntax(expression), referenceSlot);
                 return true;
             }
-            if (expression is BoundAddressOfExpression { Storage: BoundSelfExpression } && !isStaticBody)
+            if (expression is BoundAddressOfExpression { Storage: BoundSelfExpression } && !frame.IsStatic)
             {
                 Add(LinearInstructionKind.Receiver, Syntax(expression));
                 return true;
@@ -1543,15 +1528,15 @@ internal sealed class LinearMethodBody(
             }
             if (symbol is ParameterSymbol value && value.RefKind == RefKind.None && capabilities.Allows(LinearInstructionKind.ArgumentAddress))
             {
-                int ordinal = source.Parameters.IndexOf(value, 0, source.Parameters.Length, SymbolEqualityComparer.Default);
+                int ordinal = frame.ArgumentIndex(value);
                 if (ordinal < 0) return Reject("captured value parameter address", Syntax(expression));
-                Add(LinearInstructionKind.ArgumentAddress, Syntax(expression), ordinal + (isStaticBody ? 0 : 1)); return true;
+                Add(LinearInstructionKind.ArgumentAddress, Syntax(expression), ordinal); return true;
             }
             if (symbol is ParameterSymbol reference && reference.RefKind is RefKind.Ref or RefKind.Out)
             {
-                int ordinal = source.Parameters.IndexOf(reference, 0, source.Parameters.Length, SymbolEqualityComparer.Default);
+                int ordinal = frame.ArgumentIndex(reference);
                 if (ordinal < 0) return Reject("captured reference parameter", Syntax(expression));
-                Add(LinearInstructionKind.Argument, Syntax(expression), ordinal + (isStaticBody ? 0 : 1)); return true;
+                Add(LinearInstructionKind.Argument, Syntax(expression), ordinal); return true;
             }
             return Reject("only owned locals or ref/out parameter addresses: " + expression.GetType().Name + " (" + symbol?.ToDisplayString() + ")", Syntax(expression));
         }
@@ -1948,21 +1933,19 @@ internal sealed class LinearMethodBody(
                     var nestedParameter = unsupportedCreation.Constructor.Parameters.Select(p => p.Type).OfType<NamedTypeSymbol>().FirstOrDefault(t => t.ContainingType is not null);
                     return Reject("constructor " + unsupportedCreation.Constructor.ContainingType?.ToDisplayString() + "." + unsupportedCreation.Constructor.ToDisplayString() +
                         (nestedParameter is null ? "" : " with nested parameter type " + nestedParameter.ContainingType!.ToDisplayString() + "." + nestedParameter.MetadataName), Syntax(expression));
-                case BoundSelfExpression capturedSelf when Array.FindIndex(captures, capture => capture is NamedTypeSymbol type && SymbolEqualityComparer.Default.Equals(type, capturedSelf.Type)) is var selfIndex && selfIndex >= 0:
+                case BoundSelfExpression capturedSelf when frame.ReceiverIndex(capturedSelf.Type) is var selfIndex && selfIndex >= 0:
                     Add(LinearInstructionKind.LoadCapture, Syntax(expression), selfIndex);
                     return true;
                 case BoundBaseExpression { Receiver: { } receiver } when capabilities?.AllowsClassVirtualSlots == true:
                     return LowerValue(receiver);
                 case BoundBaseExpression capturedBase when capabilities?.AllowsClassVirtualSlots == true &&
-                    Array.FindIndex(captures, capture => capture is NamedTypeSymbol owner &&
-                        SymbolEqualityComparer.Default.Equals(owner, source.ContainingType) &&
-                        SymbolEqualityComparer.Default.Equals(owner.BaseType, capturedBase.Type)) is var baseCapture && baseCapture >= 0:
+                    frame.BaseReceiverIndex(capturedBase.Type) is var baseCapture && baseCapture >= 0:
                     Add(LinearInstructionKind.LoadCapture, Syntax(expression), baseCapture);
                     return true;
-                case BoundBaseExpression baseReceiver when !isStaticBody && capabilities?.AllowsClassVirtualSlots == true &&
+                case BoundBaseExpression baseReceiver when !frame.IsStatic && capabilities?.AllowsClassVirtualSlots == true &&
                     SymbolEqualityComparer.Default.Equals(baseReceiver.Type, source.ContainingType?.BaseType):
                     Add(LinearInstructionKind.Receiver, Syntax(expression)); return true;
-                case BoundSelfExpression self when !isStaticBody &&
+                case BoundSelfExpression self when !frame.IsStatic &&
                     (SymbolEqualityComparer.Default.Equals(self.Type, source.ContainingType) ||
                      self.Type is NamedTypeSymbol selfType && source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol owner &&
                      SymbolEqualityComparer.Default.Equals(selfType.OriginalDefinition, owner)):
@@ -2090,7 +2073,7 @@ internal sealed class LinearMethodBody(
                 case BoundLiteralExpression { Value: int value }:
                     Add(LinearInstructionKind.Constant, Syntax(expression), value); return true;
                 case BoundLocalAccess local:
-                    var captureIndex = Array.FindIndex(captures, capture => SymbolEqualityComparer.Default.Equals(capture, local.Local));
+                    var captureIndex = frame.CaptureIndex(local.Local);
                     if (captureIndex >= 0)
                     {
                         Add(LinearInstructionKind.LoadCapture, Syntax(expression), captureIndex);
@@ -2105,15 +2088,15 @@ internal sealed class LinearMethodBody(
                     instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: dereference.ElementType));
                     return true;
                 case BoundParameterAccess parameter:
-                    var parameterCaptureIndex = Array.FindIndex(captures, capture => SymbolEqualityComparer.Default.Equals(capture, parameter.Parameter));
+                    var parameterCaptureIndex = frame.CaptureIndex(parameter.Parameter);
                     if (parameterCaptureIndex >= 0)
                     {
                         Add(LinearInstructionKind.LoadCapture, Syntax(expression), parameterCaptureIndex);
                         return true;
                     }
-                    var index = source.Parameters.IndexOf(parameter.Parameter, 0, source.Parameters.Length, SymbolEqualityComparer.Default);
+                    var index = frame.ArgumentIndex(parameter.Parameter);
                     if (index < 0) return Reject("captured parameter", Syntax(expression));
-                    Add(LinearInstructionKind.Argument, Syntax(expression), index + (isStaticBody ? 0 : 1));
+                    Add(LinearInstructionKind.Argument, Syntax(expression), index);
                     if (parameter.Parameter.RefKind is RefKind.Ref or RefKind.Out)
                         instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: parameter.Parameter.Type));
                     return true;

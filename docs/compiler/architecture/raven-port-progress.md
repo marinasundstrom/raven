@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable function bodies, captures and argument slots (2026-12-20)
+
+Move function block preparation, capture lookup and argument numbering into
+LinearBodyFrame. Both implementations snapshot captures once and avoid
+allocating predicates for local, parameter and receiver lookup. Preserve
+missing parameter indices, the receiver offset, block cleanup and implicit
+value returns without mutating the input block.
+
+On .NET 11 the C# build, 7,151 parity cases and 281 focused cases passed.
+All 22 isolated Raven method-body cases passed. A temporary compiler copy
+using the Raven frame, type and local helpers at 79 call sites passed 253
+cases. Both Raven component builds passed IL verification. These tests run
+on .NET and do not verify a native neoCLR host.
+
 ## Portable local storage and imported composition producers (2026-12-20)
 
 Move slot allocation, symbol binding and imported composition local
