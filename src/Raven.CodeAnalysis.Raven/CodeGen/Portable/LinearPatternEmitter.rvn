@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearPatternEmitter {
+    val UseGraphemeChar: bool { get; }
+
+    func PatternType(specialType: SpecialType) -> NamedTypeSymbol
+
+    func EmitCandidate(expression: BoundExpression) -> bool
+
+    func BindPattern(designator: BoundDesignator, input: TypeSymbol, syntax: SyntaxNode) -> bool
+
+    func RejectPattern(detail: string, syntax: SyntaxNode) -> bool
+}

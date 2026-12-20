@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive portable pattern evaluation (2026-12-20)
+
+Moved recursive pattern evaluation into `LinearPatterns` in C# and Raven.
+It handles logical tests, comparisons, declarations, property patterns,
+deconstruction and union payloads. An exact payload declaration binds
+without a second runtime type test so nullable payloads remain valid.
+`LinearPatternEmitter` shares the lowering session by reference. Candidate
+expressions, hoisted bindings, diagnostics and special types still use the
+C# driver. Property and array-length reads now share the recursive payload
+step, and deconstruction reads its parameter list once.
+
+On .NET 11, 7,268 C# parity tests and 251 focused C# tests passed. The four
+new C# cases also passed against the isolated Raven evaluator. A temporary
+hybrid compiler redirected 223 calls to Raven components and passed all
+247 baseline cases, verified by name. Both component assemblies passed IL
+verification. Tests included neoCLR planning for structural-union property
+patterns and deconstruction. Native execution and a self-build remain open.
+
 ## Preserve output locals in statement pattern subjects (2026-12-20)
 
 Both binders now bind the subject of an `if let` or `while let` statement

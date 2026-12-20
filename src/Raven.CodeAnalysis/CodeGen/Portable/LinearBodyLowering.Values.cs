@@ -315,7 +315,7 @@ internal partial struct LinearBodyLowering
             case BoundAsExpression safeCast when
                 capabilities?.Allows(LinearInstructionKind.TypeTest) == true &&
                 capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
-                patternReceiver.UsesReferenceStorage(safeCast.Expression.Type) &&
+                patterns.Receiver.UsesReferenceStorage(safeCast.Expression.Type) &&
                 TryType(safeCast.Type, false, out var safeCastType) && capabilities.Allows(safeCastType):
                 // Retain the single evaluated operand across the test. A failed
                 // test (including null) produces the nullable default, not a throw.
@@ -333,7 +333,7 @@ internal partial struct LinearBodyLowering
                 Add(LinearInstructionKind.Label, Syntax(expression), castComplete);
                 return true;
             case BoundIsPatternExpression { Pattern: BoundDeclarationPattern { Designator: BoundDiscardDesignator } tested } typeTest when
-                patternReceiver.CanTest(typeTest.Expression.Type, tested.DeclaredType):
+                patterns.Receiver.CanTest(typeTest.Expression.Type, tested.DeclaredType):
                 if (!LowerValue(typeTest.Expression, atStatementBoundary: atStatementBoundary)) return false;
                 instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: tested.DeclaredType));
                 return true;

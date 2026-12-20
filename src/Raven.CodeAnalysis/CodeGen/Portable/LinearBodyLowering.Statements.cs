@@ -149,7 +149,7 @@ internal partial struct LinearBodyLowering
                     receiver = new BoundConversionExpression(receiver, deconstruction.ReceiverType, conversion);
                 }
                 if (!LowerValue(receiver)) return false;
-                if (patternBindings.Deconstruct(deconstruction, memberAccess, syntax, out var firstOutput) is { } error)
+                if (patterns.Bindings.Deconstruct(deconstruction, memberAccess, syntax, out var firstOutput) is { } error)
                     return Reject(error, syntax);
                 for (var index = 0; index < deconstruction.Arguments.Length; index++)
                 {

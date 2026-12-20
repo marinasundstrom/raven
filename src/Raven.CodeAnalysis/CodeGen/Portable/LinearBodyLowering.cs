@@ -20,9 +20,7 @@ internal partial struct LinearBodyLowering
     private readonly LinearBodyMembers memberAccess;
     private readonly LinearBodyBuilder instructions;
     private readonly LinearBodyLocals locals;
-    private readonly LinearPatternReceiver patternReceiver;
-    private readonly LinearPatternBindings patternBindings;
-    private readonly LinearPatternComparisons comparisons;
+    private readonly LinearPatterns patterns;
     private LinearBodyFailure? rejected;
 
     internal LinearBodyLowering(MethodSymbol source, SemanticModel model, SyntaxNode bodySyntax,
@@ -40,9 +38,7 @@ internal partial struct LinearBodyLowering
         memberAccess = new(source, bodyTypes);
         instructions = new(capabilities);
         locals = new();
-        patternReceiver = new(bodyTypes, locals, instructions);
-        patternBindings = new(bodyTypes, locals, instructions);
-        comparisons = new(bodyTypes, locals, instructions);
+        patterns = new(bodyTypes, memberAccess, locals, instructions);
     }
 
     internal bool TryBuild(BoundBlockStatement? preparedBody, out LinearMethodBody? lowered, out LinearBodyFailure? failure)
