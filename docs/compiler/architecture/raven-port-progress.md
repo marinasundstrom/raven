@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port operator declarations and recover incomplete parameters (2026-12-20)
+
+Both implementations share one signature path for operators and conversions.
+Build the signature array and parameter symbols together, reuse the display
+name and initialize receiver type parameters only for generic extensions.
+Missing annotations now report RAV0921 at the identifier and retain an
+error parameter instead of throwing during a declared-symbol query.
+
+Six recovery cases failed before the fix. On .NET 11 the C# host and the
+host using the Raven type member binder passed the same 457 cases, including
+the union operator check. After simplifying receiver initialization both
+passed 89 focused cases including generic receiver identity and .NET runtime
+tests, plus 7,444 parity cases. IL verification passed. No native neoCLR
+execution was attempted.
+
 ## Port duplicate signature checks and compare generic parameter positions (2026-12-20)
 
 Three regressions showed that renaming method parameters hid duplicate

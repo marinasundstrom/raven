@@ -1,0 +1,185 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    func BindOperatorDeclaration(operatorDecl: OperatorDeclarationSyntax) -> MethodBinder {
+        let token = operatorDecl.OperatorToken
+        let text = OperatorFacts.GetDisplayText(token.Kind)
+        let count = operatorDecl.ParameterList.Parameters.Count
+        let compound = OperatorFacts.GetCompoundAssignmentMetadataName(token.Kind) is not null ||
+            (count == 0 && OperatorFacts.GetInstanceIncrementMetadataName(token.Kind) is not null)
+        ValidateOperatorModifiers(operatorDecl, text, operatorDecl.FuncKeyword, compound)
+
+        let valid = OperatorFacts.TryGetUserDefinedOperatorInfo(operatorDecl, out let info)
+        if !valid {
+            DiagnosticBagExtensions.ReportOperatorParameterCountInvalid(_diagnostics, text,
+                OperatorFacts.GetExpectedParameterCountDescription(token.Kind), operatorDecl.ParameterList.GetLocation())
+        }
+
+        if token.Kind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.BarBarToken or SyntaxKind.AndToken or SyntaxKind.OrToken {
+            DiagnosticBagExtensions.ReportLogicalOperatorRequiresTruthOperators(_diagnostics, text, token.GetLocation())
+        }
+
+        let isAbstract = _containingType.TypeKind == TypeKind.Interface && operatorDecl.Body is null && operatorDecl.ExpressionBody is null
+        return BindOperatorSignature(operatorDecl, token, operatorDecl.ReturnType, if valid then info.MetadataName else text,
+            text, MethodKind.UserDefinedOperator, compound, isAbstract)
+    }
+
+    func BindConversionOperatorDeclaration(conversionDecl: ConversionOperatorDeclarationSyntax) -> MethodBinder {
+        let token = conversionDecl.ConversionKindKeyword
+        let text = OperatorFacts.GetConversionOperatorDisplayText(token.Kind)
+        ValidateOperatorModifiers(conversionDecl, text, token, compound: false)
+        if conversionDecl.ParameterList.Parameters.Count != 1 {
+            DiagnosticBagExtensions.ReportOperatorParameterCountInvalid(_diagnostics, text, "1", conversionDecl.ParameterList.GetLocation())
+        }
+
+        let name = if OperatorFacts.TryGetConversionOperatorMetadataName(conversionDecl, out let metadataName) then metadataName else text
+        return BindOperatorSignature(conversionDecl, token, conversionDecl.ReturnType, name, text, MethodKind.Conversion,
+            compound: false, isAbstract: false)
+    }
+
+    private func ValidateOperatorModifiers(declaration: BaseMethodDeclarationSyntax, text: string, keyword: SyntaxToken, compound: bool) -> () {
+        let modifiers = declaration.Modifiers
+        ReportPartialModifierNotSupported(modifiers, "operator", text)
+        let hasStatic = modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+        let allowsInterface = !compound && declaration is OperatorDeclarationSyntax
+        if _containingType.TypeKind is not (TypeKind.Class or TypeKind.Struct) &&
+            !(allowsInterface && _containingType.TypeKind == TypeKind.Interface) {
+            DiagnosticBagExtensions.ReportOperatorDeclarationMustBeInClassOrStruct(_diagnostics, text, keyword.GetLocation())
+        }
+
+        if compound {
+            if hasStatic {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "static", "compound operator", text, keyword.GetLocation())
+            }
+            if IsExtensionContainer {
+                DiagnosticBagExtensions.ReportOperatorNotSupportedInExtensions(_diagnostics, text, keyword.GetLocation())
+            }
+            if _containingType.IsStatic {
+                DiagnosticBagExtensions.ReportStaticClassCannotContainInstanceMember(_diagnostics, _containingType.Name, text, keyword.GetLocation())
+            }
+            for modifier in modifiers {
+                if modifier.Kind is SyntaxKind.OpenKeyword or SyntaxKind.OverrideKeyword or SyntaxKind.AbstractKeyword {
+                    DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, modifier.Text, "compound operator", text, modifier.GetLocation())
+                }
+            }
+        } else if !hasStatic {
+            DiagnosticBagExtensions.ReportOperatorMustBeStatic(_diagnostics, text, keyword.GetLocation())
+        }
+
+        if AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility()) != Accessibility.Public {
+            DiagnosticBagExtensions.ReportOperatorMustBePublic(_diagnostics, text, keyword.GetLocation())
+        }
+    }
+
+    private func GetOrCreateOperator(declaration: BaseMethodDeclarationSyntax, name: string, kind: MethodKind,
+        compound: bool, isAbstract: bool) -> SourceMethodSymbol {
+        for member in _containingType.GetMembers(name) {
+            if member is SourceMethodSymbol method && method.MethodKind == kind && IsSameEffectiveDeclaration(method, declaration) {
+                return method
+            }
+        }
+
+        return SourceMethodSymbol(name, BindingRuntime.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, _containingType, _containingType,
+            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+            [declaration.GetLocation()], [declaration.GetReference()], isStatic: !compound,
+            methodKind: kind, isAbstract: isAbstract, declaredAccessibility: Accessibility.Public)
+    }
+
+    private func BindOperatorSignature(declaration: BaseMethodDeclarationSyntax, token: SyntaxToken,
+        result: ArrowTypeClauseSyntax?, name: string, text: string, kind: MethodKind, compound: bool, isAbstract: bool) -> MethodBinder {
+        let symbol = GetOrCreateOperator(declaration, name, kind, compound, isAbstract)
+        // Operators have no method type parameter list. Only an extension can supply a receiver prefix.
+        if IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty &&
+            !AreMethodTypeParametersInitialized(symbol.TypeParameters, declaredCount: 0, hasExtension: true) {
+            symbol.SetTypeParameters(CreateExtensionTypeParameters(symbol))
+        }
+
+        let binder = MethodBinder(symbol, self)
+        let returnType = if let clause: ArrowTypeClauseSyntax = result {
+            ResolveTypeSyntaxForSignature(binder, clause.Type, RefKind.None)
+        } else {
+            BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+        }
+        if compound && result is {} annotation && returnType.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void) {
+            DiagnosticBagExtensions.ReportCompoundOperatorMustReturnUnit(_diagnostics, text, annotation.GetLocation())
+        }
+
+        let displayName = if kind == MethodKind.Conversion then text else "operator ${text}"
+        let memberName = GetMemberDisplayName(displayName)
+        ValidateTypeAccessibility(returnType, Accessibility.Public, "operator", memberName,
+            "return", result?.Type.GetLocation() ?? token.GetLocation())
+
+        let syntax = declaration.ParameterList.Parameters
+        let signature = (TypeSymbol, RefKind)[](syntax.Count)
+        let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntax.Count)
+        var seenOptional = false
+        for i in 0..syntax.Count {
+            let parameter = syntax[i]
+            let identifier = parameter.Identifier
+            let parameterName = identifier.ValueText
+            let typeSyntax = parameter.TypeAnnotation?.Type
+            ReportParameterModifierByRefTypeConflictIfNeeded(parameter)
+            let refKind = ParameterSyntaxUtilities.GetRefKind(parameter)
+            if compound && refKind != RefKind.None {
+                DiagnosticBagExtensions.ReportCompoundOperatorParameterMustBeValue(_diagnostics, text, parameter.GetLocation())
+            }
+
+            let declared: TypeSymbol = if let input: TypeSyntax = typeSyntax {
+                ResolveParameterTypeSyntaxForSignature(binder, input, refKind)
+            } else {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_diagnostics, parameterName, identifier.GetLocation())
+                BindingRuntime.ErrorTypeSymbol
+            }
+            let type = VariadicParameters.Normalize(Compilation!, parameter, declared, parameterName, _diagnostics, out let isVarParams)
+            let keyword = parameter.BindingKeyword
+            if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_diagnostics, keyword.Text, parameterName, keyword.GetLocation())
+            }
+
+            ValidateTypeAccessibility(type, Accessibility.Public, "operator", memberName,
+                "parameter '${parameterName}'", typeSyntax?.GetLocation() ?? identifier.GetLocation())
+            signature[i] = (type, refKind)
+            let value = ParameterDefaults.Process(parameter, type, parameterName, _diagnostics, ref seenOptional, context: self)
+            parameters.Add(SourceParameterSymbol(parameterName, type, symbol, _containingType,
+                NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+                [identifier.GetLocation()], [parameter.GetReference()], refKind, value.HasExplicitDefaultValue,
+                value.ExplicitDefaultValue, refKind is RefKind.Ref or RefKind.Out, isVarParams,
+                ParameterSyntaxUtilities.GetScopedKind(parameter, type, _diagnostics)))
+        }
+
+        if let op: OperatorDeclarationSyntax = declaration {
+            if token.Kind is SyntaxKind.TrueKeyword or SyntaxKind.FalseKeyword {
+                if returnType.SpecialType != SpecialType.System_Boolean || signature.Length != 1 ||
+                    signature[0].Item2 != RefKind.None ||
+                    !SymbolEqualityComparer.Default.Equals(signature[0].Item1.GetNonNullableType(), _containingType) {
+                    DiagnosticBagExtensions.ReportTruthOperatorInvalidSignature(_diagnostics, text, op.GetLocation())
+                }
+
+                let partner = if token.Kind == SyntaxKind.TrueKeyword then SyntaxKind.FalseKeyword else SyntaxKind.TrueKeyword
+                if signature.Length != 1 || !HasTruthOperatorPartner(op, partner, signature[0].Item1, binder) {
+                    DiagnosticBagExtensions.ReportTruthOperatorPairRequired(_diagnostics, text, OperatorFacts.GetDisplayText(partner), op.GetLocation())
+                }
+            }
+
+            if op.CheckedKeyword.Kind == SyntaxKind.CheckedKeyword {
+                let valid = OperatorFacts.TryGetUserDefinedOperatorInfo(token.Kind, signature.Length, out let ordinary)
+                ValidateCheckedOperatorPair(op, if valid then ordinary.MetadataName else text, text, returnType, signature, binder, !compound)
+            }
+        } else if declaration is ConversionOperatorDeclarationSyntax conversion && conversion.CheckedKeyword.Kind == SyntaxKind.CheckedKeyword {
+            OperatorFacts.TryGetConversionOperatorMetadataName(token.Kind, out let ordinary)
+            ValidateCheckedOperatorPair(conversion, ordinary, text, returnType, signature, binder, isStatic: true)
+        }
+
+        CheckForDuplicateSignature(name, displayName, signature, token.GetLocation(), declaration,
+            conversionReturnType: if kind == MethodKind.Conversion then returnType else null)
+        symbol.SetReturnType(returnType)
+        symbol.SetParameters(parameters.MoveToImmutable())
+        return binder
+    }
+}

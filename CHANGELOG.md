@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a crash when an operator or conversion parameter lacks a type.
+  Raven now reports `RAV0921` at the parameter name and preserves the
+  incomplete signature for semantic queries.
+
 - Fixed missed duplicate method diagnostics (`RAV0111`) when declarations
   rename generic parameters used directly, in arrays or in generic types.
   Duplicate source methods now report the diagnostic on later declarations

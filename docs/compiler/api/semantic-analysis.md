@@ -1035,6 +1035,13 @@ local function body retains its own control-flow analysis and diagnostics.
 This is shared .NET/neoCLR compiler behavior; no target encoding changes.
 
 
+### Missing operator parameter types
+
+`GetDeclaredSymbol` preserves an operator or conversion method and its
+parameter positions when a type annotation is missing. The affected
+parameter has `TypeKind.Error`. Diagnostic `RAV0921` points to its name.
+Checked declarations and instance compound operators use the same recovery.
+
 ### Missing indexer parameter types
 
 Preliminary declaration flags a missing indexer parameter type annotation.

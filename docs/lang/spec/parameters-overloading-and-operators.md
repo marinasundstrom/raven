@@ -163,7 +163,9 @@ Supported static operator tokens are `+`, `-`, `*`, `/`, `%`, `^`, `&`, `|`,
 `<<`, `>>`, `>>>`, `true`, `false`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `~`, `++`, `--`.
 Operators mirror methods: they take a parenthesized parameter list, optional
 return-type arrow, and either a block body or expression body. The parameter
-count must match the chosen operator (unary or binary). Operator declarations
+count must match the chosen operator (unary or binary). Each operator or
+conversion parameter requires an explicit type annotation (`RAV0921`).
+Operator declarations
 are supported in classes, structs, and [extensions](extensions.md#static-operators).
 
 ```raven
