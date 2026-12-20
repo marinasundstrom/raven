@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering rejects untyped receivers and instance property
+  accessors without a containing type. Nested parentheses around a value
+  receiver no longer repeat the target checks for each level.
+
 - Portable array lowering now reports an untyped index as unsupported
   instead of throwing while inspecting its type.
 

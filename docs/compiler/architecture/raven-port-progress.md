@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable receiver and indexer lowering (2026-12-20)
+
+Ported property, indexer and instance receiver lowering into parallel
+`LinearReceivers` helpers. The session provides recursive evaluation,
+addressing and compilation-specific array projection checks. Parentheses
+around a value receiver are unwrapped iteratively after checking target
+support once. Both implementations reject missing instance accessor owners
+and untyped reference receivers before evaluation.
+
+On .NET 11 all 178 baseline cases, 186 focused C# cases and 7,290 C#
+parity cases passed. The eight new shared cases also passed against the
+isolated Raven helper. A temporary hybrid host redirected 199 references
+and passed the 178 baseline cases. Both component assemblies passed IL
+verification. Native neoCLR execution and self-hosting remain unverified.
+
 ## Portable reference lowering (2026-12-20)
 
 Moved managed reference and indirect address lowering into parallel

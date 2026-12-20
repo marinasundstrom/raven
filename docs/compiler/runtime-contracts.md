@@ -1,3 +1,12 @@
+> **Portable receiver lowering, 2026-12-20.** Parentheses preserve the
+> storage of a value receiver. A writable field or ordinary local provides
+> its own address. Readonly fields, constants, captured values and getter
+> results use a temporary copy evaluated once before the arguments. An
+> instance property accessor needs a containing type. The planner rejects
+> a missing owner or untyped reference receiver before evaluating it.
+> Array projections still use the compilation’s configured runtime shape
+> and implicit reference conversions.
+
 > **Portable array lowering, 2026-12-20.** An index must have a bound
 > type before the planner evaluates the receiver. An untyped index fails
 > planning at the access site. Reads and stores evaluate the receiver and

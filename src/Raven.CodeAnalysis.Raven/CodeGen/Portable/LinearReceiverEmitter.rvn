@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearReceiverEmitter {
+    func ReceiverValue(expression: BoundExpression) -> bool
+
+    func ReceiverReference(expression: BoundExpression) -> bool
+
+    func ReceiverArrayAddress(array: BoundArrayAccessExpression) -> bool
+
+    func ReceiverFieldAddress(receiver: BoundExpression?, member: FieldSymbol, syntax: SyntaxNode) -> bool
+
+    func ProjectsArray(array: ArrayTypeSymbol, owner: NamedTypeSymbol) -> bool
+
+    func RejectReceiver(detail: string, syntax: SyntaxNode) -> bool
+}
