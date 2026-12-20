@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port contextual binding, lambda rebinding and cache invalidation (2026-12-20)
+
+Both sources walk the parent chain directly, share subtree invalidation and
+leave the enclosing delegate type intact when refreshing a body. Removing a
+bound node already evicts the lambda symbol and its creation marker. Avoid
+repeating those removals. Record nullable outputs for unsuccessful lookups
+and preserve the reentrancy guard through cleanup.
+
+The member initializer opens a non-reporting scope only for a query. Raven
+currently rejects nullable resources in `use` declarations, including the
+optional diagnostic scope used by the original C# code. Both sources now
+acquire the scope only on the path that needs it. The two existing negative
+tests still apply. The Raven probe warns on non-null assertions for the
+validated initializer parents and containing symbol.
+
+All 316 focused tests passed on C# and on a temporary .NET hybrid host with
+84 SemanticModel methods routed to IL-verified Raven code. This includes
+.NET and neoCLR initializer semantics on the .NET host. The 31 disposal
+tests and 7,426 C# parity checks also passed.
+
 ## Port binding roots and isolate statement queries (2026-12-20)
 
 Ported statement and contextual binding roots and binder parent anchors.
