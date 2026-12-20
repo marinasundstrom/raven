@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Classic await suspension and resumption (2026-12-20)
+
+Extract AsyncSuspensionLowering in C# and port it to Raven. Record resume
+points with their guard paths. Build the schedule and resume blocks directly
+without a per-await iterator or callback. Copy the awaiter to a local and
+clear its field before checking cancellation or calling GetResult. The
+builder signature still controls by-reference arguments and heap machines
+use an addressable local when required.
+
+On .NET 11, 7,054 C# parity tests and 178 focused tests passed. The fault
+regression checked the original exception and cleared field on both machine
+layouts. The isolated Raven component passed IL verification and 259 shared
+tests with the earlier dictionary visitor adapter. Another 35 neoCLR profile
+and symbol tests passed. Full Raven integration and native neoCLR execution
+remain unverified.
+
 ## Classic async expression rewriting (2026-12-20)
 
 Port AsyncExpressionRewriter and share the generated node visitors for

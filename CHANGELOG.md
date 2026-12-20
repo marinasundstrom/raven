@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Classic .NET async state machines now release the saved awaiter before
+  calling `GetResult`, including when the call throws.
+
 - Preserve checked conversions in classic .NET async methods when operands
   move into state-machine fields. After `await`, `checked((byte)value)` now
   throws `OverflowException` for 256. Rewriting constructor arguments also

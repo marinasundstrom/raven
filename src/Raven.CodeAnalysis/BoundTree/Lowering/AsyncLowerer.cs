@@ -634,10 +634,7 @@ internal static class AsyncLowerer
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
-        private readonly List<AsyncResumePoint> _dispatches = new();
-        private int _nextState;
-        private int _nextAwaitResultId;
-        private int _nextAwaiterLocalId;
+        private readonly AsyncSuspensionLowering _suspensions;
         private readonly Stack<BoundBlockStatement> _tryBlocks = new();
         private readonly Dictionary<BoundBlockStatement, BoundBlockStatement> _blockMap = new(ReferenceEqualityComparer.Instance);
 
@@ -648,8 +645,7 @@ internal static class AsyncLowerer
         {
             _stateMachine = stateMachine;
             _builderMembers = builderMembers;
-            _nextAwaitResultId = 0;
-            _nextAwaiterLocalId = 0;
+            _suspensions = new AsyncSuspensionLowering(stateMachine, builderMembers, stateMachine.Compilation.Options.PropagateAsyncCancellation);
             if (deferCompletion)
             {
                 CompletionLabel = new AsyncProtectedRegionExitLabelSymbol(
@@ -676,9 +672,9 @@ internal static class AsyncLowerer
 
         public LabelSymbolImplementation? CompletionLabel { get; }
         public SourceLocalSymbol? CompletionResult { get; }
-        public LabelSymbolImplementation? CancellationLabel { get; private set; }
+        public LabelSymbolImplementation? CancellationLabel => _suspensions.CancellationLabel;
 
-        public ImmutableArray<AsyncResumePoint> Dispatches => _dispatches.ToImmutableArray();
+        public ImmutableArray<AsyncResumePoint> Dispatches => _suspensions.Points.ToImmutableArray();
 
         public BoundBlockStatement Rewrite(BoundBlockStatement body)
         {
@@ -687,7 +683,7 @@ internal static class AsyncLowerer
 
             Storage.Capture(body);
             var rewritten = RewriteBlockStatement(body, appendDisposeStatements: false);
-            AsyncStateDispatch.RemapGuards(_dispatches, _blockMap);
+            AsyncStateDispatch.RemapGuards(_suspensions.Points, _blockMap);
             return rewritten;
         }
 
@@ -1085,7 +1081,7 @@ internal static class AsyncLowerer
                     isCompleted);
             }
 
-            return LowerAwaitExpressionToBlock(node);
+            return _suspensions.Lower(node, GetCurrentGuardPath());
         }
 
         public override BoundNode? VisitTryExpression(BoundTryExpression node)
@@ -1093,7 +1089,7 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            var dispatchCount = _dispatches.Count;
+            var dispatchCount = _suspensions.Points.Count;
             var guardPlaceholder = new BoundBlockStatement(Array.Empty<BoundStatement>());
             _tryBlocks.Push(guardPlaceholder);
 
@@ -1104,7 +1100,7 @@ internal static class AsyncLowerer
             // Match and other expression lowering can hide an await from a
             // shape-based pre-scan. The authoritative signal is whether visiting
             // this try operand actually introduced a suspension state.
-            var containsAwait = _dispatches.Count > dispatchCount;
+            var containsAwait = _suspensions.Points.Count > dispatchCount;
 
             if (containsAwait)
             {
@@ -1251,232 +1247,6 @@ internal static class AsyncLowerer
             }
 
             return node;
-        }
-
-        private BoundExpression LowerAwaitExpressionToBlock(BoundAwaitExpression awaitExpression)
-        {
-            var statements = new List<BoundStatement>();
-            SourceLocalSymbol? resultLocal = null;
-
-            var resultType = awaitExpression.ResultType ?? _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit);
-            resultType = SubstituteAsyncMethodTypeParameters(resultType);
-
-            if (resultType.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit)
-            {
-                resultLocal = CreateAwaitResultLocal(resultType);
-                var declarator = new BoundVariableDeclarator(resultLocal, initializer: null);
-                statements.Add(new BoundLocalDeclarationStatement(new[] { declarator }));
-            }
-
-            statements.AddRange(LowerAwaitExpression(awaitExpression, getResult =>
-            {
-                if (resultLocal is null)
-                    return new BoundStatement[] { new BoundExpressionStatement(getResult) };
-
-                var localAccess = new BoundLocalAccess(resultLocal);
-
-                var assignment = new BoundLocalAssignmentExpression(resultLocal, localAccess, getResult, _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit));
-                return new BoundStatement[] { new BoundExpressionStatement(assignment) };
-            }));
-
-            BoundExpression resultExpression;
-            if (resultLocal is not null)
-            {
-                resultExpression = new BoundLocalAccess(resultLocal);
-            }
-            else
-            {
-                var unitType = _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit);
-                resultExpression = new BoundUnitExpression(unitType);
-            }
-
-            statements.Add(new BoundExpressionStatement(resultExpression));
-
-            var unit = _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit);
-            return new BoundBlockExpression(statements, unit);
-        }
-
-        private IEnumerable<BoundStatement> LowerAwaitExpression(
-            BoundAwaitExpression awaitExpression,
-            Func<BoundInvocationExpression, IEnumerable<BoundStatement>> createResumeStatements)
-        {
-            var state = _nextState++;
-            var awaiterType = SubstituteAsyncMethodTypeParameters(awaitExpression.AwaiterType);
-            var awaiterField = _stateMachine.AddHoistedLocal($"<>awaiter{state}", awaiterType);
-            var resumeLabel = CreateLabel(_stateMachine, $"state{state}");
-            var guardPath = GetCurrentGuardPath();
-            _dispatches.Add(new AsyncResumePoint(state, resumeLabel, guardPath));
-
-            var awaiterStore = CreateAwaiterStoreStatement(awaitExpression, awaiterField);
-            yield return awaiterStore;
-
-            var condition = CreateIsCompletedAccess(awaitExpression, awaiterField);
-
-            var scheduleStatements = new List<BoundStatement>
-            {
-                CreateStateAssignment(_stateMachine, state),
-                CreateAwaitOnCompletedStatement(awaitExpression, awaiterField),
-                new BoundReturnStatement(null)
-            };
-
-            var ifStatement = new BoundIfStatement(
-                condition,
-                new BoundBlockStatement(Array.Empty<BoundStatement>()),
-                new BoundBlockStatement(scheduleStatements));
-
-            yield return ifStatement;
-
-            var resumeStatements = new List<BoundStatement>
-            {
-                CreateStateAssignment(_stateMachine, -1)
-            };
-
-            var awaiterLocal = CreateAwaiterLocal(awaiterType);
-            var awaiterDeclarator = new BoundVariableDeclarator(awaiterLocal, initializer: null);
-            resumeStatements.Add(new BoundLocalDeclarationStatement(new[] { awaiterDeclarator }));
-
-            var awaiterFieldAccess = new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), awaiterField);
-
-            var awaiterLocalAccess = new BoundLocalAccess(awaiterLocal);
-
-            var captureAwaiter = new BoundLocalAssignmentExpression(awaiterLocal, awaiterLocalAccess, awaiterFieldAccess, _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit));
-            resumeStatements.Add(new BoundExpressionStatement(captureAwaiter));
-
-            var awaiterAccess = new BoundLocalAccess(awaiterLocal);
-            if (_stateMachine.Compilation.Options.PropagateAsyncCancellation)
-            {
-                CancellationLabel ??= new AsyncProtectedRegionExitLabelSymbol(
-                    "cancel", _stateMachine.MoveNextMethod, _stateMachine, _stateMachine.ContainingNamespace,
-                    [Location.None], []);
-                var isCancelled = AsyncCancellationProtocol.FindIsCancelled(awaiterType)!;
-                // Leave source scopes before publishing cancellation after required cleanup.
-                var clearCancelledAwaiter = new BoundFieldAssignmentExpression(
-                    new BoundSelfExpression(_stateMachine), awaiterField,
-                    new BoundDefaultValueExpression(awaiterField.Type),
-                    _stateMachine.Compilation.UnitTypeSymbol, requiresReceiverAddress: _stateMachine.IsValueType);
-                resumeStatements.Add(new BoundIfStatement(new BoundMemberAccessExpression(awaiterAccess, isCancelled),
-                    new BoundBlockStatement([
-                        new BoundAssignmentStatement(clearCancelledAwaiter),
-                        new BoundGotoStatement(CancellationLabel)
-                    ])));
-            }
-            var getResult = CreateGetResultInvocation(awaitExpression, awaiterAccess);
-            resumeStatements.AddRange(createResumeStatements(getResult));
-            var unitType = _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit);
-            var clearAwaiterField = new BoundFieldAssignmentExpression(
-                new BoundSelfExpression(_stateMachine),
-                awaiterField,
-                new BoundDefaultValueExpression(awaiterField.Type),
-                unitType,
-                requiresReceiverAddress: _stateMachine.IsValueType);
-            resumeStatements.Add(new BoundAssignmentStatement(clearAwaiterField));
-
-            yield return new BoundLabeledStatement(resumeLabel, new BoundBlockStatement(resumeStatements));
-        }
-
-        private SourceLocalSymbol CreateAwaitResultLocal(TypeSymbol type)
-        {
-            var name = $"<>awaitResult{_nextAwaitResultId++}";
-            type = SubstituteAsyncMethodTypeParameters(type);
-            return new SourceLocalSymbol(
-                name,
-                type,
-                isMutable: true,
-                _stateMachine.MoveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-        }
-
-        private SourceLocalSymbol CreateAwaiterLocal(TypeSymbol type)
-        {
-            var name = $"<>awaiterLocal{_nextAwaiterLocalId++}";
-            type = SubstituteAsyncMethodTypeParameters(type);
-            return new SourceLocalSymbol(
-                name,
-                type,
-                isMutable: true,
-                _stateMachine.MoveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-        }
-
-        private BoundStatement CreateAwaiterStoreStatement(BoundAwaitExpression awaitExpression, SourceFieldSymbol awaiterField)
-        {
-            var getAwaiter = new BoundInvocationExpression(
-                awaitExpression.GetAwaiterMethod,
-                Array.Empty<BoundExpression>(),
-                awaitExpression.Expression);
-
-            var receiver = new BoundSelfExpression(_stateMachine);
-            var assignment = new BoundFieldAssignmentExpression(
-                receiver,
-                awaiterField,
-                getAwaiter,
-                _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit),
-                requiresReceiverAddress: _stateMachine.IsValueType);
-            return new BoundAssignmentStatement(assignment);
-        }
-
-        private BoundExpression CreateIsCompletedAccess(BoundAwaitExpression awaitExpression, SourceFieldSymbol awaiterField)
-        {
-            var awaiterAccess = new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), awaiterField);
-            return new BoundMemberAccessExpression(awaiterAccess, awaitExpression.IsCompletedProperty);
-        }
-
-        private BoundInvocationExpression CreateGetResultInvocation(BoundAwaitExpression awaitExpression, BoundExpression awaiterReceiver)
-        {
-            return new BoundInvocationExpression(
-                awaitExpression.GetResultMethod,
-                Array.Empty<BoundExpression>(),
-                awaiterReceiver,
-                requiresReceiverAddress: awaitExpression.AwaiterType.IsValueType);
-        }
-
-        private BoundStatement CreateAwaitOnCompletedStatement(BoundAwaitExpression awaitExpression, SourceFieldSymbol awaiterField)
-        {
-            var awaitMethod = _builderMembers.AwaitOnCompleted
-                ?? throw new InvalidOperationException("Async builder is missing AwaitOnCompleted/AwaitUnsafeOnCompleted.");
-
-            if (awaitMethod.IsGenericMethod)
-            {
-                var awaiterType = SubstituteAsyncMethodTypeParameters(awaitExpression.AwaiterType);
-                awaitMethod = awaitMethod.Construct(awaiterType, _stateMachine);
-            }
-
-            var builderAccess = new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), _builderMembers.BuilderField);
-            BoundExpression awaiterAddress = awaitMethod.Parameters[0].RefKind == RefKind.None
-                ? new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), awaiterField)
-                : new BoundAddressOfExpression(awaiterField, awaiterField.Type, new BoundSelfExpression(_stateMachine));
-            var stateByRef = awaitMethod.Parameters[1].RefKind != RefKind.None;
-            var stateLocal = !_stateMachine.IsValueType && stateByRef ? CreateAwaiterLocal(_stateMachine) : null;
-            BoundExpression thisAddress = !stateByRef ? new BoundSelfExpression(_stateMachine)
-                : stateLocal is null ? new BoundAddressOfExpression(_stateMachine, _stateMachine)
-                : new BoundAddressOfExpression(stateLocal, _stateMachine);
-
-            var invocation = new BoundInvocationExpression(
-                awaitMethod,
-                new BoundExpression[] { awaiterAddress, thisAddress },
-                builderAccess,
-                requiresReceiverAddress: _builderMembers.BuilderField.Type.IsValueType);
-
-            if (stateLocal is null)
-                return new BoundExpressionStatement(invocation);
-            return new BoundBlockStatement(new BoundStatement[] {
-                new BoundLocalDeclarationStatement(new[] { new BoundVariableDeclarator(stateLocal, new BoundSelfExpression(_stateMachine)) }),
-                new BoundExpressionStatement(invocation)
-            });
-        }
-
-        private TypeSymbol SubstituteAsyncMethodTypeParameters(TypeSymbol type)
-        {
-            if (type is null)
-                return _stateMachine.Compilation.ErrorTypeSymbol;
-
-            return _stateMachine.SubstituteAsyncMethodTypeParameters(type);
         }
 
         private TypeSymbol SubstituteStateMachineTypeParameters(TypeSymbol type)

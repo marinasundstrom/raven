@@ -297,6 +297,13 @@ Classic async lowering (runtime-async off):
   state-machine fields. It evaluates initializers in declaration order even
   when only some locals move to fields. Rewriting an ordinary initializer
   preserves its fixed-address and pinning information.
+- Each classic .NET suspension records a resume label and its enclosing
+  protected regions. The builder signature determines whether the awaiter
+  and state machine are passed by reference. A heap machine uses a local
+  when the builder needs its address. On resumption, the compiler copies
+  the awaiter into a local and clears the field before checking cancellation
+  or calling `GetResult`. A throwing awaiter therefore leaves no stale
+  reference in that field.
 - Classic .NET async lowering visits expression lists before building the
   resume dispatch table. Rewriting an operand preserves checked conversions
   and nullable suppression. Construction visits the receiver, arguments and
