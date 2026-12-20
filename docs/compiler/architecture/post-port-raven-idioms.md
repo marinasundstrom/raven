@@ -373,12 +373,13 @@ and validate each adoption with shared tests rather than applying a blanket rewr
 
 ## Native neoCLR host preparation
 
-After bootstrapping, review host dependencies and explicit absence/failure
+After the [compatibility package and C# lock](bootstrap-procedure.md#long-term-goal),
+review host dependencies and explicit absence/failure
 contracts under the [native-host architecture plan](bootstrap-procedure.md#host-portability-architecture).
 Keep conditional compilation at platform boundaries, inventory missing neoCLR
-APIs, and consider `Optional`/`Result` at host-service boundaries. This is a
-behavior-preserving host migration, not a change to compiled programs' nullable
-or exception semantics. Validate absence, failure, cancellation, cleanup and
+APIs, and use `Optional`/`Result` throughout shared compiler code. Keep .NET
+exception translation in adapters. Preserve the nullable and exception
+semantics of compiled programs. Validate absence, failure, cancellation, cleanup and
 success paths before replacing an existing contract.
 
 ## Metadata normalization traversal

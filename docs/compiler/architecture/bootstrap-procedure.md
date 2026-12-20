@@ -1,9 +1,38 @@
 # Staged bootstrap procedure
 
-Author direction, 2026-10-31: port the compiler to Raven while maintaining the
-original C# implementation alongside it. Establish behavioral parity and reliable
-self-hosting before freezing C# development. Continue toward idiomatic Raven,
-then move the compiler host to neoCLR by implementing the APIs it needs there.
+## Long-term goal
+
+One Raven compiler source tree should build and run on .NET and neoCLR.
+Write the shared compiler against neoCLR library conventions. On .NET, a
+compatibility package and compiler rewriter provide those contracts over the
+.NET libraries. The compiler host and the target of programs it compiles remain
+independent. .NET stays the default output target.
+
+The five stages below reflect the author’s 2026-12-20 direction. We are in
+stage 1. The numbered procedure sections below describe the work within and
+across stages.
+
+1. **Bootstrap on .NET.** Port `Raven.CodeAnalysis` directly to Raven and
+   stabilize the C# implementation alongside it. Run the existing C# tests
+   against both, repair shared defects in both and qualify a reproducible
+   Raven self-rebuild before changing the compiler’s library model.
+2. **Build the neoCLR compatibility package for .NET, then lock C#.**
+   Implement the .NET rewriter in the C# compiler. Port it to the Raven
+   compiler and prove the same programs work through both compilers. Verify
+   the Raven compiler can rebuild itself with the compatibility package.
+   Only then freeze the C# source and artifacts as the trusted bootstrap seed.
+3. **Make the Raven compiler idiomatic for neoCLR.** Migrate shared code to
+   the neoCLR-style APIs, native Raven features and explicit outcomes without
+   exceptions. Implement missing platform APIs in neoCLR alongside their
+   contract tests. Keep the .NET build working throughout.
+4. **Build and run the Raven compiler on both platforms.** Compile the same
+   sources for .NET and neoCLR. Run each build on its intended runtime,
+   exercise self-rebuilds and verify supported output targets separately.
+5. **Benchmark both builds.** Use the same versioned inputs and verify output
+   correctness before comparing cold startup, clean compilation, incremental
+   edits, throughput, allocations and peak memory. Record runtime and compiler
+   revisions, hardware, flags, warmup and repeated measurements. Compare the
+   .NET build with the locked C# seed where workloads are equivalent.
 
 The active component map, shared C# test harness and defect ledger are tracked in
 [Raven compiler source port](raven-port-progress.md).
@@ -609,10 +638,42 @@ freezing C# development, require:
 - a retained C# compiler artifact and source revision capable of rebuilding the
   accepted Raven compiler, with exact dependency and toolchain provenance.
 
-## 5. Freeze C# and evolve idiomatic Raven
+## 5. Build the compatibility layer before freezing C#
 
-After parity and self-hosting qualification, freeze the C# codebase as the trusted
-reference and bootstrap seed. Normal compiler development then continues in the
+The shared compiler should read as if it uses the neoCLR class library.
+Provide a neoCLR compatibility package for .NET with the corresponding
+contracts. Keep the native build bound to neoCLR libraries. Resolve the
+compatibility surface by symbol identity so unrelated types with the same
+name and ordinary .NET programs retain their existing semantics.
+
+For each API choose a direct .NET mapping when behavior matches, an adapter
+when a boundary needs translation, or a real .NET implementation when the
+contract requires one. The choice remains open per API. The .NET rewriter
+must preserve evaluation order, generic arguments, aliasing and observable
+behavior. Keep the mappings in the .NET backend and package, outside shared
+binding and semantic algorithms.
+
+Start with collection contracts such as `List<T>` and `MutableList<T>`.
+A read-only view omits mutation operations but may reflect changes through
+a mutable alias. Provide explicit conversions to and from .NET equivalents.
+Specify whether each conversion shares storage or copies it. Test mutation
+visibility, element order, empty inputs and failure behavior for each form.
+Do not expose a mutable .NET collection through a read-only contract.
+
+Use `Optional<T>` for ordinary absence and `Result<T, E>` for fallible
+operations. Keep exceptions out of the shared Raven compiler implementation.
+Translate .NET exceptions at the adapter boundary, preserve cancellation and
+cleanup, and retain diagnostics and defect context. The compiler must still
+support the source language’s exception semantics where the output target
+supports them.
+
+Before locking C#, run the same contract tests through the C# and Raven
+rewriters, verify .NET consumer interoperability and repeat the clean
+self-rebuild with the package and mapping revisions recorded. Verify the
+seed can build the Raven compiler without depending on its own output.
+
+After these checks, freeze the C# codebase as the trusted reference and
+bootstrap seed. Normal compiler development then continues in the
 Raven codebase. Keep the C# source, artifacts and tests available for reproduction
 and historical comparison; freezing does not mean deleting them.
 
@@ -667,16 +728,14 @@ policy in the compiler. Track temporary adapters and the capability that will
 replace them. Reflection, dynamic loading and macro execution need explicit
 capability/error contracts, not silent omission when unavailable.
 
-neoCLR prefers `Optional` and `Result` over nullable values and exceptions. Review
-host-service boundaries accordingly: distinguish ordinary absence, recoverable
+The idiomatic Raven compiler uses `Optional` and `Result` across shared code
+and host services. Distinguish ordinary absence, recoverable
 failure, cancellation and compiler defects. Specify how .NET null/exception
 outcomes map into those contracts, including diagnostic details, cleanup and
 resource ownership. Do not collapse cancellation or internal bugs into ordinary
-absence. Adopt explicit absence/failure results in shared internals only as
-separately tested changes after the direct port; translate at host adapters where
-that is sufficient. This preference does not change the nullable or exception
-semantics of source programs being compiled, nor authorize a blanket rewrite of
-the .NET public compiler API.
+absence. Migrate shared internals in tested slices after locking C#. Preserve
+the nullable and exception semantics of source programs and the public .NET
+compiler API.
 
 Validate host contracts against .NET and native neoCLR implementations, then
 qualify compiler behavior for each supported host/output-target combination.
