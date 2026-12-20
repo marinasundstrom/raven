@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Recursive callbacks use the same frame, locals, instruction stream and failure site.
+internal partial struct LinearBodyLowering {
+    private readonly field source: MethodSymbol
+
+    private readonly field model: SemanticModel
+
+    private readonly field bodySyntax: SyntaxNode
+
+    private readonly field permitsConsoleWrite: (BoundInvocationExpression) -> bool
+
+    private readonly field capabilities: EmissionCapabilities?
+
+    private readonly field functionBody: BoundFunctionExpression?
+
+    private readonly field frame: LinearBodyFrame
+
+    private readonly field bodyTypes: LinearBodyTypes
+
+    private readonly field memberAccess: LinearBodyMembers
+
+    private readonly field instructions: LinearBodyBuilder
+
+    private readonly field locals: LinearBodyLocals
+
+    private readonly field patterns: LinearPatterns
+
+    private readonly field arrays: LinearArrayLowering
+
+    private readonly field references: LinearReferences
+
+    private readonly field receivers: LinearReceivers
+
+    private readonly field operands: LinearOperandLowering
+
+    private readonly field statementLowering: LinearStatementLowering
+
+    private readonly field conditionalValues: LinearConditionalValues
+
+    private readonly field typeTests: LinearTypeTests
+
+    private readonly field construction: LinearConstruction
+
+    private readonly field calls: LinearCalls
+
+    private readonly field operators: LinearOperators
+
+    private readonly field indexValues: LinearIndexValues
+
+    private readonly field patternAssignments: LinearPatternAssignments
+
+    private field rejected: LinearBodyFailure?
+
+    internal init(source: MethodSymbol, model: SemanticModel, bodySyntax: SyntaxNode,
+        permitsConsoleWrite: (BoundInvocationExpression) -> bool, capabilities: EmissionCapabilities?,
+        functionBody: BoundFunctionExpression?, forceFunctionInstance: bool) : self() {
+        self.source = source
+        self.model = model
+        self.bodySyntax = bodySyntax
+        self.permitsConsoleWrite = permitsConsoleWrite
+        self.capabilities = capabilities
+        self.functionBody = functionBody
+        frame = LinearBodyFrame(source, functionBody, forceFunctionInstance)
+        bodyTypes = LinearBodyTypes(model.Compilation, capabilities)
+        memberAccess = LinearBodyMembers(source, bodyTypes)
+        instructions = LinearBodyBuilder(capabilities)
+        locals = LinearBodyLocals()
+        patterns = LinearPatterns(bodyTypes, memberAccess, locals, instructions)
+        typeTests = LinearTypeTests(bodyTypes, instructions)
+        construction = LinearConstruction(bodyTypes, memberAccess, instructions)
+        calls = LinearCalls(source, bodyTypes, memberAccess, instructions)
+        operators = LinearOperators(bodyTypes, memberAccess, locals, instructions)
+        indexValues = LinearIndexValues(source, model.Compilation, capabilities)
+        conditionalValues = LinearConditionalValues(bodyTypes, memberAccess, locals, instructions)
+        arrays = LinearArrayLowering(bodyTypes, memberAccess, locals, instructions, model.Compilation)
+        references = LinearReferences(source, frame, bodyTypes, memberAccess, locals, instructions)
+        receivers = LinearReceivers(source, frame, bodyTypes, memberAccess, locals, instructions)
+        operands = LinearOperandLowering(bodyTypes, locals, instructions, model.Compilation)
+        patternAssignments = LinearPatternAssignments(source, bodyTypes, memberAccess, patterns.Bindings, instructions)
+        statementLowering = LinearStatementLowering(source, bodyTypes, instructions,
+            LinearLocalDeclarations(source, bodyTypes, locals, instructions),
+            LinearAssignments(source, bodyTypes, memberAccess, locals, instructions), patternAssignments)
+    }
+
+    internal func TryBuild(preparedBody: BoundBlockStatement?, out lowered: LinearMethodBody?, out failure: LinearBodyFailure?) -> bool {
+        let preparation = LinearBodyPreparation.Create(model, source, bodySyntax, preparedBody, functionBody, capabilities)
+        let success = if let body: BoundBlockStatement = preparation.Body {
+            (preparation.BeforeBase is not {} before || LowerStatements(before)) && LowerBaseInitializer() && LowerBody(body)
+        } else {
+            Reject("lowered block body unavailable", bodySyntax)
+        }
+        if success {
+            return instructions.TryBuild(locals, out lowered, out failure)
+        }
+        lowered = null
+        failure = rejected
+        return false
+    }
+
+    private func LowerBaseInitializer() -> bool {
+        if !LinearConstructorCall.TryResolve(source, capabilities, out let call, out let detail) {
+            return Reject(detail ?? "constructor initializer unavailable", bodySyntax)
+        }
+        let target: MethodSymbol = call.Target else {
+            return true
+        }
+        if call.ZeroesStorage {
+            // The implicit value constructor has no callable runtime method.
+            let unitType = model.Compilation.GetSpecialType(SpecialType.System_Unit)
+            for assignment in LinearBodyInitialization.ZeroFields(source, unitType) {
+                if !LowerStatements(assignment) {
+                    return false
+                }
+            }
+            return true
+        }
+        instructions.Emit(LinearInstructionKind.Receiver, bodySyntax)
+        let parameters = target.Parameters
+        for i in 0..call.Arguments.Length {
+            if !LowerValue(call.Arguments[i], parameters[i].Type) {
+                return false
+            }
+        }
+        let kind = if call.IsSelf { LinearInstructionKind.DirectInstanceCall } else { LinearInstructionKind.BaseConstructorCall }
+        instructions.Emit(kind, bodySyntax, method: target)
+        return true
+    }
+
+    private func Reject(detail: string, syntax: SyntaxNode) -> bool {
+        rejected = LinearBodyFailure(detail, syntax)
+        return false
+    }
+
+    private func Syntax(node: BoundNode) -> SyntaxNode => model.GetSyntax(node) ?? bodySyntax
+
+    private func LowerBody(body: BoundBlockStatement) -> bool {
+        if !bodyTypes.TrySignature(source, out let candidate) || candidate is not {} original {
+            return Reject("only supported value signatures and unconstrained generics (Unit only as result)", bodySyntax)
+        }
+        let signature = if functionBody is null { original } else { original with { IsInstance = false } }
+        if capabilities is {} target && !target.Allows(signature) {
+            return Reject("target does not support callable signature types", bodySyntax)
+        }
+        if !body.LocalsToDispose.IsEmpty {
+            return Reject("scope disposal", Syntax(body))
+        }
+        if !LowerStatements(body) {
+            return false
+        }
+        if !bodyTypes.ReturnsValue(source) && instructions.LastKind is not (LinearInstructionKind.Return or LinearInstructionKind.CompilerFailure) {
+            instructions.Emit(LinearInstructionKind.Return, Syntax(body))
+        }
+        return true
+    }
+}

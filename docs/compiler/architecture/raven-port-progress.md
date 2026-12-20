@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Raven portable lowering session and method entry point (2026-12-20)
+
+Ported `LinearMethodBody.TryLower` and the per-method `LinearBodyLowering`
+struct. The partial declarations separate setup, emitter callbacks and value
+dispatch. Recursive calls pass `ref self` through constrained emitter
+interfaces so that a nested failure updates the same session. Value lowering
+uses the same missing-type guards as the C# bootstrap. The Raven parameter
+for the addressed field is named `member` because `field` denotes accessor
+storage.
+
+On .NET 11 the C# and hybrid runs each passed the same 342 tests, including
+the untyped prepared return regression. The hybrid now redirects just session
+construction and `TryBuild` from the C# entry point. Raven owns the recursive
+dispatch and the ported helpers. A separate component build included the
+Raven method entry point and passed 41 C# tests for body contracts, array
+comprehensions, nullable array locals and neoCLR span planning. The isolated
+fixture used the .NET 11 reference pack and the host metadata loader.
+All three Raven probes passed IL verification. These tests still use C#
+compiler services and do not establish self-hosting or native neoCLR execution.
+
 ## Missing value types in prepared bodies (2026-12-20)
 
 A prepared return containing an untyped empty collection crashed the C#

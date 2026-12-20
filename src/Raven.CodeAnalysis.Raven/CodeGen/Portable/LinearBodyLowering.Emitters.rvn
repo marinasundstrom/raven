@@ -1,0 +1,245 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial struct LinearBodyLowering : LinearArrayEmitter,
+    LinearOperandEmitter,
+    LinearBranchEmitter,
+    LinearPatternEmitter,
+    LinearPatternAssignmentEmitter,
+    LinearReceiverEmitter,
+    LinearReferenceEmitter,
+    LinearStatementEmitter,
+    LinearConditionalEmitter,
+    LinearIndexEmitter,
+    LinearOperatorEmitter,
+    LinearCallEmitter {
+    func ArrayValue(expression: BoundExpression, expected: TypeSymbol?) -> bool =>
+        LowerValue(expression, expected)
+
+    func ArrayIndexReceiver(index: BoundExpression, syntax: SyntaxNode) -> bool =>
+        TemporaryReceiver(index, syntax)
+
+    func SpillArrayValue(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool =>
+        SpillOperand(expression, type, out slot)
+
+    func RejectArray(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    private func LowerTypedNull(type: TypeSymbol, syntax: SyntaxNode) -> bool =>
+        operands.TypedNull(ref self, type, syntax)
+
+    private func LowerBinaryOperand(operand: BoundExpression, expectedType: TypeSymbol, atStatementBoundary: bool = false) -> bool =>
+        operands.Binary(ref self, operand, expectedType, atStatementBoundary)
+
+    private func SpillOperand(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool =>
+        operands.Spill(ref self, expression, type, out slot)
+
+    private func LowerTupleAssignment(assignment: BoundFieldAssignmentExpression, atStatementBoundary: bool) -> bool =>
+        operands.AssignTuple(ref self, assignment, atStatementBoundary)
+
+    private func LowerTupleRead(receiver: BoundExpression, owner: TupleTypeSymbol, member: FieldSymbol, syntax: SyntaxNode) -> bool =>
+        operands.ReadTuple(ref self, receiver, owner, member, syntax)
+
+    private func CompleteCallValue(call: BoundInvocationExpression, materializeUnit: bool) -> bool =>
+        operands.CompleteCall(ref self, call, materializeUnit)
+
+    func OperandSyntax(expression: BoundExpression) -> SyntaxNode => Syntax(expression)
+
+    func OperandValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool) -> bool =>
+        LowerValue(expression, expected, atStatementBoundary)
+
+    func RejectOperand(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    private func LowerBranch(condition: BoundExpression, target: int, jumpIfTrue: bool, syntax: SyntaxNode, atStatementBoundary: bool) -> bool =>
+        LinearBranches(bodyTypes, instructions).Lower(ref self, condition, target, jumpIfTrue, syntax, atStatementBoundary)
+
+    func BranchValue(expression: BoundExpression, atStatementBoundary: bool) -> bool =>
+        LowerValue(expression, atStatementBoundary: atStatementBoundary)
+
+    func BranchPattern(test: BoundIsPatternExpression, fail: int, syntax: SyntaxNode, atStatementBoundary: bool) -> bool =>
+        LowerPattern(test.Expression, test.Pattern, fail, syntax, atStatementBoundary)
+
+    val UseGraphemeChar: bool => model.Compilation.Options.UseGraphemeChar
+
+    func PatternType(specialType: SpecialType) -> NamedTypeSymbol =>
+        model.Compilation.GetSpecialType(specialType)
+
+    func EmitCandidate(expression: BoundExpression) -> bool => LowerValue(expression)
+
+    func BindPattern(designator: BoundDesignator, input: TypeSymbol, syntax: SyntaxNode) -> bool =>
+        patternAssignments.Bind(ref self, designator, input, syntax)
+
+    func RejectPattern(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    func PatternValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool, materializeUnit: bool) -> bool =>
+        LowerValue(expression, expected, atStatementBoundary, materializeUnit)
+
+    func PatternConversion(input: TypeSymbol, target: TypeSymbol) -> Conversion =>
+        model.Compilation.ClassifyConversion(input, target, includeUserDefined: false)
+
+    func HoistedReceiver(owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
+        Receiver(null, owner, syntax)
+
+    func RejectBinding(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    private func PropertyReceiver(receiver: BoundExpression?, accessor: MethodSymbol, syntax: SyntaxNode) -> bool =>
+        receivers.Property(ref self, receiver, accessor, syntax)
+
+    private func TemporaryReceiver(receiver: BoundExpression, syntax: SyntaxNode) -> bool =>
+        receivers.Temporary(ref self, receiver, syntax)
+
+    private func Receiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
+        receivers.Lower(ref self, receiver, owner, syntax)
+
+    private func LowerIndexerReceiverAndArguments(access: BoundIndexerAccessExpression, accessor: MethodSymbol, setter: bool) -> bool =>
+        receivers.Indexer(ref self, access, accessor, setter, Syntax(access))
+
+    func ReceiverValue(expression: BoundExpression) -> bool => LowerValue(expression)
+
+    func ReceiverReference(expression: BoundExpression) -> bool => LowerReference(expression)
+
+    func ReceiverArrayAddress(array: BoundArrayAccessExpression) -> bool =>
+        arrays.Read(ref self, array, Syntax(array), address: true)
+
+    func ReceiverFieldAddress(receiver: BoundExpression?, member: FieldSymbol, syntax: SyntaxNode) -> bool =>
+        FieldAddress(receiver, member, syntax)
+
+    func ProjectsArray(array: ArrayTypeSymbol, owner: NamedTypeSymbol) -> bool =>
+        owner.TypeKind == TypeKind.Interface &&
+        model.Compilation.ClassifyConversion(array, owner, includeUserDefined: false) is { IsImplicit: true, IsReference: true } ||
+        model.Compilation.IsRuntimeArrayShape(owner) && owner.TypeArguments.Length == 1 &&
+        SymbolEqualityComparer.Default.Equals(array.ElementType, owner.TypeArguments[0])
+
+    func RejectReceiver(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    private func FieldAddress(receiver: BoundExpression?, member: FieldSymbol, syntax: SyntaxNode) -> bool =>
+        references.FieldAddress(ref self, receiver, member, syntax)
+
+    private func LowerIndirectAddress(expression: BoundExpression) -> bool =>
+        references.Indirect(ref self, expression)
+
+    private func LowerReference(expression: BoundExpression) -> bool =>
+        references.Lower(ref self, expression)
+
+    func ReferenceSyntax(expression: BoundExpression) -> SyntaxNode => Syntax(expression)
+
+    func PointerValue(expression: BoundExpression) -> bool => LowerValue(expression)
+
+    func ArrayAddress(access: BoundArrayAccessExpression) -> bool =>
+        arrays.Read(ref self, access, Syntax(access), address: true)
+
+    func FieldReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
+        Receiver(receiver, owner, syntax)
+
+    func RejectReference(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    func AssignedValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool) -> bool =>
+        LowerValue(expression, expected, atStatementBoundary)
+
+    func AssignmentReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
+        Receiver(receiver, owner, syntax)
+
+    func AssignmentPropertyReceiver(receiver: BoundExpression?, setter: MethodSymbol, syntax: SyntaxNode) -> bool =>
+        PropertyReceiver(receiver, setter, syntax)
+
+    func AssignmentIndexer(access: BoundIndexerAccessExpression, setter: MethodSymbol) -> bool =>
+        LowerIndexerReceiverAndArguments(access, setter, true)
+
+    func AssignmentAddress(reference: BoundExpression) -> bool => LowerIndirectAddress(reference)
+
+    func AssignmentSyntax(node: BoundNode) -> SyntaxNode => Syntax(node)
+
+    func RejectAssignment(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    func LocalSyntax(node: BoundNode) -> SyntaxNode => Syntax(node)
+
+    func LocalInitializer(expression: BoundExpression, expected: TypeSymbol, atStatementBoundary: bool) -> bool =>
+        LowerValue(expression, expected, atStatementBoundary)
+
+    func RejectLocal(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    private func LowerStatements(body: BoundStatement, atStatementBoundary: bool = true) -> bool =>
+        statementLowering.Lower(ref self, body, atStatementBoundary)
+
+    func StatementSyntax(node: BoundNode) -> SyntaxNode => Syntax(node)
+
+    func StatementValue(expression: BoundExpression, expected: TypeSymbol?, boundary: bool, materializeUnit: bool) -> bool =>
+        LowerValue(expression, expected, boundary, materializeUnit)
+
+    func StatementBranch(condition: BoundExpression, target: int, jumpIfTrue: bool, syntax: SyntaxNode, boundary: bool) -> bool =>
+        LowerBranch(condition, target, jumpIfTrue, syntax, boundary)
+
+    func StatementArray(assignment: BoundArrayAssignmentExpression, syntax: SyntaxNode, boundary: bool) -> bool =>
+        arrays.Store(ref self, assignment, Syntax(assignment.Left), syntax, boundary)
+
+    func StatementTuple(assignment: BoundFieldAssignmentExpression, boundary: bool) -> bool =>
+        LowerTupleAssignment(assignment, boundary)
+
+    func PermitsConsoleWrite(call: BoundInvocationExpression) -> bool => permitsConsoleWrite(call)
+
+    func RejectStatement(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    func CallReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
+        Receiver(receiver, owner, syntax)
+
+    func CallReference(expression: BoundExpression) -> bool => LowerReference(expression)
+
+    func SpillArgument(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool =>
+        SpillOperand(expression, type, out slot)
+
+    val GraphemeOwner: NamedTypeSymbol? =>
+        if model.Compilation.Options.UseGraphemeChar { model.Compilation.GetSpecialType(SpecialType.System_Char) } else { null }
+
+    func OperatorValue(expression: BoundExpression, boundary: bool) -> bool =>
+        LowerValue(expression, atStatementBoundary: boundary)
+
+    func NumericOperand(expression: BoundExpression, expected: TypeSymbol, boundary: bool) -> bool =>
+        LowerBinaryOperand(expression, expected, boundary)
+
+    func LogicalBranch(expression: BoundExpression, target: int, jumpIfTrue: bool, syntax: SyntaxNode, boundary: bool) -> bool =>
+        LowerBranch(expression, target, jumpIfTrue, syntax, boundary)
+
+    func RejectOperator(detail: string, syntax: SyntaxNode) -> bool => Reject(detail, syntax)
+
+    val FailureContract: RuntimeFailureContract? => model.Compilation.Options.RuntimeFailureContract
+
+    val FailureNamespace: NamespaceSymbol => model.Compilation.GlobalNamespace
+
+    func IndexValue(expression: BoundExpression) -> bool => LowerValue(expression)
+
+    func RejectIndex(detail: string, expression: BoundExpression) -> bool =>
+        Reject(detail, Syntax(expression))
+
+    func ConditionalValue(expression: BoundExpression, expected: TypeSymbol?, boundary: bool) -> bool =>
+        LowerValue(expression, expected, boundary)
+
+    func ConditionalStatement(statement: BoundStatement, boundary: bool) -> bool =>
+        LowerStatements(statement, boundary)
+
+    func ConditionalBranch(condition: BoundExpression, target: int, syntax: SyntaxNode, boundary: bool) -> bool =>
+        LowerBranch(condition, target, false, syntax, boundary)
+
+    func RejectConditional(detail: string, node: BoundNode) -> bool => Reject(detail, Syntax(node))
+
+    private func LowerPattern(input: BoundExpression, pattern: BoundPattern, fail: int, syntax: SyntaxNode,
+        atStatementBoundary: bool = false) -> bool {
+        // The subject inherits the caller's empty-stack boundary.
+        if !LowerValue(input, atStatementBoundary: atStatementBoundary) {
+            return false
+        }
+        let inputType: TypeSymbol = input.Type else {
+            return Reject("pattern subject requires a type", syntax)
+        }
+        return patterns.Lower(ref self, inputType, pattern, fail, syntax)
+    }
+
+    private func LowerGrapheme(text: string, syntax: SyntaxNode) -> bool {
+        if !model.Compilation.Options.UseGraphemeChar ||
+            !LinearGrapheme.TryEmitLiteral(bodyTypes, instructions, model.Compilation.GetSpecialType(SpecialType.System_Char), text, syntax) {
+            return Reject("grapheme construction contract unavailable", syntax)
+        }
+        return true
+    }
+}

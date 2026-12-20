@@ -78,4 +78,12 @@ internal partial class LinearMethodBody(
         }
         return result.MoveToImmutable()
     }
+
+    internal static func TryLower(source: MethodSymbol, model: SemanticModel, bodySyntax: SyntaxNode,
+        permitsConsoleWrite: (BoundInvocationExpression) -> bool, out lowered: LinearMethodBody?, out failure: LinearBodyFailure?,
+        capabilities: EmissionCapabilities? = null, functionBody: BoundFunctionExpression? = null,
+        preparedBody: BoundBlockStatement? = null, forceFunctionInstance: bool = false) -> bool {
+        let session = LinearBodyLowering(source, model, bodySyntax, permitsConsoleWrite, capabilities, functionBody, forceFunctionInstance)
+        return session.TryBuild(preparedBody, out lowered, out failure)
+    }
 }

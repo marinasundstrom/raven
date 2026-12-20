@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial struct LinearBodyLowering {
+    private func LowerValue(expression: BoundExpression, nullTarget: TypeSymbol? = null,
+        atStatementBoundary: bool = false, materializeUnit: bool = true) -> bool {
+        if capabilities?.AllowsDecimalValueContracts == true &&
+            DecimalValueContracts.Rewrite(model.Compilation, expression) is {} rewrittenDecimal {
+            return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit)
+        }
+        if nullTarget is {} expected && LinearConstantPattern.IsNullLiteral(expression) {
+            return LowerTypedNull(expected, Syntax(expression))
+        }
+        if capabilities is {} target && expression.Type is {} input &&
+            EmissionPrimitiveTypes.TryGetValueType(input, out let valueType) && !target.Allows(valueType) {
+            return Reject("target does not support value type " + valueType.ToString(), Syntax(expression))
+        }
+        match expression {
+            BoundCarrierConditionalAccessExpression access =>
+                return conditionalValues.Carrier(ref self, access, Syntax(access), atStatementBoundary)
+            BoundNullCoalesceExpression coalesce =>
+                return conditionalValues.Coalesce(ref self, coalesce, Syntax(coalesce), atStatementBoundary)
+            BoundUnitExpression { Type: UnitTypeSymbol { RuntimeRepresentation: {} representation } }
+                when bodyTypes.TryType(representation, false, out let unitType) && unitType.Nominal is not null &&
+                    capabilities is {} unitTarget && unitTarget.Allows(unitType) && unitTarget.Allows(LinearInstructionKind.DefaultValue) => {
+                instructions.Add(LinearInstruction(LinearInstructionKind.DefaultValue, Syntax(expression), Type: representation))
+                return true
+            }
+            BoundDefaultValueExpression { Type: {} value } when bodyTypes.TryType(value, false, out let defaultType) &&
+                capabilities?.Allows(defaultType) != false => {
+                instructions.Add(LinearInstruction(LinearInstructionKind.DefaultValue, Syntax(expression), Type: value))
+                return true
+            }
+            BoundIndexExpression indexValue when indexValue.Type is NamedTypeSymbol indexOwner =>
+                return indexValues.Index(ref self, indexValue, indexOwner)
+            BoundRangeExpression range when range.Type is NamedTypeSymbol rangeOwner =>
+                return indexValues.Range(ref self, range, rangeOwner)
+            BoundIndexerAccessExpression indexer => return receivers.ReadIndexer(ref self, indexer, Syntax(expression))
+            BoundArrayCreationExpression arrayCreation when arrays.Supports(arrayCreation.Type) =>
+                return arrays.Create(ref self, arrayCreation, Syntax(expression))
+            BoundCollectionExpression { Type: ArrayTypeSymbol arrayType } collection when arrays.Supports(arrayType) =>
+                return arrays.Literal(ref self, arrayType, collection.Elements, Syntax(expression))
+            BoundCollectionExpression { Type: NamedTypeSymbol view } literal
+                when view.TypeArguments.Length == 1 && capabilities?.AllowsSpanLiteral(view) == true => {
+                // Use ordinary array construction and the library's checked conversion.
+                let backingType = model.Compilation.CreateArrayTypeSymbol(view.TypeArguments[0])
+                let toView = model.Compilation.ClassifyConversion(backingType, view)
+                if !arrays.Supports(backingType) || !toView.IsImplicit || !toView.IsUserDefined {
+                    return Reject("span literal requires an implicit array conversion", Syntax(expression))
+                }
+                let backing = BoundCollectionExpression(backingType, literal.Elements)
+                return LowerValue(BoundConversionExpression(backing, view, toView))
+            }
+            BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType }
+                when capabilities?.AllowsSpanLiteral(emptyType) == true =>
+                return LowerValue(BoundDefaultValueExpression(emptyType))
+            BoundEmptyCollectionExpression { Type: ArrayTypeSymbol emptyArray } when arrays.Supports(emptyArray) =>
+                return arrays.Literal(ref self, emptyArray, [], Syntax(expression))
+            BoundArrayAccessExpression access => return arrays.Read(ref self, access, Syntax(expression), address: false)
+            BoundBlockExpression block => return conditionalValues.Block(ref self, block, atStatementBoundary)
+            BoundIfExpression conditional =>
+                return conditionalValues.Choose(ref self, conditional, Syntax(conditional), atStatementBoundary)
+            BoundTupleExpression tuple => return construction.Tuple(ref self, tuple, Syntax(expression))
+            BoundFieldAccess { Receiver: { Type: TupleTypeSymbol fieldOwner } receiver, Field: {} tupleField }
+                when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true =>
+                return LowerTupleRead(receiver, fieldOwner, tupleField, Syntax(expression))
+            BoundMemberAccessExpression { Receiver: { Type: TupleTypeSymbol memberOwner } tupleReceiver, Member: FieldSymbol tupleMember }
+                when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true =>
+                return LowerTupleRead(tupleReceiver, memberOwner, tupleMember, Syntax(expression))
+            BoundObjectCreationExpression creation => return construction.Create(ref self, creation, Syntax(expression))
+            BoundSelfExpression { Type: { } selfType } when frame.TryLoadSelf(selfType, instructions, Syntax(expression)) =>
+                return true
+            BoundBaseExpression { Receiver: { } receiver } when capabilities?.AllowsClassVirtualSlots == true =>
+                return LowerValue(receiver)
+            BoundBaseExpression { Type: { } baseType } when capabilities?.AllowsClassVirtualSlots == true &&
+                frame.TryLoadBase(baseType, instructions, Syntax(expression)) => return true
+            BoundFieldAccess fieldAccess =>
+                return receivers.ReadField(ref self, fieldAccess, fieldAccess.Field, fieldAccess.Receiver, Syntax(fieldAccess))
+            BoundMemberAccessExpression { Member: FieldSymbol memberField } access =>
+                return receivers.ReadField(ref self, access, memberField, access.Receiver, Syntax(access))
+            BoundPropertyAccess property =>
+                return receivers.ReadProperty(ref self, property, property.Property, null, model.Compilation, Syntax(property))
+            BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access =>
+                return receivers.ReadProperty(ref self, access, memberProperty, access.Receiver, model.Compilation, Syntax(access))
+            BoundAsExpression safeCast =>
+                return typeTests.SafeCast(ref self, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary)
+            BoundIsPatternExpression test =>
+                return typeTests.Pattern(ref self, test, patterns.Receiver, Syntax(expression), atStatementBoundary)
+            BoundTypeOfExpression typeOf =>
+                return typeTests.RuntimeType(ref self, typeOf, model.Compilation, Syntax(expression))
+            BoundLiteralExpression literal => {
+                let value = literal.Value
+                if (model.Compilation.Options.UseGraphemeChar || value is GraphemeLiteralValue) &&
+                    LinearGrapheme.Text(value) is {} characterText {
+                    return LowerGrapheme(characterText, Syntax(expression))
+                }
+                if LinearConstants.TryScalar(value, literal.Type, capabilities, instructions, Syntax(expression)) {
+                    return true
+                }
+            }
+            BoundLocalAccess local => {
+                let localSyntax = Syntax(local)
+                return frame.TryLoadLocal(local.Local, locals, instructions, localSyntax) || Reject("undeclared local", localSyntax)
+            }
+            BoundAddressOfExpression address => return LowerReference(address)
+            BoundDereferenceExpression dereference => {
+                if !LowerIndirectAddress(dereference.Reference) {
+                    return false
+                }
+                instructions.Add(LinearInstruction(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: dereference.ElementType))
+                return true
+            }
+            BoundParameterAccess parameter => {
+                let parameterSyntax = Syntax(parameter)
+                return frame.TryLoadParameter(parameter.Parameter, instructions, parameterSyntax) || Reject("captured parameter", parameterSyntax)
+            }
+            BoundUnaryExpression unary => return operators.Unary(ref self, unary, Syntax(expression), atStatementBoundary)
+            BoundRequiredResultExpression required =>
+                return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary)
+            BoundParenthesizedExpression parenthesized =>
+                return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary)
+            BoundConversionExpression conversion =>
+                return operands.Convert(ref self, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary)
+            BoundBinaryExpression binary =>
+                return operators.Binary(ref self, binary, Syntax(expression), atStatementBoundary)
+            BoundFunctionExpression function => return calls.Function(ref self, function, Syntax(expression))
+            BoundDelegateCreationExpression creation => return calls.Bind(ref self, creation, Syntax(expression))
+            BoundInvocationExpression call =>
+                return calls.Invoke(ref self, call, Syntax(expression), atStatementBoundary) && CompleteCallValue(call, materializeUnit)
+            _ => {}
+        }
+        return Reject("lowered expression " + expression.GetType().Name, Syntax(expression))
+    }
+}
