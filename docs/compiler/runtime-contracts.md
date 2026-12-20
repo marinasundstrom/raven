@@ -1,3 +1,11 @@
+> **Conditional access on unchanged carriers, 2026-12-20.** No new
+> Runtime Contract setting. Targets with case patterns and compatible
+> callable signatures can lower a chain returning the receiver's Result
+> or Optional type via the binder-selected case API. This includes
+> multiline Neo.Web endpoint metadata registration. A failed link skips
+> the next argument expressions. No early return occurs until a standalone
+> propagation operator.
+
 > **System.Ptr<T> in native imports, 2026-12-20.** No new Runtime
 > Contract setting or binder rule is required. With a matching System.Runtime
 > dependency the neoCLR emitter recognizes the top-level imported System.Ptr

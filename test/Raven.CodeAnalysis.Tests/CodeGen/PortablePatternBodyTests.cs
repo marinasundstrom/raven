@@ -8,6 +8,47 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class PortablePatternBodyTests
 {
     [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("Result<Route, int>")]
+    [InlineData("Optional<Route>")]
+    public void ConditionalChainRequiresCarrierCaseSupport(string carrier)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+            public class Route {
+                func Step(value: {{carrier}}) -> {{carrier}} => value
+                public static func Configure(input: {{carrier}}) -> {{carrier}} {
+                    return input?
+                        .Step(input)?
+                        .Step(input)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("CarrierChain", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Last();
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+
+        bool CanLower(bool cases, out string? detail)
+        {
+            var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+                Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+                allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsGenericClassOwners: true,
+                allowsExternalReferenceSignatures: true, allowsExternalValueSignatures: true, allowsNestedExternalTypes: true,
+                allowsExternalInstanceCalls: true, allowsExternalValueInstanceCalls: true, allowsManagedReferences: true, allowsCasePatterns: cases);
+            var success = LinearMethodBody.TryLower(method, model, syntax.Body!, _ => false,
+                out _, out var failure, capabilities);
+            detail = failure?.Detail;
+            return success;
+        }
+
+        Assert.True(CanLower(true, out var detail), detail);
+        Assert.False(CanLower(false, out _));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData(" _")]
     [InlineData(" matched")]

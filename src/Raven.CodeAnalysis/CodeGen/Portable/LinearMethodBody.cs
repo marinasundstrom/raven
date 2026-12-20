@@ -1650,6 +1650,42 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 return Reject("target does not support value type " + valueType, Syntax(expression));
             switch (expression)
             {
+                case BoundCarrierConditionalAccessExpression access
+                    when capabilities?.AllowsCasePatterns == true &&
+                        access.CarrierKind is BoundCarrierKind.Result or BoundCarrierKind.Optional &&
+                        SymbolEqualityComparer.Default.Equals(access.Receiver.Type, access.ResultType) &&
+                        SymbolEqualityComparer.Default.Equals(access.WhenPresent.Type, access.ResultType):
+                    // A chain that preserves its carrier can return the original failure
+                    // or absence unchanged. Evaluate the member and its arguments only
+                    // after the bound case test succeeds.
+                    var tryPresent = access.ResultTryGetValueForOkCaseMethod ?? access.OptionTryGetValueMethod;
+                    var getPayload = access.ReceiverResultOkValueGetter ?? access.OptionSomeValueGetter;
+                    if (tryPresent is not { Parameters: [{ RefKind: RefKind.Out } present] } ||
+                        getPayload is null || !SupportedInstanceCall(tryPresent) || !SupportedInstanceCall(getPayload) ||
+                        !TryType(access.ResultType, false, out var carrierType) || !capabilities.Allows(carrierType) ||
+                        !TryType(present.Type, false, out var presentType) || !capabilities.Allows(presentType) ||
+                        !TryType(access.PayloadType, false, out var payloadType) || !capabilities.Allows(payloadType))
+                        return Reject("unsupported conditional carrier access", Syntax(access));
+                    if (!LowerValue(access.Receiver)) return false;
+                    var carrierSlot = localTypes.Count; localTypes.Add(carrierType);
+                    var presentSlot = localTypes.Count; localTypes.Add(presentType);
+                    var payloadSlot = localTypes.Count; localTypes.Add(payloadType);
+                    var carrierJoin = nextLabel++;
+                    Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
+                    Add(access.ResultType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
+                    Add(LinearInstructionKind.LocalAddress, Syntax(access), presentSlot);
+                    Add(InstanceCallKind(tryPresent), Syntax(access), method: tryPresent);
+                    Add(LinearInstructionKind.BranchFalse, Syntax(access), carrierJoin);
+                    Add(present.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), presentSlot);
+                    Add(InstanceCallKind(getPayload), Syntax(access), method: getPayload);
+                    Add(LinearInstructionKind.StoreLocal, Syntax(access), payloadSlot);
+                    locals.Add(access.PayloadLocal, payloadSlot);
+                    if (!LowerValue(access.WhenPresent)) return false;
+                    locals.Remove(access.PayloadLocal);
+                    Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
+                    Add(LinearInstructionKind.Label, Syntax(access), carrierJoin);
+                    Add(LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
+                    return true;
                 case BoundNullCoalesceExpression coalesce when coalesce.Left.Type.IsReferenceType &&
                     capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
                     TryType(coalesce.Type, false, out var coalesceType) && capabilities.Allows(coalesceType):

@@ -1,3 +1,15 @@
+> **Conditional builder chains, 2026-12-20.** The portable emitter uses
+> the bound case test and payload getter when the receiver, successful
+> member and overall expression share one Result or Optional type. It
+> evaluates the receiver once, branches around the member and arguments
+> on failure or absence, and retains that original value. A standalone
+> final question mark uses ordinary propagation lowering. The interpreter
+> and JIT consume existing locals, calls and branches. The CLI bridge
+> needs no marker and the native backend needs no new instruction.
+> Neo.Web's versioned GET and endpoint metadata tests exercise this path.
+> Payload-changing and wrapping cases still require separate portable
+> lowering. The .NET generator retains the broader language semantics.
+
 > **Typed native imports, 2026-12-20.** The neoCLR adapter preserves
 > System.Runtime's closed System.Ptr<T> on the source-facing method.
 > It calls the public Pointer getter for each typed parameter and the
