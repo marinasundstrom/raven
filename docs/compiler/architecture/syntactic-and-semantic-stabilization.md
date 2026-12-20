@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Constructor delegation across partial declarations (2026-12-20)
+
+The first semantic model queried could miss `RAV0376` because its traversal
+stopped at an unbound constructor in another file. Each model now binds its
+initializers before following delegation edges. When a chain crosses files,
+the other model binds its initializers without starting a second traversal.
+Each model reports only the cycle members declared in its own tree. A path
+index distinguishes those members from constructors that lead into the cycle
+and lets subsequent walks stop at previously visited constructors.
+
 ## Constructor initializer accessibility (2026-12-20)
 
 An explicit or primary base call could select a private constructor even

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Constructor delegation cycles across partial declarations now report
+  `RAV0376` on every participating initializer regardless of file query order.
+
 - Constructor initializers now prefer accessible overloads. Explicit and primary
   base calls report `RAV0500` when only a private constructor matches, preventing
   a runtime access failure. Same-type delegation can still call private constructors.

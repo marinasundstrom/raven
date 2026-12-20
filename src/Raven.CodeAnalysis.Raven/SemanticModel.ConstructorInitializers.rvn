@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private const BindingInitializers: int = 1
+
+    private const InitializersBound: int = 2
+
+    private field _constructorBindingState: int = 0
+
+    private field _pendingDelegations: Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax>?
+
+    internal func EnsureConstructorInitializersBound() {
+        BindConstructorInitializers()
+        let delegations: Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax> = _pendingDelegations else {
+            return
+        }
+
+        _pendingDelegations = null
+        ConstructorInitializerBinding.ReportCycles(Compilation, SyntaxTree, delegations, _declarationDiagnostics)
+    }
+
+    // Bind another part without starting a second cycle analysis or collecting body diagnostics.
+    internal func BindConstructorInitializersForCycle() {
+        // Published edges can be read without taking both models' gates.
+        if Volatile.Read(ref _constructorBindingState) == InitializersBound {
+            return
+        }
+
+        use access = EnterSemanticAccess(CancellationToken.None)
+        EnsureDeclarations()
+        BindConstructorInitializers()
+    }
+
+    private func BindConstructorInitializers() {
+        if _constructorBindingState != 0 {
+            return
+        }
+
+        _constructorBindingState = BindingInitializers
+        _pendingDelegations = ConstructorInitializerBinding.Bind(self, _declarationDiagnostics)
+        Interlocked.Exchange(ref _constructorBindingState, InitializersBound)
+    }
+
+    internal func GetConstructorInitializerParent(declaration: TypeDeclarationSyntax) -> Binder =>
+        GetBinderForIncrementalSemanticQuery(declaration)
+}
+
+internal static class ConstructorInitializerBinding {
+    internal static func Bind(model: SemanticModel, diagnostics: DiagnosticBag) -> Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax>? {
+        var delegations: Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax>? = null
+        for node in model.SyntaxTree.GetRoot().DescendantNodes() {
+            let source: ConstructorDeclarationSyntax = node else {
+                continue
+            }
+            let syntax: ConstructorInitializerSyntax = source.Initializer else {
+                continue
+            }
+            let declaration: TypeDeclarationSyntax = source.Parent else {
+                continue
+            }
+            if !model.Compilation.TryGetMethodSymbol(source, out let method) {
+                continue
+            }
+            let constructor: SourceMethodSymbol = method else {
+                continue
+            }
+            if constructor.IsStatic || constructor.MethodKind != MethodKind.Constructor {
+                continue
+            }
+
+            let parent = model.GetConstructorInitializerParent(declaration)
+            let binder = ConstructorInitializerBinder(constructor, MethodBinder(constructor, parent))
+            model.CacheBinderForNode(syntax, binder)
+            constructor.SetConstructorInitializer(binder.Bind(syntax))
+            for diagnostic in binder.Diagnostics.AsEnumerable() {
+                diagnostics.Report(diagnostic)
+            }
+
+            if syntax is SelfConstructorInitializerSyntax delegation && constructor.DelegatesToSameTypeConstructor {
+                let map = delegations ?? Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax>(SymbolEqualityComparer.Default)
+                map[constructor] = delegation
+                delegations = map
+            }
+        }
+        return delegations
+    }
+
+    internal static func ReportCycles(compilation: Compilation, tree: SyntaxTree,
+        delegations: Dictionary<SourceMethodSymbol, SelfConstructorInitializerSyntax>, diagnostics: DiagnosticBag) {
+        // Nonnegative positions belong to the current path. A negative one marks a finished path.
+        let positions = Dictionary<SourceMethodSymbol, int>(SymbolEqualityComparer.Default)
+        let path = List<SourceMethodSymbol>()
+        for start in delegations.Keys {
+            var current = start
+            loop {
+                if positions.TryGetValue(current, out let index) {
+                    if index >= 0 {
+                        for i in index..path.Count {
+                            if delegations.TryGetValue(path[i], out let syntax) {
+                                DiagnosticBagExtensions.ReportConstructorDelegationCycle(diagnostics, syntax.GetLocation())
+                            }
+                        }
+                    }
+                    break
+                }
+
+                positions.Add(current, path.Count)
+                path.Add(current)
+                let next: SourceMethodSymbol = current.ConstructorInitializer?.Constructor.OriginalDefinition else {
+                    break
+                }
+
+                if !delegations.ContainsKey(next) && next.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is SyntaxTree other && other != tree {
+                    compilation.GetSemanticModel(other).BindConstructorInitializersForCycle()
+                }
+
+                if !next.DelegatesToSameTypeConstructor {
+                    break
+                }
+                current = next
+            }
+
+            for constructor in path {
+                positions[constructor] = -1
+            }
+            path.Clear()
+        }
+    }
+}

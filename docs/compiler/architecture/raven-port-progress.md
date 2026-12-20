@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructor delegation analysis across partial types (2026-12-20)
+
+Both implementations bind each explicit initializer in its declaring scope
+and publish the resolved calls before following edges across trees. Each
+model reports RAV0376 only on local members of a cycle. Traversals share
+path storage and skip finished paths within the analysis.
+
+The .NET 11 baseline passed 145 cases. Four new query-order cases reproduced
+the missing diagnostic. Those and a concurrent query case now pass. C# and
+the IL-verified hybrid passed identical sets of 150 focused and 7,452 parity
+cases. The hybrid ran the Raven binding state and cycle analysis through a
+per-model adapter on the C# semantic model, including the Raven constructor
+binder. No native neoCLR execution or standalone self-build was performed.
+
 ## Port constructor initializer binding and enforce accessibility (2026-12-20)
 
 Both implementations bind base, primary base and same-type calls against

@@ -418,7 +418,12 @@ class Label {
 }
 ```
 
-Delegation must not form a cycle (`RAV0376`). Static constructors cannot specify
+Delegation must not form a cycle. Each `self(...)` initializer in the cycle
+receives `RAV0376`, even when the constructors are in different parts of a
+partial type. A constructor whose delegation chain enters the cycle without
+returning to that constructor does not receive this diagnostic.
+
+Static constructors cannot specify
 an initializer (`RAV0312`). Initializer arguments cannot use the instance being
 initialized (`RAV0377`). The same rules apply to class and struct delegation.
 
