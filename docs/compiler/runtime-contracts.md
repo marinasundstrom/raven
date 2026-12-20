@@ -1,3 +1,11 @@
+> **Portable method bodies, 2026-12-20.** Each lowering session owns its
+> frame, local slots, instruction builder and failure location. The C# and
+> Raven implementations pass the session by reference through recursive
+> callbacks. Typed null handling precedes primitive capability checks.
+> A missing type skips primitive lookup. An untyped empty collection in a
+> prepared return reports a planning failure at the source, so the caller
+> can apply its usual target-specific fallback or diagnostic.
+
 > **Portable member reads, 2026-12-20.** An instance field needs a
 > declaring type. An ordinary property can use an implicit receiver, but
 > structural function inspection needs an explicit function value. When a

@@ -10,7 +10,8 @@ internal partial struct LinearBodyLowering : LinearBranchEmitter, LinearPatternE
         // Pattern evaluation starts with its subject: preserve the caller's empty-stack
         // boundary for early returns and async suspension in that subject.
         if (!LowerValue(input, atStatementBoundary: atStatementBoundary)) return false;
-        return patterns.Lower(ref this, input.Type, pattern, fail, syntax);
+        if (input.Type is not { } inputType) return Reject("pattern subject requires a type", syntax);
+        return patterns.Lower(ref this, inputType, pattern, fail, syntax);
     }
 
     private bool LowerGrapheme(string text, SyntaxNode syntax)

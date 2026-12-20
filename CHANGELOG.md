@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a compiler crash when portable lowering encountered an untyped
+  empty collection in a prepared return. The planner now reports the
+  unsupported expression at its source.
+
 - Portable lowering now rejects incomplete instance field and structural
   function reads at the access site instead of dereferencing a missing
   declaring type or receiver.

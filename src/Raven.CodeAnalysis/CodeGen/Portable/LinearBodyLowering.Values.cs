@@ -50,7 +50,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
             DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
             return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);
         if (nullTarget is not null && LinearConstantPattern.IsNullLiteral(expression)) return LowerTypedNull(nullTarget, Syntax(expression));
-        if (capabilities is not null && EmissionPrimitiveTypes.TryGetValueType(expression.Type, out var valueType) && !capabilities.Allows(valueType))
+        if (capabilities is not null && expression.Type is { } input &&
+            EmissionPrimitiveTypes.TryGetValueType(input, out var valueType) && !capabilities.Allows(valueType))
             return Reject("target does not support value type " + valueType, Syntax(expression));
         switch (expression)
         {
@@ -62,9 +63,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 unitType.Nominal is not null && capabilities?.Allows(unitType) == true &&
                 capabilities.Allows(LinearInstructionKind.DefaultValue):
                 instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: representation)); return true;
-            case BoundDefaultValueExpression value when TryType(value.Type, false, out var defaultType) &&
+            case BoundDefaultValueExpression { Type: { } value } when TryType(value, false, out var defaultType) &&
                 (capabilities is null || capabilities.Allows(defaultType)):
-                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: value.Type)); return true;
+                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: value)); return true;
             case BoundIndexExpression indexValue when indexValue.Type is NamedTypeSymbol indexOwner:
                 return indexValues.Index(ref this, indexValue, indexOwner);
             case BoundRangeExpression range when range.Type is NamedTypeSymbol rangeOwner:

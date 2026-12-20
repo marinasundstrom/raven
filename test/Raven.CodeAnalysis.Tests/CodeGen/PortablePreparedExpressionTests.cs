@@ -7,6 +7,25 @@ public sealed class PortablePreparedExpressionTests
 {
     [Fact]
     [Trait("Target", "Shared")]
+    public void UntypedCollectionInPreparedReturnReportsFailure()
+    {
+        var tree = SyntaxTree.ParseText("public static class Consumer { static func Read() -> int => 0 }");
+        var compilation = Compilation.Create("UntypedReturn", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var capabilities = ReflectionEmitCapabilities.Shared;
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, capabilities));
+        var prepared = new BoundBlockStatement([new BoundReturnStatement(new BoundEmptyCollectionExpression())]);
+        plan = plan! with { PreparedBody = prepared };
+        Assert.False(plan.TryLowerBody(compilation, _ => false, out var lowered, out var failure, capabilities));
+        Assert.Null(lowered);
+        Assert.Equal("lowered expression BoundEmptyCollectionExpression", failure?.Detail);
+        Assert.Same(tree, failure!.Syntax.SyntaxTree);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
     public void LocalRootedNestedTupleAssignmentSupportsBothAccessDirections()
     {
         var tree = SyntaxTree.ParseText("""

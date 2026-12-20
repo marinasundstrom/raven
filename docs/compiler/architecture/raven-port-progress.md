@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Missing value types in prepared bodies (2026-12-20)
+
+A prepared return containing an untyped empty collection crashed the C#
+planner during primitive capability lookup. Reproduced the exception with
+a focused shared regression. Only classify known types, and guard default
+values and pattern subjects before passing their types to storage helpers.
+Verify that rejection leaves no body and preserves the original syntax tree.
+
+The .NET 11 baseline passed 311 portable cases and 31 adjacent reference
+and struct tests. After the fix, 342 focused compiler tests and 7,426 C#
+parity tests passed.
+
 ## Portable member reads and receiver validation (2026-12-20)
 
 Moved field, property, indexer, array length and structural function reads
