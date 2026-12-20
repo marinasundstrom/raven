@@ -282,6 +282,21 @@ dictionary entry, for example, applies the same conditional-call rules as
 a standalone expression. Other C# lowering paths still need the compilation
 for conversions, runtime contracts and synthesized members.
 
+### Loop control and portable planning
+
+The loop visitor tracks the innermost transfer targets and restores them
+after visiting each body. A retained `for` handles its own unlabelled
+`break` and `continue` while named transfers can still reach an outer loop.
+Expression transfers in a retained loop become statement transfers inside
+a block expression so the emitter can resolve the loop labels.
+
+`PortableLoopContext` supplies the operator, disposal, iteration and trace
+services for loop expansion. Ordinary .NET lowering retains array and range
+loops. The portable planner expands supported forms only when enabled and
+leaves nested functions for their own pass. Disposable enumerators need
+scope-exit planning before cleanup runs. The late enumeration fallback
+expands without introducing another disposal scope.
+
 ## Function expression lowering
 
 Lower a lambda body under its own symbol when available. For block bodies,

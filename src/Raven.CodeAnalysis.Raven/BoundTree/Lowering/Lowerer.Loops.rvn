@@ -1,0 +1,86 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class Lowerer : LoopLoweringServices {
+    // Ordinary .NET lowering retains for-loops for iteration and closure handling.
+    private field _lowerPortableArrays: bool
+
+    private field _lowerPortableRanges: bool
+
+    internal static func LowerPortableLoops(owner: MethodSymbol, body: BoundBlockStatement,
+        arrays: bool, ranges: bool) -> BoundBlockStatement {
+        let assembly: SourceAssemblySymbol = owner.ContainingAssembly else {
+            return body
+        }
+        let context: PortableLoopContext = assembly.Services else {
+            return body
+        }
+        return LowerPortableLoops(owner, context, body, arrays, ranges)
+    }
+
+    internal static func LowerPortableLoops(owner: MethodSymbol, context: PortableLoopContext,
+        body: BoundBlockStatement, arrays: bool, ranges: bool) -> BoundBlockStatement {
+        let lowerer = Lowerer(owner, context, null)
+        lowerer._lowerPortableArrays = arrays
+        lowerer._lowerPortableRanges = ranges
+        return (BoundBlockStatement)PortableLoopRewriter(lowerer).VisitStatement(body)
+    }
+
+    private class PortableLoopRewriter(lowerer: Lowerer) : BoundTreeRewriter {
+        override func VisitForStatement(node: BoundForStatement) -> BoundNode? {
+            return if lowerer.CanLowerPortableFor(node) {
+                lowerer.Loops.ExpandFor(node)
+            } else {
+                base.VisitForStatement(node)
+            }
+        }
+
+        override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? =>
+            lowerer.Loops.RewriteLabeled(node, forOnly: true) ?? base.VisitLabeledStatement(node)
+
+        // Function bodies are planned separately under their own symbol and scope.
+        override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+    }
+
+    private field _loops: LoopLowering?
+
+    private val Loops: LoopLowering {
+        get {
+            if let existing: LoopLowering = _loops {
+                return existing
+            }
+            let created = LoopLowering(self, self)
+            _loops = created
+            return created
+        }
+    }
+
+    func LoopLoweringServices.CreateLoopLabel(prefix: string) -> LabelSymbol => CreateLabel(prefix)
+
+    func LoopLoweringServices.CanExpand(node: BoundForStatement) -> bool => CanLowerPortableFor(node)
+
+    func LoopLoweringServices.VisitRetainedFor(node: BoundForStatement) -> BoundStatement =>
+        (BoundStatement)base.VisitForStatement(node)!
+
+    override func VisitForStatement(node: BoundForStatement) -> BoundNode? => Loops.RewriteFor(node)
+
+    override func VisitWhileStatement(node: BoundWhileStatement) -> BoundNode? => Loops.RewriteWhile(node)
+
+    override func VisitLoopStatement(node: BoundLoopStatement) -> BoundNode? => Loops.RewriteLoop(node)
+
+    override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? =>
+        Loops.RewriteLabeled(node, forOnly: false) ?? base.VisitLabeledStatement(node)
+
+    override func VisitBreakStatement(node: BoundBreakStatement) -> BoundNode? =>
+        Loops.Transfer(node.TargetLabel, isContinue: false) ?? base.VisitBreakStatement(node)
+
+    override func VisitContinueStatement(node: BoundContinueStatement) -> BoundNode? =>
+        Loops.Transfer(node.TargetLabel, isContinue: true) ?? base.VisitContinueStatement(node)
+
+    override func VisitBreakExpression(node: BoundBreakExpression) -> BoundNode? =>
+        Loops.TransferExpression(node.TargetLabel, false, node.Type!)
+
+    override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
+        Loops.TransferExpression(node.TargetLabel, true, node.Type!)
+}

@@ -114,7 +114,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
     private Compilation GetCompilation() =>
         _types as Compilation ?? throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
-    private static BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol targetType, Compilation compilation)
+    private static BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol? targetType, BinaryOperatorServices compilation)
     {
         if (targetType is null)
             return expression;
@@ -124,7 +124,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         if (SymbolEqualityComparer.Default.Equals(sourceType, targetType))
             return expression;
 
-        var conversion = compilation.ClassifyConversion(sourceType, targetType);
+        var conversion = compilation.ClassifyConversion(sourceType, targetType, includeUserDefined: true);
         if (!conversion.Exists || conversion.IsIdentity)
             return expression;
 

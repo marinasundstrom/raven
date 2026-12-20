@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface PortableLoopContext : UseLoweringServices {
+    val Operators: BinaryOperatorServices { get; }
+
+    val HasIterationContract: bool { get; }
+
+    val LoweringTrace: ILoweringTraceSink? { get; }
+}
+
+internal partial class Lowerer : PortableLoopLoweringServices {
+    private val PortableLoops: PortableLoopLowering => PortableLoopLowering(self, ((PortableLoopContext)_types).Operators)
+
+    func PortableLoopLoweringServices.Temporary(name: string, type: TypeSymbol, mutable: bool) -> LocalSymbol =>
+        CreateTempLocal(name, type, mutable)
+
+    func PortableLoopLoweringServices.Label(name: string) -> LabelSymbol => CreateLabel(name)
+
+    func PortableLoopLoweringServices.Input(expression: BoundExpression) -> BoundExpression => VisitExpression(expression)!
+
+    func PortableLoopLoweringServices.Body(body: BoundStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement =>
+        Loops.VisitBody(body, end, next)
+
+    func PortableLoopLoweringServices.ConvertReceiver(receiver: BoundExpression, type: TypeSymbol) -> BoundExpression =>
+        ApplyConversionIfNeeded(receiver, type, ((PortableLoopContext)_types).Operators)
+
+    private static func ApplyConversionIfNeeded(expression: BoundExpression, targetType: TypeSymbol?,
+        compilation: BinaryOperatorServices) -> BoundExpression {
+        let target: TypeSymbol = targetType else {
+            return expression
+        }
+        let source = expression.Type ?? compilation.ErrorTypeSymbol
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return expression
+        }
+        let conversion = compilation.ClassifyConversion(source, target, includeUserDefined: true)
+        return if !conversion.Exists || conversion.IsIdentity {
+            expression
+        } else {
+            BoundConversionExpression(expression, target, conversion)
+        }
+    }
+
+    private func CanLowerPortableFor(node: BoundForStatement) -> bool {
+        let context: PortableLoopContext = _types else {
+            return false
+        }
+        return node.Iteration.Kind match {
+            ForIterationKind.Array => _lowerPortableArrays && PortableLoopLowering.SupportsArray(node)
+            ForIterationKind.Range => _lowerPortableRanges && PortableLoopLowering.SupportsRange(node)
+            // Materialize the iterator before scope-exit cleanup so enclosing use scopes retain their order.
+            ForIterationKind.Generic => context.DisposalContract is { UseExceptionHandling: false } &&
+                context.HasIterationContract && PortableLoopLowering.SupportsEnumeration(node) &&
+                UseDisposalUtilities.SupportsUseDisposal(context, node.Iteration.GetEnumeratorMethod!.ReturnType, preferAsync: false)
+            _ => false
+        }
+    }
+
+    func LoopLoweringServices.ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement =>
+        node.Iteration.Kind match {
+            ForIterationKind.Generic => PortableLoops.ExpandEnumeration(node, end, next, dispose: true)
+            ForIterationKind.Range => PortableLoops.ExpandRange(node, end, next)
+            _ => PortableLoops.ExpandArray(node, end, next)
+        }
+
+    // Late portable planning cannot introduce new resource lifetimes.
+    internal static func TryLowerPortableEnumeration(owner: MethodSymbol, node: BoundForStatement, out result: BoundStatement?) -> bool {
+        result = null
+        let assembly: SourceAssemblySymbol = owner.ContainingAssembly else {
+            return false
+        }
+        let context: PortableLoopContext = assembly.Services else {
+            return false
+        }
+        if !PortableLoopLowering.SupportsEnumeration(node) {
+            return false
+        }
+        let lowerer = Lowerer(owner, context, context.LoweringTrace)
+        result = lowerer.PortableLoops.ExpandEnumeration(node, lowerer.CreateLabel("iterator_end"),
+            lowerer.CreateLabel("iterator_continue"), dispose: false)
+        return true
+    }
+}

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Loop visitor and portable expansion (2026-12-20)
+
+Port the loop overrides, late portable visitor, receiver conversion and
+enumerator planning. PortableLoopContext supplies the operator and runtime
+services. C# Compilation provides this contract. Wire it into the Raven
+compilation host when its operator and disposal services are available.
+Keep normal .NET array and range loops intact and plan lambdas separately.
+
+On .NET 11, 7,116 C# parity cases and 129 focused tests passed. The isolated
+Raven visitor passed IL verification and 131 shared cases including all six
+new ones. The old snapshot failed four retained-loop cases because it
+predates the expression transfer fix. The probe renamed its old loop helper
+types and compiled the current LoopLowering.rvn with the visitor unchanged.
+Full Raven host integration and native neoCLR execution remain pending.
+
 ## Lowerer visitor and expression dispatch (2026-12-20)
 
 Port the visitor state, temporary and label creation and ten overrides for

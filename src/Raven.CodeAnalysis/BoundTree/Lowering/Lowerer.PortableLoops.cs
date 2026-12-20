@@ -2,9 +2,16 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
+internal interface PortableLoopContext : UseLoweringServices
+{
+    BinaryOperatorServices Operators { get; }
+    bool HasIterationContract { get; }
+    ILoweringTraceSink? LoweringTrace { get; }
+}
+
 internal sealed partial class Lowerer : PortableLoopLoweringServices
 {
-    private PortableLoopLowering PortableLoops => new(this, GetCompilation());
+    private PortableLoopLowering PortableLoops => new(this, ((PortableLoopContext)_types).Operators);
 
     LocalSymbol PortableLoopLoweringServices.Temporary(string name, TypeSymbol type, bool mutable)
         => CreateTempLocal(name, type, mutable);
@@ -17,31 +24,19 @@ internal sealed partial class Lowerer : PortableLoopLoweringServices
         => Loops.VisitBody(body, end, next);
 
     BoundExpression PortableLoopLoweringServices.ConvertReceiver(BoundExpression receiver, TypeSymbol type)
-        => ApplyConversionIfNeeded(receiver, type, GetCompilation());
+        => ApplyConversionIfNeeded(receiver, type, ((PortableLoopContext)_types).Operators);
 
-    private bool CanLowerPortableFor(BoundForStatement node) => node.Iteration?.Kind switch
-    {
-        ForIterationKind.Array => _lowerPortableArrays && _containingSymbol.ContainingAssembly is SourceAssemblySymbol &&
-            PortableLoopLowering.SupportsArray(node),
-        ForIterationKind.Range => _lowerPortableRanges && _containingSymbol.ContainingAssembly is SourceAssemblySymbol &&
-            PortableLoopLowering.SupportsRange(node),
-        ForIterationKind.Generic => CanLowerScopedEnumeration(node),
-        _ => false
-    };
-
-    // Materialize the iterator before scope-exit cleanup so enclosing use scopes retain their order.
-    private bool CanLowerScopedEnumeration(BoundForStatement node)
-    {
-        if (_containingSymbol.ContainingAssembly is not SourceAssemblySymbol assembly)
-            return false;
-
-        var compilation = assembly.Compilation;
-        var options = compilation.Options;
-        return options.RuntimeDisposalContract is { UseExceptionHandling: false } &&
-            options.RuntimeIterationContract is not null &&
-            PortableLoopLowering.SupportsEnumeration(node) &&
-            UseDisposalUtilities.SupportsUseDisposal(compilation, node.Iteration.GetEnumeratorMethod!.ReturnType, preferAsync: false);
-    }
+    private bool CanLowerPortableFor(BoundForStatement node) =>
+        _types is PortableLoopContext context && node.Iteration?.Kind switch
+        {
+            ForIterationKind.Array => _lowerPortableArrays && PortableLoopLowering.SupportsArray(node),
+            ForIterationKind.Range => _lowerPortableRanges && PortableLoopLowering.SupportsRange(node),
+            // Materialize the iterator before scope-exit cleanup so enclosing use scopes retain their order.
+            ForIterationKind.Generic => context.DisposalContract is { UseExceptionHandling: false } &&
+                context.HasIterationContract && PortableLoopLowering.SupportsEnumeration(node) &&
+                UseDisposalUtilities.SupportsUseDisposal(context, node.Iteration.GetEnumeratorMethod!.ReturnType, preferAsync: false),
+            _ => false
+        };
 
     BoundStatement LoopLoweringServices.ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next)
         => node.Iteration.Kind switch
@@ -55,10 +50,10 @@ internal sealed partial class Lowerer : PortableLoopLoweringServices
     internal static bool TryLowerPortableEnumeration(MethodSymbol owner, BoundForStatement node, out BoundStatement? result)
     {
         result = null;
-        if (owner.ContainingAssembly is not SourceAssemblySymbol || !PortableLoopLowering.SupportsEnumeration(node))
+        if (owner.ContainingAssembly is not SourceAssemblySymbol { Services: PortableLoopContext context } || !PortableLoopLowering.SupportsEnumeration(node))
             return false;
 
-        var lowerer = CreateLowerer(owner);
+        var lowerer = new Lowerer(owner, context, context.LoweringTrace);
         result = lowerer.PortableLoops.ExpandEnumeration(node, lowerer.CreateLabel("iterator_end"),
             lowerer.CreateLabel("iterator_continue"), dispose: false);
         return true;
