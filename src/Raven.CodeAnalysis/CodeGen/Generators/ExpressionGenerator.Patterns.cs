@@ -396,19 +396,13 @@ internal partial class ExpressionGenerator
             // General case: use object semantics
             EnsureObjectOnStack(ref inputType);
 
-            var isReferencePattern = IsKnownReferenceType(typeSymbol);
-            if (!isReferencePattern && clrType.IsGenericParameter)
-            {
-                var attributes = clrType.GenericParameterAttributes;
-                if ((attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0)
-                    isReferencePattern = true;
-            }
-
-            if (!isReferencePattern)
+            // isinst produces an object reference even for class-constrained T.
+            // Materialize T before storing a successful capture in generic storage.
+            if (clrType.IsGenericParameter || !IsKnownReferenceType(typeSymbol))
             {
                 var labelSuccess = ILGenerator.DefineLabel();
                 var labelDone = ILGenerator.DefineLabel();
-                var requiresUnbox = clrType.IsValueType || (clrType.IsGenericParameter && !isReferencePattern);
+                var requiresUnbox = clrType.IsValueType || clrType.IsGenericParameter;
 
                 ILGenerator.Emit(OpCodes.Isinst, clrType);
                 ILGenerator.Emit(OpCodes.Dup);

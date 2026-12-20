@@ -20,6 +20,50 @@ public sealed class GenericReferenceEmissionTests(ITestOutputHelper output)
     [Trait("Target", "DotNet")]
     [InlineData(OptimizationLevel.Debug)]
     [InlineData(OptimizationLevel.Release)]
+    public void GenericDeclarationCaptureChecksObjectBeforeStoring(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            public static class Entry {
+                public static func Pick<T>(value: object?, fallback: T) -> T where T: class {
+                    let candidate: T = value else {
+                        return fallback
+                    }
+                    return candidate
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericDeclarationCapture", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dll");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                var result = compilation.Emit(stream);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            }
+
+            using var image = File.OpenRead(path);
+            using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+            var pick = loaded.Assembly.GetType("Entry")!.GetMethod("Pick")!.MakeGenericMethod(typeof(string))
+                .CreateDelegate<Func<object?, string, string>>();
+            Assert.Equal("value", pick("value", "fallback"));
+            Assert.Equal("fallback", pick(42, "fallback"));
+            Assert.Equal("fallback", pick(null, "fallback"));
+
+            if (IlVerifyTestHelper.TryResolve(_output))
+                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "Generic declaration capture failed IL verification.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
     public void SafeCastToConstrainedTypeCoalescesWithLazyGenericResult(OptimizationLevel optimization)
     {
         var tree = SyntaxTree.ParseText("""

@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Reference-constrained generic captures (2026-12-20)
+
+The ported member lookup uses `let candidate: TSymbol = member else { ... }`
+with a class constraint. In the .NET expression emitter, a runtime type
+test leaves an object reference on the stack. A generic local requires a
+value of the actual type parameter even with that constraint. Convert the
+successful test result before storing it. Null and mismatched inputs still
+take the failure branch. The portable pattern plan already separates the
+test and conversion. No pattern syntax or native neoCLR policy changed.
+
 ## Sequence segment widths (2026-12-15)
 
 The original binder parsed segment text as decimal and substituted zero

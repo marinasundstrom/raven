@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify generic pattern captures in the .NET emitter (2026-12-20)
+
+The Raven member binder exposed an invalid store to a class-constrained
+generic local. Both Debug and Release failed IL verification before the fix.
+The expression emitter now converts a successful type test to the generic
+parameter before capture. The portable plan already has a conversion step.
+
+All 71 focused cases passed on .NET 11, including success, mismatch and null
+inputs. The ported binder assembly passed IL verification and all 7,444 C#
+parity cases passed. Native neoCLR execution was not exercised.
+
 ## Port member modifiers and diagnostic names (2026-12-20)
 
 Matching member binder partials now handle declaration modifiers, default
