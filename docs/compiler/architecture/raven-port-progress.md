@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method scope binding and simplify parameter lookup (2026-12-20)
+
+MethodBinder in C# and Raven looks up method type parameters directly
+during signature binding. Both drop the unused type-parameter index and
+the unused internal constructor overload that ignored its parameter list.
+The binder builds name and declaration indexes together using the shared
+SyntaxReferenceKey. It publishes the completed scope with a volatile write
+and rereads the signature version under the lock before rebuilding.
+
+All 280 baseline cases and four additional cases passed on the original
+C# implementation. The updated .NET 11 C# and hybrid hosts passed identical
+sets of 284 focused and 7,449 parity cases. The new tests cover signature
+replacement, concurrent lookup, unnamed parameters and equal spans in
+different syntax trees. The hybrid host routed construction, lookup,
+declaration binding and unsafe context checks to the IL-verified Raven
+MethodBinder. Its constructor retains the containing-type assertion
+(RAV0403). No native neoCLR execution or standalone self-build was run.
+
 ## Port the property declaration binder and validate async extension getters (2026-12-20)
 
 The C# and Raven binders share one accessor path for arrow getters,

@@ -1,176 +1,130 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-class MethodBinder : TypeMemberBinder
+internal class MethodBinder(MethodSymbol methodSymbol, Binder parent)
+    : TypeMemberBinder(parent, methodSymbol.ContainingType!)
 {
     private readonly object _scopeStateGate = new();
-    private readonly MethodSymbol _methodSymbol;
     private MethodScopeState? _scopeState;
     private int _scopeStateBuildCount;
 
-    public MethodBinder(MethodSymbol methodSymbol, Binder parent)
-        : base(parent, (NamedTypeSymbol)methodSymbol.ContainingType!)
-    {
-        _methodSymbol = methodSymbol;
-    }
-
-    public MethodBinder(MethodSymbol methodSymbol, Binder parent, IEnumerable<ParameterSymbol> parameters)
-        : this(methodSymbol, parent)
-    {
-        // Parameters are retrieved from _methodSymbol; no additional storage needed
-    }
-
-    public override Symbol ContainingSymbol => _methodSymbol;
+    public override Symbol ContainingSymbol => methodSymbol;
 
     public override TypeSymbol? LookupType(string name)
     {
-        var methodTypeParameter = _methodSymbol.TypeParameters.FirstOrDefault(typeParameter => typeParameter.Name == name);
-        if (methodTypeParameter is not null)
-            return methodTypeParameter;
+        // Signature binding can look up a type before the value parameters are complete.
+        foreach (var parameter in methodSymbol.TypeParameters)
+        {
+            if (parameter.Name == name)
+                return parameter;
+        }
 
         return base.LookupType(name);
     }
 
     public override Symbol? LookupSymbol(string name)
     {
-        var paramSymbol = GetScopeState().ParametersByName.GetValueOrDefault(name);
-        if (paramSymbol is not null)
-            return paramSymbol;
+        if (GetScopeState().ParametersByName.TryGetValue(name, out var parameter))
+            return parameter;
 
-        var parentSymbol = base.LookupSymbol(name);
-        if (parentSymbol != null)
-            return parentSymbol;
-
-        return Compilation.SymbolLookup.GetGlobalMembersSourceFirst(name).FirstOrDefault();
+        return base.LookupSymbol(name) ?? BindingRuntime.SymbolLookup.GetGlobalMembersSourceFirst(name).FirstOrDefault();
     }
 
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {
-        if (node is MethodDeclarationSyntax
-            or ConstructorDeclarationSyntax
-            or ParameterlessConstructorDeclarationSyntax
-            or InitializerBlockDeclarationSyntax
-            or FinallyDeclarationSyntax
-            or OperatorDeclarationSyntax
-            or ConversionOperatorDeclarationSyntax
-            or AccessorDeclarationSyntax
-            or PropertyDeclarationSyntax)
-            return _methodSymbol;
-
         if (node is ParameterSyntax parameter)
+            return SyntaxReferenceKey.TryCreate(parameter, out var key) &&
+                GetScopeState().ParametersBySyntax.TryGetValue(key, out var symbol) ? symbol : null;
+
+        return node switch
         {
-            return GetScopeState().ParametersBySyntax.GetValueOrDefault(CreateSyntaxReferenceKey(parameter));
-        }
-
-        if (node is ArrowTypeClauseSyntax)
-            return _methodSymbol;
-
-        return base.BindDeclaredSymbol(node);
+            MethodDeclarationSyntax or ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax
+                or InitializerBlockDeclarationSyntax or FinallyDeclarationSyntax or OperatorDeclarationSyntax
+                or ConversionOperatorDeclarationSyntax or AccessorDeclarationSyntax or PropertyDeclarationSyntax
+                or ArrowTypeClauseSyntax => methodSymbol,
+            _ => base.BindDeclaredSymbol(node),
+        };
     }
 
-    public MethodSymbol GetMethodSymbol() => _methodSymbol;
+    public MethodSymbol GetMethodSymbol() => methodSymbol;
 
-    internal ImmutableArray<ParameterSymbol> GetCachedParametersForTesting()
-        => GetScopeState().Parameters;
+    internal ImmutableArray<ParameterSymbol> GetCachedParametersForTesting() => GetScopeState().Parameters;
 
     internal int ScopeStateBuildCountForTesting => _scopeStateBuildCount;
 
+    private int SignatureVersion => methodSymbol is SourceMethodSymbol source ? source.SignatureVersion : 0;
+
     private MethodScopeState GetScopeState()
     {
-        var signatureVersion = GetSignatureVersion();
-        var state = _scopeState;
-        if (state is not null && state.SignatureVersion == signatureVersion)
+        var state = Volatile.Read(ref _scopeState);
+        if (state is not null && state.SignatureVersion == SignatureVersion)
             return state;
 
         lock (_scopeStateGate)
         {
-            state = _scopeState;
-            if (state is not null && state.SignatureVersion == signatureVersion)
-                return state;
+            var version = SignatureVersion;
+            if (_scopeState is { } current && current.SignatureVersion == version)
+                return current;
 
-            state = CreateScopeState(signatureVersion);
-            _scopeState = state;
+            var created = CreateScopeState(version);
             _scopeStateBuildCount++;
-            return state;
+            Volatile.Write(ref _scopeState, created);
+            return created;
         }
     }
 
-    private int GetSignatureVersion()
-        => _methodSymbol is SourceMethodSymbol sourceMethod
-            ? sourceMethod.SignatureVersion
-            : 0;
-
-    private MethodScopeState CreateScopeState(int signatureVersion)
+    private MethodScopeState CreateScopeState(int version)
     {
-        var parameters = _methodSymbol.Parameters;
-        var parametersByName = ImmutableDictionary.CreateBuilder<string, ParameterSymbol>(StringComparer.Ordinal);
-        var parametersBySyntax = ImmutableDictionary.CreateBuilder<SyntaxReferenceKey, ParameterSymbol>();
-
+        var parameters = methodSymbol.Parameters;
+        var names = new Dictionary<string, ParameterSymbol>(parameters.Length, StringComparer.Ordinal);
+        var declarations = new Dictionary<SyntaxReferenceKey, ParameterSymbol>(parameters.Length);
         foreach (var parameter in parameters)
         {
             if (parameter.Name != "_" && !parameter.HasImplicitName)
-                parametersByName.TryAdd(parameter.Name, parameter);
+                names.TryAdd(parameter.Name, parameter);
 
             foreach (var reference in parameter.DeclaringSyntaxReferences)
-                parametersBySyntax.TryAdd(new SyntaxReferenceKey(reference.SyntaxTree, reference.Span), parameter);
+                declarations.TryAdd(new SyntaxReferenceKey(reference.SyntaxTree, reference.Span), parameter);
         }
 
-        var typeParameters = _methodSymbol.TypeParameters;
-        var typeParametersByName = ImmutableDictionary.CreateBuilder<string, TypeSymbol>(StringComparer.Ordinal);
-        foreach (var typeParameter in typeParameters)
-            typeParametersByName.TryAdd(typeParameter.Name, typeParameter);
-
-        return new MethodScopeState(
-            signatureVersion,
-            parameters,
-            parametersByName.ToImmutable(),
-            parametersBySyntax.ToImmutable(),
-            typeParameters,
-            typeParametersByName.ToImmutable());
+        return new MethodScopeState(version, parameters, names, declarations);
     }
 
-    private static SyntaxReferenceKey CreateSyntaxReferenceKey(SyntaxNode node)
-        => new(node.SyntaxTree, node.Span);
-
+    // The dictionaries are built privately and never mutated after publication.
     private sealed record MethodScopeState(
         int SignatureVersion,
         ImmutableArray<ParameterSymbol> Parameters,
-        ImmutableDictionary<string, ParameterSymbol> ParametersByName,
-        ImmutableDictionary<SyntaxReferenceKey, ParameterSymbol> ParametersBySyntax,
-        ImmutableArray<TypeParameterSymbol> TypeParameters,
-        ImmutableDictionary<string, TypeSymbol> TypeParametersByName);
-
-    private readonly record struct SyntaxReferenceKey(SyntaxTree SyntaxTree, TextSpan Span);
+        IReadOnlyDictionary<string, ParameterSymbol> ParametersByName,
+        IReadOnlyDictionary<SyntaxReferenceKey, ParameterSymbol> ParametersBySyntax);
 
     protected override bool IsInUnsafeContext
     {
         get
         {
-            if (_methodSymbol.IsUnsafe)
+            if (methodSymbol.IsUnsafe)
                 return true;
 
-            foreach (var reference in _methodSymbol.DeclaringSyntaxReferences)
+            foreach (var reference in methodSymbol.DeclaringSyntaxReferences)
             {
-                var syntax = reference.GetSyntax();
-                var hasUnsafeModifier = syntax switch
+                var modifiers = reference.GetSyntax() switch
                 {
-                    MethodDeclarationSyntax methodDeclaration => methodDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    ConstructorDeclarationSyntax constructorDeclaration => constructorDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    ParameterlessConstructorDeclarationSyntax initDeclaration => initDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    InitializerBlockDeclarationSyntax initBlockDeclaration => initBlockDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    FinallyDeclarationSyntax finalDeclaration => finalDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    FunctionStatementSyntax functionStatement => functionStatement.Modifiers.Any(m => m.Kind == SyntaxKind.UnsafeKeyword),
-                    _ => false,
+                    MethodDeclarationSyntax method => method.Modifiers,
+                    ConstructorDeclarationSyntax constructor => constructor.Modifiers,
+                    ParameterlessConstructorDeclarationSyntax initializer => initializer.Modifiers,
+                    InitializerBlockDeclarationSyntax block => block.Modifiers,
+                    FinallyDeclarationSyntax finalizer => finalizer.Modifiers,
+                    FunctionStatementSyntax function => function.Modifiers,
+                    _ => SyntaxTokenList.Empty
                 };
-
-                if (hasUnsafeModifier)
+                if (modifiers.Any(static m => m.Kind == SyntaxKind.UnsafeKeyword))
                     return true;
             }
 
