@@ -5,6 +5,60 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public sealed class PortablePreparedExpressionTests
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void LocalRootedNestedTupleAssignmentSupportsBothAccessDirections()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public static class Consumer {
+                static func Read() -> int {
+                    var state = (left: 1, right: (first: 2, second: 3))
+                    state.right.first = 38
+                    return state.left + state.right.first + state.right.second
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedTupleAssignment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var method = (MethodSymbol)model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single())!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>());
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PreparedTupleReadRequiresAnExistingPosition(bool memberAccess, bool missing)
+    {
+        var tree = SyntaxTree.ParseText("""
+            public static class Consumer {
+                static func Read(pair: (int, int), triple: (int, int, int)) -> int => 0
+            }
+            """);
+        var compilation = Compilation.Create("PreparedTuple", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var method = (MethodSymbol)model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single())!;
+        var receiver = new BoundParameterAccess(method.Parameters[0]);
+        var triple = Assert.IsAssignableFrom<TupleTypeSymbol>(method.Parameters[1].Type);
+        var field = triple.TupleElements[missing ? 2 : 1];
+        BoundExpression read = memberAccess ? new BoundMemberAccessExpression(receiver, field) : new BoundFieldAccess(receiver, field);
+        var body = new BoundBlockStatement([new BoundReturnStatement(read)]);
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>());
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, capabilities));
+        plan = plan! with { PreparedBody = body };
+        Assert.Equal(!missing, plan.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities));
+        Assert.Equal(missing ? "unknown structural tuple element" : null, failure?.Detail);
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData(true)]

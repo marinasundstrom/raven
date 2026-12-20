@@ -215,6 +215,14 @@ addresses. Their element names are metadata, not TupleElementNames attributes.
 Arrays and function types have their own mappings and admission limits; neither
 is implemented by inventing a structural union carrier.
 
+The portable planner resolves both field and member accesses against the
+ordered tuple elements by metadata name. If the receiver has no matching
+position, planning fails at the access site. A nested write requires a
+mutable local root. The planner evaluates the right-hand side once, reloads
+the current root, then rebuilds the nested tuples from the updated leaf
+outward. This preserves sibling changes made during evaluation. These checks
+precede backend emission and do not change the native metadata format.
+
 See also neoCLR’s [structural runtime operations](https://github.com/marinasundstrom/neoCLR/blob/codex/structural-union-intersection/docs/structural-runtime-operations.md) for callable binding/invocation and the runtime instruction contracts.
 
 ## Implementation and evidence map

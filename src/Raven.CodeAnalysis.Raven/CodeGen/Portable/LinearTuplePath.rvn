@@ -1,0 +1,96 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Keep the leaf inline. Only nested assignments need a list of enclosing elements.
+internal readonly struct LinearTuplePath(private val root: int, private val valueType: EmissionType,
+    private val leaf: TupleTypeSymbol, private val leafPosition: int,
+    private val enclosing: List<(Owner: TupleTypeSymbol, Index: int)>?) {
+    internal static func IndexOf(tuple: TupleTypeSymbol, member: FieldSymbol) -> int {
+        let elements = tuple.TupleElements
+        let name = member.MetadataName
+        for i in 0..elements.Length {
+            if elements[i].MetadataName == name {
+                return i
+            }
+        }
+        return -1
+    }
+
+    internal static func Prepare(assignment: BoundFieldAssignmentExpression, types: LinearBodyTypes,
+        locals: LinearBodyLocals, out path: LinearTuplePath) -> string? {
+        path = default
+        let invalidRoot = "structural tuple assignment requires a local-rooted element path"
+        var receiver = assignment.Receiver
+        let leaf: TupleTypeSymbol = receiver?.Type else {
+            return invalidRoot
+        }
+        let position = IndexOf(leaf, assignment.Field)
+        if position < 0 {
+            return "unknown structural tuple element"
+        }
+
+        var parents: List<(Owner: TupleTypeSymbol, Index: int)>? = null
+        while receiver is not BoundLocalAccess {
+            let member: FieldSymbol = receiver match {
+                BoundFieldAccess access => {
+                    receiver = access.Receiver
+                    access.Field
+                }
+                BoundMemberAccessExpression { Member: FieldSymbol item } access => {
+                    receiver = access.Receiver
+                    item
+                }
+                _ => return invalidRoot
+            }
+            let owner: TupleTypeSymbol = receiver?.Type else {
+                return invalidRoot
+            }
+            let index = IndexOf(owner, member)
+            if index < 0 {
+                return "unknown structural tuple element"
+            }
+            let entries = parents ?? List<(Owner: TupleTypeSymbol, Index: int)>()
+            entries.Add((owner, index))
+            parents = entries
+        }
+
+        let access: BoundLocalAccess = receiver else {
+            return invalidRoot
+        }
+        let local = access.Local
+        if !local.IsMutable || !locals.TryGetSlot(local, out let slot) ||
+            types.Capabilities?.Allows(LinearInstructionKind.StoreTupleElement) != true ||
+            !types.TryType(assignment.Field.Type, false, out let storage) {
+            return "unsupported structural tuple storage"
+        }
+        path = LinearTuplePath(slot, storage, leaf, position, parents)
+        return null
+    }
+
+    internal func EmitStore(builder: LinearBodyBuilder, locals: LinearBodyLocals, syntax: SyntaxNode) -> unit {
+        // Reload the root after the RHS so its changes to sibling elements survive.
+        let value = LinearOperands.Store(builder, locals, valueType, syntax)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, root)
+        if let entries: List<(Owner: TupleTypeSymbol, Index: int)> = enclosing {
+            var i = entries.Count
+            while i > 0 {
+                i -= 1
+                let parent = entries[i]
+                builder.Emit(LinearInstructionKind.Duplicate, syntax)
+                builder.Add(LinearInstruction(LinearInstructionKind.LoadTupleElement, syntax, parent.Index, Type: parent.Owner))
+            }
+        }
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, value)
+        builder.Add(LinearInstruction(LinearInstructionKind.StoreTupleElement, syntax, leafPosition, Type: leaf))
+        if let entries: List<(Owner: TupleTypeSymbol, Index: int)> = enclosing {
+            for parent in entries {
+                builder.Add(LinearInstruction(LinearInstructionKind.StoreTupleElement, syntax, parent.Index, Type: parent.Owner))
+            }
+        }
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, root)
+    }
+}

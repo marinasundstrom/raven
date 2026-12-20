@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now rejects tuple reads with no matching element before
+  handing the plan to a backend. Tuple writes already enforced this check.
+
 - Portable call lowering now checks that an instance receiver has a known
   reference type before saving it across an argument block. An untyped
   receiver no longer triggers a null dereference in that check.

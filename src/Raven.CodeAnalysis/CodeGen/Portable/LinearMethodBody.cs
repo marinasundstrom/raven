@@ -1279,47 +1279,21 @@ internal sealed class LinearMethodBody(
 
         bool LowerTupleAssignment(BoundFieldAssignmentExpression assignment, bool atStatementBoundary)
         {
-            // Only a local-rooted positional path is admitted. There is no effectful
-            // receiver to evaluate; save the RHS once, then rebuild from the current
-            // root so RHS changes to sibling elements are not overwritten.
-            var path = new List<(TypeSymbol Owner, int Index)>();
-            BoundExpression? receiver = assignment.Receiver;
-            FieldSymbol field = assignment.Field;
-            while (receiver?.Type is TupleTypeSymbol tuple)
-            {
-                var index = tuple.TupleElements.Select(f => f.MetadataName).ToList().IndexOf(field.MetadataName);
-                if (index < 0) return Reject("unknown structural tuple element", Syntax(assignment));
-                path.Add((receiver.Type, index));
-                if (receiver is BoundLocalAccess local)
-                {
-                    if (!local.Local.IsMutable || !locals.TryGetSlot(local.Local, out var root) ||
-                        capabilities?.Allows(LinearInstructionKind.StoreTupleElement) != true ||
-                        !TryType(assignment.Field.Type, false, out var valueType))
-                        return Reject("unsupported structural tuple storage", Syntax(assignment));
-                    if (!LowerValue(assignment.Right, assignment.Field.Type, atStatementBoundary)) return false;
-                    var value = locals.Reserve(valueType);
-                    Add(LinearInstructionKind.StoreLocal, Syntax(assignment), value);
-                    path.Reverse();
-                    Add(LinearInstructionKind.LoadLocal, Syntax(assignment), root);
-                    for (var i = 0; i < path.Count - 1; i++)
-                    {
-                        Add(LinearInstructionKind.Duplicate, Syntax(assignment));
-                        instructions.Add(new(LinearInstructionKind.LoadTupleElement, Syntax(assignment), Integer: path[i].Index, Type: path[i].Owner));
-                    }
-                    Add(LinearInstructionKind.LoadLocal, Syntax(assignment), value);
-                    for (var i = path.Count - 1; i >= 0; i--)
-                        instructions.Add(new(LinearInstructionKind.StoreTupleElement, Syntax(assignment), Integer: path[i].Index, Type: path[i].Owner));
-                    Add(LinearInstructionKind.StoreLocal, Syntax(assignment), root);
-                    return true;
-                }
-                (receiver, field) = receiver switch
-                {
-                    BoundFieldAccess access => (access.Receiver, access.Field),
-                    BoundMemberAccessExpression { Member: FieldSymbol member } access => (access.Receiver, member),
-                    _ => (null, field)
-                };
-            }
-            return Reject("structural tuple assignment requires a local-rooted element path", Syntax(assignment));
+            var syntax = Syntax(assignment);
+            if (LinearTuplePath.Prepare(assignment, bodyTypes, locals, out var path) is { } detail)
+                return Reject(detail, syntax);
+            if (!LowerValue(assignment.Right, assignment.Field.Type, atStatementBoundary)) return false;
+            path.EmitStore(instructions, locals, syntax);
+            return true;
+        }
+
+        bool LowerTupleRead(BoundExpression receiver, TupleTypeSymbol owner, FieldSymbol member, SyntaxNode syntax)
+        {
+            var index = LinearTuplePath.IndexOf(owner, member);
+            if (index < 0) return Reject("unknown structural tuple element", syntax);
+            if (!LowerValue(receiver)) return false;
+            instructions.Add(new(LinearInstructionKind.LoadTupleElement, syntax, index, Type: owner));
+            return true;
         }
 
         bool CompleteCallValue(BoundInvocationExpression call, bool materializeUnit)
@@ -1557,14 +1531,12 @@ internal sealed class LinearMethodBody(
                         if (!LowerValue(element)) return false;
                     instructions.Add(new(LinearInstructionKind.NewTuple, Syntax(expression), Type: tuple.Type));
                     return true;
-                case BoundFieldAccess { Receiver: { Type: TupleTypeSymbol } receiver, Field: var tupleField } when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
-                    if (!LowerValue(receiver)) return false;
-                    instructions.Add(new(LinearInstructionKind.LoadTupleElement, Syntax(expression), Integer: ((TupleTypeSymbol)receiver.Type).TupleElements.Select(f => f.MetadataName).ToList().IndexOf(tupleField.MetadataName), Type: receiver.Type));
-                    return true;
-                case BoundMemberAccessExpression { Receiver: { Type: TupleTypeSymbol } tupleReceiver, Member: FieldSymbol tupleMember } when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
-                    if (!LowerValue(tupleReceiver)) return false;
-                    instructions.Add(new(LinearInstructionKind.LoadTupleElement, Syntax(expression), Integer: ((TupleTypeSymbol)tupleReceiver.Type).TupleElements.Select(f => f.MetadataName).ToList().IndexOf(tupleMember.MetadataName), Type: tupleReceiver.Type));
-                    return true;
+                case BoundFieldAccess { Receiver: { Type: TupleTypeSymbol fieldOwner } receiver, Field: var tupleField }
+                    when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
+                    return LowerTupleRead(receiver, fieldOwner, tupleField, Syntax(expression));
+                case BoundMemberAccessExpression { Receiver: { Type: TupleTypeSymbol memberOwner } tupleReceiver, Member: FieldSymbol tupleMember }
+                    when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
+                    return LowerTupleRead(tupleReceiver, memberOwner, tupleMember, Syntax(expression));
                 case BoundObjectCreationExpression { Initializer: null, Receiver: null } creation when
                     creation.Constructor.OriginalDefinition?.UnderlyingSymbol is Symbols.SynthesizedDefaultValueTypeConstructorSymbol &&
                     TryType(creation.Type, false, out var defaultCreationType) &&

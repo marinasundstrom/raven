@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable tuple access and nested assignment (2026-12-20)
+
+Both read forms previously accepted an unknown tuple element and produced
+a negative position. The new tests reproduced both failures before the fix.
+Reads and writes now use one metadata-name lookup. The assignment plan
+stores the leaf inline and only allocates a parent list for nested updates.
+The C# driver evaluates the right-hand side once before reloading the root.
+
+On .NET 11, 456 focused tests and 7,228 C# parity cases passed. The isolated
+Raven component passed 117 tests. A compiler copy with 256 calls redirected
+to Raven helpers passed 363 tests, including the prepared reads and nested
+assignment. Both assemblies passed ILVerify. Temporary replay tests confirmed
+sibling preservation for both implementations at depths zero through two.
+No native neoCLR execution.
+
 ## Portable operand evaluation and spill planning (2026-12-20)
 
 The C# and Raven helpers reuse indexed argument storage and inspect argument
