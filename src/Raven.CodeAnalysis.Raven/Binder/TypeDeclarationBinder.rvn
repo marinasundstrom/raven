@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract class TypeDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: SyntaxNode)
+    : Binder(parent) {
+    internal readonly record struct NominalTypeShape(val BaseType: NamedTypeSymbol?, val Interfaces: ImmutableArray<NamedTypeSymbol>)
+
+    protected val Syntax: SyntaxNode { get; } = syntax
+
+    override val ContainingSymbol: NamedTypeSymbol { get; } = containingType
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
+        TypeScopeLookup.Members(self, ContainingSymbol, name, includeParent: true)
+
+    override func LookupType(name: string) -> TypeSymbol? =>
+        TypeScopeLookup.LocalType(ContainingSymbol, name) ??
+            (if TypeParameterScope.BlocksContainingParameters(ContainingSymbol) then null else base.LookupType(name))
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? =>
+        if node == Syntax then ContainingSymbol else base.BindDeclaredSymbol(node)
+
+    internal func BindNominalTypeShape(declaration: TypeDeclarationSyntax, defaultBaseType: NamedTypeSymbol?,
+        defaultInterfaces: ImmutableArray<NamedTypeSymbol>) -> NominalTypeShape {
+        EnsureTypeParameterConstraintTypesResolved(ContainingSymbol.TypeParameters)
+        let typeName = ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
+            ContainingSymbol.TypeParameters, ContainingSymbol.DeclaredAccessibility,
+            ContainingSymbol.ContainingType, "type", typeName, Diagnostics)
+
+        var baseType = defaultBaseType
+        var interfaces = defaultInterfaces
+        let baseTypes = GetBaseList(declaration)?.Types ?? default(SeparatedSyntaxList<BaseTypeSyntax>)
+        let isStructLike = IsStructLikeNominalType(declaration)
+        if baseTypes.Count > 0 {
+            let resolvedInterfaces = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+            for index in 0..baseTypes.Count {
+                let baseTypeSyntax = baseTypes[index]
+                if !TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out let candidate, reportDiagnostics: true) ||
+                    candidate is not NamedTypeSymbol resolved {
+                    continue
+                }
+
+                // Implemented interfaces need not be as visible as a concrete type.
+                if resolved.TypeKind != TypeKind.Interface || ContainingSymbol.TypeKind == TypeKind.Interface {
+                    TypeMemberBinder.ValidateTypeAccessibility(resolved, ContainingSymbol.DeclaredAccessibility,
+                        ContainingSymbol.ContainingType, "type", typeName,
+                        if resolved.TypeKind == TypeKind.Interface then "base interface" else "base",
+                        Diagnostics, baseTypeSyntax.Type.GetLocation())
+                }
+
+                if resolved.ConstructedFrom is NamedTypeSymbol genericDefinition &&
+                    !SymbolEqualityComparer.Default.Equals(genericDefinition, resolved) &&
+                    !resolved.TypeArguments.IsDefaultOrEmpty {
+                    let typeArgumentSyntax = GetRightmostTypeArgumentList(baseTypeSyntax.Type)
+                    ValidateTypeArgumentConstraints(genericDefinition, resolved.TypeArguments,
+                        func(i) => GetTypeArgumentLocation(typeArgumentSyntax, baseTypeSyntax.Type.GetLocation(), i))
+                }
+
+                if resolved.TypeKind == TypeKind.Interface {
+                    resolvedInterfaces.Add(resolved)
+                    ReportInvalidInheritedInterfaceType(declaration, baseTypeSyntax, resolved)
+                    continue
+                }
+
+                // Only classes and record classes can take a non-interface base in the first slot.
+                if !isStructLike && index == 0 {
+                    baseType = resolved
+                }
+            }
+
+            if resolvedInterfaces.Count > 0 {
+                interfaces = MergeInterfaceSets(interfaces, resolvedInterfaces.DrainToImmutable())
+            }
+
+            ReportInvalidInheritedBaseType(declaration, baseTypes[0], baseType)
+        }
+
+        return NominalTypeShape(baseType, interfaces)
+    }
+
+    private static func GetRightmostTypeArgumentList(syntax: TypeSyntax) -> SeparatedSyntaxList<TypeArgumentSyntax> {
+        return syntax match {
+            GenericNameSyntax generic => generic.TypeArgumentList.Arguments
+            QualifiedNameSyntax qualified => GetRightmostTypeArgumentList(qualified.Right)
+            _ => default
+        }
+    }
+
+    private func ReportInvalidInheritedBaseType(declaration: TypeDeclarationSyntax, syntax: BaseTypeSyntax,
+        candidate: NamedTypeSymbol?) -> () {
+        let baseType: NamedTypeSymbol = candidate else {
+            return
+        }
+
+        if baseType.IsStatic {
+            DiagnosticBagExtensions.ReportStaticTypeCannotBeInherited(Diagnostics, baseType.Name, syntax.GetLocation())
+        } else if baseType.IsSealedHierarchy {
+            SealedHierarchyBinding.ValidateInheritance(baseType, ContainingSymbol, declaration, syntax, Diagnostics)
+        } else if baseType.IsClosed {
+            DiagnosticBagExtensions.ReportCannotInheritFromClosedType(Diagnostics, baseType.Name, syntax.GetLocation())
+        }
+    }
+
+    internal func ReportInvalidInheritedInterfaceType(declaration: BaseTypeDeclarationSyntax,
+        baseTypeSyntax: BaseTypeSyntax, interfaceType: NamedTypeSymbol) -> () {
+        if interfaceType.IsSealedHierarchy {
+            SealedHierarchyBinding.ValidateInheritance(interfaceType, ContainingSymbol, declaration, baseTypeSyntax, Diagnostics)
+        }
+    }
+
+    private static func GetBaseList(declaration: TypeDeclarationSyntax) -> BaseListSyntax? {
+        return declaration match {
+            ClassDeclarationSyntax classDeclaration => classDeclaration.BaseList
+            RecordDeclarationSyntax recordDeclaration => recordDeclaration.BaseList
+            StructDeclarationSyntax structDeclaration => structDeclaration.BaseList
+            _ => null
+        }
+    }
+
+    private static func IsStructLikeNominalType(declaration: TypeDeclarationSyntax) -> bool =>
+        declaration is StructDeclarationSyntax ||
+        declaration is RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword }
+
+    internal static func MergeInterfaceSets(existing: ImmutableArray<NamedTypeSymbol>,
+        additional: ImmutableArray<NamedTypeSymbol>) -> ImmutableArray<NamedTypeSymbol> {
+        if existing.IsDefaultOrEmpty {
+            return additional
+        }
+
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for type in existing {
+            if seen.Add(type) {
+                builder.Add(type)
+            }
+        }
+
+        for type in additional {
+            if seen.Add(type) {
+                builder.Add(type)
+            }
+        }
+
+        return builder.DrainToImmutable()
+    }
+}

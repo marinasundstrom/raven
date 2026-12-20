@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class DelegateDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: DelegateDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) { }

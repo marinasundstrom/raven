@@ -1,11 +1,6 @@
-namespace Raven.CodeAnalysis;
-
 using Raven.CodeAnalysis.Syntax;
 
-internal sealed class DelegateDeclarationBinder : TypeDeclarationBinder
-{
-    public DelegateDeclarationBinder(Binder parent, NamedTypeSymbol containingType, DelegateDeclarationSyntax syntax)
-        : base(parent, containingType, syntax)
-    {
-    }
-}
+namespace Raven.CodeAnalysis;
+
+internal sealed class DelegateDeclarationBinder(Binder parent, NamedTypeSymbol containingType, DelegateDeclarationSyntax syntax)
+    : TypeDeclarationBinder(parent, containingType, syntax);

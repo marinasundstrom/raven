@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -8,22 +7,15 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract class TypeDeclarationBinder : Binder
+internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol containingType, SyntaxNode syntax) : Binder(parent)
 {
     internal readonly record struct NominalTypeShape(
         NamedTypeSymbol? BaseType,
         ImmutableArray<NamedTypeSymbol> Interfaces);
 
-    protected TypeDeclarationBinder(Binder parent, NamedTypeSymbol containingType, SyntaxNode syntax)
-        : base(parent)
-    {
-        ContainingSymbol = containingType;
-        Syntax = syntax;
-    }
+    protected SyntaxNode Syntax { get; } = syntax;
 
-    protected SyntaxNode Syntax { get; }
-
-    public override NamedTypeSymbol ContainingSymbol { get; }
+    public override NamedTypeSymbol ContainingSymbol { get; } = containingType;
 
     public override Symbol? LookupSymbol(string name)
         => LookupSymbols(name).FirstOrDefault();
@@ -46,25 +38,26 @@ internal abstract class TypeDeclarationBinder : Binder
         ImmutableArray<NamedTypeSymbol> defaultInterfaces)
     {
         EnsureTypeParameterConstraintTypesResolved(ContainingSymbol.TypeParameters);
+        var typeName = ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
             ContainingSymbol.TypeParameters,
             ContainingSymbol.DeclaredAccessibility,
             ContainingSymbol.ContainingType,
             "type",
-            ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            typeName,
             Diagnostics);
 
         var baseType = defaultBaseType;
         var interfaces = defaultInterfaces;
-        var baseList = GetBaseList(declaration);
+        var baseTypes = GetBaseList(declaration)?.Types ?? default;
         var isStructLike = IsStructLikeNominalType(declaration);
-        var baseTypeAssigned = false;
 
-        if (baseList is not null)
+        if (baseTypes.Count > 0)
         {
             var resolvedInterfaces = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-            foreach (var (baseTypeSyntax, index) in baseList.Types.Select((syntax, i) => (syntax, i)))
+            for (var index = 0; index < baseTypes.Count; index++)
             {
+                var baseTypeSyntax = baseTypes[index];
                 if (!TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out var resolved, reportDiagnostics: true) || resolved is null)
                     continue;
 
@@ -77,7 +70,7 @@ internal abstract class TypeDeclarationBinder : Binder
                         ContainingSymbol.DeclaredAccessibility,
                         ContainingSymbol.ContainingType,
                         "type",
-                        ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        typeName,
                         resolved.TypeKind == TypeKind.Interface ? "base interface" : "base",
                         Diagnostics,
                         baseTypeSyntax.Type.GetLocation());
@@ -103,17 +96,14 @@ internal abstract class TypeDeclarationBinder : Binder
 
                 // Classes and record classes can have one non-interface base type in the first slot.
                 // Structs/record structs only support interfaces in the base list.
-                if (!isStructLike && index == 0 && !baseTypeAssigned)
-                {
+                if (!isStructLike && index == 0)
                     baseType = resolved;
-                    baseTypeAssigned = true;
-                }
             }
 
             if (resolvedInterfaces.Count > 0)
-                interfaces = MergeInterfaceSets(interfaces, resolvedInterfaces.ToImmutable());
+                interfaces = MergeInterfaceSets(interfaces, resolvedInterfaces.DrainToImmutable());
 
-            ReportInvalidInheritedBaseType(declaration, baseList, baseType);
+            ReportInvalidInheritedBaseType(declaration, baseTypes[0], baseType);
         }
 
         return new NominalTypeShape(baseType, interfaces);
@@ -129,7 +119,7 @@ internal abstract class TypeDeclarationBinder : Binder
         };
     }
 
-    private void ReportInvalidInheritedBaseType(TypeDeclarationSyntax declaration, BaseListSyntax baseList, NamedTypeSymbol? baseType)
+    private void ReportInvalidInheritedBaseType(TypeDeclarationSyntax declaration, BaseTypeSyntax syntax, NamedTypeSymbol? baseType)
     {
         if (baseType is null)
             return;
@@ -138,14 +128,14 @@ internal abstract class TypeDeclarationBinder : Binder
         {
             Diagnostics.ReportStaticTypeCannotBeInherited(
                 baseType.Name,
-                baseList.Types[0].GetLocation());
+                syntax.GetLocation());
             return;
         }
 
         if (baseType.IsSealedHierarchy)
-            SealedHierarchyBinding.ValidateInheritance(baseType, ContainingSymbol, declaration, baseList.Types[0], Diagnostics);
+            SealedHierarchyBinding.ValidateInheritance(baseType, ContainingSymbol, declaration, syntax, Diagnostics);
         else if (baseType.IsClosed)
-            Diagnostics.ReportCannotInheritFromClosedType(baseType.Name, baseList.Types[0].GetLocation());
+            Diagnostics.ReportCannotInheritFromClosedType(baseType.Name, syntax.GetLocation());
     }
 
     internal void ReportInvalidInheritedInterfaceType(
@@ -170,7 +160,7 @@ internal abstract class TypeDeclarationBinder : Binder
         => declaration is StructDeclarationSyntax ||
            declaration is RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword };
 
-    private static ImmutableArray<NamedTypeSymbol> MergeInterfaceSets(
+    internal static ImmutableArray<NamedTypeSymbol> MergeInterfaceSets(
         ImmutableArray<NamedTypeSymbol> existing,
         ImmutableArray<NamedTypeSymbol> additional)
     {
@@ -187,6 +177,6 @@ internal abstract class TypeDeclarationBinder : Binder
             if (seen.Add(type))
                 builder.Add(type);
 
-        return builder.ToImmutable();
+        return builder.DrainToImmutable();
     }
 }

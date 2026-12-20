@@ -1,12 +1,6 @@
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class EnumDeclarationBinder : TypeDeclarationBinder
-{
-    public EnumDeclarationBinder(Binder parent, NamedTypeSymbol containingType, EnumDeclarationSyntax syntax)
-        : base(parent, containingType, syntax)
-    {
-    }
-}
+internal sealed class EnumDeclarationBinder(Binder parent, NamedTypeSymbol containingType, EnumDeclarationSyntax syntax)
+    : TypeDeclarationBinder(parent, containingType, syntax);

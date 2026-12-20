@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class EnumDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: EnumDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) { }

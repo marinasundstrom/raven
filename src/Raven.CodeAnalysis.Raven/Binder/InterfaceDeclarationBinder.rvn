@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class InterfaceDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: InterfaceDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) { }

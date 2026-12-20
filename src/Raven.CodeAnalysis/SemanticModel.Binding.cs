@@ -3016,7 +3016,7 @@ public partial class SemanticModel
                     }
 
                     if (!shape.Interfaces.IsDefaultOrEmpty)
-                        typeSymbol.SetInterfaces(MergeInterfaceSets(typeSymbol.Interfaces, shape.Interfaces));
+                        typeSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(typeSymbol.Interfaces, shape.Interfaces));
 
                     CacheBinder(typeDeclaration, classBinder);
                     RegisterClassSymbol(typeDeclaration, typeSymbol);
@@ -3222,7 +3222,7 @@ public partial class SemanticModel
                         var interfaceList = ResolveInterfaceBaseTypes(interfaceDecl, interfaceSymbol, interfaceBinder);
 
                         if (!interfaceList.IsDefaultOrEmpty)
-                            interfaceSymbol.SetInterfaces(MergeInterfaceSets(interfaceSymbol.Interfaces, interfaceList));
+                            interfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(interfaceSymbol.Interfaces, interfaceList));
 
                         interfaceBinder.EnsureTypeParameterConstraintTypesResolved(interfaceSymbol.TypeParameters);
                         ValidateTypeDeclarationConstraintAccessibility(interfaceSymbol, "type", interfaceBinder.Diagnostics);
@@ -3465,7 +3465,7 @@ public partial class SemanticModel
         }
 
         if (!interfaceList.IsDefaultOrEmpty)
-            typeSymbol.SetInterfaces(MergeInterfaceSets(typeSymbol.Interfaces, interfaceList));
+            typeSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(typeSymbol.Interfaces, interfaceList));
 
         CacheBinder(declaration, declarationBinder);
         RegisterClassSymbol(declaration, typeSymbol);
@@ -3973,26 +3973,6 @@ public partial class SemanticModel
 
         var equatableType = (NamedTypeSymbol)equatableDefinition.Construct(typeSymbol);
         return ImmutableArray.Create(equatableType);
-    }
-
-    private static ImmutableArray<NamedTypeSymbol> MergeInterfaceSets(
-        ImmutableArray<NamedTypeSymbol> existing,
-        ImmutableArray<NamedTypeSymbol> additional)
-    {
-        if (existing.IsDefaultOrEmpty)
-            return additional;
-
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var type in existing)
-            if (seen.Add(type))
-                builder.Add(type);
-
-        foreach (var type in additional)
-            if (seen.Add(type))
-                builder.Add(type);
-
-        return builder.ToImmutable();
     }
 
     private static void ValidateTypeDeclarationConstraintAccessibility(
@@ -5303,7 +5283,7 @@ public partial class SemanticModel
 
         var interfaces = ResolveUnionInterfaceTypes(unionShape, unionBinder);
         if (!interfaces.IsDefaultOrEmpty)
-            unionSymbol.SetInterfaces(MergeInterfaceSets(unionSymbol.Interfaces, interfaces));
+            unionSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(unionSymbol.Interfaces, interfaces));
 
         namespaceSymbol ??= unionSymbol.ContainingNamespace?.AsSourceNamespace();
 
@@ -5496,7 +5476,7 @@ public partial class SemanticModel
             var nestedInterfaceBinder = new InterfaceDeclarationBinder(classBinder, nestedInterfaceSymbol, nestedInterface);
             var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
             if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
+                nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
 
             nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
             ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
@@ -5650,7 +5630,7 @@ public partial class SemanticModel
                     }
 
                     if (!nestedInterfaces.IsDefaultOrEmpty)
-                        nestedSymbol.SetInterfaces(MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
+                        nestedSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
                     CacheBinder(nestedClass, nestedBinder);
                     if (originalSyntax is not null)
                         CacheBinder(originalSyntax, nestedBinder);
@@ -6087,7 +6067,7 @@ public partial class SemanticModel
             var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
 
             if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
+                nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
 
             nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
             ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
@@ -6169,7 +6149,7 @@ public partial class SemanticModel
                         }
 
                         if (!nestedInterfaces.IsDefaultOrEmpty)
-                            nestedSymbol.SetInterfaces(MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
+                            nestedSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
 
                         CacheBinder(nestedType, nestedBinder);
                         RegisterClassSymbol(nestedType, nestedSymbol);

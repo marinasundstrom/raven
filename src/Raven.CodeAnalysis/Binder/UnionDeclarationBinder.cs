@@ -1,12 +1,6 @@
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class UnionDeclarationBinder : TypeDeclarationBinder
-{
-    public UnionDeclarationBinder(Binder parent, NamedTypeSymbol containingType, UnionDeclarationSyntax syntax)
-        : base(parent, containingType, syntax)
-    {
-    }
-}
+internal sealed class UnionDeclarationBinder(Binder parent, NamedTypeSymbol containingType, UnionDeclarationSyntax syntax)
+    : TypeDeclarationBinder(parent, containingType, syntax);

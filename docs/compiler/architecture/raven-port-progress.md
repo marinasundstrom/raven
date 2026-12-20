@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nominal type declaration binding and five declaration subclasses (2026-12-20)
+
+The Raven declaration binder now resolves bases, checks generic constraints,
+validates hierarchy membership and merges declared and synthesized interfaces.
+The semantic model reuses the same merge in C#. Both binders index the base
+list directly, reuse the diagnostic name and avoid an intermediate LINQ
+projection. Enum, union, extension, delegate and interface binders use primary
+constructors in both languages.
+
+All 280 baseline cases passed. The .NET 11 build and IL verification passed.
+The temporary hybrid routed the common declaration binder, member accessibility
+and property override lookup through Raven. It retained C# concrete callers
+and adapted the nominal shape at the assembly boundary. The five Raven
+subclasses compiled with the common binder. Both runs passed the same 445
+focused and 7,444 parity cases by name, including four new base and interface
+shape checks across classes, structs and records. No native neoCLR execution.
+
 ## Port property override lookup and support covariant getters (2026-12-20)
 
 The declaration binder narrows Binder.ContainingSymbol from Symbol? to
