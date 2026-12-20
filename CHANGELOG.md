@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed member lookup dropping overloads that differ by value versus
+  by-reference parameters. Inherited generic methods with the same signature
+  now match even when their type parameter names differ.
 - Fixed RAV2110 on a partial match pattern when a later arm covers the
   remaining values of the same sealed hierarchy leaf.
 - Fixed conditional calls such as `value?.Items<string>()` losing explicit

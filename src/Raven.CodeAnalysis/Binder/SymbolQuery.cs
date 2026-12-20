@@ -2,8 +2,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
-using Microsoft.CodeAnalysis;
-
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
@@ -56,20 +54,19 @@ internal readonly record struct SymbolQuery(
             symbol is not PropertySymbol { IsIndexer: true } &&
             (symbol is not MethodSymbol method || !IsNeverInvocableRuntimeMethod(method)));
 
-        if (containingType?.TypeKind == TypeKind.Interface && binder.Compilation.HasNativeSelfContract)
+        if (containingType?.TypeKind == TypeKind.Interface &&
+            ((TypeBindingHost)binder).Runtime is RuntimeSelfTypeServices { HasNativeSelfContract: true } runtime)
             symbols = symbols.Where(symbol => symbol switch
             {
-                MethodSymbol method => !RuntimeSelfTypes.Contains(binder.Compilation, method),
-                PropertySymbol property => !RuntimeSelfTypes.Contains(binder.Compilation, property.Type),
+                MethodSymbol method => !RuntimeSelfTypes.Contains(runtime, method),
+                PropertySymbol property => !RuntimeSelfTypes.Contains(runtime, property.Type),
                 _ => true
             });
         return symbols;
     }
 
     public IEnumerable<MethodSymbol> LookupMethods(Binder binder) =>
-        Lookup(binder)
-            .OfType<MethodSymbol>()
-            .Where(static method => !IsNeverInvocableRuntimeMethod(method));
+        Lookup(binder).OfType<MethodSymbol>();
 
     private static bool IsNeverInvocableRuntimeMethod(MethodSymbol method)
     {
@@ -89,7 +86,7 @@ internal readonly record struct SymbolQuery(
         if (type is not NamedTypeSymbol named)
             return type.GetMembers(name);
 
-        var seenKeys = new HashSet<string>();
+        var seen = new HashSet<Symbol>(SignatureComparer.Instance);
         var results = new List<Symbol>();
         var overrides = new OverrideLookup();
 
@@ -104,8 +101,7 @@ internal readonly record struct SymbolQuery(
                     continue;
 
                 // Ignore return type for the purpose of de-duplication; this matches .NET interface hiding patterns.
-                var key = GetSignatureKey(m);
-                if (seenKeys.Add(key))
+                if (seen.Add(m))
                     results.Add(m);
             }
         }
@@ -120,7 +116,7 @@ internal readonly record struct SymbolQuery(
             foreach (var iface in named.AllInterfaces)
                 AddFrom(iface);
 
-            var objectType = binder.Compilation.GetSpecialType(SpecialType.System_Object);
+            var objectType = ((TypeBindingHost)binder).Runtime.GetSpecialType(SpecialType.System_Object);
             if (objectType is not ErrorTypeSymbol)
                 AddFrom(objectType);
         }
@@ -133,7 +129,7 @@ internal readonly record struct SymbolQuery(
         if (type is not NamedTypeSymbol named || named.TypeKind == TypeKind.Interface)
             return type.GetMembers(name);
 
-        var seenKeys = new HashSet<string>();
+        var seen = new HashSet<Symbol>(SignatureComparer.Instance);
         var results = new List<Symbol>();
 
         for (NamedTypeSymbol? current = named; current is not null; current = current.BaseType)
@@ -143,8 +139,7 @@ internal readonly record struct SymbolQuery(
                 if (IsExplicitInterfaceImplementation(member))
                     continue;
 
-                var key = GetSignatureKey(member);
-                if (seenKeys.Add(key))
+                if (seen.Add(member))
                     results.Add(member);
             }
         }
@@ -157,11 +152,12 @@ internal readonly record struct SymbolQuery(
         binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create(typeParameter));
 
         var preferStaticMembers = IsStatic == true;
-        var constraintTypes = GetConstraintLookupTypes(binder, typeParameter, includeObjectMembers: !preferStaticMembers);
+        var runtime = ((TypeBindingHost)binder).Runtime;
+        var constraintTypes = GetConstraintLookupTypes(runtime, typeParameter, includeObjectMembers: !preferStaticMembers);
         if (constraintTypes.IsDefaultOrEmpty)
             return Enumerable.Empty<Symbol>();
 
-        var seenSignatures = new HashSet<string>();
+        var seenSignatures = new HashSet<Symbol>(SignatureComparer.Instance);
         var results = new List<Symbol>(typeParameter.GetMembers(Name).Where(m => m.IsStatic == preferStaticMembers));
 
         foreach (var constraint in constraintTypes)
@@ -172,12 +168,23 @@ internal readonly record struct SymbolQuery(
 
             foreach (var member in members)
             {
-                var signature = GetSignatureKey(member);
-                if (seenSignatures.Add(signature))
-                    results.Add(member is MethodSymbol method && RuntimeSelfTypes.Contains(binder.Compilation, method)
-                        ? new NativeSelfMethodSymbol(binder.Compilation, typeParameter, method)
-                        : member is PropertySymbol property && RuntimeSelfTypes.Contains(binder.Compilation, property.Type)
-                            ? new NativeSelfPropertySymbol(binder.Compilation, typeParameter, property) : member);
+                if (!seenSignatures.Add(member))
+                    continue;
+
+                if (runtime is RuntimeSelfTypeServices { HasNativeSelfContract: true } services)
+                {
+                    if (member is MethodSymbol method && RuntimeSelfTypes.Contains(services, method))
+                    {
+                        results.Add(new NativeSelfMethodSymbol(services, typeParameter, method));
+                        continue;
+                    }
+                    if (member is PropertySymbol property && RuntimeSelfTypes.Contains(services, property.Type))
+                    {
+                        results.Add(new NativeSelfPropertySymbol(services, typeParameter, property));
+                        continue;
+                    }
+                }
+                results.Add(member);
             }
         }
 
@@ -221,7 +228,7 @@ internal readonly record struct SymbolQuery(
     }
 
     private static ImmutableArray<TypeSymbol> GetConstraintLookupTypes(
-        Binder binder,
+        TypeBindingRuntime runtime,
         TypeParameterSymbol typeParameter,
         bool includeObjectMembers)
     {
@@ -241,26 +248,19 @@ internal readonly record struct SymbolQuery(
 
         if (hasValueTypeConstraint)
         {
-            var valueType = binder.Compilation.GetSpecialType(SpecialType.System_ValueType);
+            var valueType = runtime.GetSpecialType(SpecialType.System_ValueType);
             if (seen.Add(valueType))
                 builder.Add(valueType);
         }
 
-        if (hasReferenceTypeConstraint)
+        if (hasReferenceTypeConstraint || (includeObjectMembers && !hasValueTypeConstraint))
         {
-            var objectType = binder.Compilation.GetSpecialType(SpecialType.System_Object);
+            var objectType = runtime.GetSpecialType(SpecialType.System_Object);
             if (seen.Add(objectType))
                 builder.Add(objectType);
         }
 
-        if (includeObjectMembers && !hasValueTypeConstraint && !hasReferenceTypeConstraint)
-        {
-            var objectType = binder.Compilation.GetSpecialType(SpecialType.System_Object);
-            if (seen.Add(objectType))
-                builder.Add(objectType);
-        }
-
-        return builder.ToImmutable();
+        return builder.DrainToImmutable();
     }
 
     private static TypeSymbol? NormalizeContainingType(TypeSymbol? type)
@@ -277,20 +277,31 @@ internal readonly record struct SymbolQuery(
         return type;
     }
 
-    private static string GetSignatureKey(Symbol symbol)
+    // The most-derived declaration wins when only the return type differs.
+    private sealed class SignatureComparer : IEqualityComparer<Symbol>
     {
-        // We intentionally do NOT include return type: interface members like
-        // IEnumerable.GetEnumerator() and IEnumerable<T>.GetEnumerator() differ only by return type
-        // and are meant to be treated as a single callable member (the more-derived one wins).
+        internal static readonly SignatureComparer Instance = new();
 
-        return symbol switch
+        public bool Equals(Symbol? x, Symbol? y)
         {
-            MethodSymbol method => $"M:{method.Name}`{method.Arity}({string.Join(",", method.Parameters.Select(p => p.Type.ToDisplayString()))})",
-            PropertySymbol property => $"P:{property.Name}",
-            FieldSymbol field => $"F:{field.Name}",
-            EventSymbol evt => $"E:{evt.Name}",
-            _ => $"O:{symbol.Name}"
-        };
+            if (ReferenceEquals(x, y))
+                return true;
+            if (x is null || y is null || x.Kind != y.Kind || x.Name != y.Name)
+                return false;
+            if (x is not MethodSymbol left || y is not MethodSymbol right)
+                return true;
+            if (left.Arity != right.Arity || left.Parameters.Length != right.Parameters.Length)
+                return false;
+
+            // Compare generic methods in the same type parameter scope.
+            if (left.Arity != 0)
+                right = right.Construct(left.TypeParameters.Cast<TypeSymbol>().ToArray());
+            return OverloadSignatureComparison.HaveEquivalentParameterTypes(left.Parameters, right.Parameters);
+        }
+
+        public int GetHashCode(Symbol symbol) => symbol is MethodSymbol method
+            ? HashCode.Combine(method.Name, method.Arity, method.Parameters.Length)
+            : HashCode.Combine(symbol.Kind, symbol.Name);
     }
 
     private static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int argumentCount)

@@ -1,0 +1,274 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct SymbolQuery(Name: string, ContainingType: TypeSymbol? = null,
+    Arity: int? = null, IsStatic: bool? = null) {
+    func Lookup(binder: Binder) -> IEnumerable<Symbol> {
+        let containingType = NormalizeContainingType(ContainingType)
+        var symbols: IEnumerable<Symbol> = containingType match {
+            TypeParameterSymbol parameter => LookupTypeParameterMembers(binder, parameter)
+            TypeSymbol type when IsStatic == true => ResolveStaticMembersIncludingBaseTypes(type, Name)
+            TypeSymbol type => ResolveInstanceMembersIncludingInterfaces(binder, type, Name)
+            _ => binder.LookupSymbols(Name)
+        }
+
+        if let requireStatic: bool = IsStatic {
+            symbols = symbols.Where(func(symbol) => if symbol is TypeSymbol then requireStatic else symbol.IsStatic == requireStatic)
+        }
+        if let count: int = Arity {
+            symbols = symbols.Where(func(symbol) => symbol is MethodSymbol method && SupportsArgumentCount(method.Parameters, count))
+        }
+
+        // Indexers are accessed through element access, never by their metadata name.
+        symbols = symbols.Where(func(symbol) => symbol is not PropertySymbol { IsIndexer: true } &&
+            (symbol is not MethodSymbol method || !IsNeverInvocableRuntimeMethod(method)))
+
+        if containingType?.TypeKind == TypeKind.Interface &&
+            ((TypeBindingHost)binder).Runtime is RuntimeSelfTypeServices { HasNativeSelfContract: true } runtime {
+            symbols = symbols.Where(func(symbol) => symbol match {
+                MethodSymbol method => !RuntimeSelfTypes.Contains(runtime, method)
+                PropertySymbol property => !RuntimeSelfTypes.Contains(runtime, property.Type)
+                _ => true
+            })
+        }
+        return symbols
+    }
+
+    func LookupMethods(binder: Binder) -> IEnumerable<MethodSymbol> => Lookup(binder).OfType<MethodSymbol>()
+
+    private static func IsNeverInvocableRuntimeMethod(method: MethodSymbol) -> bool => method.Name == "Finalize"
+
+    private static func ResolveInstanceMembersIncludingInterfaces(binder: Binder, type: TypeSymbol, name: string) -> IEnumerable<Symbol> {
+        let named: NamedTypeSymbol = type else {
+            return type.GetMembers(name)
+        }
+
+        let seen = HashSet<Symbol>(SignatureComparer.Instance)
+        let results = List<Symbol>()
+        var overrides = OverrideLookup()
+
+        func AddFrom(owner: NamedTypeSymbol) -> () {
+            for member in owner.GetMembers(name) {
+                if IsExplicitInterfaceImplementation(member) {
+                    continue
+                }
+                if member is MethodSymbol method && !overrides.TryInclude(method) {
+                    continue
+                }
+                if seen.Add(member) {
+                    results.Add(member)
+                }
+            }
+        }
+
+        var current: NamedTypeSymbol? = named
+        while let owner: NamedTypeSymbol = current {
+            AddFrom(owner)
+            current = owner.BaseType
+        }
+
+        // Concrete receivers must not expose explicit implementations or default interface members.
+        if named.TypeKind == TypeKind.Interface {
+            for contract in named.AllInterfaces {
+                AddFrom(contract)
+            }
+            let objectType = ((TypeBindingHost)binder).Runtime.GetSpecialType(SpecialType.System_Object)
+            if objectType is not ErrorTypeSymbol {
+                AddFrom(objectType)
+            }
+        }
+        return results
+    }
+
+    private static func ResolveStaticMembersIncludingBaseTypes(type: TypeSymbol, name: string) -> IEnumerable<Symbol> {
+        let named: NamedTypeSymbol = type else {
+            return type.GetMembers(name)
+        }
+        if named.TypeKind == TypeKind.Interface {
+            return type.GetMembers(name)
+        }
+
+        let seen = HashSet<Symbol>(SignatureComparer.Instance)
+        let results = List<Symbol>()
+        var current: NamedTypeSymbol? = named
+        while let owner: NamedTypeSymbol = current {
+            for member in owner.GetMembers(name) {
+                if !IsExplicitInterfaceImplementation(member) && seen.Add(member) {
+                    results.Add(member)
+                }
+            }
+            current = owner.BaseType
+        }
+        return results
+    }
+
+    private func LookupTypeParameterMembers(binder: Binder, typeParameter: TypeParameterSymbol) -> IEnumerable<Symbol> {
+        binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create(typeParameter))
+
+        let preferStaticMembers = IsStatic == true
+        let runtime = ((TypeBindingHost)binder).Runtime
+        let constraintTypes = GetConstraintLookupTypes(runtime, typeParameter, includeObjectMembers: !preferStaticMembers)
+        if constraintTypes.IsDefaultOrEmpty {
+            return Enumerable.Empty<Symbol>()
+        }
+
+        let seen = HashSet<Symbol>(SignatureComparer.Instance)
+        let results = List<Symbol>(typeParameter.GetMembers(Name).Where(func(member) => member.IsStatic == preferStaticMembers))
+
+        for constraint in constraintTypes {
+            let members = if preferStaticMembers {
+                GetStaticAbstractConstraintMembers(constraint)
+            } else {
+                ResolveInstanceMembersIncludingInterfaces(binder, constraint, Name)
+            }
+
+            for member in members {
+                if !seen.Add(member) {
+                    continue
+                }
+
+                if runtime is RuntimeSelfTypeServices { HasNativeSelfContract: true } services {
+                    if member is MethodSymbol method && RuntimeSelfTypes.Contains(services, method) {
+                        results.Add(NativeSelfMethodSymbol(services, typeParameter, method))
+                        continue
+                    }
+                    if member is PropertySymbol property && RuntimeSelfTypes.Contains(services, property.Type) {
+                        results.Add(NativeSelfPropertySymbol(services, typeParameter, property))
+                        continue
+                    }
+                }
+                results.Add(member)
+            }
+        }
+        return results
+    }
+
+    private func GetStaticAbstractConstraintMembers(constraint: TypeSymbol) -> IEnumerable<Symbol> {
+        if constraint.TypeKind != TypeKind.Interface {
+            return Enumerable.Empty<Symbol>()
+        }
+
+        let interfaces: IEnumerable<TypeSymbol> = if let named: NamedTypeSymbol = constraint {
+            Enumerable.Repeat(constraint, 1).Concat(named.AllInterfaces.Cast<TypeSymbol>())
+        } else {
+            Enumerable.Repeat(constraint, 1)
+        }
+        let name = Name
+        return interfaces.SelectMany(func(type) => type.GetMembers(name)).Where(func(member) => IsStaticAbstractMember(member))
+    }
+
+    private static func IsStaticAbstractMember(member: Symbol) -> bool {
+        if !member.IsStatic {
+            return false
+        }
+        return member match {
+            MethodSymbol method => method.IsAbstract
+            PropertySymbol property => property.GetMethod?.IsAbstract == true || property.SetMethod?.IsAbstract == true
+            _ => false
+        }
+    }
+
+    internal static func IsExplicitInterfaceImplementation(member: Symbol) -> bool {
+        return member match {
+            MethodSymbol method => !method.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            PropertySymbol property => !property.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            EventSymbol evt => !evt.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            _ => false
+        }
+    }
+
+    private static func GetConstraintLookupTypes(runtime: TypeBindingRuntime, typeParameter: TypeParameterSymbol,
+        includeObjectMembers: bool) -> ImmutableArray<TypeSymbol> {
+        let builder = ImmutableArray.CreateBuilder<TypeSymbol>()
+        let seen = HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+        let hasValueTypeConstraint = typeParameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.ValueType)
+        let hasReferenceTypeConstraint = typeParameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.ReferenceType)
+
+        for constraint in typeParameter.ConstraintTypes {
+            if constraint is not ErrorTypeSymbol && seen.Add(constraint) {
+                builder.Add(constraint)
+            }
+        }
+        if hasValueTypeConstraint {
+            let valueType = runtime.GetSpecialType(SpecialType.System_ValueType)
+            if seen.Add(valueType) {
+                builder.Add(valueType)
+            }
+        }
+        if hasReferenceTypeConstraint || (includeObjectMembers && !hasValueTypeConstraint) {
+            let objectType = runtime.GetSpecialType(SpecialType.System_Object)
+            if seen.Add(objectType) {
+                builder.Add(objectType)
+            }
+        }
+        return builder.DrainToImmutable()
+    }
+
+    private static func NormalizeContainingType(type: TypeSymbol?) -> TypeSymbol? {
+        var current = type
+        while current is AliasSymbol alias && alias.UnderlyingSymbol is TypeSymbol underlying {
+            current = underlying
+        }
+        return current match {
+            LiteralTypeSymbol literal => literal.UnderlyingType
+            NullableTypeSymbol nullable => nullable.UnderlyingType
+            _ => current
+        }
+    }
+
+    // The most-derived declaration wins when only the return type differs.
+    private class SignatureComparer : IEqualityComparer<Symbol> {
+        internal static val Instance: SignatureComparer { get; } = SignatureComparer()
+
+        func Equals(x: Symbol?, y: Symbol?) -> bool {
+            if ReferenceEquals(x, y) {
+                return true
+            }
+            let first: Symbol = x else {
+                return false
+            }
+            let second: Symbol = y else {
+                return false
+            }
+            if first.Kind != second.Kind || first.Name != second.Name {
+                return false
+            }
+            if first is not MethodSymbol left || second is not MethodSymbol right {
+                return true
+            }
+            if left.Arity != right.Arity || left.Parameters.Length != right.Parameters.Length {
+                return false
+            }
+
+            // Compare generic methods in the same type parameter scope.
+            let signature = if left.Arity == 0 then right else right.Construct(left.TypeParameters.Cast<TypeSymbol>().ToArray())
+            return OverloadSignatureComparison.HaveEquivalentParameterTypes(left.Parameters, signature.Parameters)
+        }
+
+        func GetHashCode(symbol: Symbol) -> int {
+            return if let method: MethodSymbol = symbol {
+                HashCode.Combine(method.Name, method.Arity, method.Parameters.Length)
+            } else {
+                HashCode.Combine(symbol.Kind, symbol.Name)
+            }
+        }
+    }
+
+    private static func SupportsArgumentCount(parameters: ImmutableArray<ParameterSymbol>, argumentCount: int) -> bool {
+        let hasParamsParameter = parameters.Length > 0 && parameters[parameters.Length - 1].IsVarParams
+        if !hasParamsParameter && argumentCount > parameters.Length {
+            return false
+        }
+
+        var required = parameters.Length
+        while required > 0 && (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams) {
+            required--
+        }
+        return argumentCount >= required
+    }
+}

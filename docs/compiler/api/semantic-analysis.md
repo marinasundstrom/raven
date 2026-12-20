@@ -672,6 +672,15 @@ operation queries must agree with diagnostics-first binding. Suppression changes
 the reference's static type without adding a runtime null check. This is shared
 language behavior; CLI execution tests validate the .NET implementation.
 
+### Member lookup signatures
+
+Member lookup compares method arity, parameter types and passing modes
+before overload resolution. A value parameter and a by-reference parameter
+remain distinct regardless of declaration order. Inherited generic methods
+are compared in a common type parameter scope, so spelling a parameter
+`T` or `U` does not create an extra candidate. When only the return type
+differs, lookup keeps the most-derived declaration.
+
 ### Callable overload result comparison
 
 Synchronous lambda overload ranking compares result conversions when candidate

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member lookup and preserve by-reference overloads (2026-12-20)
+
+Ported SymbolQuery as a readonly record struct. Both implementations now
+compare signature symbols directly, including parameter passing modes, and
+compare generic methods in a common parameter scope. Lookup still keeps
+the most-derived declaration for signatures differing only by return type.
+Interface and constrained lookup use the binding runtime for special types
+and its Self contract for native member projection.
+
+The 230-case baseline passed. All four new combinations of declaration
+order and static or instance lookup lost a candidate before the fix. The
+additional execution test verifies value and ref dispatch and mutation.
+An inherited generic case checks that parameter spelling is immaterial.
+
+On .NET 11 the C# build succeeded. The same 7,441 parity cases, 234 focused
+cases and 84 adjacent cases passed by name in C# and a temporary host routing
+Lookup, LookupMethods and IsExplicitInterfaceImplementation to verified Raven
+IL. The suites overlap. The host still uses C# for surrounding binding.
+The neoCLR tests use host contracts and do not execute native neoCLR.
+
+Follow up by measuring generic signature comparisons in large overload
+sets before adding any cache for constructed signatures.
+
 ## Port generic argument validation for types and methods (2026-12-20)
 
 The C# and Raven binders now share the same validation procedure within
