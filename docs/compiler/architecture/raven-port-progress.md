@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic union case projection and semantic type substitution (2026-12-20)
+
+Cases discover parameters in first-use order and project them onto the case.
+The shared semantic substitution routine preserves tuple names and rewrites
+nested types. Non-generic unions skip projection collections. Named types
+allocate replacement arguments only when an argument changes. The surrounding
+case construction and payload binding remain in C#.
+
+The .NET 11 baseline passed 296 tests. Three of four new cases failed before
+the fix. The C# and IL-verified Raven hybrid runs passed identical sets of
+300 focused, 135 adjacent generic, 87 emission and interop and 7,494 parity
+tests. The hybrid routed collection, projection and substitution through
+Raven. The neoCLR checks used host references. Native execution and a
+standalone self-build remain unverified.
+
 ## Port union member synthesis and combine parenthesized partial unions (2026-12-20)
 
 Both implementations register alternatives before authored members and

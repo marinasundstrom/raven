@@ -4125,6 +4125,53 @@ union Optional {
         Assert.Empty(conversionMethods);
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNet_GenericUnionCaseProjectsNestedParameters(bool tuple)
+        => VerifyNestedCaseParameters(TargetPlatform.DotNet, tuple);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeoClr_GenericUnionCaseProjectsNestedParametersWithHostReferences(bool tuple)
+        => VerifyNestedCaseParameters(TargetPlatform.NeoCLR, tuple);
+
+    private static void VerifyNestedCaseParameters(TargetPlatform target, bool tuple)
+    {
+        var payload = tuple ? "(left: U, right: T)" : "(U) -> T";
+        var tree = SyntaxTree.ParseText($$"""
+            union Choice<T, U, V> {
+                case Some(value: {{payload}}, other: U)
+                case None
+            }
+            """);
+        var compilation = Compilation.Create("CaseProjection", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var union = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var some = union.DeclaredCaseTypes.Single(c => c.Name == "Some");
+        Assert.Equal(new[] { "U", "T" }, some.TypeParameters.Select(p => p.Name));
+        Assert.Same(some.TypeParameters[0], some.ConstructorParameters[1].Type);
+        var type = some.ConstructorParameters[0].Type;
+        if (tuple)
+        {
+            var elements = Assert.IsAssignableFrom<TupleTypeSymbol>(type).TupleElements;
+            Assert.Equal(new[] { "left", "right" }, elements.Select(e => e.Name));
+            Assert.Same(some.TypeParameters[0], elements[0].Type);
+            Assert.Same(some.TypeParameters[1], elements[1].Type);
+        }
+        else
+        {
+            var invoke = Assert.IsAssignableFrom<NamedTypeSymbol>(type).GetDelegateInvokeMethod();
+            Assert.NotNull(invoke);
+            Assert.Same(some.TypeParameters[0], Assert.Single(invoke.Parameters).Type);
+            Assert.Same(some.TypeParameters[1], invoke.ReturnType);
+        }
+    }
+
     [Fact]
     public void GenericUnionCases_UseOnlyReferencedTypeParameters()
     {

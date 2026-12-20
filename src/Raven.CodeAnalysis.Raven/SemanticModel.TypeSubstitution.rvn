@@ -1,0 +1,71 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class SemanticModel {
+    private static func SubstituteTypeParameters(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol {
+        match type {
+            TypeParameterSymbol parameter => {
+                if substitutions.TryGetValue(parameter, out var replacement) ||
+                    TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out replacement) {
+                    return replacement!
+                }
+                return type
+            }
+            NullableTypeSymbol nullable => {
+                let underlying = SubstituteTypeParameters(nullable.UnderlyingType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType) {
+                    type
+                } else {
+                    underlying.ApplySubstitutedNullability(nullable)
+                }
+            }
+            RefTypeSymbol reference => {
+                let element = SubstituteTypeParameters(reference.ElementType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, reference.ElementType) then type else RefTypeSymbol(element)
+            }
+            AddressTypeSymbol address => {
+                let element = SubstituteTypeParameters(address.ReferencedType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, address.ReferencedType) then type else AddressTypeSymbolImplementation(element)
+            }
+            ArrayTypeSymbol array => {
+                let element = SubstituteTypeParameters(array.ElementType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
+                    type
+                } else {
+                    ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
+                        array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
+                }
+            }
+            FunctionReturnTypeSymbolImplementation projection => return projection.Substitute(func(t) => SubstituteTypeParameters(t, substitutions))
+            StructuralFunctionTypeSymbol function => return function.Substitute(func(t) => SubstituteTypeParameters(t, substitutions))
+            StructuralUnionTypeSymbol @union => return TypeSubstitution.SubstituteStructuralUnion(@union, func(t) => SubstituteTypeParameters(t, substitutions))
+            IntersectionTypeSymbol intersection => return TypeSubstitution.SubstituteIntersection(intersection, func(t) => SubstituteTypeParameters(t, substitutions))
+            TupleTypeSymbol tuple => return TypeSubstitution.SubstituteTupleElements(tuple, func(t) => SubstituteTypeParameters(t, substitutions))
+            NamedTypeSymbol named => {
+                let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+                if arguments.IsDefaultOrEmpty {
+                    return type
+                }
+                var rewritten: TypeSymbol[]? = null
+                for i in 0..arguments.Length {
+                    let original = arguments[i]
+                    let replacement = SubstituteTypeParameters(original, substitutions)
+                    if SymbolEqualityComparer.Default.Equals(original, replacement) {
+                        continue
+                    }
+                    let buffer = rewritten ?? arguments.ToArray()
+                    buffer[i] = replacement
+                    rewritten = buffer
+                }
+                if let updated: TypeSymbol[] = rewritten {
+                    return TypeSubstitution.GetDefinitionForSubstitution(named).Construct(updated)
+                }
+            }
+            _ => ()
+        }
+        return type
+    }
+}

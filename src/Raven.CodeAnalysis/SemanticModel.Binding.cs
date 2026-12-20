@@ -3787,6 +3787,79 @@ public partial class SemanticModel
         symbol.SetPayloadFields(payloads);
     }
 
+    private static void CollectUnionCaseTypeParameters(TypeSymbol type, HashSet<TypeParameterSymbol> known,
+        List<TypeParameterSymbol> used, HashSet<TypeParameterSymbol> seen)
+    {
+        switch (type)
+        {
+            case TypeParameterSymbol parameter:
+                if (known.Contains(parameter) && seen.Add(parameter))
+                    used.Add(parameter);
+                break;
+            case NullableTypeSymbol nullable:
+                CollectUnionCaseTypeParameters(nullable.UnderlyingType, known, used, seen);
+                break;
+            case RefTypeSymbol reference:
+                CollectUnionCaseTypeParameters(reference.ElementType, known, used, seen);
+                break;
+            case AddressTypeSymbol address:
+                CollectUnionCaseTypeParameters(address.ReferencedType, known, used, seen);
+                break;
+            case ArrayTypeSymbol array:
+                CollectUnionCaseTypeParameters(array.ElementType, known, used, seen);
+                break;
+            case FunctionReturnTypeSymbolImplementation projection:
+                CollectUnionCaseTypeParameters(projection.FunctionType, known, used, seen);
+                break;
+            case StructuralFunctionTypeSymbol function:
+                foreach (var input in function.ParameterTypes)
+                    CollectUnionCaseTypeParameters(input, known, used, seen);
+                CollectUnionCaseTypeParameters(function.ReturnType, known, used, seen);
+                break;
+            case TupleTypeSymbol tuple:
+                foreach (var element in tuple.TupleElements)
+                    CollectUnionCaseTypeParameters(element.Type, known, used, seen);
+                break;
+            case StructuralUnionTypeSymbol union:
+                foreach (var variant in union.ConstituentTypes)
+                    CollectUnionCaseTypeParameters(variant, known, used, seen);
+                break;
+            case IntersectionTypeSymbol intersection:
+                foreach (var part in intersection.ConstituentTypes)
+                    CollectUnionCaseTypeParameters(part, known, used, seen);
+                break;
+            case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty:
+                foreach (var argument in named.TypeArguments)
+                    CollectUnionCaseTypeParameters(argument, known, used, seen);
+                break;
+        }
+    }
+
+    private static Dictionary<TypeParameterSymbol, TypeSymbol> ProjectUnionCaseTypeParameters(
+        SourceUnionCaseTypeSymbol owner, List<TypeParameterSymbol> used, Location location, SyntaxReference reference)
+    {
+        var parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(used.Count);
+        var map = new Dictionary<TypeParameterSymbol, TypeSymbol>(used.Count, SymbolEqualityComparer.Default);
+        var mappings = new List<(TypeParameterSymbol CaseTypeParameter, TypeParameterSymbol UnionTypeParameter)>(used.Count);
+        foreach (var original in used)
+        {
+            var source = original as SourceTypeParameterSymbol;
+            var projected = new SourceTypeParameterSymbol(original.Name, owner, owner, owner.ContainingNamespace,
+                source?.Locations.ToArray() ?? [location], source?.DeclaringSyntaxReferences.ToArray() ?? [reference],
+                parameters.Count, source?.ConstraintKind ?? TypeParameterConstraintKind.None,
+                source?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty, source?.Variance ?? VarianceKind.None);
+            if (source is { HasResolvedConstraintTypes: true })
+                projected.SetConstraintTypes(source.ConstraintTypes);
+            parameters.Add(projected);
+            map.Add(original, projected);
+            mappings.Add((projected, original));
+        }
+
+        owner.SetTypeParameters(parameters.MoveToImmutable());
+        owner.SetProjectedUnionTypeParameters(mappings);
+        return map;
+    }
+
     private void RegisterUnionCases(UnionDeclarationSyntax unionDecl, UnionDeclarationBinder unionBinder, SourceUnionSymbol unionSymbol)
     {
         if (unionDecl.MemberTypes is { } memberTypeList)
@@ -3804,119 +3877,10 @@ public partial class SemanticModel
         var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
         var ordinal = caseSymbols.Count;
 
-        static TypeSymbol SubstituteTypeParameters(
-            TypeSymbol type,
-            Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-        {
-            if (type is TypeParameterSymbol parameter &&
-                substitutions.TryGetValue(parameter, out var replacement))
-            {
-                return replacement;
-            }
-
-            if (type is NullableTypeSymbol nullableType)
-            {
-                var substituted = SubstituteTypeParameters(nullableType.UnderlyingType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, nullableType.UnderlyingType)
-                    ? type
-                    : substituted.ApplySubstitutedNullability(nullableType);
-            }
-
-            if (type is RefTypeSymbol refType)
-            {
-                var substituted = SubstituteTypeParameters(refType.ElementType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, refType.ElementType)
-                    ? type
-                    : new RefTypeSymbol(substituted);
-            }
-
-            if (type is AddressTypeSymbol addressType)
-            {
-                var substituted = SubstituteTypeParameters(addressType.ReferencedType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, addressType.ReferencedType)
-                    ? type
-                    : new AddressTypeSymbolImplementation(substituted);
-            }
-
-            if (type is ArrayTypeSymbol arrayType)
-            {
-                var substituted = SubstituteTypeParameters(arrayType.ElementType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, arrayType.ElementType)
-                    ? type
-                    : new ArrayTypeSymbolImplementation(arrayType.BaseType, substituted, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
-            }
-
-            if (type is NamedTypeSymbol namedType)
-            {
-                var typeArguments = TypeSubstitution.GetShallowTypeArguments(namedType);
-                if (typeArguments.IsDefaultOrEmpty)
-                    return type;
-
-                var substituted = new TypeSymbol[typeArguments.Length];
-                var changed = false;
-
-                for (var i = 0; i < typeArguments.Length; i++)
-                {
-                    substituted[i] = SubstituteTypeParameters(typeArguments[i], substitutions);
-                    changed |= !SymbolEqualityComparer.Default.Equals(substituted[i], typeArguments[i]);
-                }
-
-                if (changed)
-                {
-                    var definition = TypeSubstitution.GetDefinitionForSubstitution(namedType);
-                    return definition.Construct(substituted);
-                }
-            }
-
-            return type;
-        }
-
-        static void CollectReferencedTypeParameters(
-            TypeSymbol type,
-            HashSet<TypeParameterSymbol> knownUnionTypeParameters,
-            List<TypeParameterSymbol> usedUnionTypeParameters,
-            HashSet<TypeParameterSymbol> seen)
-        {
-            if (type is TypeParameterSymbol parameter)
-            {
-                if (knownUnionTypeParameters.Contains(parameter) && seen.Add(parameter))
-                    usedUnionTypeParameters.Add(parameter);
-                return;
-            }
-
-            if (type is NullableTypeSymbol nullableType)
-            {
-                CollectReferencedTypeParameters(nullableType.UnderlyingType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is RefTypeSymbol refType)
-            {
-                CollectReferencedTypeParameters(refType.ElementType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is AddressTypeSymbol addressType)
-            {
-                CollectReferencedTypeParameters(addressType.ReferencedType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is ArrayTypeSymbol arrayType)
-            {
-                CollectReferencedTypeParameters(arrayType.ElementType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is NamedTypeSymbol namedType && !namedType.TypeArguments.IsDefaultOrEmpty)
-            {
-                foreach (var typeArgument in namedType.TypeArguments)
-                    CollectReferencedTypeParameters(typeArgument, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-            }
-        }
-
         var unionAccessibility = unionSymbol.DeclaredAccessibility;
-        var knownUnionTypeParameters = new HashSet<TypeParameterSymbol>(unionSymbol.TypeParameters, SymbolEqualityComparer.Default);
+        var knownUnionTypeParameters = unionSymbol.TypeParameters.IsDefaultOrEmpty
+            ? null
+            : new HashSet<TypeParameterSymbol>(unionSymbol.TypeParameters, SymbolEqualityComparer.Default);
         foreach (var member in unionDecl.Members)
         {
             if (member is not CaseDeclarationSyntax caseClause || TryGetUnionCaseSymbol(caseClause, out _))
@@ -4071,57 +4035,20 @@ public partial class SemanticModel
                 }
             }
 
-            var usedUnionTypeParameters = new List<TypeParameterSymbol>();
-            var seenUnionTypeParameters = new HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default);
-            foreach (var rawParameter in rawParameters)
-            {
-                CollectReferencedTypeParameters(
-                    rawParameter.Type,
-                    knownUnionTypeParameters,
-                    usedUnionTypeParameters,
-                    seenUnionTypeParameters);
-            }
-
-            var caseTypeParameterMap = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            var projectedUnionTypeParameterMappings = new List<(TypeParameterSymbol CaseTypeParameter, TypeParameterSymbol UnionTypeParameter)>();
-            if (usedUnionTypeParameters.Count > 0)
-            {
-                var caseTypeParameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(usedUnionTypeParameters.Count);
-
-                for (var i = 0; i < usedUnionTypeParameters.Count; i++)
-                {
-                    var unionTypeParameter = usedUnionTypeParameters[i];
-                    var sourceUnionTypeParameter = unionTypeParameter as SourceTypeParameterSymbol;
-
-                    var caseTypeParameter = new SourceTypeParameterSymbol(
-                        unionTypeParameter.Name,
-                        caseSymbol,
-                        caseSymbol,
-                        namespaceSymbol,
-                        sourceUnionTypeParameter?.Locations.ToArray() ?? [caseLocation],
-                        sourceUnionTypeParameter?.DeclaringSyntaxReferences.ToArray() ?? [caseReference],
-                        i,
-                        sourceUnionTypeParameter?.ConstraintKind ?? TypeParameterConstraintKind.None,
-                        sourceUnionTypeParameter?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty,
-                        sourceUnionTypeParameter?.Variance ?? VarianceKind.None);
-
-                    if (sourceUnionTypeParameter is { HasResolvedConstraintTypes: true })
-                        caseTypeParameter.SetConstraintTypes(sourceUnionTypeParameter.ConstraintTypes);
-
-                    caseTypeParameters.Add(caseTypeParameter);
-                    caseTypeParameterMap[unionTypeParameter] = caseTypeParameter;
-                    projectedUnionTypeParameterMappings.Add((caseTypeParameter, unionTypeParameter));
-                }
-
-                caseSymbol.SetTypeParameters(caseTypeParameters.MoveToImmutable());
-                caseSymbol.SetProjectedUnionTypeParameters(projectedUnionTypeParameterMappings);
-            }
-
+            Dictionary<TypeParameterSymbol, TypeSymbol>? caseTypeParameterMap = null;
             TypeSymbol caseTypeForUnionMembers = caseSymbol;
-            if (usedUnionTypeParameters.Count > 0)
+            if (knownUnionTypeParameters is not null && rawParameters.Count > 0)
             {
-                caseTypeForUnionMembers = caseSymbol.Construct(
-                    usedUnionTypeParameters.Cast<TypeSymbol>().ToArray());
+                var used = new List<TypeParameterSymbol>();
+                var seen = new HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default);
+                foreach (var parameter in rawParameters)
+                    CollectUnionCaseTypeParameters(parameter.Type, knownUnionTypeParameters, used, seen);
+
+                if (used.Count > 0)
+                {
+                    caseTypeParameterMap = ProjectUnionCaseTypeParameters(caseSymbol, used, caseLocation, caseReference);
+                    caseTypeForUnionMembers = caseSymbol.Construct(used.Cast<TypeSymbol>().ToArray());
+                }
             }
 
             var constructor = new SourceMethodSymbol(
@@ -4145,7 +4072,7 @@ public partial class SemanticModel
                 var parameterName = rawParameter.Name;
                 var refKind = rawParameter.RefKind;
                 var parameterType = rawParameter.Type;
-                if (caseTypeParameterMap.Count > 0)
+                if (caseTypeParameterMap is not null)
                     parameterType = SubstituteTypeParameters(parameterType, caseTypeParameterMap);
 
                 var parameterSymbol = new SourceParameterSymbol(

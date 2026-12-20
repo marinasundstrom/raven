@@ -92,6 +92,13 @@ declaration is queried first. They expose the non-null content types.
 `ContentMayBeNull` is true if any part allows null. Each payload field
 retains its declared storage type.
 
+A generic union case declares the type parameters referenced by its payload,
+in order of first use. For example, in `Choice<T, U, V>`, a case with payload
+`(left: U, right: T)` has parameters `U` and `T`. The tuple elements refer to
+those case parameters. Reusing `U` in another payload position reuses the
+same symbol. Function signatures contribute parameter types before the
+return type.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

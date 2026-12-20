@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Generic case payload projection (2026-12-20)
+
+Case binding previously traversed named type arguments, which missed
+neoCLR structural tuples and functions. On .NET a reconstructed tuple could
+still point at the enclosing union parameters. Case binding now discovers
+parameters in logical element and signature order and uses the semantic
+model’s shared substitution logic to rebuild the payload. Named types
+allocate replacement arguments only after the first change.
+
+The `GenericUnionCaseProjectsNestedParameters` tests in `UnionSemanticTests`
+check parameter ownership, ordering, reuse and tuple names. The neoCLR
+tests bind with host references and do not execute native code.
+
 ## Parenthesized partial union payloads (2026-12-20)
 
 The first declaration populated the payload fields and prevented all later

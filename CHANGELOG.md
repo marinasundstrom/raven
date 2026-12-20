@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed generic union cases so tuple elements and function signatures use
+  the case’s own type parameters. On neoCLR, cases now retain parameters
+  referenced only inside structural tuples and functions.
+
 - Fixed parenthesized partial unions losing alternatives after the first
   declaration. Each part now contributes its payloads once, including when
   several parts appear in one file.

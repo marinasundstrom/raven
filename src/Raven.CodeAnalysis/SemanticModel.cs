@@ -10303,6 +10303,22 @@ public partial class SemanticModel : MacroLoweringServices
                 : substituted.ApplySubstitutedNullability(nullableType);
         }
 
+        if (type is RefTypeSymbol refType)
+        {
+            var substituted = SubstituteTypeParameters(refType.ElementType, substitutions);
+            return SymbolEqualityComparer.Default.Equals(substituted, refType.ElementType)
+                ? type
+                : new RefTypeSymbol(substituted);
+        }
+
+        if (type is AddressTypeSymbol addressType)
+        {
+            var substituted = SubstituteTypeParameters(addressType.ReferencedType, substitutions);
+            return SymbolEqualityComparer.Default.Equals(substituted, addressType.ReferencedType)
+                ? type
+                : new AddressTypeSymbolImplementation(substituted);
+        }
+
         if (type is ArrayTypeSymbol arrayType)
         {
             var substituted = SubstituteTypeParameters(arrayType.ElementType, substitutions);
@@ -10315,6 +10331,11 @@ public partial class SemanticModel : MacroLoweringServices
             return projection.Substitute(t => SubstituteTypeParameters(t, substitutions));
         if (type is StructuralFunctionTypeSymbol function)
             return function.Substitute(t => SubstituteTypeParameters(t, substitutions));
+
+        if (type is StructuralUnionTypeSymbol union)
+            return TypeSubstitution.SubstituteStructuralUnion(union, t => SubstituteTypeParameters(t, substitutions));
+        if (type is IntersectionTypeSymbol intersection)
+            return TypeSubstitution.SubstituteIntersection(intersection, t => SubstituteTypeParameters(t, substitutions));
 
         if (type is TupleTypeSymbol tupleType)
         {
@@ -10329,20 +10350,20 @@ public partial class SemanticModel : MacroLoweringServices
             if (typeArguments.IsDefaultOrEmpty)
                 return type;
 
-            var substituted = new TypeSymbol[typeArguments.Length];
-            var changed = false;
-
+            TypeSymbol[]? rewritten = null;
             for (var i = 0; i < typeArguments.Length; i++)
             {
-                substituted[i] = SubstituteTypeParameters(typeArguments[i], substitutions);
-                changed |= !SymbolEqualityComparer.Default.Equals(substituted[i], typeArguments[i]);
+                var original = typeArguments[i];
+                var updated = SubstituteTypeParameters(original, substitutions);
+                if (SymbolEqualityComparer.Default.Equals(original, updated))
+                    continue;
+
+                rewritten ??= typeArguments.ToArray();
+                rewritten[i] = updated;
             }
 
-            if (changed)
-            {
-                var definition = TypeSubstitution.GetDefinitionForSubstitution(namedType);
-                return definition.Construct(substituted);
-            }
+            if (rewritten is not null)
+                return TypeSubstitution.GetDefinitionForSubstitution(namedType).Construct(rewritten);
         }
 
         return type;
