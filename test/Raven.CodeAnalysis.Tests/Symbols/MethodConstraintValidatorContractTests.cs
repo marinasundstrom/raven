@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -98,6 +100,65 @@ public sealed class MethodConstraintValidatorContractTests
         Assert.Empty(services.Calls);
     }
 
+    [Fact]
+    public void ExplicitArgumentsReportEveryFailureAtItsOwnArgument()
+    {
+        var first = ConstraintParameter("T", 0, TypeParameterConstraintKind.ReferenceType);
+        var second = ConstraintParameter("U", 1, TypeParameterConstraintKind.ValueType);
+        var method = Method(first, second);
+        var diagnostics = new DiagnosticBag();
+        var tree = SyntaxTree.ParseText("Run<int, string>()");
+        var locations = new[] { tree.GetLocation(new TextSpan(4, 3)), tree.GetLocation(new TextSpan(9, 6)) };
+
+        Assert.False(GenericArgumentValidation.Validate(new Services(), diagnostics, method, method.TypeParameters,
+            [Argument(true, false, false), Argument(false, false, false)], index => locations[index]));
+
+        Assert.Collection(diagnostics.AsEnumerable().OrderBy(d => d.Location.SourceSpan.Start),
+            diagnostic =>
+            {
+                Assert.Equal(locations[0], diagnostic.Location);
+                Assert.Contains("'class'", diagnostic.GetMessage());
+            },
+            diagnostic =>
+            {
+                Assert.Equal(locations[1], diagnostic.Location);
+                Assert.Contains("'struct'", diagnostic.GetMessage());
+            });
+    }
+
+    [Fact]
+    public void SatisfiedArgumentsSkipDiagnosticFormattingAndLocationLookup()
+    {
+        var parameter = ConstraintParameter("T", 0, TypeParameterConstraintKind.ReferenceType);
+        var definition = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var diagnostics = new DiagnosticBag();
+
+        Assert.True(GenericArgumentValidation.Validate(new Services(), diagnostics, definition, [parameter],
+            [Argument(false, false, false)], _ => throw new InvalidOperationException("Unexpected location lookup")));
+        Assert.Empty(diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExplicitBoundsUseTheRuntimeConstraintContract(bool accepted)
+    {
+        var bound = ConstraintParameter("U", 1, TypeParameterConstraintKind.None);
+        var parameter = ConstraintParameter("T", 0, TypeParameterConstraintKind.TypeConstraint, bound);
+        var method = Method(parameter, bound);
+        var argument = Argument(false, false, false);
+        var constraint = Argument(true, false, false);
+        var services = new Services { Accepted = accepted };
+        var diagnostics = new DiagnosticBag();
+
+        Assert.Equal(accepted, GenericArgumentValidation.Validate(services, diagnostics, method, method.TypeParameters,
+            [argument, constraint], _ => Location.None));
+        var call = Assert.Single(services.Calls);
+        Assert.Same(argument, call.Argument);
+        Assert.Same(constraint, call.Constraint);
+        Assert.Equal(accepted, !diagnostics.AsEnumerable().Any());
+    }
+
     private static TypeParameterSymbol ConstraintParameter(string name, int ordinal, TypeParameterConstraintKind flags, params TypeSymbol[] constraints)
     {
         var parameter = Parameter(name, ordinal);
@@ -132,6 +193,7 @@ public sealed class MethodConstraintValidatorContractTests
     {
         var type = Named("A", "Argument");
         Set(type, "get_TypeKind", valueType ? TypeKind.Struct : TypeKind.Class);
+        Set(type, "get_IsRefLikeType", false);
         Set(type, "get_IsValueType", valueType);
         Set(type, "get_IsReferenceType", !valueType);
         Set(type, "get_IsNullable", nullable);

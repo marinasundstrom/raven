@@ -3487,7 +3487,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 if (namedType.Arity != requestedArity)
                     return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
-                if (!typeArgs.IsEmpty && rightGeneric is not null && !ValidateTypeArgumentConstraints(namedType, typeArgs, i => GetTypeArgumentLocation(rightGeneric.TypeArgumentList.Arguments, rightGeneric.GetLocation(), i), namedType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+                if (!typeArgs.IsEmpty && rightGeneric is not null && !ValidateTypeArgumentConstraints(namedType, typeArgs, i => GetTypeArgumentLocation(rightGeneric.TypeArgumentList.Arguments, rightGeneric.GetLocation(), i)))
                     return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
                 var constructed = typeArgs.IsEmpty
@@ -3824,7 +3824,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (typeArguments.IsEmpty)
                 return new BoundTypeExpression(definition);
 
-            if (!ValidateTypeArgumentConstraints(definition, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i), definition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+            if (!ValidateTypeArgumentConstraints(definition, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i)))
                 return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
             var constructed = TryConstructGeneric(definition, typeArguments, definition.Arity) ?? definition;
@@ -3842,7 +3842,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (typeArguments.IsEmpty)
                 return new BoundTypeExpression(alternate);
 
-            if (!ValidateTypeArgumentConstraints(alternate, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i), alternate.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+            if (!ValidateTypeArgumentConstraints(alternate, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i)))
                 return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
             var constructed = TryConstructGeneric(alternate, typeArguments, alternate.Arity) ?? alternate;

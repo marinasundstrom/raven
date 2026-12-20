@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class GenericArgumentValidation {
+    // Explicit arguments report every failed bound. Overload filtering stops at the first failure.
+    internal static func Validate(services: MethodConstraintServices, diagnostics: DiagnosticBag, definition: Symbol,
+        parameters: ImmutableArray<TypeParameterSymbol>, arguments: ImmutableArray<TypeSymbol>, getArgumentLocation: (int) -> Location) -> bool {
+        if parameters.Length != arguments.Length {
+            return true
+        }
+
+        var displayName: string? = null
+        var substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>? = null
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let argument = arguments[i]
+            let kind = parameter.ConstraintKind
+            if !kind.HasFlag(TypeParameterConstraintKind.AllowByRefLike) && SemanticFacts.MayBeRefLike(argument) {
+                Report(i, "non-ref-like")
+            }
+            if kind.HasFlag(TypeParameterConstraintKind.FunctionType) && !SemanticFacts.SatisfiesFunctionTypeConstraint(argument) {
+                Report(i, "func")
+            }
+            if kind.HasFlag(TypeParameterConstraintKind.ReferenceType) && !SemanticFacts.SatisfiesReferenceTypeConstraint(argument) {
+                Report(i, "class")
+            }
+            if kind.HasFlag(TypeParameterConstraintKind.ValueType) && !SemanticFacts.SatisfiesValueTypeConstraint(argument) {
+                Report(i, "struct")
+            }
+            if kind.HasFlag(TypeParameterConstraintKind.NotNull) && !SemanticFacts.SatisfiesNotNullConstraint(argument) {
+                Report(i, "notnull")
+            }
+            if kind.HasFlag(TypeParameterConstraintKind.Constructor) && !SemanticFacts.SatisfiesConstructorConstraint(argument) {
+                Report(i, "new()")
+            }
+
+            if !kind.HasFlag(TypeParameterConstraintKind.TypeConstraint) {
+                continue
+            }
+
+            let map = if let existing: Dictionary<TypeParameterSymbol, TypeSymbol> = substitutions {
+                existing
+            } else {
+                let created = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+                for j in 0..parameters.Length {
+                    created[parameters[j]] = arguments[j]
+                }
+                substitutions = created
+                created
+            }
+
+            let constraints = if definition is NamedTypeSymbol && parameter.ContainingSymbol is SubstitutedMethodSymbol method &&
+                method.TryGetSubstitutedConstraintTypes(parameter, out let substituted) {
+                substituted
+            } else {
+                parameter.ConstraintTypes
+            }
+            for bound in constraints {
+                let constraint = OverloadInferenceTypes.SubstituteConstraintType(bound, map)
+                // A type can still depend on a parameter from an enclosing declaration.
+                if definition is NamedTypeSymbol && constraint is TypeParameterSymbol external && !map.ContainsKey(external) {
+                    continue
+                }
+
+                if constraint is ErrorTypeSymbol || services.SatisfiesTypeConstraint(argument, constraint) {
+                    continue
+                }
+
+                Report(i, constraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
+            }
+        }
+
+        return displayName is null
+
+        func Report(index: int, constraint: string) -> () {
+            displayName ??= definition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            let argument = arguments[index].ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(diagnostics, argument, constraint, parameters[index].Name,
+                displayName, getArgumentLocation(index))
+        }
+    }
+}

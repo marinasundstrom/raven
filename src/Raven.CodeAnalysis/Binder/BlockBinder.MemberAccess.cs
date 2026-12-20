@@ -1792,8 +1792,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             !ValidateTypeArgumentConstraints(
                 typeSymbol,
                 typeSymbol.TypeArguments,
-                _ => GetReceiverLocation(),
-                typeSymbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+                _ => GetReceiverLocation()))
         {
             return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.TypeMismatch);
         }
@@ -3130,7 +3129,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                     {
                         if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null && typeMember is NamedTypeSymbol namedMember)
                         {
-                            if (!ValidateTypeArgumentConstraints(namedMember, typeArgs, i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i), namedMember.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+                            if (!ValidateTypeArgumentConstraints(namedMember, typeArgs, i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i)))
                                 return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
                             if (TryConstructGeneric(namedMember, typeArgs, namedMember.Arity) is NamedTypeSymbol constructedType)
@@ -3842,8 +3841,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (!ValidateTypeArgumentConstraints(
                     caseDefinition,
                     typeArgs,
-                    i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i),
-                    caseDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+                    i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i)))
             {
                 return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
             }

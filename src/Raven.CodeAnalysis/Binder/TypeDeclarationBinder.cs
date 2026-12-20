@@ -112,8 +112,7 @@ internal abstract class TypeDeclarationBinder : Binder
                     ValidateTypeArgumentConstraints(
                         genericDefinition,
                         resolved.TypeArguments,
-                        i => GetTypeArgumentLocation(typeArgumentSyntax, baseTypeSyntax.Type.GetLocation(), i),
-                        genericDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+                        i => GetTypeArgumentLocation(typeArgumentSyntax, baseTypeSyntax.Type.GetLocation(), i));
                 }
 
                 if (resolved.TypeKind == TypeKind.Interface)

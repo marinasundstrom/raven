@@ -672,107 +672,14 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     protected bool ValidateTypeArgumentConstraints(
         NamedTypeSymbol definition,
         ImmutableArray<TypeSymbol> typeArguments,
-        Func<int, Location> getArgumentLocation,
-        string? genericDisplayName = null)
+        Func<int, Location> getArgumentLocation)
     {
-        var typeParameters = definition.TypeParameters;
-        if (typeParameters.Length != typeArguments.Length)
+        var parameters = definition.TypeParameters;
+        if (parameters.Length != typeArguments.Length)
             return true;
 
-        bool allSatisfied = true;
-        var displayName = genericDisplayName ?? definition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        for (int i = 0; i < typeParameters.Length; i++)
-            substitutions[typeParameters[i]] = typeArguments[i];
-
-        EnsureTypeParameterConstraintTypesResolved(typeParameters);
-
-        for (int i = 0; i < typeParameters.Length; i++)
-        {
-            var typeParameter = typeParameters[i];
-            var typeArgument = typeArguments[i];
-            var constraintKind = typeParameter.ConstraintKind;
-
-            if (SemanticFacts.MayBeRefLike(typeArgument) &&
-                (constraintKind & TypeParameterConstraintKind.AllowByRefLike) == 0)
-            {
-                ReportConstraintViolation(typeArgument, "non-ref-like", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if (constraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && !SemanticFacts.SatisfiesFunctionTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "func", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.ReferenceType) != 0 && !SemanticFacts.SatisfiesReferenceTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "class", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.ValueType) != 0 && !SemanticFacts.SatisfiesValueTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "struct", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.NotNull) != 0 && !SemanticFacts.SatisfiesNotNullConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "notnull", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.Constructor) != 0 && !SemanticFacts.SatisfiesConstructorConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "new()", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.TypeConstraint) != 0)
-            {
-                var constraintTypes = typeParameter.ContainingSymbol is SubstitutedMethodSymbol substituted &&
-                    substituted.TryGetSubstitutedConstraintTypes(typeParameter, out var substitutedConstraints)
-                        ? substitutedConstraints
-                        : typeParameter.ConstraintTypes;
-
-                foreach (var constraintType in constraintTypes)
-                {
-                    var substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions);
-
-                    if (substitutedConstraint is TypeParameterSymbol unsubstituted &&
-                        !substitutions.ContainsKey(unsubstituted))
-                    {
-                        continue;
-                    }
-
-                    if (substitutedConstraint is ErrorTypeSymbol)
-                        continue;
-
-                    if (substitutedConstraint is NamedTypeSymbol namedConstraint)
-                    {
-                        if (RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, namedConstraint))
-                            continue;
-
-                        var constraintDisplay = namedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                        ReportConstraintViolation(typeArgument, constraintDisplay, typeParameter, displayName, getArgumentLocation(i));
-                        allSatisfied = false;
-                        continue;
-                    }
-
-                    if (RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, substitutedConstraint))
-                        continue;
-
-                    var display = substitutedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                    ReportConstraintViolation(typeArgument, display, typeParameter, displayName, getArgumentLocation(i));
-                    allSatisfied = false;
-                }
-            }
-        }
-
-        return allSatisfied;
+        EnsureTypeParameterConstraintTypesResolved(parameters);
+        return GenericArgumentValidation.Validate(this, Diagnostics, definition, parameters, typeArguments, getArgumentLocation);
     }
 
     internal void EnsureTypeParameterConstraintTypesResolved(ImmutableArray<TypeParameterSymbol> typeParameters)
@@ -821,20 +728,6 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         source.SetConstraintTypes(builder.MoveToImmutable());
     }
 
-    private void ReportConstraintViolation(TypeSymbol typeArgument, string constraintDisplay, TypeParameterSymbol typeParameter, string genericDisplayName, Location location)
-    {
-        var argumentDisplay = typeArgument.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        _diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(argumentDisplay, constraintDisplay, typeParameter.Name, genericDisplayName, location);
-    }
-
-    private void ReportNotNullConstraintViolation(TypeParameterSymbol typeParameter, Location location)
-    {
-        var argumentDisplay = $"{typeParameter.Name}?";
-        var genericDisplayName = typeParameter.ContainingSymbol?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
-            ?? typeParameter.Name;
-        _diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(argumentDisplay, "notnull", typeParameter.Name, genericDisplayName, location);
-    }
-
     protected bool ReportTypeArgumentConstraintFailureIfPresent(OverloadResolutionResult resolution, Location location)
     {
         if (resolution.ConstraintFailure is not { } failure)
@@ -863,92 +756,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         MethodSymbol method,
         ImmutableArray<TypeSymbol> typeArguments,
         Func<int, Location> getArgumentLocation)
-    {
-        var typeParameters = method.TypeParameters;
-        if (typeParameters.Length != typeArguments.Length)
-            return true;
-
-        bool allSatisfied = true;
-        var displayName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        for (int i = 0; i < typeParameters.Length; i++)
-            substitutions[typeParameters[i]] = typeArguments[i];
-
-        for (int i = 0; i < typeParameters.Length; i++)
-        {
-            var typeParameter = typeParameters[i];
-            var typeArgument = typeArguments[i];
-            var constraintKind = typeParameter.ConstraintKind;
-
-            if (SemanticFacts.MayBeRefLike(typeArgument) &&
-                (constraintKind & TypeParameterConstraintKind.AllowByRefLike) == 0)
-            {
-                ReportConstraintViolation(typeArgument, "non-ref-like", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if (constraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && !SemanticFacts.SatisfiesFunctionTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "func", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.ReferenceType) != 0 && !SemanticFacts.SatisfiesReferenceTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "class", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.ValueType) != 0 && !SemanticFacts.SatisfiesValueTypeConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "struct", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.NotNull) != 0 && !SemanticFacts.SatisfiesNotNullConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "notnull", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.Constructor) != 0 && !SemanticFacts.SatisfiesConstructorConstraint(typeArgument))
-            {
-                ReportConstraintViolation(typeArgument, "new()", typeParameter, displayName, getArgumentLocation(i));
-                allSatisfied = false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.TypeConstraint) != 0)
-            {
-                foreach (var constraintType in typeParameter.ConstraintTypes)
-                {
-                    var substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions);
-                    if (substitutedConstraint is ErrorTypeSymbol)
-                        continue;
-
-                    if (substitutedConstraint is NamedTypeSymbol namedConstraint)
-                    {
-                        if (RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, namedConstraint))
-                            continue;
-
-                        var constraintDisplay = namedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                        ReportConstraintViolation(typeArgument, constraintDisplay, typeParameter, displayName, getArgumentLocation(i));
-                        allSatisfied = false;
-                        continue;
-                    }
-
-                    if (RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, substitutedConstraint))
-                        continue;
-
-                    var display = substitutedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                    ReportConstraintViolation(typeArgument, display, typeParameter, displayName, getArgumentLocation(i));
-                    allSatisfied = false;
-                }
-            }
-        }
-
-        return allSatisfied;
-    }
+        => GenericArgumentValidation.Validate(this, Diagnostics, method, method.TypeParameters, typeArguments, getArgumentLocation);
 
     protected bool IsValidAsyncReturnType(TypeSymbol? type)
         => AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||

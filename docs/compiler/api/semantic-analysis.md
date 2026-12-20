@@ -181,6 +181,13 @@ exposes no partial arguments and retains nested failure details in source
 order. An ambiguous argument carries its candidate types on the issue for
 that argument, independently of ambiguity in the outer name.
 
+After resolution, explicit type and method arguments share constraint
+validation. Each failed bound uses the location supplied for its argument.
+Candidate filtering can stop at the first unsatisfied bound. The binder
+asks `MethodConstraintServices` to check substituted bounds so that the
+selected runtime can apply its own `Self` semantics. Simple constraints
+such as `class` and `struct` need no substitution map.
+
 ## Constructed nested types
 
 For `Outer<int>.Middle.Inner<string>`, the symbol for `Inner` has one local

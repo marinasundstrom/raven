@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    protected func ValidateTypeArgumentConstraints(definition: NamedTypeSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        getArgumentLocation: (int) -> Location) -> bool {
+        let parameters = definition.TypeParameters
+        if parameters.Length != typeArguments.Length {
+            return true
+        }
+
+        EnsureTypeParameterConstraintTypesResolved(parameters)
+        return GenericArgumentValidation.Validate(self, Diagnostics, definition, parameters, typeArguments, getArgumentLocation)
+    }
+
+    protected func ValidateMethodTypeArgumentConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        getArgumentLocation: (int) -> Location) -> bool {
+        return GenericArgumentValidation.Validate(self, Diagnostics, method, method.TypeParameters, typeArguments, getArgumentLocation)
+    }
+
+    protected func ReportTypeArgumentConstraintFailureIfPresent(resolution: OverloadResolutionResult, location: Location) -> bool {
+        let failure: TypeArgumentConstraintFailure = resolution.ConstraintFailure else {
+            return false
+        }
+
+        DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(Diagnostics, failure.TypeArgument, failure.Constraint,
+            failure.TypeParameter, failure.GenericName, location)
+        return true
+    }
+
+    protected static func GetTypeArgumentLocation<TNode>(arguments: SeparatedSyntaxList<TNode>, fallback: Location, index: int)
+        -> Location where TNode: SyntaxNode {
+        return if index >= 0 && index < arguments.Count then arguments[index].GetLocation() else fallback
+    }
+}

@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic argument validation for types and methods (2026-12-20)
+
+The C# and Raven binders now share the same validation procedure within
+each implementation. Type binding resolves constraints before validation
+and defers unmapped outer parameters. Method binding keeps its own policy.
+Substituted bounds use MethodConstraintServices. Simple constraints avoid
+the substitution dictionary, and successful calls avoid formatting the
+definition and resolving diagnostic locations. Candidate filtering still
+returns the first failure while explicit validation reports all failures.
+
+The .NET 11 baseline passed 215 declaration and 352 generic cases. Four
+shared cases cover argument locations, successful validation and runtime
+constraint decisions. C# and a temporary .NET host routing the validator
+and four binder methods through verified Raven IL passed the same 7,441
+parity cases, 571 focused cases and 34 Self contract cases by name.
+The host supplies the surrounding C# binder. Native neoCLR was not run.
+
+The next type declaration dependency is SymbolQuery, used by inherited
+member enumeration and interface lookup.
+
 ## Port declaration and signature accessibility checks (2026-12-20)
 
 Completed AccessibilityUtilities alongside its existing display partial.
