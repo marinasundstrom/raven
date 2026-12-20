@@ -155,6 +155,62 @@ public sealed class LinearMethodBodyContractTests
         Assert.Equal(enabled, types.ReturnsValue(method));
     }
 
+    [Fact]
+    public void SameNameTemporariesHaveIndependentBindingsAndStableStorage()
+    {
+        var locals = new LinearBodyLocals();
+        var first = Make<LocalSymbol>(SymbolKind.Local, "temp");
+        var second = Make<LocalSymbol>(SymbolKind.Local, "temp");
+        Assert.Empty(locals.ToImmutable());
+        Assert.False(locals.TryGetSlot(first, out _));
+
+        var left = locals.Reserve(new(EmissionPrimitiveType.Int32));
+        locals.Bind(first, left);
+        var snapshot = locals.ToImmutable();
+        var right = locals.Reserve(new(EmissionPrimitiveType.Boolean));
+        locals.Bind(second, right);
+        Assert.True(locals.TryGetSlot(first, out var slot));
+        Assert.Equal(left, slot);
+        locals.Unbind(first);
+        Assert.False(locals.TryGetSlot(first, out _));
+        Assert.True(locals.TryGetSlot(second, out slot));
+        Assert.Equal(right, slot);
+
+        var storage = locals.ToImmutable();
+        Assert.Single(snapshot);
+        Assert.Equal(EmissionPrimitiveType.Int32, storage[left].Primitive);
+        Assert.Equal(EmissionPrimitiveType.Boolean, storage[right].Primitive);
+    }
+
+    [Fact]
+    public void CompositionProducerFollowsOnlyIdentityConversionsOfBoundLocals()
+    {
+        var locals = new LinearBodyLocals();
+        var source = Make<MethodSymbol>(SymbolKind.Method, "Caller");
+        Set(source, "get_IsStatic", true);
+        Set(source, "get_IsGenericMethod", false);
+        var producer = Make<MethodSymbol>(SymbolKind.Method, "Produce");
+        var type = Make<StructuralUnionTypeSymbol>(SymbolKind.Type, "A | B");
+        var local = Make<LocalSymbol>(SymbolKind.Local, "value");
+        Set(local, "get_Type", type);
+        locals.Bind(local, locals.Reserve(new(Composition: type, CompositionProducer: producer)));
+        var access = new BoundLocalAccess(local);
+        var identity = new BoundConversionExpression(access, type, new Conversion(isImplicit: true, isIdentity: true));
+        var reference = new BoundConversionExpression(access, type, new Conversion(isImplicit: true, isReference: true));
+        var capabilities = new EmissionCapabilities([], [], allowsImportedCompositionCalls: true);
+
+        Assert.False(locals.TryCompositionLocal(source, identity, null, out _));
+        Assert.False(locals.TryCompositionLocal(source, reference, capabilities, out _));
+        Assert.True(locals.TryCompositionLocal(source, identity, capabilities, out var storage));
+        Assert.Same(type, storage.Composition);
+        Assert.Same(producer, storage.CompositionProducer);
+        Set(source, "get_IsGenericMethod", true);
+        Assert.False(locals.TryCompositionLocal(source, identity, capabilities, out _));
+        Set(source, "get_IsGenericMethod", false);
+        locals.Unbind(local);
+        Assert.False(locals.TryCompositionLocal(source, access, capabilities, out _));
+    }
+
     private static NamedTypeSymbol Integer()
     {
         var type = Named("Core", "System.Int32");

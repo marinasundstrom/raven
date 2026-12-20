@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+// A slot lasts for the whole body. A symbol binding can end earlier.
+internal class LinearBodyLocals {
+    private field _types: ImmutableArray<EmissionType>.Builder?
+
+    private field _slots: Dictionary<LocalSymbol, int>?
+
+    internal func Reserve(type: EmissionType) -> int {
+        let types = _types ?? ImmutableArray.CreateBuilder<EmissionType>()
+        _types = types
+        let slot = types.Count
+        types.Add(type)
+        return slot
+    }
+
+    internal func Bind(local: LocalSymbol, slot: int) -> unit {
+        // Lowering can give distinct temporaries the same name and no source location.
+        let slots = _slots ?? Dictionary<LocalSymbol, int>(ReferenceEqualityComparer.Instance)
+        _slots = slots
+        slots.Add(local, slot)
+    }
+
+    internal func Unbind(local: LocalSymbol) -> unit {
+        if let slots: Dictionary<LocalSymbol, int> = _slots {
+            slots.Remove(local)
+        }
+    }
+
+    internal func TryGetSlot(local: LocalSymbol, out slot: int) -> bool {
+        let slots: Dictionary<LocalSymbol, int> = _slots else {
+            slot = 0
+            return false
+        }
+        return slots.TryGetValue(local, out slot)
+    }
+
+    internal func ToImmutable() -> ImmutableArray<EmissionType> =>
+        _types?.ToImmutable() ?? ImmutableArray<EmissionType>.Empty
+
+    internal func TryCompositionLocal(source: MethodSymbol, initializer: BoundExpression?,
+        capabilities: EmissionCapabilities?, out type: EmissionType) -> bool {
+        type = default
+        if capabilities?.AllowsImportedCompositionCalls != true || !source.IsStatic || source.IsGenericMethod {
+            return false
+        }
+
+        var expression = initializer
+        while expression is BoundConversionExpression { IsIdentity: true } conversion {
+            expression = conversion.Expression
+        }
+        if expression is BoundInvocationExpression call &&
+            call.Method.ContainingAssembly is ImportedAssemblySymbol { ResolvedArtifact: not null } &&
+            CallableSignature.TryCreate(call.Method, out let signature, capabilities) &&
+            signature is { ReturnType: { Composition: not null } result } {
+            type = result with { CompositionProducer = call.Method }
+            return true
+        }
+        if expression is BoundLocalAccess access && TryGetSlot(access.Local, out let index) && _types is {} types {
+            let storage = types[index]
+            if storage.CompositionProducer is not null {
+                type = storage
+                return true
+            }
+        }
+        return false
+    }
+}

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable local storage and imported composition producers (2026-12-20)
+
+Move slot allocation, symbol binding and imported composition local
+recognition into LinearBodyLocals in both languages. Reserve storage in
+declaration order, key temporaries by reference and release only the binding
+when a scope ends. Allocate the slot map and type builder on first use.
+Preserve producer identity through identity conversions of bound locals.
+
+On .NET 11, 7,142 C# parity cases, 270 focused cases and all 13 isolated
+Raven method-body cases passed. IL verification passed for the Raven helpers.
+In a temporary C# compiler copy, redirecting 61 call sites in LinearMethodBody
+to the Raven LinearBodyTypes and LinearBodyLocals implementations passed
+251 focused cases, including neoCLR deconstruction and carrier admission.
+This tests target selection on .NET. Native neoCLR execution and full
+Raven TryLower remain outstanding.
+
 ## Portable body type and result admission (2026-12-20)
 
 Extract LinearBodyTypes from TryLower in C# and port it to Raven. Use

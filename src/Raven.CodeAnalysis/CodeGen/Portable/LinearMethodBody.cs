@@ -88,34 +88,9 @@ internal sealed class LinearMethodBody(
 
         var functions = ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>();
         var instructions = ImmutableArray.CreateBuilder<LinearInstruction>();
-        var localTypes = ImmutableArray.CreateBuilder<EmissionType>();
+        var locals = new LinearBodyLocals();
         var nextLabel = 0;
         var labels = new Dictionary<LabelSymbol, int>(SymbolEqualityComparer.Default);
-        // Lowering can create distinct temporaries with the same name and no source
-        // declaration. Their storage identity is the bound symbol instance.
-        var locals = new Dictionary<LocalSymbol, int>(ReferenceEqualityComparer.Instance);
-        bool TryCompositionLocal(BoundExpression? expression, out EmissionType type)
-        {
-            type = default;
-            if (capabilities?.AllowsImportedCompositionCalls != true || !source.IsStatic ||
-                source.IsGenericMethod) return false;
-            while (expression is BoundConversionExpression { IsIdentity: true } conversion)
-                expression = conversion.Expression;
-            if (expression is BoundInvocationExpression call &&
-                call.Method.ContainingAssembly is ImportedAssemblySymbol { ResolvedArtifact: not null } &&
-                TrySignature(call.Method, out var signature) && signature.ReturnType.Composition is not null)
-            {
-                type = signature.ReturnType with { CompositionProducer = call.Method };
-                return true;
-            }
-            if (expression is BoundLocalAccess access && locals.TryGetValue(access.Local, out var index) &&
-                localTypes[index].CompositionProducer is not null)
-            {
-                type = localTypes[index];
-                return true;
-            }
-            return false;
-        }
         LinearBodyFailure? rejected = null;
         // Arrow clauses expose their bound statement block in the original view, as
         // consumed by the general generator. Reuse compiler lowering for conversions
@@ -231,7 +206,7 @@ internal sealed class LinearMethodBody(
                 }
             }
         }
-        lowered = success ? new(instructions.ToImmutable(), localTypes.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
+        lowered = success ? new(instructions.ToImmutable(), locals.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
         failure = rejected;
         return success;
 
@@ -450,8 +425,7 @@ internal sealed class LinearMethodBody(
             {
                 // Each predicate consumes its input. Spill once so the right
                 // predicate sees the same value, only after the left succeeds.
-                var subject = localTypes.Count;
-                localTypes.Add(conjunctionType);
+                var subject = locals.Reserve(conjunctionType);
                 Add(LinearInstructionKind.StoreLocal, syntax, subject);
                 Add(LinearInstructionKind.LoadLocal, syntax, subject);
                 if (!PatternValue(input, conjunction.Left, fail, syntax)) return false;
@@ -485,12 +459,12 @@ internal sealed class LinearMethodBody(
                 if (objectEquals is null || !TryType(objectType, false, out var objectStorage) ||
                     !capabilities.Allows(LinearInstructionKind.ReferenceIsNull) || !capabilities.Allows(LinearInstructionKind.BoxToObject))
                     return Reject("runtime value pattern requires Object equality", syntax);
-                var left = localTypes.Count; localTypes.Add(objectStorage);
+                var left = locals.Reserve(objectStorage);
                 if (input.IsValueType) instructions.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: input));
                 Add(LinearInstructionKind.StoreLocal, syntax, left);
                 if (!LowerValue(equality.Value)) return false;
                 if (equality.Value.Type.IsValueType) instructions.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: equality.Value.Type));
-                var right = localTypes.Count; localTypes.Add(objectStorage);
+                var right = locals.Reserve(objectStorage);
                 Add(LinearInstructionKind.StoreLocal, syntax, right);
                 var nonNull = nextLabel++;
                 var compared = nextLabel++;
@@ -524,7 +498,7 @@ internal sealed class LinearMethodBody(
                 TryType(input, false, out var inputReferenceType) && capabilities.Allows(inputReferenceType) &&
                 TryType(referencePattern.DeclaredType, false, out var referenceType) && capabilities.Allows(referenceType))
             {
-                var extractedReference = localTypes.Count; localTypes.Add(inputReferenceType);
+                var extractedReference = locals.Reserve(inputReferenceType);
                 Add(LinearInstructionKind.StoreLocal, syntax, extractedReference);
                 Add(LinearInstructionKind.LoadLocal, syntax, extractedReference);
                 instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: referencePattern.DeclaredType));
@@ -539,7 +513,7 @@ internal sealed class LinearMethodBody(
                 TryType(input, false, out var boxedInputType) && capabilities.Allows(boxedInputType) &&
                 TryType(valuePattern.DeclaredType, false, out var unboxedPatternType) && capabilities.Allows(unboxedPatternType))
             {
-                var boxedInput = localTypes.Count; localTypes.Add(boxedInputType);
+                var boxedInput = locals.Reserve(boxedInputType);
                 Add(LinearInstructionKind.StoreLocal, syntax, boxedInput);
                 Add(LinearInstructionKind.LoadLocal, syntax, boxedInput);
                 instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: valuePattern.DeclaredType));
@@ -566,8 +540,7 @@ internal sealed class LinearMethodBody(
                     m.ReturnType.SpecialType == SpecialType.System_Boolean);
                 if (equals is null || !SupportedInstanceCall(equals) || !TryType(input, false, out var characterType))
                     return Reject("grapheme equality contract unavailable", syntax);
-                var characterReceiver = localTypes.Count;
-                localTypes.Add(characterType);
+                var characterReceiver = locals.Reserve(characterType);
                 Add(LinearInstructionKind.StoreLocal, syntax, characterReceiver);
                 instructions.Add(new(LinearInstructionKind.LocalAddress, syntax, characterReceiver, Type: input));
                 if (!LowerGrapheme(graphemeText, syntax)) return false;
@@ -589,7 +562,7 @@ internal sealed class LinearMethodBody(
                 if (UsesReferenceStorage(input) && TryType(input, false, out var patternInput) &&
                     capabilities?.Allows(patternInput) == true && capabilities.Allows(LinearInstructionKind.TypeTest))
                 {
-                    var original = localTypes.Count; localTypes.Add(patternInput);
+                    var original = locals.Reserve(patternInput);
                     Add(LinearInstructionKind.StoreLocal, syntax, original);
                     Add(LinearInstructionKind.LoadLocal, syntax, original);
                     instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: deconstruct.NarrowedType ?? receiverType));
@@ -619,12 +592,12 @@ internal sealed class LinearMethodBody(
                 capabilities.Allows(LinearInstructionKind.TypeTest) &&
                 capabilities.Allows(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.UnboxAny : LinearInstructionKind.ReferenceConvert))
             {
-                var original = localTypes.Count; localTypes.Add(propertyInputType);
+                var original = locals.Reserve(propertyInputType);
                 Add(LinearInstructionKind.StoreLocal, syntax, original);
                 Add(LinearInstructionKind.LoadLocal, syntax, original);
                 instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: propertyPattern.ReceiverType));
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                var receiverSlot = localTypes.Count; localTypes.Add(propertyReceiverType);
+                var receiverSlot = locals.Reserve(propertyReceiverType);
                 Add(LinearInstructionKind.LoadLocal, syntax, original);
                 instructions.Add(new(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.UnboxAny : LinearInstructionKind.ReferenceConvert, syntax, Type: propertyPattern.ReceiverType));
                 Add(LinearInstructionKind.StoreLocal, syntax, receiverSlot);
@@ -669,8 +642,7 @@ internal sealed class LinearMethodBody(
                     return Reject("string constant pattern requires text equality", syntax);
                 // Pattern matching a null reference fails without calling the
                 // target's non-null text service. Equality must compare contents.
-                var textSlot = localTypes.Count;
-                localTypes.Add(textStorage);
+                var textSlot = locals.Reserve(textStorage);
                 Add(LinearInstructionKind.StoreLocal, syntax, textSlot);
                 Add(LinearInstructionKind.LoadLocal, syntax, textSlot);
                 Add(LinearInstructionKind.ReferenceIsNull, syntax);
@@ -714,9 +686,9 @@ internal sealed class LinearMethodBody(
                 !TryType(input, false, out var inputType) || !TryType(output.Type, false, out var caseType) ||
                 capabilities?.Allows(inputType) != true || !capabilities.Allows(caseType))
                 return Reject("unsupported pattern " + pattern.GetType().Name + " from " + input.ToDisplayString() + " to " + pattern.Type.ToDisplayString(), syntax);
-            var receiver = localTypes.Count; localTypes.Add(inputType);
+            var receiver = locals.Reserve(inputType);
             Add(LinearInstructionKind.StoreLocal, syntax, receiver);
-            var payload = localTypes.Count; localTypes.Add(caseType);
+            var payload = locals.Reserve(caseType);
             Add(input.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiver);
             Add(LinearInstructionKind.LocalAddress, syntax, payload);
             Add(InstanceCallKind(tryGet), syntax, method: tryGet);
@@ -763,8 +735,7 @@ internal sealed class LinearMethodBody(
                 !TryType(pattern.ReceiverType, false, out var receiverType) || capabilities?.Allows(receiverType) != true ||
                 !capabilities.Allows(LinearInstructionKind.LocalAddress))
                 return Reject("unsupported deconstruction contract", syntax);
-            var receiver = localTypes.Count;
-            localTypes.Add(receiverType);
+            var receiver = locals.Reserve(receiverType);
             Add(LinearInstructionKind.StoreLocal, syntax, receiver);
             Add(pattern.ReceiverType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiver);
             outputs = new int[method.Parameters.Length];
@@ -773,8 +744,7 @@ internal sealed class LinearMethodBody(
                 var parameter = method.Parameters[index];
                 if (parameter.RefKind != RefKind.Out || !TryType(parameter.Type, false, out var outputType) || !capabilities.Allows(outputType))
                     return Reject("unsupported deconstruction output", syntax);
-                outputs[index] = localTypes.Count;
-                localTypes.Add(outputType);
+                outputs[index] = locals.Reserve(outputType);
                 Add(LinearInstructionKind.LocalAddress, syntax, outputs[index]);
             }
             Add(InstanceCallKind(method), syntax, method: method);
@@ -788,9 +758,10 @@ internal sealed class LinearMethodBody(
             if (designator is not BoundSingleVariableDesignator variable ||
                 !CallableSignature.SameStorageType(input, variable.Local.Type) || !TryType(input, false, out var type) || capabilities?.Allows(type) != true)
                 return Reject("unsupported pattern binding", syntax);
-            if (!locals.TryGetValue(variable.Local, out var slot))
+            if (!locals.TryGetSlot(variable.Local, out var slot))
             {
-                slot = localTypes.Count; localTypes.Add(type); locals.Add(variable.Local, slot);
+                slot = locals.Reserve(type);
+                locals.Bind(variable.Local, slot);
             }
             Add(LinearInstructionKind.StoreLocal, syntax, slot);
             if (source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
@@ -862,7 +833,7 @@ internal sealed class LinearMethodBody(
                         if (variable.Initializer is null && capabilities?.AllowsManagedReferences != true || variable.FixedAddressInitializer is not null || variable.FixedPinnedLocal is not null)
                             return Reject("only initialized value locals", Syntax(variable));
                         EmissionType localType;
-                        if (TryCompositionLocal(variable.Initializer, out var compositionLocal) &&
+                        if (locals.TryCompositionLocal(source, variable.Initializer, capabilities, out var compositionLocal) &&
                             CallableSignature.SameStorageType(variable.Local.Type, compositionLocal.Composition!))
                             localType = compositionLocal;
                         else if (EmissionPrimitiveTypes.TryGetValueType(variable.Local.Type, out var primitive))
@@ -899,9 +870,8 @@ internal sealed class LinearMethodBody(
                             localType = arrayType;
                         else return Reject("target does not support local type " + variable.Local.Type.Name, Syntax(variable));
                         if (variable.Initializer is not null && !LowerValue(variable.Initializer, variable.Local.Type, atStatementBoundary)) return false;
-                        var slot = localTypes.Count;
-                        locals.Add(variable.Local, slot);
-                        localTypes.Add(localType);
+                        var slot = locals.Reserve(localType);
+                        locals.Bind(variable.Local, slot);
                         if (variable.Initializer is not null) Add(LinearInstructionKind.StoreLocal, Syntax(variable), slot);
                     }
                     continue;
@@ -977,10 +947,8 @@ internal sealed class LinearMethodBody(
                         if (!TryType(arrayAssignment.Left.Receiver.Type, false, out var arrayStorage) ||
                             !TryType(model.Compilation.GetSpecialType(SpecialType.System_Int32), false, out var indexStorage))
                             return Reject("unsupported array assignment storage", Syntax(statement));
-                        var indexSlot = localTypes.Count;
-                        localTypes.Add(indexStorage);
-                        var arraySlot = localTypes.Count;
-                        localTypes.Add(arrayStorage);
+                        var indexSlot = locals.Reserve(indexStorage);
+                        var arraySlot = locals.Reserve(arrayStorage);
                         Add(LinearInstructionKind.StoreLocal, Syntax(statement), indexSlot);
                         Add(LinearInstructionKind.StoreLocal, Syntax(statement), arraySlot);
                         var spills = new List<int> { arraySlot, indexSlot };
@@ -1032,13 +1000,11 @@ internal sealed class LinearMethodBody(
                         if (!reloadSelf)
                         {
                             if (!Receiver(fieldAssignment.Receiver, owner, Syntax(statement))) return false;
-                            receiverSlot = localTypes.Count;
-                            localTypes.Add(receiverType);
+                            receiverSlot = locals.Reserve(receiverType);
                             Add(LinearInstructionKind.StoreLocal, Syntax(statement), receiverSlot);
                         }
                         if (!LowerValue(fieldAssignment.Right, fieldAssignment.Field.Type, atStatementBoundary)) return false;
-                        var valueSlot = localTypes.Count;
-                        localTypes.Add(valueType);
+                        var valueSlot = locals.Reserve(valueType);
                         Add(LinearInstructionKind.StoreLocal, Syntax(statement), valueSlot);
                         if (reloadSelf)
                         {
@@ -1080,7 +1046,7 @@ internal sealed class LinearMethodBody(
                 };
                 if (assignment is not null)
                 {
-                    if (!locals.TryGetValue(assignment.Local, out var slot)) return Reject("undeclared local", Syntax(statement));
+                    if (!locals.TryGetSlot(assignment.Local, out var slot)) return Reject("undeclared local", Syntax(statement));
                     if (!LowerValue(assignment.Right, assignment.Local.Type, atStatementBoundary)) return false;
                     Add(LinearInstructionKind.StoreLocal, Syntax(assignment), slot);
                     continue;
@@ -1217,8 +1183,7 @@ internal sealed class LinearMethodBody(
                 capabilities?.Allows(type) != true || !capabilities.Allows(LinearInstructionKind.LocalAddress))
                 return Reject("target does not support temporary value receiver storage", syntax);
             if (!LowerValue(receiver)) return false;
-            var slot = localTypes.Count;
-            localTypes.Add(type);
+            var slot = locals.Reserve(type);
             Add(LinearInstructionKind.StoreLocal, syntax, slot);
             Add(LinearInstructionKind.LocalAddress, syntax, slot);
             return true;
@@ -1347,8 +1312,7 @@ internal sealed class LinearMethodBody(
                 !TryType(access.Receiver.Type, false, out var arrayType))
                 return Reject("only Int32 or System.Index vector indexes", Syntax(access));
             if (!LowerValue(access.Receiver)) return false;
-            var arraySlot = localTypes.Count;
-            localTypes.Add(arrayType);
+            var arraySlot = locals.Reserve(arrayType);
             Add(LinearInstructionKind.Duplicate, Syntax(access));
             Add(LinearInstructionKind.StoreLocal, Syntax(access), arraySlot);
             if (!TemporaryReceiver(index, Syntax(access))) return false;
@@ -1406,13 +1370,10 @@ internal sealed class LinearMethodBody(
             long length = Math.Max(0L, (long)end - start + (range.IsUpperExclusive ? 0 : 1));
             if (length > int.MaxValue)
                 return Reject("array comprehension cardinality exceeds Int32", syntax);
-            var array = localTypes.Count;
-            localTypes.Add(arrayType);
-            var position = localTypes.Count;
-            localTypes.Add(new(Primitive: EmissionPrimitiveType.Int32));
-            var iteration = localTypes.Count;
-            localTypes.Add(new(Primitive: EmissionPrimitiveType.Int32));
-            locals.Add(comprehension.IterationLocal, iteration);
+            var array = locals.Reserve(arrayType);
+            var position = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            var iteration = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            locals.Bind(comprehension.IterationLocal, iteration);
             var begin = nextLabel++;
             var done = nextLabel++;
             Add(LinearInstructionKind.Constant, syntax, (int)length);
@@ -1442,7 +1403,7 @@ internal sealed class LinearMethodBody(
             Add(LinearInstructionKind.Branch, syntax, begin);
             Add(LinearInstructionKind.Label, syntax, done);
             Add(LinearInstructionKind.LoadLocal, syntax, array);
-            locals.Remove(comprehension.IterationLocal);
+            locals.Unbind(comprehension.IterationLocal);
             return true;
         }
         bool DynamicRangeArray(ArrayTypeSymbol type, BoundCollectionComprehensionExpression comprehension, BoundRangeExpression range, SyntaxNode syntax)
@@ -1454,13 +1415,12 @@ internal sealed class LinearMethodBody(
                 range.Right is not { IsFromEnd: false, Value: { Type.SpecialType: SpecialType.System_Int32 } end } ||
                 !TryType(type, false, out var arrayType))
                 return Reject("array comprehension requires an unfiltered Int32 range", syntax);
-            int Slot(EmissionType shape) { var slot = localTypes.Count; localTypes.Add(shape); return slot; }
-            var first = Slot(new(Primitive: EmissionPrimitiveType.Int32));
-            var length = Slot(new(Primitive: EmissionPrimitiveType.Int32));
-            var wideLength = Slot(new(Primitive: EmissionPrimitiveType.Int64));
-            var position = Slot(new(Primitive: EmissionPrimitiveType.Int32));
-            var iteration = Slot(new(Primitive: EmissionPrimitiveType.Int32));
-            var array = Slot(arrayType);
+            var first = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            var length = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            var wideLength = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int64));
+            var position = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            var iteration = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
+            var array = locals.Reserve(arrayType);
             // Evaluate both endpoints once, left-to-right, before allocating or
             // running the selector. Int64 arithmetic avoids Int32 subtraction overflow.
             if (!LowerValue(start)) return false;
@@ -1494,7 +1454,7 @@ internal sealed class LinearMethodBody(
             Add(LinearInstructionKind.StoreLocal, syntax, array);
             Add(LinearInstructionKind.Constant, syntax, 0);
             Add(LinearInstructionKind.StoreLocal, syntax, position);
-            locals.Add(comprehension.IterationLocal, iteration);
+            locals.Bind(comprehension.IterationLocal, iteration);
             var begin = nextLabel++;
             var done = nextLabel++;
             Add(LinearInstructionKind.Label, syntax, begin);
@@ -1517,7 +1477,7 @@ internal sealed class LinearMethodBody(
             Add(LinearInstructionKind.Branch, syntax, begin);
             Add(LinearInstructionKind.Label, syntax, done);
             Add(LinearInstructionKind.LoadLocal, syntax, array);
-            locals.Remove(comprehension.IterationLocal);
+            locals.Unbind(comprehension.IterationLocal);
             return true;
         }
         bool FieldAddress(BoundExpression? receiver, FieldSymbol field, SyntaxNode syntax)
@@ -1550,7 +1510,7 @@ internal sealed class LinearMethodBody(
         {
             if (capabilities?.AllowsManagedReferences != true) return Reject("target does not support managed references", Syntax(expression));
             if (expression is BoundLocalAccess { Type: AddressTypeSymbol } referenceLocal &&
-                locals.TryGetValue(referenceLocal.Local, out var referenceSlot))
+                locals.TryGetSlot(referenceLocal.Local, out var referenceSlot))
             {
                 Add(LinearInstructionKind.LoadLocal, Syntax(expression), referenceSlot);
                 return true;
@@ -1570,15 +1530,14 @@ internal sealed class LinearMethodBody(
                 return FieldAddress(fieldAddress.Storage is BoundFieldAccess access ? access.Receiver : fieldAddress.Receiver, field, Syntax(expression));
             if (symbol is LocalSymbol local)
             {
-                if (!locals.TryGetValue(local, out var slot))
+                if (!locals.TryGetSlot(local, out var slot))
                 {
                     // Inline out declarations have a local symbol but no declaration statement.
                     if (!SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, source) ||
                         !TryType(local.Type, false, out var localType) || !capabilities.Allows(localType))
                         return Reject("unsupported or captured addressed local", Syntax(expression));
-                    slot = localTypes.Count;
-                    locals.Add(local, slot);
-                    localTypes.Add(localType);
+                    slot = locals.Reserve(localType);
+                    locals.Bind(local, slot);
                 }
                 Add(LinearInstructionKind.LocalAddress, Syntax(expression), slot); return true;
             }
@@ -1666,8 +1625,7 @@ internal sealed class LinearMethodBody(
                 capabilities is not null && !capabilities.Allows(storage))
                 return Reject("target does not support argument spill storage", Syntax(expression));
             if (!LowerValue(expression, type, atStatementBoundary: true)) return false;
-            var slot = localTypes.Count;
-            localTypes.Add(storage);
+            var slot = locals.Reserve(storage);
             Add(LinearInstructionKind.StoreLocal, Syntax(expression), slot);
             spills.Add(slot);
             return true;
@@ -1688,13 +1646,12 @@ internal sealed class LinearMethodBody(
                 path.Add((receiver.Type, index));
                 if (receiver is BoundLocalAccess local)
                 {
-                    if (!local.Local.IsMutable || !locals.TryGetValue(local.Local, out var root) ||
+                    if (!local.Local.IsMutable || !locals.TryGetSlot(local.Local, out var root) ||
                         capabilities?.Allows(LinearInstructionKind.StoreTupleElement) != true ||
                         !TryType(assignment.Field.Type, false, out var valueType))
                         return Reject("unsupported structural tuple storage", Syntax(assignment));
                     if (!LowerValue(assignment.Right, assignment.Field.Type, atStatementBoundary)) return false;
-                    var value = localTypes.Count;
-                    localTypes.Add(valueType);
+                    var value = locals.Reserve(valueType);
                     Add(LinearInstructionKind.StoreLocal, Syntax(assignment), value);
                     path.Reverse();
                     Add(LinearInstructionKind.LoadLocal, Syntax(assignment), root);
@@ -1756,9 +1713,9 @@ internal sealed class LinearMethodBody(
                         !TryType(access.PayloadType, false, out var payloadType) || !capabilities.Allows(payloadType))
                         return Reject("unsupported conditional carrier access", Syntax(access));
                     if (!LowerValue(access.Receiver)) return false;
-                    var carrierSlot = localTypes.Count; localTypes.Add(carrierType);
-                    var presentSlot = localTypes.Count; localTypes.Add(presentType);
-                    var payloadSlot = localTypes.Count; localTypes.Add(payloadType);
+                    var carrierSlot = locals.Reserve(carrierType);
+                    var presentSlot = locals.Reserve(presentType);
+                    var payloadSlot = locals.Reserve(payloadType);
                     var carrierJoin = nextLabel++;
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
                     Add(access.ResultType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
@@ -1768,9 +1725,9 @@ internal sealed class LinearMethodBody(
                     Add(present.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), presentSlot);
                     Add(InstanceCallKind(getPayload), Syntax(access), method: getPayload);
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), payloadSlot);
-                    locals.Add(access.PayloadLocal, payloadSlot);
+                    locals.Bind(access.PayloadLocal, payloadSlot);
                     if (!LowerValue(access.WhenPresent)) return false;
-                    locals.Remove(access.PayloadLocal);
+                    locals.Unbind(access.PayloadLocal);
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
                     Add(LinearInstructionKind.Label, Syntax(access), carrierJoin);
                     Add(LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
@@ -2139,7 +2096,7 @@ internal sealed class LinearMethodBody(
                         Add(LinearInstructionKind.LoadCapture, Syntax(expression), captureIndex);
                         return true;
                     }
-                    if (!locals.TryGetValue(local.Local, out var slot)) return Reject("undeclared local", Syntax(expression));
+                    if (!locals.TryGetSlot(local.Local, out var slot)) return Reject("undeclared local", Syntax(expression));
                     Add(LinearInstructionKind.LoadLocal, Syntax(expression), slot); return true;
                 case BoundAddressOfExpression address:
                     return LowerReference(address);
@@ -2313,7 +2270,7 @@ internal sealed class LinearMethodBody(
                         m.ReturnType.SpecialType == SpecialType.System_Boolean);
                     if (characterEquals is null || !SupportedInstanceCall(characterEquals) || !TryType(characterOwner, false, out var characterStorage))
                         return Reject("grapheme equality contract unavailable", Syntax(expression));
-                    var characterSlot = localTypes.Count; localTypes.Add(characterStorage);
+                    var characterSlot = locals.Reserve(characterStorage);
                     if (!LowerValue(characterComparison.Left)) return false;
                     Add(LinearInstructionKind.StoreLocal, Syntax(expression), characterSlot);
                     instructions.Add(new(LinearInstructionKind.LocalAddress, Syntax(expression), characterSlot, Type: characterOwner));
