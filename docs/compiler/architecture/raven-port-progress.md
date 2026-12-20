@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declaration and signature accessibility checks (2026-12-20)
+
+Completed AccessibilityUtilities alongside its existing display partial.
+Both implementations walk protected scopes directly, preserve assembly
+friendship and file visibility checks, and use one reference-identity set
+per signature traversal. Required accessibility stays constant, so shared
+components can be visited once across all paths. Private signatures need
+no traversal. Structural function parameters and returns are checked in
+order without constructing a combined sequence.
+
+The 184-case baseline passed. A shared cyclic signature test exposed repeat
+reads of type arguments before the change. It now checks distinct symbols
+with identical names and stable first-visit order. Five additional cases
+cover the intersection of member and container accessibility.
+
+On .NET 11 the C# build succeeded. The same 7,437 parity cases and 256
+focused cases passed by name in C# and a temporary host routing all eight
+utility entry points to verified Raven IL. The rest of the host remains
+C#. The target-specific semantic fixtures do not run native neoCLR.
+
 ## Check partial leaf diagnostics against the entire match (2026-12-20)
 
 The constraint analyzer uses a narrow notnull pattern followed by a general

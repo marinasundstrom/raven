@@ -1,0 +1,253 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class AccessibilityUtilities {
+    static func DetermineAccessibility(modifiers: IEnumerable<SyntaxToken>, defaultAccessibility: Accessibility) -> Accessibility {
+        var hasPrivate = false
+        var hasProtected = false
+        var hasInternal = false
+
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.PublicKeyword => {
+                    return Accessibility.Public
+                }
+                SyntaxKind.PrivateKeyword => {
+                    hasPrivate = true
+                }
+                SyntaxKind.ProtectedKeyword => {
+                    hasProtected = true
+                }
+                SyntaxKind.InternalKeyword => {
+                    hasInternal = true
+                }
+                _ => {}
+            }
+        }
+
+        if hasProtected {
+            if hasPrivate {
+                return Accessibility.ProtectedAndInternal
+            }
+            return if hasInternal then Accessibility.ProtectedOrInternal else Accessibility.ProtectedAndProtected
+        }
+        if hasInternal {
+            return Accessibility.Internal
+        }
+        return if hasPrivate then Accessibility.Private else defaultAccessibility
+    }
+
+    static func HasFileScopeModifier(modifiers: IEnumerable<SyntaxToken>) -> bool {
+        return modifiers.Any(func(modifier) => modifier.Kind == SyntaxKind.FileprivateKeyword)
+    }
+
+    static func GetDefaultTypeAccessibility(containingSymbol: Symbol?) -> Accessibility {
+        return if containingSymbol is NamedTypeSymbol then Accessibility.Public else Accessibility.Internal
+    }
+
+    static func IsAccessible(symbol: Symbol?, within: Symbol?, withinFilePath: string? = null) -> bool {
+        let member: Symbol = symbol else {
+            return true
+        }
+
+        if member is SymbolBase source && source.IsFileScoped && !source.IsAccessibleFromFile(withinFilePath) {
+            return false
+        }
+
+        return member.DeclaredAccessibility match {
+            Accessibility.Private => IsAccessibleFromPrivateScope(member, within)
+            Accessibility.Internal => IsAccessibleFromInternalScope(member, within)
+            Accessibility.ProtectedAndProtected => IsAccessibleFromProtectedScope(member, within)
+            Accessibility.ProtectedOrInternal => IsAccessibleFromProtectedScope(member, within) || IsAccessibleFromInternalScope(member, within)
+            Accessibility.ProtectedAndInternal => IsAccessibleFromProtectedScope(member, within) && IsAccessibleFromInternalScope(member, within)
+            _ => true
+        }
+    }
+
+    private static func IsAccessibleFromPrivateScope(symbol: Symbol, within: Symbol?) -> bool {
+        let owner = symbol.ContainingType
+        let container = symbol.ContainingSymbol
+        var current = within
+        while let scope: Symbol = current {
+            if SymbolEqualityComparer.Default.Equals(scope, symbol) ||
+                (owner is not null && SymbolEqualityComparer.Default.Equals(scope, owner)) ||
+                (container is not null && SymbolEqualityComparer.Default.Equals(scope, container)) {
+                return true
+            }
+            current = scope.ContainingSymbol
+        }
+        return false
+    }
+
+    private static func IsAccessibleFromInternalScope(symbol: Symbol, within: Symbol?) -> bool {
+        let declaring: AssemblySymbol = symbol.ContainingAssembly else {
+            return true
+        }
+        let requesting: AssemblySymbol = GetContainingAssembly(within) else {
+            return true
+        }
+        return SymbolEqualityComparer.Default.Equals(declaring, requesting) || FriendAssemblyAccess.IsGranted(declaring, requesting)
+    }
+
+    private static func GetContainingAssembly(symbol: Symbol?) -> AssemblySymbol? {
+        var current = symbol
+        while let scope: Symbol = current {
+            if let assembly: AssemblySymbol = scope {
+                return assembly
+            }
+            if let owner: AssemblySymbol = scope.ContainingAssembly {
+                return owner
+            }
+            current = scope.ContainingSymbol
+        }
+        return null
+    }
+
+    private static func IsAccessibleFromProtectedScope(symbol: Symbol, within: Symbol?) -> bool {
+        let container: NamedTypeSymbol = symbol.ContainingType else {
+            return false
+        }
+        var current = within
+        while let scope: Symbol = current {
+            if scope is NamedTypeSymbol type && IsTypeOrDerivedFrom(type, container) {
+                return true
+            }
+            current = scope.ContainingSymbol
+        }
+        return false
+    }
+
+    private static func IsTypeOrDerivedFrom(derived: NamedTypeSymbol, potentialBase: NamedTypeSymbol) -> bool {
+        if potentialBase.TypeKind == TypeKind.Interface {
+            for contract in derived.AllInterfaces {
+                if SymbolEqualityComparer.Default.Equals(contract, potentialBase) {
+                    return true
+                }
+            }
+        }
+
+        var current: NamedTypeSymbol? = derived
+        while let type: NamedTypeSymbol = current {
+            if SymbolEqualityComparer.Default.Equals(type, potentialBase) {
+                return true
+            }
+            current = type.BaseType
+        }
+        return false
+    }
+
+    static func IsTypeLessAccessibleThan(type: TypeSymbol?, requiredAccessibility: Accessibility) -> bool {
+        return GetLessAccessibleConstituentTypes(type, requiredAccessibility).Count != 0
+    }
+
+    static func GetLessAccessibleConstituentTypes(type: TypeSymbol?, requiredAccessibility: Accessibility) -> IReadOnlyList<TypeSymbol> {
+        let root: TypeSymbol = type else {
+            return []
+        }
+        if root.TypeKind == TypeKind.Error || requiredAccessibility == Accessibility.Private {
+            return []
+        }
+
+        let visited = HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        let inaccessible = List<TypeSymbol>()
+        AddLessAccessibleConstituentTypes(root, NormalizeAccessibility(requiredAccessibility), visited, inaccessible)
+        return inaccessible
+    }
+
+    private static func AddLessAccessibleConstituentTypes(type: TypeSymbol, required: Accessibility,
+        visited: HashSet<TypeSymbol>, inaccessible: List<TypeSymbol>) -> () {
+        if !visited.Add(type) || type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        if let projection: FunctionReturnTypeSymbol = type {
+            AddLessAccessibleConstituentTypes(projection.FunctionType, required, visited, inaccessible)
+            return
+        }
+
+        if let function: StructuralFunctionTypeSymbol = type {
+            for component in function.ParameterTypes {
+                AddLessAccessibleConstituentTypes(component, required, visited, inaccessible)
+            }
+            AddLessAccessibleConstituentTypes(function.ReturnType, required, visited, inaccessible)
+            return
+        }
+
+        if !IsAtLeastAsAccessibleAs(NormalizeAccessibility(type.DeclaredAccessibility), required) {
+            inaccessible.Add(type)
+        }
+
+        if let container: NamedTypeSymbol = type.ContainingType {
+            AddLessAccessibleConstituentTypes(container, required, visited, inaccessible)
+        }
+
+        let wrapped: TypeSymbol? = type match {
+            ArrayTypeSymbol array => array.ElementType
+            PointerTypeSymbol pointer => pointer.PointedAtType
+            AddressTypeSymbol address => address.ReferencedType
+            NullableTypeSymbol nullable => nullable.UnderlyingType
+            RefTypeSymbol reference => reference.ElementType
+            _ => null
+        }
+        if let element: TypeSymbol = wrapped {
+            AddLessAccessibleConstituentTypes(element, required, visited, inaccessible)
+        }
+
+        if let named: NamedTypeSymbol = type {
+            let arguments = named.TypeArguments
+            if !arguments.IsDefaultOrEmpty {
+                for argument in arguments {
+                    AddLessAccessibleConstituentTypes(argument, required, visited, inaccessible)
+                }
+            }
+        }
+    }
+
+    static func GetEffectiveAccessibility(accessibility: Accessibility, containingType: NamedTypeSymbol?) -> Accessibility {
+        var effective = NormalizeAccessibility(accessibility)
+        var current = containingType
+        while let owner: NamedTypeSymbol = current {
+            effective = Intersect(effective, NormalizeAccessibility(owner.DeclaredAccessibility))
+            current = owner.ContainingType
+        }
+        return effective
+    }
+
+    private static func Intersect(first: Accessibility, second: Accessibility) -> Accessibility {
+        if first == second || second == Accessibility.Public {
+            return first
+        }
+        if first == Accessibility.Public {
+            return second
+        }
+        if first == Accessibility.Private || second == Accessibility.Private {
+            return Accessibility.Private
+        }
+        if first == Accessibility.ProtectedOrInternal {
+            return second
+        }
+        if second == Accessibility.ProtectedOrInternal {
+            return first
+        }
+        return Accessibility.ProtectedAndInternal
+    }
+
+    private static func NormalizeAccessibility(accessibility: Accessibility) -> Accessibility {
+        return if accessibility == Accessibility.NotApplicable then Accessibility.Public else accessibility
+    }
+
+    private static func IsAtLeastAsAccessibleAs(candidate: Accessibility, required: Accessibility) -> bool {
+        return required match {
+            Accessibility.Private => true
+            Accessibility.ProtectedAndInternal => candidate != Accessibility.Private
+            Accessibility.ProtectedAndProtected => candidate is Accessibility.Public or Accessibility.ProtectedAndProtected or Accessibility.ProtectedOrInternal
+            Accessibility.Internal => candidate is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
+            Accessibility.ProtectedOrInternal => candidate is Accessibility.Public or Accessibility.ProtectedOrInternal
+            _ => candidate == Accessibility.Public
+        }
+    }
+}

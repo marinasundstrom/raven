@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -24,7 +23,6 @@ internal static class AccessibilityUtilities
         IEnumerable<SyntaxToken> modifiers,
         Accessibility defaultAccessibility)
     {
-        var hasPublic = false;
         var hasPrivate = false;
         var hasProtected = false;
         var hasInternal = false;
@@ -34,8 +32,7 @@ internal static class AccessibilityUtilities
             switch (modifier.Kind)
             {
                 case SyntaxKind.PublicKeyword:
-                    hasPublic = true;
-                    break;
+                    return Accessibility.Public;
                 case SyntaxKind.PrivateKeyword:
                     hasPrivate = true;
                     break;
@@ -48,48 +45,26 @@ internal static class AccessibilityUtilities
             }
         }
 
-        if (hasPublic)
-            return Accessibility.Public;
-
-        if (hasProtected && hasInternal && !hasPrivate)
-            return Accessibility.ProtectedOrInternal;
-
-        if (hasProtected && hasPrivate && !hasInternal)
-            return Accessibility.ProtectedAndInternal;
-
-        if (hasProtected && hasInternal && hasPrivate)
-            return Accessibility.ProtectedAndInternal;
-
         if (hasProtected)
-            return Accessibility.ProtectedAndProtected;
+        {
+            if (hasPrivate)
+                return Accessibility.ProtectedAndInternal;
+            return hasInternal ? Accessibility.ProtectedOrInternal : Accessibility.ProtectedAndProtected;
+        }
 
         if (hasInternal)
             return Accessibility.Internal;
 
-        if (hasPrivate)
-            return Accessibility.Private;
-
-        return defaultAccessibility;
+        return hasPrivate ? Accessibility.Private : defaultAccessibility;
     }
 
     public static bool HasFileScopeModifier(IEnumerable<SyntaxToken> modifiers)
         => modifiers.Any(static modifier => modifier.Kind == SyntaxKind.FileprivateKeyword);
 
     public static Accessibility GetDefaultTypeAccessibility(Symbol? containingSymbol)
-    {
-        if (containingSymbol is null)
-            return Accessibility.Internal;
+        => containingSymbol is NamedTypeSymbol ? Accessibility.Public : Accessibility.Internal;
 
-        if (containingSymbol is NamespaceSymbol)
-            return Accessibility.Internal;
-
-        if (containingSymbol is NamedTypeSymbol)
-            return Accessibility.Public;
-
-        return Accessibility.Internal;
-    }
-
-    public static bool IsAccessible(Symbol symbol, Symbol? within, string? withinFilePath = null)
+    public static bool IsAccessible(Symbol? symbol, Symbol? within, string? withinFilePath = null)
     {
         if (symbol is null)
             return true;
@@ -120,17 +95,13 @@ internal static class AccessibilityUtilities
 
     private static bool IsAccessibleFromPrivateScope(Symbol symbol, Symbol? within)
     {
-        for (var current = within; current is not null; current = current.ContainingSymbol)
+        var owner = symbol.ContainingType;
+        var container = symbol.ContainingSymbol;
+        for (var scope = within; scope is not null; scope = scope.ContainingSymbol)
         {
-            if (SymbolEqualityComparer.Default.Equals(current, symbol))
-                return true;
-
-            if (symbol.ContainingType is not null &&
-                SymbolEqualityComparer.Default.Equals(current, symbol.ContainingType))
-                return true;
-
-            if (symbol.ContainingSymbol is not null &&
-                SymbolEqualityComparer.Default.Equals(current, symbol.ContainingSymbol))
+            if (SymbolEqualityComparer.Default.Equals(scope, symbol) ||
+                (owner is not null && SymbolEqualityComparer.Default.Equals(scope, owner)) ||
+                (container is not null && SymbolEqualityComparer.Default.Equals(scope, container)))
                 return true;
         }
 
@@ -139,72 +110,49 @@ internal static class AccessibilityUtilities
 
     private static bool IsAccessibleFromInternalScope(Symbol symbol, Symbol? within)
     {
-        var symbolAssembly = symbol.ContainingAssembly;
-        if (symbolAssembly is null)
+        if (symbol.ContainingAssembly is not { } declaring || GetContainingAssembly(within) is not { } requesting)
             return true;
 
-        var withinAssembly = GetContainingAssembly(within);
-        if (withinAssembly is null)
-            return true;
-
-        return SymbolEqualityComparer.Default.Equals(symbolAssembly, withinAssembly)
-            || withinAssembly is not null && FriendAssemblyAccess.IsGranted(symbolAssembly, withinAssembly);
+        return SymbolEqualityComparer.Default.Equals(declaring, requesting) || FriendAssemblyAccess.IsGranted(declaring, requesting);
     }
 
     private static AssemblySymbol? GetContainingAssembly(Symbol? symbol)
     {
-        if (symbol is null)
-            return null;
+        for (var scope = symbol; scope is not null; scope = scope.ContainingSymbol)
+        {
+            if (scope is AssemblySymbol assembly)
+                return assembly;
+            if (scope.ContainingAssembly is { } owner)
+                return owner;
+        }
 
-        if (symbol is AssemblySymbol assembly)
-            return assembly;
-
-        if (symbol.ContainingAssembly is not null)
-            return symbol.ContainingAssembly;
-
-        return GetContainingAssembly(symbol.ContainingSymbol);
+        return null;
     }
 
     private static bool IsAccessibleFromProtectedScope(Symbol symbol, Symbol? within)
     {
-        var protectedContainer = GetProtectedContainer(symbol);
-        if (protectedContainer is null)
+        if (symbol.ContainingType is not { } container)
             return false;
 
-        if (within is null)
-            return false;
-
-        foreach (var containingType in GetContainingTypes(within))
+        for (var scope = within; scope is not null; scope = scope.ContainingSymbol)
         {
-            if (IsTypeOrDerivedFrom(containingType, protectedContainer))
+            if (scope is NamedTypeSymbol type && IsTypeOrDerivedFrom(type, container))
                 return true;
         }
 
         return false;
     }
 
-    private static NamedTypeSymbol? GetProtectedContainer(Symbol symbol)
-    {
-        if (symbol is NamedTypeSymbol namedType)
-            return namedType.ContainingType;
-
-        return symbol.ContainingType;
-    }
-
-    private static IEnumerable<NamedTypeSymbol> GetContainingTypes(Symbol symbol)
-    {
-        for (var current = symbol; current is not null; current = current.ContainingSymbol)
-        {
-            if (current is NamedTypeSymbol type)
-                yield return type;
-        }
-    }
-
     private static bool IsTypeOrDerivedFrom(NamedTypeSymbol derived, NamedTypeSymbol potentialBase)
     {
-        if (potentialBase.TypeKind == TypeKind.Interface &&
-            derived.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, potentialBase)))
-            return true;
+        if (potentialBase.TypeKind == TypeKind.Interface)
+        {
+            foreach (var contract in derived.AllInterfaces)
+            {
+                if (SymbolEqualityComparer.Default.Equals(contract, potentialBase))
+                    return true;
+            }
+        }
 
         for (var current = derived; current is not null; current = current.BaseType)
         {
@@ -215,107 +163,64 @@ internal static class AccessibilityUtilities
         return false;
     }
 
-    public static bool IsTypeLessAccessibleThan(TypeSymbol type, Accessibility requiredAccessibility)
+    public static bool IsTypeLessAccessibleThan(TypeSymbol? type, Accessibility requiredAccessibility)
         => GetLessAccessibleConstituentTypes(type, requiredAccessibility).Count != 0;
 
     public static IReadOnlyList<TypeSymbol> GetLessAccessibleConstituentTypes(
-        TypeSymbol type,
+        TypeSymbol? type,
         Accessibility requiredAccessibility)
     {
-        if (type is null)
+        if (type is null || type.TypeKind == TypeKind.Error || requiredAccessibility == Accessibility.Private)
             return [];
 
-        if (type.TypeKind == TypeKind.Error)
-            return [];
-
-        var visiting = new HashSet<TypeSymbol>(TypeSymbolReferenceComparer.Instance);
-        var reported = new HashSet<TypeSymbol>(TypeSymbolReferenceComparer.Instance);
-        var inaccessibleTypes = new List<TypeSymbol>();
-        AddLessAccessibleConstituentTypes(
-            type,
-            NormalizeAccessibility(requiredAccessibility),
-            visiting,
-            reported,
-            inaccessibleTypes);
-        return inaccessibleTypes;
+        var visited = new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance);
+        var inaccessible = new List<TypeSymbol>();
+        AddLessAccessibleConstituentTypes(type, NormalizeAccessibility(requiredAccessibility), visited, inaccessible);
+        return inaccessible;
     }
 
-    private static void AddLessAccessibleConstituentTypes(
-        TypeSymbol type,
-        Accessibility requiredAccessibility,
-        HashSet<TypeSymbol> visiting,
-        HashSet<TypeSymbol> reported,
-        List<TypeSymbol> inaccessibleTypes)
+    private static void AddLessAccessibleConstituentTypes(TypeSymbol type, Accessibility required,
+        HashSet<TypeSymbol> visited, List<TypeSymbol> inaccessible)
     {
-        if (type.TypeKind == TypeKind.Error || !visiting.Add(type))
+        if (!visited.Add(type) || type.TypeKind == TypeKind.Error)
             return;
 
-        try
+        if (type is FunctionReturnTypeSymbol projection)
         {
-            if (type is FunctionReturnTypeSymbol projection)
-            {
-                AddLessAccessibleConstituentTypes(projection.FunctionType, requiredAccessibility, visiting, reported, inaccessibleTypes);
-                return;
-            }
-            // Accessibility of a native function signature follows its component types.
-            if (type is StructuralFunctionTypeSymbol function)
-            {
-                foreach (var component in function.ParameterTypes.Append(function.ReturnType))
-                    AddLessAccessibleConstituentTypes(component, requiredAccessibility, visiting, reported, inaccessibleTypes);
-                return;
-            }
-            if (!IsAtLeastAsAccessibleAs(NormalizeAccessibility(type.DeclaredAccessibility), requiredAccessibility))
-            {
-                if (reported.Add(type))
-                    inaccessibleTypes.Add(type);
-            }
-
-            if (type.ContainingType is { } containingType)
-            {
-                AddLessAccessibleConstituentTypes(
-                    containingType,
-                    requiredAccessibility,
-                    visiting,
-                    reported,
-                    inaccessibleTypes);
-            }
-
-            TypeSymbol? wrappedType = type switch
-            {
-                ArrayTypeSymbol arrayType => arrayType.ElementType,
-                PointerTypeSymbol pointerType => pointerType.PointedAtType,
-                AddressTypeSymbol addressType => addressType.ReferencedType,
-                NullableTypeSymbol nullableType => nullableType.UnderlyingType,
-                RefTypeSymbol refType => refType.ElementType,
-                _ => null,
-            };
-
-            if (wrappedType is not null)
-            {
-                AddLessAccessibleConstituentTypes(
-                    wrappedType,
-                    requiredAccessibility,
-                    visiting,
-                    reported,
-                    inaccessibleTypes);
-            }
-
-            if (type is NamedTypeSymbol namedType && !namedType.TypeArguments.IsDefaultOrEmpty)
-            {
-                foreach (var typeArgument in namedType.TypeArguments)
-                {
-                    AddLessAccessibleConstituentTypes(
-                        typeArgument,
-                        requiredAccessibility,
-                        visiting,
-                        reported,
-                        inaccessibleTypes);
-                }
-            }
+            AddLessAccessibleConstituentTypes(projection.FunctionType, required, visited, inaccessible);
+            return;
         }
-        finally
+
+        if (type is StructuralFunctionTypeSymbol function)
         {
-            visiting.Remove(type);
+            foreach (var component in function.ParameterTypes)
+                AddLessAccessibleConstituentTypes(component, required, visited, inaccessible);
+            AddLessAccessibleConstituentTypes(function.ReturnType, required, visited, inaccessible);
+            return;
+        }
+
+        if (!IsAtLeastAsAccessibleAs(NormalizeAccessibility(type.DeclaredAccessibility), required))
+            inaccessible.Add(type);
+
+        if (type.ContainingType is { } container)
+            AddLessAccessibleConstituentTypes(container, required, visited, inaccessible);
+
+        TypeSymbol? wrapped = type switch
+        {
+            ArrayTypeSymbol array => array.ElementType,
+            PointerTypeSymbol pointer => pointer.PointedAtType,
+            AddressTypeSymbol address => address.ReferencedType,
+            NullableTypeSymbol nullable => nullable.UnderlyingType,
+            RefTypeSymbol reference => reference.ElementType,
+            _ => null,
+        };
+        if (wrapped is not null)
+            AddLessAccessibleConstituentTypes(wrapped, required, visited, inaccessible);
+
+        if (type is NamedTypeSymbol named && named.TypeArguments is { IsDefaultOrEmpty: false } arguments)
+        {
+            foreach (var argument in arguments)
+                AddLessAccessibleConstituentTypes(argument, required, visited, inaccessible);
         }
     }
 
@@ -332,20 +237,8 @@ internal static class AccessibilityUtilities
         return effectiveAccessibility;
     }
 
-    private sealed class TypeSymbolReferenceComparer : IEqualityComparer<TypeSymbol>
-    {
-        public static TypeSymbolReferenceComparer Instance { get; } = new();
-
-        public bool Equals(TypeSymbol? x, TypeSymbol? y) => ReferenceEquals(x, y);
-
-        public int GetHashCode(TypeSymbol obj) => RuntimeHelpers.GetHashCode(obj);
-    }
-
     private static Accessibility Intersect(Accessibility first, Accessibility second)
     {
-        first = NormalizeAccessibility(first);
-        second = NormalizeAccessibility(second);
-
         if (first == second || second == Accessibility.Public)
             return first;
 
@@ -355,17 +248,13 @@ internal static class AccessibilityUtilities
         if (first == Accessibility.Private || second == Accessibility.Private)
             return Accessibility.Private;
 
-        if (first == Accessibility.ProtectedAndInternal || second == Accessibility.ProtectedAndInternal)
-            return Accessibility.ProtectedAndInternal;
-
         if (first == Accessibility.ProtectedOrInternal)
             return second;
 
         if (second == Accessibility.ProtectedOrInternal)
             return first;
 
-        // The only remaining unequal pair is protected and internal. Their
-        // intersection is private protected.
+        // Protected and internal overlap only within private protected scope.
         return Accessibility.ProtectedAndInternal;
     }
 
