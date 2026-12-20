@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearOperandEmitter {
+    func OperandSyntax(expression: BoundExpression) -> SyntaxNode
+
+    func OperandValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool) -> bool
+
+    func RejectOperand(detail: string, syntax: SyntaxNode) -> bool
+}

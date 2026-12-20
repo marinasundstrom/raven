@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable operand lowering (2026-12-20)
+
+Ported typed nulls, numeric promotion, temporary storage, tuple access
+and unit call results to parallel `LinearOperandLowering` helpers. Both
+implementations reject an untyped operator operand before evaluation.
+Only consumed unit calls trigger return-signature analysis in this step.
+Shared tests check failed spill and tuple evaluations, the statement
+boundary and validation before evaluating a tuple assignment.
+
+On .NET 11 all 176 baseline cases, 183 focused C# cases and 7,297 C#
+parity cases passed. The seven new tests passed against the isolated
+Raven component. A temporary hybrid host redirected 197 references and
+passed the 176 baseline cases, including consumed unit calls in Debug and
+Release. Both component assemblies passed IL verification. This does
+not establish self-hosting or native neoCLR execution.
+
 ## Portable receiver and indexer lowering (2026-12-20)
 
 Ported property, indexer and instance receiver lowering into parallel

@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearOperandLowering(private val types: LinearBodyTypes, private val locals: LinearBodyLocals,
+    private val builder: LinearBodyBuilder, private val services: IntrinsicTypeServices) {
+    internal func TypedNull<T>(ref emitter: T, input: TypeSymbol, syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        let target = types.Capabilities
+        if !input.IsReferenceType || !types.TryType(input, false, out let storage) || target?.Allows(storage) == false ||
+            target?.Allows(LinearInstructionKind.DefaultValue) == false {
+            return emitter.RejectOperand("unsupported null target " + input.ToDisplayString(), syntax)
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.DefaultValue, syntax, Type: input))
+        return true
+    }
+
+    internal func ConvertNumeric(source: SpecialType, target: SpecialType, syntax: SyntaxNode, isChecked: bool) -> unit =>
+        LinearNumeric.EmitConversion(builder, services, source, target, syntax, isChecked)
+
+    internal func Binary<T>(ref emitter: T, operand: BoundExpression, expectedType: TypeSymbol, atStatementBoundary: bool) -> bool where T: LinearOperandEmitter {
+        let input: TypeSymbol = operand.Type else {
+            return emitter.RejectOperand("operator operand requires a type", emitter.OperandSyntax(operand))
+        }
+        if !emitter.OperandValue(operand, null, atStatementBoundary) {
+            return false
+        }
+        // Built-in operators can promote operands without an explicit conversion node.
+        let expected = expectedType.SpecialType
+        let actual = input.SpecialType
+        if expected != actual && LinearNumeric.IsNumeric(expected) && LinearNumeric.IsNumeric(actual) {
+            ConvertNumeric(actual, expected, emitter.OperandSyntax(operand), false)
+        }
+        return true
+    }
+
+    internal func Spill<T>(ref emitter: T, expression: BoundExpression, input: TypeSymbol, out slot: int) -> bool where T: LinearOperandEmitter {
+        slot = default
+        if !LinearOperands.TrySpillStorage(types, input, out let storage) {
+            return emitter.RejectOperand("target does not support argument spill storage", emitter.OperandSyntax(expression))
+        }
+        if !emitter.OperandValue(expression, input, true) {
+            return false
+        }
+        slot = LinearOperands.Store(builder, locals, storage, emitter.OperandSyntax(expression))
+        return true
+    }
+
+    internal func AssignTuple<T>(ref emitter: T, assignment: BoundFieldAssignmentExpression, atStatementBoundary: bool) -> bool where T: LinearOperandEmitter {
+        let syntax = emitter.OperandSyntax(assignment)
+        if let detail: string = LinearTuplePath.Prepare(assignment, types, locals, out let path) {
+            return emitter.RejectOperand(detail, syntax)
+        }
+        if !emitter.OperandValue(assignment.Right, assignment.Field.Type, atStatementBoundary) {
+            return false
+        }
+        path.EmitStore(builder, locals, syntax)
+        return true
+    }
+
+    internal func ReadTuple<T>(ref emitter: T, receiver: BoundExpression, owner: TupleTypeSymbol, member: FieldSymbol, syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        let index = LinearTuplePath.IndexOf(owner, member)
+        if index < 0 {
+            return emitter.RejectOperand("unknown structural tuple element", syntax)
+        }
+        if !emitter.OperandValue(receiver, null, false) {
+            return false
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.LoadTupleElement, syntax, index, Type: owner))
+        return true
+    }
+
+    internal func CompleteCall<T>(ref emitter: T, call: BoundInvocationExpression, materializeUnit: bool) -> bool where T: LinearOperandEmitter {
+        // Only a consumed unit expression needs a value after a no-result call.
+        if materializeUnit && call.Type is UnitTypeSymbol result && !types.ReturnsValue(call.Method) {
+            return emitter.OperandValue(BoundUnitExpression(result), null, false)
+        }
+        return true
+    }
+}

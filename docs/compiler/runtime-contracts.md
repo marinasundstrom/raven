@@ -1,3 +1,11 @@
+> **Portable operand lowering, 2026-12-20.** Numeric promotion requires
+> a typed operand. Reject an untyped operand at its source before evaluation.
+> A spill reserves storage only after evaluating its operand successfully.
+> Tuple assignments validate the destination before evaluating the right-hand
+> side and reload the root afterwards to preserve changes to sibling elements.
+> Only a consumed unit expression needs a check for a no-result calling
+> convention and, when applicable, a materialized unit value.
+
 > **Portable receiver lowering, 2026-12-20.** Parentheses preserve the
 > storage of a value receiver. A writable field or ordinary local provides
 > its own address. Readonly fields, constants, captured values and getter

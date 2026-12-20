@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now rejects untyped operator operands before
+  evaluation and skips return-signature analysis for non-unit call
+  results during unit materialization.
+
 - Portable lowering rejects untyped receivers and instance property
   accessors without a containing type. Nested parentheses around a value
   receiver no longer repeat the target checks for each level.
