@@ -32,10 +32,12 @@ public sealed class ConditionalAccessBindingTests
     }
 
     [Theory]
-    [InlineData("Optional", "Some", "None")]
-    [InlineData("Result", "Ok", "Failure")]
-    [InlineData("Result", "Ok", "Error")]
-    public void MappingExtractsFromReceiverAndConstructsNewCarrier(string name, string success, string failure)
+    [InlineData("Optional", "Some", "None", false)]
+    [InlineData("Result", "Ok", "Failure", false)]
+    [InlineData("Result", "Ok", "Error", false)]
+    [InlineData("Optional", "Some", "None", true)]
+    [InlineData("Result", "Ok", "Failure", true)]
+    public void MemberAccessExtractsFromReceiverAndReturnsExpectedCarrier(string name, string success, string failure, bool compose)
     {
         var host = new Services();
         var input = Named("A", "Input");
@@ -51,11 +53,19 @@ public sealed class ConditionalAccessBindingTests
         var readError = Extractor(Variant(failure));
         Members(carrier, read, readError);
         var mapped = Named("A", name);
+        if (compose)
+        {
+            Set(mapped, "get_OriginalDefinition", carrier);
+            Set(mapped, "get_Arity", optional ? 1 : 2);
+            Set(mapped, "get_TypeArguments", optional ? ImmutableArray.Create(host.Output) : ImmutableArray.Create(host.Output, error));
+            host.Output = mapped;
+        }
         var mappedSuccess = Variant(success);
         var mappedFailure = Variant(failure);
         Members(mapped, Extractor(mappedSuccess), Extractor(mappedFailure));
         Set(carrier, "Construct", (Func<object?[]?, object?>)(args =>
         {
+            Assert.False(compose);
             var types = Assert.IsType<TypeSymbol[]>(Assert.Single(args!));
             Assert.Equal(optional ? 1 : 2, types.Length);
             Assert.Same(host.Output, types[0]);
@@ -141,7 +151,7 @@ public sealed class ConditionalAccessBindingTests
     {
         public Services() => Set(Output, "get_IsNullable", false);
 
-        public TypeSymbol Output { get; } = Named("A", "Output");
+        public TypeSymbol Output { get; set; } = Named("A", "Output");
         public BoundExpression? Receiver { get; private set; }
         public TypeSymbol ErrorType => throw new InvalidOperationException();
         public TypeSymbol UnitType => throw new InvalidOperationException();

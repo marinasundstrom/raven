@@ -41,7 +41,14 @@ internal static class ConditionalAccessBinding
         {
             var kind = Kind(carrier);
             if (kind != BoundCarrierKind.Nullable)
-                return Map(services, diagnostics, syntax, receiver, carrier, kind);
+            {
+                if (syntax.WhenNotNull is ConditionalAccessExpressionSyntax nested)
+                {
+                    var prefix = Map(services, diagnostics, syntax, nested.Expression, receiver, carrier, kind);
+                    return Bind(services, diagnostics, nested, prefix);
+                }
+                return Map(services, diagnostics, syntax, syntax.WhenNotNull, receiver, carrier, kind);
+            }
             if (services.Resolve(carrier) is { Kind: PropagationKind.Contract } protocol)
             {
                 var value = CarrierOperatorBinding.Propagate(services, diagnostics, receiver, syntax.OperatorToken, protocol);
@@ -67,7 +74,7 @@ internal static class ConditionalAccessBinding
     }
 
     private static BoundExpression Map(ConditionalAccessServices services, DiagnosticBag diagnostics,
-        ConditionalAccessExpressionSyntax syntax, BoundExpression receiver, NamedTypeSymbol carrier, BoundCarrierKind kind)
+        ConditionalAccessExpressionSyntax syntax, ExpressionSyntax operation, BoundExpression receiver, NamedTypeSymbol carrier, BoundCarrierKind kind)
     {
         if (!UnionFacts.UsesCarrierRepresentation(carrier))
             return new BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation);
@@ -75,11 +82,17 @@ internal static class ConditionalAccessBinding
         var arguments = carrier.TypeArguments;
         var payload = arguments[0];
         var local = services.Temp("payload", payload, syntax);
-        var branch = services.BindContinuation(syntax.WhenNotNull, new BoundLocalAccess(local), payload);
+        var branch = services.BindContinuation(operation, new BoundLocalAccess(local), payload);
         var access = branch.Type ?? services.ErrorType;
-        var output = (access.UnwrapLiteralType() ?? access).GetNonNullableType();
+        var member = operation is MemberBindingExpressionSyntax or InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax };
+        var output = access.UnwrapLiteralType() ?? access;
+        if (!member)
+            output = output.GetNonNullableType();
         var error = kind == BoundCarrierKind.Result ? arguments[1] : null;
-        var result = error is null ? carrier.Construct(output) : carrier.Construct(output, error);
+        var compose = member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
+            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) &&
+            (error is null || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], error));
+        var result = compose ? output : error is null ? carrier.Construct(output) : carrier.Construct(output, error);
         ValidateReturn(services, diagnostics, syntax, kind, result, error);
         if (result is not NamedTypeSymbol mapped)
             return new BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, result);

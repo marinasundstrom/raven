@@ -724,8 +724,11 @@ PropagateTrailer          ::= '?' ;
 (* Subsequent access/invocation trailers stay inside the conditional branch.
    Parentheses around the expression terminate this chain; other postfix
    operators apply to its result. *)
-ConditionalAccessTrailer ::= '?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList)
+ConditionalAccessTrailer ::= ('?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList)
+                             | MultilineConditionalAccessTrailer)
                              { MemberAccessTrailer | ElementAccessTrailer | ArgumentList | ConditionalAccessTrailer } ;
+MultilineConditionalAccessTrailer ::= '?' LineBreak MemberAccessTrailer ;
+(* LineBreak is a physical line break in intervening trivia, including comments. *)
 
 (* ---------- Object initializers and with expressions ---------- *)
 

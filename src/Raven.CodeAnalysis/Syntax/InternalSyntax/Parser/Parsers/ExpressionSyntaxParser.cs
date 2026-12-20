@@ -1663,8 +1663,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             // operators apply to its result; parentheses already form a primary boundary.
             if (conditionalChain && token.Kind is not (SyntaxKind.DotToken or SyntaxKind.ArrowToken
                     or SyntaxKind.OpenParenToken or SyntaxKind.OpenBracketToken)
-                && !(token.IsKind(SyntaxKind.QuestionToken) && PeekToken(1).Kind is
-                    SyntaxKind.DotToken or SyntaxKind.OpenParenToken or SyntaxKind.OpenBracketToken))
+                && !(token.IsKind(SyntaxKind.QuestionToken) && IsConditionalAccessTrailer(token, PeekToken(1))))
                 return expr;
 
             // In statement/condition contexts (if/while/for headers, if-expression condition),
@@ -1785,24 +1784,21 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 // Await and try own a trailing propagation operator. Nested argument
                 // and parenthesized expressions use a fresh parser and keep their own `?`.
                 var next = PeekToken(1);
-                if (_stopBeforePropagation
-                    && !next.IsKind(SyntaxKind.DotToken)
-                    && !next.IsKind(SyntaxKind.OpenParenToken)
-                    && !next.IsKind(SyntaxKind.OpenBracketToken))
+                var conditional = IsConditionalAccessTrailer(token, next);
+                if (_stopBeforePropagation && !conditional)
                 {
                     return expr;
                 }
 
                 var operatorToken = ReadToken();
-                next = PeekToken();
 
                 // Conditional access only when followed by one of the conditional-access trailers.
                 // Otherwise, treat `?` as the Result-propagation postfix operator.
-                if (!next.IsKind(SyntaxKind.DotToken)
-                    && !next.IsKind(SyntaxKind.OpenParenToken)
-                    && !next.IsKind(SyntaxKind.OpenBracketToken))
+                if (!conditional)
                 {
                     expr = PropagateExpression(expr, operatorToken);
+                    if (next.Kind is SyntaxKind.OpenParenToken or SyntaxKind.OpenBracketToken)
+                        return expr;
                     continue;
                 }
 
@@ -2242,6 +2238,17 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         }
 
         return BracketedArgumentList(openBracketToken, List(argumentList.ToArray()), closeBracketToken);
+    }
+
+    private static bool IsConditionalAccessTrailer(SyntaxToken question, SyntaxToken next)
+    {
+        if (next.IsKind(SyntaxKind.DotToken))
+            return true;
+        if (next.Kind is not (SyntaxKind.OpenParenToken or SyntaxKind.OpenBracketToken))
+            return false;
+
+        return !question.TrailingTrivia.Any(t => t.Text.Contains('\n') || t.Text.Contains('\r')) &&
+            !next.LeadingTrivia.Any(t => t.Text.Contains('\n') || t.Text.Contains('\r'));
     }
 
     private static bool IsNewLineLike(SyntaxKind kind)

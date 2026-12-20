@@ -26,8 +26,7 @@ describe how Raven moves values through `Result<T, E>` and `Optional<T>`:
 * `try` captures exceptions into `Result<T, Exception>`.
 * `(try expression)?` captures and then propagates.
 * `?` unwraps a success value or propagates the non-success case.
-* Carrier `?.` maps a member access over the success case without unwrapping the
-  carrier itself.
+* Carrier `?.` composes a compatible carrier-valued member and maps other member values.
 
 Only member conditional access is lifted across carriers. Invocation and
 indexing stay explicit so the spec keeps carrier flow predictable.

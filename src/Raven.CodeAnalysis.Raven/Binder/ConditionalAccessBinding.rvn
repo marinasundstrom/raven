@@ -46,7 +46,11 @@ internal static class ConditionalAccessBinding {
         if let carrier: NamedTypeSymbol = type.UnwrapLiteralType() ?? type {
             let kind = Kind(carrier)
             if kind != BoundCarrierKind.Nullable {
-                return Map(services, diagnostics, syntax, receiver, carrier, kind)
+                if syntax.WhenNotNull is ConditionalAccessExpressionSyntax nested {
+                    let prefix = Map(services, diagnostics, syntax, nested.Expression, receiver, carrier, kind)
+                    return Bind(services, diagnostics, nested, prefix)
+                }
+                return Map(services, diagnostics, syntax, syntax.WhenNotNull, receiver, carrier, kind)
             }
             if services.Resolve(carrier) is PropagationInfo { Kind: PropagationKind.Contract } protocol {
                 let value = CarrierOperatorBinding.Propagate(services, diagnostics, receiver, syntax.OperatorToken, protocol)
@@ -76,7 +80,7 @@ internal static class ConditionalAccessBinding {
     }
 
     private static func Map(services: ConditionalAccessServices, diagnostics: DiagnosticBag,
-        syntax: ConditionalAccessExpressionSyntax, receiver: BoundExpression, carrier: NamedTypeSymbol, kind: BoundCarrierKind) -> BoundExpression {
+        syntax: ConditionalAccessExpressionSyntax, operation: ExpressionSyntax, receiver: BoundExpression, carrier: NamedTypeSymbol, kind: BoundCarrierKind) -> BoundExpression {
         if !UnionFacts.UsesCarrierRepresentation(carrier) {
             return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
         }
@@ -84,11 +88,16 @@ internal static class ConditionalAccessBinding {
         let arguments = carrier.TypeArguments
         let payload = arguments[0]
         let local = services.Temp("payload", payload, syntax)
-        let branch = services.BindContinuation(syntax.WhenNotNull, BoundLocalAccess(local), payload)
+        let branch = services.BindContinuation(operation, BoundLocalAccess(local), payload)
         let access = branch.Type ?? services.ErrorType
-        let output = (access.UnwrapLiteralType() ?? access).GetNonNullableType()
+        let member = operation is MemberBindingExpressionSyntax or InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax }
+        let plain = access.UnwrapLiteralType() ?? access
+        let output = if member then plain else plain.GetNonNullableType()
         let error: TypeSymbol? = if kind == BoundCarrierKind.Result then arguments[1] else null
-        let result = if let residual: TypeSymbol = error {
+        let compose = member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
+            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) &&
+            (error is null || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], error))
+        let result = if compose { output } else if let residual: TypeSymbol = error {
             carrier.Construct(output, residual)
         } else {
             carrier.Construct(output)

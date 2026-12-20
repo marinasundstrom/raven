@@ -99,12 +99,15 @@ internal partial class ExpressionGenerator
         payloadScope.AddLocal(expr.PayloadLocal, payloadLocalBuilder);
         new ExpressionGenerator(payloadScope, expr.WhenPresent, EmitContext.Value).Emit2();
 
-        // Wrap as Result<U,E>.Ok then construct Result<U,E>.
-        var okCtor = GetConstructorInfo(expr.ResultOkCtor!);
-        ILGenerator.Emit(OpCodes.Newobj, okCtor);
-        if (!((NamedTypeSymbol)expr.Type).TryGetUnionCarrierConstructor(expr.ResultOkCaseType!, out var okCarrierCtor))
-            throw new InvalidOperationException($"Missing carrier constructor for case '{expr.ResultOkCaseType!.Name}'.");
-        ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(okCarrierCtor));
+        if (!SymbolEqualityComparer.Default.Equals(expr.WhenPresent.Type, expr.ResultType))
+        {
+            // Wrap as Result<U,E>.Ok then construct Result<U,E>.
+            var okCtor = GetConstructorInfo(expr.ResultOkCtor!);
+            ILGenerator.Emit(OpCodes.Newobj, okCtor);
+            if (!((NamedTypeSymbol)expr.Type).TryGetUnionCarrierConstructor(expr.ResultOkCaseType!, out var okCarrierCtor))
+                throw new InvalidOperationException($"Missing carrier constructor for case '{expr.ResultOkCaseType!.Name}'.");
+            ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(okCarrierCtor));
+        }
 
         ILGenerator.MarkLabel(endLabel);
     }
@@ -481,13 +484,16 @@ internal partial class ExpressionGenerator
         payloadScope.AddLocal(expr.PayloadLocal, payloadLocalBuilder);
         new ExpressionGenerator(payloadScope, expr.WhenPresent, EmitContext.Value).Emit2();
 
-        // Stack now has U. Wrap into Optional<U>.Some and then construct Optional<U>.
-        var someCtorSym = expr.OptionSomeCtor
-            ?? throw new InvalidOperationException("Missing Some ctor symbol");
-        ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(someCtorSym)!);
-        if (!((NamedTypeSymbol)expr.Type).TryGetUnionCarrierConstructor(expr.OptionSomeCaseType!, out var someCarrierCtor))
-            throw new InvalidOperationException($"Missing carrier constructor for case '{expr.OptionSomeCaseType!.Name}'.");
-        ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(someCarrierCtor));
+        if (!SymbolEqualityComparer.Default.Equals(expr.WhenPresent.Type, expr.ResultType))
+        {
+            // Stack now has U. Wrap into Optional<U>.Some and then construct Optional<U>.
+            var someCtorSym = expr.OptionSomeCtor
+                ?? throw new InvalidOperationException("Missing Some ctor symbol");
+            ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(someCtorSym)!);
+            if (!((NamedTypeSymbol)expr.Type).TryGetUnionCarrierConstructor(expr.OptionSomeCaseType!, out var someCarrierCtor))
+                throw new InvalidOperationException($"Missing carrier constructor for case '{expr.OptionSomeCaseType!.Name}'.");
+            ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(someCarrierCtor));
+        }
 
         ILGenerator.MarkLabel(endLabel);
     }
