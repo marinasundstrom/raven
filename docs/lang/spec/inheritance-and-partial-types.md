@@ -348,7 +348,8 @@ partial class Notifier {
 ```
 
 All partial member parts must use the `partial` modifier, live inside a partial type, and have the same signature. A declaration
-without an implementation, or an implementation without a declaration, produces a diagnostic. Partial properties and partial
+without an implementation, or an implementation without a declaration, produces a diagnostic. This rule also applies to nested
+partial types. The two parts can appear in different files in either order. Partial properties and partial
 events do not allow an auto/field-like implementation part; the implementing declaration must provide real accessor bodies.
 
 ### Reference return nullability in method overrides

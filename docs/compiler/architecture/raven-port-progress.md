@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port partial member diagnostics and check nested declarations (2026-12-20)
+
+The port includes main through f614afb2f. Both sources now check partial
+methods, properties and events during the existing declaration traversal.
+Looking up the merged symbol for each partial declaration replaces three
+member scans per top-level class and includes nested classes. Diagnostics
+fall back to the identifier if a symbol has no recorded location.
+
+The .NET 11 baseline passed 125 focused cases. Seven nested cases reproduced
+missing diagnostics before the fix. Four more cover complete pairs across
+files in both orders. C# and the IL-verified Raven hybrid passed the same
+136 focused, 307 adjacent and 7,494 parity cases. The adjacent C# run was
+repeated after a test host exit during the rebuild. Native neoCLR execution
+and a standalone bootstrap remain untested here.
+
 ## Port union cardinality and indexer declaration diagnostics (2026-12-20)
 
 The semantic model checks indexer parameters, async getter return types

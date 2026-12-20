@@ -9,10 +9,46 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
-    private func AnalyzeIndexerAndUnionDiagnostics(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>.Builder,
+    private func AnalyzeDeclarationDiagnostics(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>.Builder,
         declarationsAreComplete: bool, cancellationToken: CancellationToken) {
         for node in root.DescendantNodes() {
             match node {
+                MethodDeclarationSyntax method when method.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword) => {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    if TryGetMethodSymbol(method, out let candidate) && candidate is SourceMethodSymbol source {
+                        if !source.HasPartialDefinition && source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialMethodMissingDefinition,
+                                source.Locations.FirstOrDefault() ?? method.Identifier.GetLocation(), source.Name))
+                        } else if source.HasPartialDefinition && !source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialMethodMissingImplementation,
+                                source.Locations.FirstOrDefault() ?? method.Identifier.GetLocation(), source.Name))
+                        }
+                    }
+                }
+                PropertyDeclarationSyntax property when property.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword) => {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    if TryGetPropertySymbol(property, out let candidate) && candidate is SourcePropertySymbol source {
+                        if !source.HasPartialDefinition && source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialPropertyMissingDefinition,
+                                source.Locations.FirstOrDefault() ?? property.Identifier.GetLocation(), source.Name))
+                        } else if source.HasPartialDefinition && !source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialPropertyMissingImplementation,
+                                source.Locations.FirstOrDefault() ?? property.Identifier.GetLocation(), source.Name))
+                        }
+                    }
+                }
+                EventDeclarationSyntax eventDeclaration when eventDeclaration.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword) => {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    if TryGetEventSymbol(eventDeclaration, out let candidate) && candidate is SourceEventSymbol source {
+                        if !source.HasPartialDefinition && source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialEventMissingDefinition,
+                                source.Locations.FirstOrDefault() ?? eventDeclaration.Identifier.GetLocation(), source.Name))
+                        } else if source.HasPartialDefinition && !source.HasPartialImplementation {
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialEventMissingImplementation,
+                                source.Locations.FirstOrDefault() ?? eventDeclaration.Identifier.GetLocation(), source.Name))
+                        }
+                    }
+                }
                 IndexerDeclarationSyntax indexer => {
                     cancellationToken.ThrowIfCancellationRequested()
                     AnalyzeIndexerDeclarationDiagnostics(indexer, diagnostics, cancellationToken)

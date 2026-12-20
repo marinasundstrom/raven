@@ -11,13 +11,49 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
-    private void AnalyzeIndexerAndUnionDiagnostics(SyntaxNode root, ImmutableArray<Diagnostic>.Builder diagnostics,
+    private void AnalyzeDeclarationDiagnostics(SyntaxNode root, ImmutableArray<Diagnostic>.Builder diagnostics,
         bool declarationsAreComplete, CancellationToken cancellationToken)
     {
         foreach (var node in root.DescendantNodes())
         {
             switch (node)
             {
+                case MethodDeclarationSyntax method when method.Modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword):
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (TryGetMethodSymbol(method, out var methodSymbol) && methodSymbol is SourceMethodSymbol methodSource)
+                    {
+                        if (!methodSource.HasPartialDefinition && methodSource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialMethodMissingDefinition,
+                                methodSource.Locations.FirstOrDefault() ?? method.Identifier.GetLocation(), methodSource.Name));
+                        else if (methodSource.HasPartialDefinition && !methodSource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialMethodMissingImplementation,
+                                methodSource.Locations.FirstOrDefault() ?? method.Identifier.GetLocation(), methodSource.Name));
+                    }
+                    break;
+                case PropertyDeclarationSyntax property when property.Modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword):
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (TryGetPropertySymbol(property, out var propertySymbol) && propertySymbol is SourcePropertySymbol propertySource)
+                    {
+                        if (!propertySource.HasPartialDefinition && propertySource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialPropertyMissingDefinition,
+                                propertySource.Locations.FirstOrDefault() ?? property.Identifier.GetLocation(), propertySource.Name));
+                        else if (propertySource.HasPartialDefinition && !propertySource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialPropertyMissingImplementation,
+                                propertySource.Locations.FirstOrDefault() ?? property.Identifier.GetLocation(), propertySource.Name));
+                    }
+                    break;
+                case EventDeclarationSyntax eventDeclaration when eventDeclaration.Modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword):
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (TryGetEventSymbol(eventDeclaration, out var eventDeclarationSymbol) && eventDeclarationSymbol is SourceEventSymbol eventDeclarationSource)
+                    {
+                        if (!eventDeclarationSource.HasPartialDefinition && eventDeclarationSource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialEventMissingDefinition,
+                                eventDeclarationSource.Locations.FirstOrDefault() ?? eventDeclaration.Identifier.GetLocation(), eventDeclarationSource.Name));
+                        else if (eventDeclarationSource.HasPartialDefinition && !eventDeclarationSource.HasPartialImplementation)
+                            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.PartialEventMissingImplementation,
+                                eventDeclarationSource.Locations.FirstOrDefault() ?? eventDeclaration.Identifier.GetLocation(), eventDeclarationSource.Name));
+                    }
+                    break;
                 case IndexerDeclarationSyntax indexer:
                     cancellationToken.ThrowIfCancellationRequested();
                     AnalyzeIndexerDeclarationDiagnostics(indexer, diagnostics, cancellationToken);

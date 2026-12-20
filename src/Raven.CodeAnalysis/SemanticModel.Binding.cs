@@ -2936,7 +2936,6 @@ public partial class SemanticModel
 
             ReportMissingAbstractBaseMembers(classSymbol, classDecl, classBinder.Diagnostics);
             ReportMissingInterfaceMembers(classSymbol, classDecl, classBinder.Diagnostics);
-            ReportIncompletePartialMembers(classSymbol, classBinder.Diagnostics);
         }
 
     }
@@ -4069,89 +4068,6 @@ public partial class SemanticModel
 
     private static bool HasStaticModifier(SyntaxTokenList modifiers)
         => modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-
-    private static void ReportIncompletePartialMembers(NamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        ReportIncompletePartialMethods(containingType, diagnostics);
-        ReportIncompletePartialProperties(containingType, diagnostics);
-        ReportIncompletePartialEvents(containingType, diagnostics);
-    }
-
-    private static void ReportIncompletePartialMethods(NamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var method in containingType.GetMembers().OfType<SourceMethodSymbol>())
-        {
-            if (!method.IsPartialMember)
-                continue;
-
-            var primaryLocation = method.Locations.FirstOrDefault();
-
-            if (!method.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialMethodMissingDefinition(
-                    method.Name,
-                    primaryLocation);
-            }
-
-            if (!method.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialMethodMissingImplementation(
-                    method.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
-    private static void ReportIncompletePartialProperties(NamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var property in containingType.GetMembers().OfType<SourcePropertySymbol>())
-        {
-            if (!property.IsPartialMember)
-                continue;
-
-            var primaryLocation = property.Locations.FirstOrDefault();
-
-            if (!property.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialPropertyMissingDefinition(
-                    property.Name,
-                    primaryLocation);
-            }
-
-            if (!property.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialPropertyMissingImplementation(
-                    property.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
-    private static void ReportIncompletePartialEvents(NamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var @event in containingType.GetMembers().OfType<SourceEventSymbol>())
-        {
-            if (!@event.IsPartialMember)
-                continue;
-
-            var primaryLocation = @event.Locations.FirstOrDefault();
-
-            if (!@event.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialEventMissingDefinition(
-                    @event.Name,
-                    primaryLocation);
-            }
-
-            if (!@event.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialEventMissingImplementation(
-                    @event.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
 
     private void RegisterEnumMembers(
         EnumDeclarationSyntax enumDecl,

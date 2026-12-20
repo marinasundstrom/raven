@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing diagnostics for incomplete partial methods, properties and
+  events in nested types, including classes declared inside interfaces.
+
 - Fixed union diagnostics after an attached macro changes the declaration
   form. A case-based replacement needs one case (`RAV2116`). A parenthesized
   replacement needs two variant types (`RAV2117`).

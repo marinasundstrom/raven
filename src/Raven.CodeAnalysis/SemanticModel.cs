@@ -551,7 +551,7 @@ public partial class SemanticModel : MacroLoweringServices
                     BindDeclarationAttributes(parameter, parameterBinder, diagnosticsBuilder);
                 }
 
-                AnalyzeIndexerAndUnionDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations, cancellationToken);
+                AnalyzeDeclarationDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations, cancellationToken);
                 diagnosticsBuilder.AddRange(_declarationDiagnostics.AsEnumerable());
                 var diagnostics = diagnosticsBuilder
                     .Distinct()
