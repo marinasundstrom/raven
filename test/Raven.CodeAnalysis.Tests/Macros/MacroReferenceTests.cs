@@ -11,6 +11,81 @@ namespace Raven.CodeAnalysis.Tests.Macros;
 
 public sealed class MacroReferenceTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AttachedUnionMacro_BindsGeneratedCasesAndMembers(bool replace, bool nested)
+    {
+        var original = replace ? "[System.Obsolete] case Original" : "";
+        var declaration = $"#[GenerateCases] union Choice {{ {original} }}";
+        var tree = SyntaxTree.ParseText("import Raven.CodeAnalysis.Tests.Macros.*\n" +
+            (nested ? $"class Container {{ {declaration} }}" : declaration));
+        var compilation = Compilation.Create("UnionMacro", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default)
+            .AddMacroReferences(new MacroReference(new GenerateCasesMacro()));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
+        var symbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(syntax));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(System.Environment.NewLine, errors.Select(d => d.ToString())));
+        var generated = Assert.Single(symbol.DeclaredCaseTypes);
+        Assert.Equal("Generated", generated.Name);
+        Assert.Same(symbol, generated.Union);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(generated.ConstructorParameters).Type.SpecialType);
+        Assert.Same(generated, Assert.Single(symbol.Variants));
+        Assert.Single(symbol.GetMembers("Read").OfType<MethodSymbol>());
+        if (nested)
+        {
+            Assert.NotNull(symbol.ContainingType);
+            Assert.Empty(symbol.ContainingType.GetMembers("Read"));
+            Assert.Empty(symbol.ContainingType.GetMembers("Generated"));
+        }
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void AttachedUnionMacro_ChecksIntroducedMethodBody()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import Raven.CodeAnalysis.Tests.Macros.*
+            #[GenerateCases] union BrokenChoice { case Ok }
+            """);
+        var compilation = Compilation.Create("UnionMacroBody", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default)
+            .AddMacroReferences(new MacroReference(new GenerateCasesMacro()));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext);
+        Assert.Contains("missing", diagnostic.GetMessage(), System.StringComparison.Ordinal);
+    }
+
+    public sealed class GenerateCasesMacro : IMacroDefinition
+    {
+        public string Name => "GenerateCases";
+
+        public MacroExpansionResult Expand(UnionDeclarationSyntax target, AttachedMacroContext context)
+        {
+            if (target.Identifier.ValueText == "BrokenChoice")
+            {
+                var broken = (UnionDeclarationSyntax)SyntaxFactory.ParseMemberDeclaration(
+                    "union BrokenChoice { func Read() -> int => missing }")!;
+                return MacroExpansionResult.FromIntroducedMembers(broken.Members.ToImmutableArray());
+            }
+
+            var template = (UnionDeclarationSyntax)SyntaxFactory.ParseMemberDeclaration("""
+                union Choice {
+                    case Generated(value: int)
+                    func Read() -> int => 1
+                }
+                """)!;
+            return target.Members.Count == 0
+                ? MacroExpansionResult.FromIntroducedMembers(template.Members.ToImmutableArray())
+                : MacroExpansionResult.FromReplacement(target.WithMembers(template.Members));
+        }
+    }
+
     [Theory]
     [InlineData("Error")]
     [InlineData("ErrorMacro")]
@@ -44,6 +119,12 @@ public sealed class MacroReferenceTests
         var errorType = compilation.GetTypeByMetadataName("ParseError");
         Assert.NotNull(errorType);
         Assert.Contains(errorType.AllInterfaces, type => type.Name == "IError");
+        var union = Assert.IsAssignableFrom<UnionSymbol>(errorType);
+        foreach (var clause in tree.GetRoot().DescendantNodes().OfType<CaseDeclarationSyntax>())
+        {
+            var declared = Assert.IsAssignableFrom<UnionCaseTypeSymbol>(model.GetDeclaredSymbol(clause));
+            Assert.Same(union.DeclaredCaseTypes.Single(c => c.Name == clause.Identifier.ValueText), declared);
+        }
     }
 
     [Theory]

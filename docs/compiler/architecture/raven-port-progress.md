@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port attached union macro expansion and diagnostic member selection (2026-12-20)
+
+The union binder now binds replacement bodies and introduced cases on
+the authored union. Nested unions retain their members and the enclosing
+type receives peer declarations. A base-list-only change preserves the
+original body. The compiler allocates the introduced member builder only
+when a macro supplies members.
+
+The .NET 11 baseline passed 65 tests. Four new tests reproduced incorrect
+case binding or nested declaration failures. Extending the replacement
+tests to remove an attributed case exposed a diagnostic lookup exception.
+A fifth test reproduced missing diagnostics in an introduced method.
+C# and the IL-verified Raven hybrid passed identical sets of 305 focused,
+95 adjacent, 87 emission and interop and 7,494 parity tests. The hybrid
+routed attached macro contextualization, expansion, diagnostic child
+selection and case registration through Raven. The outer diagnostic
+traversal and declaration scheduling still run in C#. Native neoCLR
+execution and a standalone self-build were not run.
+
 ## Port authored union member binding and storage diagnostics (2026-12-20)
 
 The C# switch and Raven match handle authored and macro-introduced members

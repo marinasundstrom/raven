@@ -1312,19 +1312,24 @@ public partial class SemanticModel
                 if (expansion is null)
                     continue;
 
-                foreach (var introducedMember in expansion.IntroducedMembers)
+                // The union binder owns its replacement and introduced members.
+                // Only peers of a nested union belong to the enclosing type.
+                if (member is not UnionDeclarationSyntax)
                 {
-                    RegisterMacroContainingTypeSyntax(introducedMember, containingType);
-                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
-                }
+                    foreach (var introducedMember in expansion.IntroducedMembers)
+                    {
+                        RegisterMacroContainingTypeSyntax(introducedMember, containingType);
+                        builder.Add(new EffectiveMemberDeclaration(introducedMember));
+                    }
 
-                if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
-                {
-                    effectiveMember = replacementMember;
-                    RegisterMacroReplacementSyntaxTrees(
-                        member,
-                        [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
-                    RegisterMacroContainingTypeSyntax(replacementMember, containingType);
+                    if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
+                    {
+                        effectiveMember = replacementMember;
+                        RegisterMacroReplacementSyntaxTrees(
+                            member,
+                            [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
+                        RegisterMacroContainingTypeSyntax(replacementMember, containingType);
+                    }
                 }
 
                 foreach (var peerDeclaration in expansion.PeerDeclarations)
@@ -2750,7 +2755,7 @@ public partial class SemanticModel
             UnionDeclarationSyntax Syntax,
             UnionDeclarationBinder Binder,
             SourceUnionSymbol Symbol,
-            ImmutableArray<MemberDeclarationSyntax> IntroducedMembers)>();
+            EffectiveUnionDeclaration Expansion)>();
 
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
 
@@ -2795,7 +2800,7 @@ public partial class SemanticModel
                         var expansion = GetEffectiveUnionDeclaration(unionDecl);
                         var unionSymbol = (SourceUnionSymbol)declaredUnionSymbol;
                         var unionBinder = RegisterUnionDeclaration(unionDecl, parentBinder, unionSymbol, expansion.Shape);
-                        unionBinders.Add((unionDecl, unionBinder, unionSymbol, expansion.IntroducedMembers));
+                        unionBinders.Add((unionDecl, unionBinder, unionSymbol, expansion));
                         break;
                     }
 
@@ -2898,14 +2903,14 @@ public partial class SemanticModel
         if (!bindMemberSignatures)
             return;
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, _) in unionBinders)
-            RegisterUnionCases(unionDecl, unionBinder, unionSymbol);
+        foreach (var (_, unionBinder, unionSymbol, expansion) in unionBinders)
+            RegisterUnionCases(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionDeclaredMembers(unionDecl, unionBinder, unionSymbol, introducedMembers);
+        foreach (var (_, unionBinder, unionSymbol, expansion) in unionBinders)
+            RegisterUnionDeclaredMembers(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
 
-        foreach (var (unionDecl, _, unionSymbol, introducedMembers) in unionBinders)
-            SynthesizeUnionMembers(unionDecl, unionSymbol, introducedMembers);
+        foreach (var (_, _, unionSymbol, expansion) in unionBinders)
+            SynthesizeUnionMembers(expansion.Body, unionSymbol, expansion.IntroducedMembers);
 
         foreach (var (interfaceDecl, interfaceBinder) in interfaceBinders)
             RegisterInterfaceMembers(interfaceDecl, interfaceBinder);
@@ -3073,39 +3078,59 @@ public partial class SemanticModel
 
     private readonly record struct EffectiveUnionDeclaration(
         UnionDeclarationSyntax Shape,
+        UnionDeclarationSyntax Body,
         ImmutableArray<MemberDeclarationSyntax> IntroducedMembers);
 
-    private EffectiveUnionDeclaration GetEffectiveUnionDeclaration(UnionDeclarationSyntax declaration)
+    private IEnumerable<SyntaxNode> GetUnionDiagnosticChildren(UnionDeclarationSyntax declaration)
     {
-        var effectiveDeclaration = declaration;
-        var introducedMembers = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>();
+        var expansion = GetEffectiveUnionDeclaration(declaration, register: false);
+        var children = declaration.ChildNodes();
+        if (!ReferenceEquals(expansion.Body, declaration))
+            children = children.Where(static child => child is not MemberDeclarationSyntax).Concat(expansion.Body.Members);
 
-        foreach (var attribute in declaration.AttributeLists.SelectMany(static list => list.Attributes))
+        return expansion.IntroducedMembers.IsEmpty ? children : children.Concat(expansion.IntroducedMembers);
+    }
+
+    private EffectiveUnionDeclaration GetEffectiveUnionDeclaration(UnionDeclarationSyntax declaration, bool register = true)
+    {
+        var shape = declaration;
+        ImmutableArray<MemberDeclarationSyntax>.Builder? introduced = null;
+        foreach (var list in declaration.AttributeLists)
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
+            foreach (var attribute in list.Attributes)
+            {
+                if (!attribute.IsMacroAttribute() || GetMacroExpansion(attribute) is not { } expansion)
+                    continue;
 
-            var expansion = GetMacroExpansion(attribute);
-            if (expansion is null)
-                continue;
+                if (expansion.ReplacementDeclaration is UnionDeclarationSyntax replacement)
+                    shape = replacement;
 
-            if (expansion.ReplacementDeclaration is UnionDeclarationSyntax replacement)
-                effectiveDeclaration = replacement;
+                if (expansion.IntroducedMembers.IsDefaultOrEmpty)
+                    continue;
 
-            introducedMembers.AddRange(expansion.IntroducedMembers);
+                introduced ??= ImmutableArray.CreateBuilder<MemberDeclarationSyntax>(expansion.IntroducedMembers.Length);
+                foreach (var member in expansion.IntroducedMembers)
+                {
+                    if (register)
+                        RegisterMacroContainingTypeSyntax(member, declaration);
+                    introduced.Add(member);
+                }
+            }
         }
 
-        foreach (var introducedMember in introducedMembers)
-            RegisterMacroContainingTypeSyntax(introducedMember, declaration);
-
-        if (!ReferenceEquals(effectiveDeclaration, declaration))
+        var members = introduced?.DrainToImmutable() ?? ImmutableArray<MemberDeclarationSyntax>.Empty;
+        var body = declaration;
+        if (!ReferenceEquals(shape, declaration))
         {
-            RegisterMacroReplacementSyntaxTrees(
-                declaration,
-                [effectiveDeclaration, .. introducedMembers]);
+            if (register)
+                RegisterMacroReplacementSyntaxTrees(declaration, [shape, .. members]);
+            // A base-list-only replacement must preserve authored case and member identity.
+            if (!ReferenceEquals(shape.Members.Green, declaration.Members.Green) ||
+                !ReferenceEquals(shape.MemberTypes?.Green, declaration.MemberTypes?.Green))
+                body = shape;
         }
 
-        return new EffectiveUnionDeclaration(effectiveDeclaration, introducedMembers.ToImmutable());
+        return new EffectiveUnionDeclaration(shape, body, members);
     }
 
     internal bool TryEnsureTypeMemberSignaturesDeclared(SourceNamedTypeSymbol typeSymbol)
@@ -3990,9 +4015,9 @@ public partial class SemanticModel
                         var expansion = GetEffectiveUnionDeclaration(nestedUnion);
                         var unionSymbol = (SourceUnionSymbol)GetDeclaredTypeSymbol(nestedUnion);
                         var unionBinder = RegisterUnionDeclaration(nestedUnion, classBinder, unionSymbol, expansion.Shape);
-                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol);
-                        RegisterUnionDeclaredMembers(nestedUnion, unionBinder, unionSymbol, expansion.IntroducedMembers);
-                        SynthesizeUnionMembers(nestedUnion, unionSymbol, expansion.IntroducedMembers);
+                        RegisterUnionCases(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
+                        RegisterUnionDeclaredMembers(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
+                        SynthesizeUnionMembers(expansion.Body, unionSymbol, expansion.IntroducedMembers);
                         ReportMissingInterfaceMembers(unionSymbol, nestedUnion, unionBinder.Diagnostics);
                         break;
                     }

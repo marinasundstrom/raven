@@ -209,6 +209,11 @@ let missing: LookupResult = Missing
   nullable alternative in any part allows null content. A union with no
   cases reports one cardinality diagnostic on its first declaration in
   compilation source order.
+* Attached macros can replace the body of a case-declaration union and
+  introduce cases and other permitted members. Introduced cases follow
+  cases in the effective body and count toward the case requirement.
+  A nested union owns these members even when its enclosing type also
+  has macros.
 * The carrier reserves the member names `Value` and `HasValue` for synthesized
   members.
 * As with records, an authored `override ToString()` suppresses the synthesized

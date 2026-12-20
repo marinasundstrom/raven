@@ -360,8 +360,8 @@ internal static partial class MacroExpansionService
             return result;
         }
 
-        if (targetMember.Parent is not BaseTypeDeclarationSyntax containingType)
-            return ContextualizeTopLevelReplacement(targetMember, result);
+        if (targetMember is UnionDeclarationSyntax || targetMember.Parent is not BaseTypeDeclarationSyntax containingType)
+            return ContextualizeDeclarationReplacement(targetMember, result);
 
         var containingMembers = GetContainingTypeMembers(containingType);
         var rewrittenMembers = new List<MemberDeclarationSyntax>(containingMembers.Count +
@@ -409,7 +409,7 @@ internal static partial class MacroExpansionService
         };
     }
 
-    private static MacroExpansionResult ContextualizeTopLevelReplacement(
+    private static MacroExpansionResult ContextualizeDeclarationReplacement(
         MemberDeclarationSyntax targetMember,
         MacroExpansionResult result)
     {

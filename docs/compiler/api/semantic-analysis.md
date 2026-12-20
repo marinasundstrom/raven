@@ -92,6 +92,12 @@ declaration is queried first. They expose the non-null content types.
 `ContentMayBeNull` is true if any part allows null. Each payload field
 retains its declared storage type.
 
+For a union with attached macros, `GetDeclaredSymbol` on the authored
+union returns the owner of the expanded cases and members. A replacement
+that changes only the base list preserves the authored case symbols.
+Diagnostics check the effective body and introduced members, so a removed
+case no longer needs a symbol to bind its attributes.
+
 For a computed union property, `GetDeclaredSymbol` returns the property
 listed by the union’s `GetMembers`. Its getter and setter each appear once,
 regardless of whether diagnostics were requested first. A bodyless accessor

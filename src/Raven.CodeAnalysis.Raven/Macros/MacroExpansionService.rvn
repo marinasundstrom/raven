@@ -186,8 +186,11 @@ internal static class MacroExpansionService {
         let targetMember: MemberDeclarationSyntax = targetDeclaration else {
             return result
         }
+        if targetMember is UnionDeclarationSyntax {
+            return ContextualizeDeclarationReplacement(targetMember, result)
+        }
         let containingType: BaseTypeDeclarationSyntax = targetMember.Parent else {
-            return ContextualizeTopLevelReplacement(targetMember, result)
+            return ContextualizeDeclarationReplacement(targetMember, result)
         }
         let containingMembers = GetContainingTypeMembers(containingType)
         let rewrittenMembers = List<MemberDeclarationSyntax>(containingMembers.Count + result.IntroducedMembers.Length + result.PeerDeclarations.Length)
@@ -223,7 +226,7 @@ internal static class MacroExpansionService {
         }
     }
 
-    private static func ContextualizeTopLevelReplacement(targetMember: MemberDeclarationSyntax, result: MacroExpansionResult) -> MacroExpansionResult {
+    private static func ContextualizeDeclarationReplacement(targetMember: MemberDeclarationSyntax, result: MacroExpansionResult) -> MacroExpansionResult {
         let replacement = result.ReplacementDeclaration as MemberDeclarationSyntax
         let contextualReplacement = (if replacement?.SyntaxTree is null && replacement is not null {
             (MemberDeclarationSyntax)replacement!.WithParent(targetMember.Parent, targetMember.Position)

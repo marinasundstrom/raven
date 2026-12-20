@@ -12,7 +12,8 @@ public partial class SemanticModel
     private readonly record struct UnionCaseInput(SyntaxNode Syntax, string Name, Location Location, TypeSymbol Type,
         RefKind RefKind, ParameterDefaults.Evaluation DefaultValue, bool IsVarParams, bool HasImplicitName);
 
-    private void RegisterUnionCases(UnionDeclarationSyntax declaration, UnionDeclarationBinder binder, SourceUnionSymbol symbol)
+    private void RegisterUnionCases(UnionDeclarationSyntax declaration, UnionDeclarationBinder binder, SourceUnionSymbol symbol,
+        ImmutableArray<MemberDeclarationSyntax> introducedMembers)
     {
         if (declaration.MemberTypes is { } memberTypes)
         {
@@ -29,8 +30,10 @@ public partial class SemanticModel
         var known = symbol.TypeParameters.IsDefaultOrEmpty
             ? null
             : new HashSet<TypeParameterSymbol>(symbol.TypeParameters, SymbolEqualityComparer.Default);
-        foreach (var member in declaration.Members)
+        var members = declaration.Members;
+        for (var i = 0; i < members.Count + introducedMembers.Length; i++)
         {
+            var member = i < members.Count ? members[i] : introducedMembers[i - members.Count];
             if (member is not CaseDeclarationSyntax clause || TryGetUnionCaseSymbol(clause, out _))
                 continue;
 

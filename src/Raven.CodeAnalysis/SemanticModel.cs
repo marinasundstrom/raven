@@ -693,7 +693,10 @@ public partial class SemanticModel : MacroLoweringServices
                 return;
             }
 
-            foreach (var child in node.ChildNodes())
+            var children = node is UnionDeclarationSyntax { AttributeLists.Count: > 0 } union
+                ? GetUnionDiagnosticChildren(union)
+                : node.ChildNodes();
+            foreach (var child in children)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed attached macros on unions so introduced cases and replacement
+  members participate in binding and diagnostics. Nested unions retain
+  their own generated members. Removing an attributed case no longer
+  causes a missing-symbol exception.
+
 - Fixed `RAV2115` missing a union property with one automatic accessor and
   one computed accessor. Both accessors must supply implementations.
 

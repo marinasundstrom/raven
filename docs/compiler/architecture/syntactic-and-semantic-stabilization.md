@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Union macro expansion and diagnostics (2026-12-20)
+
+Union binding applied the replacement base list but kept the original
+body. Introduced cases were skipped, and nested union macros could move
+members into the enclosing type before the union binder ran. The union
+binder now owns expansion of the body and its introduced members. The
+enclosing type processes only peer declarations. When the body is unchanged,
+binding retains the original syntax to preserve case identity.
+
+Diagnostics follow the effective members. This avoids looking up attributes
+on removed cases and catches errors in introduced methods. The attached
+union tests in `MacroReferenceTests` cover namespace and nested declarations,
+replacement and introduction, and a missing name in a generated method.
+The standard Error macro tests check case identity after adding an interface.
+
 ## Union property accessors (2026-12-20)
 
 Union property validation checked whether every accessor lacked a body.

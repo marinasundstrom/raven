@@ -10,7 +10,8 @@ public open partial class SemanticModel {
     private readonly record struct UnionCaseInput(Syntax: SyntaxNode, Name: string, Location: Location, Type: TypeSymbol,
         RefKind: RefKind, DefaultValue: ParameterDefaults.Evaluation, IsVarParams: bool, HasImplicitName: bool)
 
-    private func RegisterUnionCases(declaration: UnionDeclarationSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol) {
+    private func RegisterUnionCases(declaration: UnionDeclarationSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol,
+        introducedMembers: ImmutableArray<MemberDeclarationSyntax>) {
         if let memberTypes: UnionMemberTypeListSyntax = declaration.MemberTypes {
             RegisterUnionMemberTypes(memberTypes, binder, symbol)
             return
@@ -28,7 +29,10 @@ public open partial class SemanticModel {
         } else {
             HashSet<TypeParameterSymbol>(symbol.TypeParameters, SymbolEqualityComparer.Default)
         }
-        for member in declaration.Members {
+        let members = declaration.Members
+        let count = members.Count + introducedMembers.Length
+        for i in 0..count {
+            let member = if i < members.Count then members[i] else introducedMembers[i - members.Count]
             let clause: CaseDeclarationSyntax = member else {
                 continue
             }
