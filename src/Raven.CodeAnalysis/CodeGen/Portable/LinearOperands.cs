@@ -12,18 +12,23 @@ internal static class LinearOperands
     internal static bool NeedsSpill(MethodSymbol method, BoundExpression? receiver,
         IReadOnlyList<BoundExpression> arguments)
     {
-        if (arguments.Count == 0 || !method.IsStatic && receiver?.Type?.IsReferenceType != true)
+        // A static call already evaluates its first argument on an empty stack.
+        var start = method.IsStatic ? 1 : 0;
+        if (arguments.Count <= start || start == 0 && receiver?.Type?.IsReferenceType != true)
             return false;
-        foreach (var parameter in method.Parameters)
-            if (parameter.RefKind != RefKind.None)
-                return false;
-
-        var finder = new ValueBlockFinder();
-        for (int i = 0; i < arguments.Count; i++)
+        ValueBlockFinder? finder = null;
+        for (var i = start; i < arguments.Count; i++)
         {
-            finder.VisitExpression(arguments[i]);
-            if (finder.Found)
-                return true;
+            var argument = arguments[i];
+            if (argument is BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression)
+                continue;
+            finder ??= new ValueBlockFinder();
+            finder.VisitExpression(argument);
+            if (!finder.Found) continue;
+            foreach (var parameter in method.Parameters)
+                if (parameter.RefKind != RefKind.None)
+                    return false;
+            return true;
         }
         return false;
     }

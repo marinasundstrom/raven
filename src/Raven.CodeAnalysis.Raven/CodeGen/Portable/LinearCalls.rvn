@@ -1,0 +1,219 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearCalls(private val source: MethodSymbol, private val types: LinearBodyTypes,
+    private val members: LinearBodyMembers, private val builder: LinearBodyBuilder) {
+    internal func Capture(symbol: Symbol) -> BoundExpression? => symbol match {
+        NamedTypeSymbol { IsReferenceType: true } owner => BoundSelfExpression(owner)
+        // A suspension local lives in a state machine field. Snapshot its current value.
+        LocalSymbol { IsMutable: false } local when source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
+            machine.TryGetHoistedLocalField(local, out let member) => BoundFieldAccess(member)
+        LocalSymbol { IsMutable: false } local => BoundLocalAccess(local)
+        ParameterSymbol { IsMutable: false, RefKind: RefKind.None } parameter => BoundParameterAccess(parameter)
+        _ => null
+    }
+
+    private func SupportsCapture(type: TypeSymbol, target: EmissionCapabilities) -> bool =>
+        target.Allows(LinearInstructionKind.LoadCapture) && types.TryType(type, false, out let storage) && target.Allows(storage) &&
+            (type.IsReferenceType || type is NamedTypeSymbol value && target.AllowsValueCapture(value) ||
+                type is TypeParameterSymbol && target.AllowsGenericFunctionCaptures ||
+                storage.Primitive is EmissionPrimitiveType.Int32 or EmissionPrimitiveType.Int64 or EmissionPrimitiveType.Single or
+                    EmissionPrimitiveType.Double or EmissionPrimitiveType.Boolean or EmissionPrimitiveType.Byte)
+
+    internal func Function<T>(ref emitter: T, function: BoundFunctionExpression, syntax: SyntaxNode) -> bool where T: LinearCallEmitter {
+        if types.Capabilities is not { AllowsFunctionValues: true } target ||
+            function.Symbol is not SourceLambdaSymbol { IsAsync: false, IsIterator: false, IsExpressionTreeLambda: false, IsGenericMethod: false } lambda ||
+            lambda.ContainingType is { Arity: > 0 } && !target.AllowsGenericFunctionCaptures ||
+            !types.TryType(function.DelegateType, false, out let storage) || !target.Allows(storage) {
+            return emitter.RejectOperand("lowered expression BoundFunctionExpression", syntax)
+        }
+
+        for symbol in function.CapturedVariables {
+            if Capture(symbol) is not { Type: {} type } captured || !SupportsCapture(type, target) {
+                return emitter.RejectOperand("closure capture requires an immutable reference or supported primitive local or by-value parameter", syntax)
+            }
+            if !emitter.OperandValue(captured, null, false) {
+                return false
+            }
+        }
+        builder.BindFunction(function, lambda, syntax)
+        return true
+    }
+
+    private func SupportsBinding(method: MethodSymbol, creation: BoundDelegateCreationExpression, target: EmissionCapabilities) -> bool {
+        let owner = method.ContainingType
+        if method.IsGenericMethod && !target.AllowsGenericMethods || owner is { Arity: > 0 } && !target.AllowsGenericClassOwners {
+            return false
+        }
+        if !method.IsStatic && !(owner?.TypeKind == TypeKind.Interface && target.AllowsInterfaceDispatch) &&
+            (owner?.IsReferenceType != true || !members.SupportsInstanceCall(method) ||
+                creation.Receiver is BoundBaseExpression && (method.IsVirtual || method.IsOverride)) {
+            return false
+        }
+        if (method.OriginalDefinition ?? method).DeclaringSyntaxReferences.IsEmpty &&
+            !(target.AllowsImportedFunctionValues && method.IsStatic && !method.IsGenericMethod && owner is null) {
+            return false
+        }
+        return types.TryType(creation.DelegateType, false, out let storage) && target.Allows(storage)
+    }
+
+    internal func Bind<T>(ref emitter: T, creation: BoundDelegateCreationExpression, syntax: SyntaxNode) -> bool where T: LinearCallEmitter {
+        let candidate = creation.Method
+        if types.Capabilities is not { AllowsFunctionValues: true } target || candidate is not {} method || !SupportsBinding(method, creation, target) {
+            return emitter.RejectOperand("function reference " + (candidate?.ToDisplayString() ?? "") + " in " + source.ToDisplayString(), syntax)
+        }
+        if !method.IsStatic {
+            let owner: NamedTypeSymbol = method.ContainingType else {
+                return emitter.RejectOperand("instance function requires a containing type", syntax)
+            }
+            if !emitter.CallReceiver(creation.Receiver, owner, syntax) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.FunctionBind, syntax, Method: method, Type: creation.DelegateType))
+        return true
+    }
+
+    internal func Invoke<T>(ref emitter: T, call: BoundInvocationExpression, syntax: SyntaxNode, boundary: bool) -> bool where T: LinearCallEmitter {
+        let target = types.Capabilities
+        let method = call.Method
+        let receiver = call.Receiver
+        if target is { AllowsFunctionValues: true } functions && method.Name == "Invoke" && method.ContainingType?.TypeKind == TypeKind.Delegate &&
+            receiver is { Type: NamedTypeSymbol function } instance && CallableSignature.TryFunction(function, out let shape, functions) &&
+            shape is {} signature {
+            return InvokeFunction<T>(ref emitter, instance, function, signature.ParameterCount, call.Arguments, syntax, boundary)
+        }
+
+        if target is {} constrained && constrained.Allows(LinearInstructionKind.ConstrainedCall) &&
+            method is { IsStatic: false, IsAbstract: true, IsGenericMethod: false, ContainingType.TypeKind: TypeKind.Interface } &&
+            receiver is { Type: TypeParameterSymbol parameter } value {
+            return Constrained<T>(ref emitter, method, value, parameter, call.Arguments, constrained, syntax)
+        }
+
+        let isStatic = method.IsStatic
+        if call.ExtensionReceiver is not null ||
+            !(isStatic && receiver is null or BoundTypeExpression ||
+                method.MethodKind is MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator &&
+                members.SupportsInstanceCall(method)) {
+            return emitter.RejectOperand("invocation " + method.ToDisplayString(), syntax)
+        }
+        if !types.TrySignature(method, out let candidate) || candidate is not {} callSignature {
+            return emitter.RejectOperand("only supported value signatures and unconstrained generics (Unit only as result): " + method.Name, syntax)
+        }
+        if target is {} profile && (!profile.Allows(callSignature) || !members.SupportsTypeArguments(method)) {
+            return emitter.RejectOperand("target does not support call signature types", syntax)
+        }
+        let arguments = LinearOperands.Indexed(call.Arguments)
+        let parameters = method.Parameters
+        if arguments.Count != parameters.Length {
+            return emitter.RejectOperand("optional/expanded arguments", syntax)
+        }
+        if boundary && LinearOperands.NeedsSpill(method, receiver, arguments) {
+            if !Spill<T>(ref emitter, if isStatic { null } else { receiver }, parameters, arguments, syntax) {
+                return false
+            }
+        } else {
+            if !isStatic {
+                let owner: NamedTypeSymbol = method.ContainingType else {
+                    return emitter.RejectOperand("instance call requires a containing type", syntax)
+                }
+                if !emitter.CallReceiver(receiver, owner, syntax) {
+                    return false
+                }
+            }
+            for i in 0..arguments.Count {
+                let formal = parameters[i]
+                if formal.RefKind is RefKind.Ref or RefKind.Out {
+                    if !emitter.CallReference(arguments[i]) {
+                        return false
+                    }
+                } else if !emitter.OperandValue(arguments[i], formal.Type, boundary && isStatic && i == 0) {
+                    return false
+                }
+            }
+        }
+        let kind = if isStatic { LinearInstructionKind.Call } else { LinearBodyMembers.InstanceCallKind(method, receiver) }
+        builder.Emit(kind, syntax, method: method)
+        return true
+    }
+
+    private func InvokeFunction<T>(ref emitter: T, receiver: BoundExpression, function: NamedTypeSymbol, count: int,
+        values: IEnumerable<BoundExpression>, syntax: SyntaxNode, boundary: bool) -> bool where T: LinearCallEmitter {
+        let arguments = LinearOperands.Indexed(values)
+        if arguments.Count != count {
+            return emitter.RejectOperand("function argument count mismatch", syntax)
+        }
+        if !emitter.OperandValue(receiver, null, boundary) {
+            return false
+        }
+        for i in 0..arguments.Count {
+            if !emitter.OperandValue(arguments[i], null, false) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.FunctionInvoke, syntax, Type: function))
+        return true
+    }
+
+    private func Constrained<T>(ref emitter: T, method: MethodSymbol, receiver: BoundExpression, parameter: TypeParameterSymbol,
+        values: IEnumerable<BoundExpression>, target: EmissionCapabilities, syntax: SyntaxNode) -> bool where T: LinearCallEmitter {
+        let arguments = LinearOperands.Indexed(values)
+        let parameters = method.Parameters
+        if !types.TrySignature(method, out let candidate) || candidate is not {} signature || !target.Allows(signature) || arguments.Count != parameters.Length {
+            return emitter.RejectOperand("unsupported constrained instance signature", syntax)
+        }
+        for formal in parameters {
+            if formal.RefKind != RefKind.None {
+                return emitter.RejectOperand("unsupported constrained instance signature", syntax)
+            }
+        }
+        let address: BoundExpression = if let local: BoundLocalAccess = receiver {
+            BoundAddressOfExpression(local)
+        } else {
+            receiver
+        }
+        if !emitter.CallReference(address) {
+            return false
+        }
+        for i in 0..arguments.Count {
+            if !emitter.OperandValue(arguments[i], parameters[i].Type, false) {
+                return false
+            }
+        }
+        let adapter = if let projected: NativeSelfMethodSymbol = method {
+            projected.AdapterMethod
+        } else {
+            method
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.ConstrainedCall, syntax, Method: adapter, Type: parameter))
+        return true
+    }
+
+    private func Spill<T>(ref emitter: T, receiver: BoundExpression?, parameters: ImmutableArray<ParameterSymbol>,
+        arguments: IReadOnlyList<BoundExpression>, syntax: SyntaxNode) -> bool where T: LinearCallEmitter {
+        let offset = if receiver is null { 0 } else { 1 }
+        let slots = int[](arguments.Count + offset)
+        if receiver is {} instance {
+            let input: TypeSymbol = instance.Type else {
+                return emitter.RejectOperand("spill requires a receiver type", syntax)
+            }
+            if !emitter.SpillArgument(instance, input, out slots[0]) {
+                return false
+            }
+        }
+        for i in 0..arguments.Count {
+            if !emitter.SpillArgument(arguments[i], parameters[i].Type, out slots[i + offset]) {
+                return false
+            }
+        }
+        for slot in slots {
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot)
+        }
+        return true
+    }
+}

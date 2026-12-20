@@ -5700,6 +5700,26 @@ Native bodyless service declarations are a bounded adapter contract, documented 
 They consume the selected core's explicit MethodImpl marker and do not change ordinary
 .NET extern/PInvoke semantics or the Runtime Contract defaults.
 
+### Portable calls and function values
+
+`LinearCalls` evaluates the receiver before arguments and preserves argument
+order. A delegate invocation checks the argument count before evaluating
+the receiver. It reuses indexed inputs and materializes other sequences
+once. A mismatch rejects the plan at the call site. A function reference
+uses the selected method when no separate original definition is available.
+
+At a statement boundary the first argument of a static method starts with
+an empty stack. A value block there alone needs no temporary. If a later
+argument contains a value block, the compiler can save the receiver and
+arguments in local slots before reloading them for the call. Only by-value
+arguments and reference receivers qualify. An ordinary call passes managed
+references by address. A constrained call preserves its receiver address.
+
+Closures capture immutable values. When async lowering has moved a local
+into a state machine field, the closure takes a snapshot of that field.
+Target capabilities control which capture types and dispatch forms are
+available.
+
 ### Portable value-block returns (2026-10-05)
 
 The shared linear adapter carries statement-boundary context through nested

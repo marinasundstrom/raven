@@ -3,8 +3,16 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter, LinearOperatorEmitter
+internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter, LinearOperatorEmitter, LinearCallEmitter
 {
+    bool LinearCallEmitter.CallReceiver(BoundExpression? receiver, NamedTypeSymbol owner, SyntaxNode syntax) =>
+        Receiver(receiver, owner, syntax);
+
+    bool LinearCallEmitter.CallReference(BoundExpression expression) => LowerReference(expression);
+
+    bool LinearCallEmitter.SpillArgument(BoundExpression expression, TypeSymbol type, out int slot) =>
+        SpillOperand(expression, type, out slot);
+
     NamedTypeSymbol? LinearOperatorEmitter.GraphemeOwner => model.Compilation.Options.UseGraphemeChar
         ? model.Compilation.GetSpecialType(SpecialType.System_Char) : null;
 
@@ -251,101 +259,12 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return operands.Convert(ref this, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary);
             case BoundBinaryExpression binary:
                 return operators.Binary(ref this, binary, Syntax(expression), atStatementBoundary);
-            case BoundFunctionExpression function when capabilities?.AllowsFunctionValues == true &&
-                function.Symbol is SourceLambdaSymbol { IsAsync: false, IsIterator: false, IsExpressionTreeLambda: false, IsGenericMethod: false } lambda &&
-                (lambda.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericFunctionCaptures) &&
-                TryType(function.DelegateType, false, out var lambdaType) && capabilities.Allows(lambdaType):
-                foreach (var capture in function.CapturedVariables)
-                {
-                    BoundExpression? captured = capture switch
-                    {
-                        NamedTypeSymbol { IsReferenceType: true } selfType => new BoundSelfExpression(selfType),
-                        // Heap async lowering moved suspension locals into fields. Capture
-                        // their current value, retaining the same immutable-reference semantics
-                        // as ordinary native closures; the callback still uses its capture slot.
-                        LocalSymbol { IsMutable: false } local when source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
-                            machine.TryGetHoistedLocalField(local, out var field) => new BoundFieldAccess(field),
-                        LocalSymbol { IsMutable: false } local => new BoundLocalAccess(local),
-                        ParameterSymbol { IsMutable: false, RefKind: RefKind.None } parameter => new BoundParameterAccess(parameter),
-                        _ => null
-                    };
-                    if (captured is null || capabilities.Allows(LinearInstructionKind.LoadCapture) != true ||
-                        !TryType(captured.Type, false, out var capturedType) || !capabilities.Allows(capturedType) ||
-                        !(captured.Type.IsReferenceType || captured.Type is NamedTypeSymbol capturedValue && capabilities.AllowsValueCapture(capturedValue) || captured.Type is TypeParameterSymbol && capabilities.AllowsGenericFunctionCaptures || capturedType.Primitive is EmissionPrimitiveType.Int32 or
-                            EmissionPrimitiveType.Int64 or EmissionPrimitiveType.Single or EmissionPrimitiveType.Double or EmissionPrimitiveType.Boolean or EmissionPrimitiveType.Byte))
-                        return Reject("closure capture requires an immutable reference or supported primitive local or by-value parameter", Syntax(expression));
-                    if (!LowerValue(captured)) return false;
-                }
-                instructions.BindFunction(function, lambda, Syntax(expression));
-                return true;
-            case BoundDelegateCreationExpression creation when capabilities?.AllowsFunctionValues == true &&
-                creation.Method is { } target &&
-                (!target.IsGenericMethod || capabilities.AllowsGenericMethods) &&
-                (target.IsStatic || target.ContainingType is { IsReferenceType: true } && memberAccess.SupportsInstanceCall(target) &&
-                    (creation.Receiver is not BoundBaseExpression || !target.IsVirtual && !target.IsOverride)
-                    || target.ContainingType?.TypeKind == TypeKind.Interface && capabilities.AllowsInterfaceDispatch) &&
-                (target.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericClassOwners) &&
-                (!target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ||
-                    capabilities.AllowsImportedFunctionValues && target.IsStatic && !target.IsGenericMethod && target.ContainingType is null) &&
-                TryType(creation.DelegateType, false, out var functionType) && capabilities.Allows(functionType):
-                if (!target.IsStatic && !Receiver(creation.Receiver, target.ContainingType!, Syntax(expression))) return false;
-                instructions.Add(new(LinearInstructionKind.FunctionBind, Syntax(expression), Method: target, Type: creation.DelegateType));
-                return true;
-            case BoundDelegateCreationExpression unsupportedFunction:
-                return Reject("function reference " + unsupportedFunction.Method?.ToDisplayString() + " in " + source.ToDisplayString(), Syntax(expression));
-            case BoundInvocationExpression call when capabilities?.AllowsFunctionValues == true &&
-                call.Method.Name == "Invoke" && call.Method.ContainingType?.TypeKind == TypeKind.Delegate && call.Receiver is not null &&
-                call.Receiver.Type is NamedTypeSymbol function && CallableSignature.TryFunction(function, out var shape, capabilities):
-                if (call.Arguments.Count() != shape.ParameterCount || !LowerValue(call.Receiver)) return false;
-                foreach (var argument in call.Arguments) if (!LowerValue(argument)) return false;
-                instructions.Add(new(LinearInstructionKind.FunctionInvoke, Syntax(expression), Type: function));
-                return CompleteCallValue(call, materializeUnit);
-            case BoundInvocationExpression call when capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
-                call.Method is { IsStatic: false, IsAbstract: true, IsGenericMethod: false, ContainingType.TypeKind: TypeKind.Interface } &&
-                call.Receiver?.Type is TypeParameterSymbol receiverParameter:
-                var constrainedArguments = LinearOperands.Indexed(call.Arguments);
-                if (!TrySignature(call.Method, out var constrainedSignature) || !capabilities.Allows(constrainedSignature) ||
-                    constrainedArguments.Count != call.Method.Parameters.Length || call.Method.Parameters.Any(p => p.RefKind != RefKind.None))
-                    return Reject("unsupported constrained instance signature", Syntax(expression));
-                if (!LowerReference(call.Receiver is BoundLocalAccess receiverLocal
-                    ? new BoundAddressOfExpression(receiverLocal) : call.Receiver)) return false;
-                for (int i = 0; i < constrainedArguments.Count; i++)
-                    if (!LowerValue(constrainedArguments[i], call.Method.Parameters[i].Type)) return false;
-                instructions.Add(new(LinearInstructionKind.ConstrainedCall, Syntax(expression), Method: call.Method is NativeSelfMethodSymbol projectedCall ? projectedCall.AdapterMethod : call.Method, Type: receiverParameter));
-                return CompleteCallValue(call, materializeUnit);
-            case BoundInvocationExpression call when call.ExtensionReceiver is null &&
-                (call.Method.IsStatic && call.Receiver is null or BoundTypeExpression ||
-                 call.Method.MethodKind is (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator) && memberAccess.SupportsInstanceCall(call.Method)):
-                if (!TrySignature(call.Method, out var callSignature)) return Reject("only supported value signatures and unconstrained generics (Unit only as result): " + call.Method.Name, Syntax(expression));
-                if (capabilities is not null && (!capabilities.Allows(callSignature) ||
-                    !memberAccess.SupportsTypeArguments(call.Method)))
-                    return Reject("target does not support call signature types", Syntax(expression));
-                var arguments = LinearOperands.Indexed(call.Arguments);
-                if (arguments.Count != call.Method.Parameters.Length) return Reject("optional/expanded arguments", Syntax(expression));
-                if (atStatementBoundary && LinearOperands.NeedsSpill(call.Method, call.Receiver, arguments))
-                {
-                    int offset = call.Method.IsStatic ? 0 : 1;
-                    var spills = new int[arguments.Count + offset];
-                    if (!call.Method.IsStatic && !SpillOperand(call.Receiver!, call.Receiver!.Type!, out spills[0])) return false;
-                    for (int i = 0; i < arguments.Count; i++)
-                        if (!SpillOperand(arguments[i], call.Method.Parameters[i].Type, out spills[i + offset])) return false;
-                    var callSyntax = Syntax(expression);
-                    foreach (var spillSlot in spills) Add(LinearInstructionKind.LoadLocal, callSyntax, spillSlot);
-                }
-                else
-                {
-                    if (!call.Method.IsStatic && !Receiver(call.Receiver, call.Method.ContainingType!, Syntax(expression))) return false;
-                    for (int i = 0; i < arguments.Count; i++)
-                    {
-                        if (call.Method.Parameters[i].RefKind is RefKind.Ref or RefKind.Out
-                            ? !LowerReference(arguments[i]) : !LowerValue(arguments[i], call.Method.Parameters[i].Type,
-                                atStatementBoundary && call.Method.IsStatic && i == 0)) return false;
-                    }
-                }
-                Add(call.Method.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(call.Method, call.Receiver), Syntax(expression), method: call.Method);
-                return CompleteCallValue(call, materializeUnit);
-            case BoundInvocationExpression rejectedCall:
-                return Reject("invocation " + rejectedCall.Method.ToDisplayString(), Syntax(expression));
+            case BoundFunctionExpression function:
+                return calls.Function(ref this, function, Syntax(expression));
+            case BoundDelegateCreationExpression creation:
+                return calls.Bind(ref this, creation, Syntax(expression));
+            case BoundInvocationExpression call:
+                return calls.Invoke(ref this, call, Syntax(expression), atStatementBoundary) && CompleteCallValue(call, materializeUnit);
             default: return Reject("lowered expression " + expression.GetType().Name, Syntax(expression));
         }
     }

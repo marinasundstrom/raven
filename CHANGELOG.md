@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable delegate calls now enumerate arguments once and report an
+  argument count mismatch at the call site. Function references handle
+  methods without a separate original definition. Static calls avoid
+  unnecessary temporaries for value blocks in the first argument.
+
 - Fixed portable conversion lowering to check the neoCLR erased value
   carrier against the selected core assembly. An application type named
   `System.Runtime.Value` no longer qualifies by name alone.

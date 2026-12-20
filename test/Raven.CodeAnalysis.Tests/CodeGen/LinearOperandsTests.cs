@@ -37,11 +37,21 @@ public sealed class LinearOperandsTests
     }
 
     [Fact]
+    public void FirstStaticArgumentAlreadyHasAnEmptyStack()
+    {
+        var first = new BoundParenthesizedExpression(new BoundBlockExpression([], _type));
+        var last = new BoundDefaultValueExpression(_type);
+        Assert.False(LinearOperands.NeedsSpill(Method(true, RefKind.None), null, [first]));
+        Assert.False(LinearOperands.NeedsSpill(Method(true, RefKind.None, RefKind.None), null, [first, last]));
+        Assert.True(LinearOperands.NeedsSpill(Method(true, RefKind.None, RefKind.None), null, [first, first]));
+    }
+
+    [Fact]
     public void NestedFunctionOwnsItsOwnExits()
     {
-        var method = Method(true, RefKind.None);
+        var method = Method(true, RefKind.None, RefKind.None);
         var lambda = new BoundFunctionExpression([], _type, new BoundBlockExpression([], _type), method, _type, [], []);
-        Assert.False(LinearOperands.NeedsSpill(method, null, [lambda]));
+        Assert.False(LinearOperands.NeedsSpill(method, null, [new BoundDefaultValueExpression(_type), lambda]));
     }
 
     [Theory]

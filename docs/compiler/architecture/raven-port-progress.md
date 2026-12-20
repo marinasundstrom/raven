@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable calls and function values (2026-12-20)
+
+Moved ordinary and constrained calls, delegate invocation and binding,
+and closure capture selection into LinearCalls in both implementations.
+Delegate arguments are indexed once and arity errors retain the call
+site. Binding falls back to the method itself if there is no separate
+original definition. A static call no longer spills its arguments for a
+value block confined to the first argument. Simple arguments skip walker
+allocation. Later blocks still preserve evaluation order and address rules.
+
+On .NET 11 the 277 baseline cases, 290 focused C# cases and 7,400 C#
+parity cases passed. The isolated Raven call and operand helpers passed
+19 cases. The hybrid host passed the 277 baseline cases with 117 references
+redirected. Both Raven component builds passed IL verification. These
+checks did not execute native neoCLR or perform a compiler self-rebuild.
+
 ## Portable conversion selection and evaluation (2026-12-20)
 
 Moved conversion selection into LinearConversions and evaluation into

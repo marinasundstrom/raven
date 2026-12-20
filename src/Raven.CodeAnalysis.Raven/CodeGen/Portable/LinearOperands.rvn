@@ -14,21 +14,29 @@ internal static class LinearOperands {
     // arguments with an empty stack, preserving receiver and argument order.
     internal static func NeedsSpill(method: MethodSymbol, receiver: BoundExpression?,
         arguments: IReadOnlyList<BoundExpression>) -> bool {
-        if arguments.Count == 0 || !method.IsStatic && receiver?.Type?.IsReferenceType != true {
+        // A static call already evaluates its first argument on an empty stack.
+        let start = if method.IsStatic { 1 } else { 0 }
+        if arguments.Count <= start || start == 0 && receiver?.Type?.IsReferenceType != true {
             return false
         }
-        for parameter in method.Parameters {
-            if parameter.RefKind != RefKind.None {
-                return false
+        var finder: ValueBlockFinder? = null
+        for i in start..arguments.Count {
+            let argument = arguments[i]
+            if argument is BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression {
+                continue
             }
-        }
-
-        let finder = ValueBlockFinder()
-        for i in 0..arguments.Count {
-            finder.VisitExpression(arguments[i])
-            if finder.Found {
-                return true
+            let walker = finder ?? ValueBlockFinder()
+            finder = walker
+            walker.VisitExpression(argument)
+            if !walker.Found {
+                continue
             }
+            for parameter in method.Parameters {
+                if parameter.RefKind != RefKind.None {
+                    return false
+                }
+            }
+            return true
         }
         return false
     }
