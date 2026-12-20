@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed declared-symbol lookup for static constructors and overloaded indexers.
+  Querying an accessor now returns the same method symbol as the owning
+  indexer, including when queried before diagnostics.
+
 - Fixed invalid .NET IL when a declaration pattern captures an object as
   a generic type parameter constrained to a reference type.
 

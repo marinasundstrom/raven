@@ -9067,6 +9067,7 @@ public partial class SemanticModel : MacroLoweringServices
             or FunctionStatementSyntax
             or MacroDeclarationSyntax
             or PropertyDeclarationSyntax
+            or IndexerDeclarationSyntax
             or EventDeclarationSyntax
             or AccessorDeclarationSyntax
             or OperatorDeclarationSyntax
@@ -9112,6 +9113,10 @@ public partial class SemanticModel : MacroLoweringServices
 
             case PropertyDeclarationSyntax propertyDeclaration when TryGetPropertySymbol(propertyDeclaration, out var propertySymbol):
                 symbol = propertySymbol;
+                return true;
+
+            case IndexerDeclarationSyntax indexer when TryResolveShallowPropertySymbol(indexer, out var indexerSymbol):
+                symbol = indexerSymbol;
                 return true;
 
             case EventDeclarationSyntax eventDeclaration when TryGetEventSymbol(eventDeclaration, out var eventSymbol):
@@ -9183,6 +9188,11 @@ public partial class SemanticModel : MacroLoweringServices
 
     private bool TryResolveAvailableAccessorSymbol(AccessorDeclarationSyntax accessorDeclaration, out MethodSymbol? accessorSymbol)
     {
+        // Indexer overloads share a metadata name. Resolve the owning declaration
+        // before consulting body binders, which can hold a separate accessor symbol.
+        if (accessorDeclaration.Parent?.Parent is IndexerDeclarationSyntax)
+            return TryResolveShallowAccessorSymbol(accessorDeclaration, out accessorSymbol);
+
         accessorSymbol = null;
 
         if (accessorDeclaration.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is { } propertyDeclaration &&

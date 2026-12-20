@@ -1,0 +1,99 @@
+using Raven.CodeAnalysis.Syntax;
+
+namespace Raven.CodeAnalysis.Tests;
+
+[Trait("Target", "Shared")]
+public sealed class MemberDeclarationLookupTests
+{
+    [Theory]
+    [InlineData("init() {}", MethodKind.Constructor)]
+    [InlineData("static init() {}", MethodKind.StaticConstructor)]
+    [InlineData("init {}", MethodKind.Constructor)]
+    [InlineData("static init {}", MethodKind.StaticConstructor)]
+    [InlineData("finally {}", MethodKind.Destructor)]
+    [InlineData("static func +(left: Box, right: int) -> Box => left", MethodKind.UserDefinedOperator)]
+    [InlineData("static func implicit(value: Box) -> string => \"box\"", MethodKind.Conversion)]
+    public void MemberBinderFindsTheDeclaredMethod(string source, MethodKind kind)
+    {
+        var (model, declaration, binder) = Bind($"class Box {{ {source} }}");
+        var member = Assert.Single(declaration.Members);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(binder.BindDeclaredSymbol(member));
+        Assert.Equal(kind, method.MethodKind);
+        Assert.Same(model.GetDeclaredSymbol(member), method);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OverloadedIndexerAccessorsKeepTheirOwningSymbols(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Box {
+                val self[index: int]: int { get => index }
+                var self[index: string]: string {
+                    get => index
+                    set {}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("IndexerIdentity", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var indexers = tree.GetRoot().DescendantNodes().OfType<IndexerDeclarationSyntax>().ToArray();
+        Assert.Equal(2, indexers.Length);
+        foreach (var syntax in indexers)
+        {
+            var accessors = syntax.AccessorList!.Accessors;
+            var getter = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(accessors[0]));
+            var property = Assert.IsAssignableFrom<PropertySymbol>(model.GetDeclaredSymbol(syntax));
+            Assert.Same(property.GetMethod, getter);
+            if (accessors.Count == 2)
+                Assert.Same(property.SetMethod, model.GetDeclaredSymbol(accessors[1]));
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Same(getter, model.GetDeclaredSymbol(accessors[0]));
+        }
+    }
+
+    [Fact]
+    public void OverloadsAndAccessorsResolveByDeclaration()
+    {
+        var (model, declaration, binder) = Bind("""
+            class Box {
+                field storage: int = 0
+                func Read(index: int) -> int => index
+                func Read(index: string) -> string => index
+                var Value: int { get => storage; set => storage = value }
+                val self[index: int]: int { get => index }
+                event Changed: System.Action {
+                    add {}
+                    remove {}
+                }
+            }
+            """);
+        var nodes = declaration.DescendantNodes().Where(node => node is MethodDeclarationSyntax
+            or PropertyDeclarationSyntax or IndexerDeclarationSyntax or EventDeclarationSyntax
+            or AccessorDeclarationSyntax or VariableDeclaratorSyntax).ToArray();
+        Assert.Equal(11, nodes.Length);
+        foreach (var node in nodes)
+        {
+            var symbol = binder.BindDeclaredSymbol(node);
+            Assert.NotNull(symbol);
+            Assert.Same(model.GetDeclaredSymbol(node), symbol);
+        }
+    }
+
+    private static (SemanticModel, ClassDeclarationSyntax, TypeMemberBinder) Bind(string source)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("MemberLookup", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(tree.GetRoot().Members.OfType<ClassDeclarationSyntax>());
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        return (model, declaration, new TypeMemberBinder(model.GetBinder(declaration), type));
+    }
+}

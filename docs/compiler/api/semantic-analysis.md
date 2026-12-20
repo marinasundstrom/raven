@@ -1043,6 +1043,13 @@ extension indexers with expression bodies or explicit accessors.
 `SemanticModel.GetDiagnostics()` reports the missing type once at the parameter
 name and independently flags a disallowed binding keyword at its own span.
 
+### Indexer declaration identity
+
+For overloaded indexers, `GetDeclaredSymbol` distinguishes declarations by
+syntax tree and span. Querying the getter or setter first returns the same
+method instance as the owning indexer’s `GetMethod` or `SetMethod`.
+Requesting diagnostics before or after lookup preserves that identity.
+
 ### Explicit interface indexer symbols
 
 Source explicit-interface indexers record `ExplicitInterfaceImplementations` on

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declared member lookup and preserve indexer accessor identity (2026-12-20)
+
+Both type member binders look up candidates by name and check the declaring
+syntax. Accessors resolve through their owning member without collecting
+temporary candidate arrays. The C# semantic model resolves indexers and
+their accessors by declaration before consulting body binders.
+
+The initial tests exposed a missing static constructor and inconsistent
+indexer getter identity. All 243 focused cases, including ten lookup cases,
+and 7,444 parity cases passed with identical test names on .NET 11 using
+both the C# host and the host with the Raven binder substituted. The Raven
+binder assembly passed IL verification. The semantic model still runs in
+C# in both configurations.
+
 ## Verify generic pattern captures in the .NET emitter (2026-12-20)
 
 The Raven member binder exposed an invalid store to a class-constrained
