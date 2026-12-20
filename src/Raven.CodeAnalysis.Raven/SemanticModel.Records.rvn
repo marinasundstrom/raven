@@ -1,0 +1,218 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func RegisterRecordValueMembers(declaration: TypeDeclarationSyntax, binder: ClassDeclarationBinder) {
+        let owner: SourceNamedTypeSymbol = binder.ContainingSymbol else {
+            return
+        }
+        if !owner.IsRecord {
+            return
+        }
+
+        let boolType = Compilation.GetSpecialType(SpecialType.System_Boolean)
+        let intType = Compilation.GetSpecialType(SpecialType.System_Int32)
+        let objectType = Compilation.GetSpecialType(SpecialType.System_Object)
+        let stringType = Compilation.GetSpecialType(SpecialType.System_String)
+        let systemType = Compilation.GetSpecialType(SpecialType.System_Type)
+        let unitType = Compilation.GetSpecialType(SpecialType.System_Unit)
+        let ns = NamespaceSymbolExtensions.AsSourceNamespace(binder.CurrentNamespace)
+        let location = declaration.GetLocation()
+        let references = Array.Empty<SyntaxReference>()
+        if objectType is null || boolType is null || intType is null ||
+            unitType is null || stringType is null || systemType is null {
+            return
+        }
+
+        let equalsObject: MethodSymbol = objectType.GetMembers("Equals").OfType<MethodSymbol>().FirstOrDefault(
+            static func(method) => method.Parameters.Length == 1 &&
+                method.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object) else {
+            return
+        }
+        let getHashCode: MethodSymbol = objectType.GetMembers("GetHashCode").OfType<MethodSymbol>().FirstOrDefault(
+            static func(method) => method.Parameters.Length == 0) else {
+            return
+        }
+
+        if !owner.IsValueType && !owner.GetMembers("EqualityContract").OfType<PropertySymbol>().Any() {
+            let baseGetter: MethodSymbol? = if let parent: NamedTypeSymbol = owner.BaseType {
+                parent.GetMembers("EqualityContract").OfType<PropertySymbol>().FirstOrDefault()?.GetMethod
+            } else {
+                null
+            }
+            let access = if owner.IsClosed && baseGetter is null {
+                Accessibility.Private
+            } else {
+                Accessibility.ProtectedAndProtected
+            }
+            let contract = SourcePropertySymbol("EqualityContract", systemType, owner, owner, ns,
+                [location], references, declaredAccessibility: access)
+            let getter = SourceMethodSymbol("get_EqualityContract", systemType,
+                ImmutableArray<SourceParameterSymbol>.Empty, contract, owner, ns, [location], references,
+                isStatic: false, methodKind: MethodKind.PropertyGet, declaredAccessibility: access,
+                isVirtual: !owner.IsClosed || baseGetter is not null, isOverride: baseGetter is not null)
+            if let inherited: MethodSymbol = baseGetter {
+                getter.SetOverriddenMethod(inherited)
+            }
+            contract.SetAccessors(getter, null)
+        }
+
+        let comparisonType: TypeSymbol = if owner.IsValueType then owner else owner.GetNullableType()
+        if !SynthesizedMemberSignatures.HasMethod(owner, "Equals", MethodKind.Ordinary, owner) &&
+            !SynthesizedMemberSignatures.HasMethod(owner, "Equals", MethodKind.Ordinary, comparisonType) {
+            let typed = SourceMethodSymbol("Equals", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false,
+                isVirtual: !owner.IsValueType && !owner.IsClosed, methodKind: MethodKind.Ordinary,
+                declaredAccessibility: Accessibility.Public)
+            typed.SetParameters([SourceParameterSymbol("other", comparisonType, typed, owner, ns, [location], references)])
+        }
+
+        if !owner.IsValueType && owner.BaseType is NamedTypeSymbol { SpecialType: not SpecialType.System_Object } baseRecord {
+            for member in baseRecord.GetMembers("Equals") {
+                let candidate: MethodSymbol = member else {
+                    continue
+                }
+                if !SynthesizedMemberSignatures.HasRecordSelfSignature(candidate, baseRecord) {
+                    continue
+                }
+                let input = candidate.Parameters[0].Type
+                if !SynthesizedMemberSignatures.HasMethod(owner, "Equals", MethodKind.Ordinary, input) {
+                    let bridge = SourceMethodSymbol("Equals", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+                        owner, owner, ns, [location], references, isStatic: false,
+                        methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public,
+                        isOverride: true, isSealed: true)
+                    bridge.SetParameters([SourceParameterSymbol("other", input, bridge, owner, ns, [location], references)])
+                    bridge.SetOverriddenMethod(candidate)
+                }
+                break
+            }
+        }
+
+        if !SynthesizedMemberSignatures.HasMethod(owner, "Equals", MethodKind.Ordinary, objectType) &&
+            !SynthesizedMemberSignatures.HasMethod(owner, "Equals", MethodKind.Ordinary, equalsObject.Parameters[0].Type) {
+            let equals = SourceMethodSymbol("Equals", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+                isOverride: true, declaredAccessibility: Accessibility.Public)
+            equals.SetOverriddenMethod(equalsObject)
+            equals.SetParameters([SourceParameterSymbol("obj", equalsObject.Parameters[0].Type, equals, owner,
+                ns, [location], references)])
+        }
+
+        if !SynthesizedMemberSignatures.HasMethod(owner, "GetHashCode", MethodKind.Ordinary) {
+            let hash = SourceMethodSymbol("GetHashCode", intType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+                isOverride: true, declaredAccessibility: Accessibility.Public)
+            hash.SetOverriddenMethod(getHashCode)
+        }
+
+        if Compilation.Options.SynthesizeStructuralToString &&
+            !SynthesizedMemberSignatures.HasMethod(owner, "ToString", MethodKind.Ordinary) {
+            let display = SourceMethodSymbol("ToString", stringType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+                isOverride: true, declaredAccessibility: Accessibility.Public)
+            display.SetOverriddenMethod(GetObjectToStringMethod())
+        }
+
+        if Compilation.Options.SynthesizeStructuralToString &&
+            Compilation.GetTypeByMetadataName("System.Text.StringBuilder") is NamedTypeSymbol builderType &&
+            !SynthesizedMemberSignatures.HasMethod(owner, "PrintMembers", MethodKind.Ordinary, builderType) {
+            let basePrint: MethodSymbol? = if owner.IsValueType {
+                null
+            } else {
+                SynthesizedMemberSignatures.FindPrintMembers(owner.BaseType, builderType)
+            }
+            let access = if owner.IsValueType || owner.IsClosed && basePrint is null {
+                Accessibility.Private
+            } else {
+                Accessibility.ProtectedAndProtected
+            }
+            let printMembers = SourceMethodSymbol("PrintMembers", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+                isVirtual: !owner.IsValueType && (!owner.IsClosed || basePrint is not null),
+                isOverride: basePrint is not null, declaredAccessibility: access)
+            printMembers.SetParameters([SourceParameterSymbol("builder", builderType, printMembers, owner,
+                ns, [location], references)])
+            if let inherited: MethodSymbol = basePrint {
+                printMembers.SetOverriddenMethod(inherited)
+            }
+        }
+
+        SynthesizeRecordOperator("op_Equality", owner, comparisonType, boolType, ns, location)
+        SynthesizeRecordOperator("op_Inequality", owner, comparisonType, boolType, ns, location)
+        if !owner.RecordProperties.IsDefaultOrEmpty && !HasDeconstruct(owner) {
+            SynthesizeDeconstructMethod(declaration, binder, owner, GetRecordValueProperties(owner))
+        }
+
+        if !HasCopyConstructor(owner) {
+            let access = if owner.IsValueType {
+                Accessibility.Internal
+            } else if owner.IsClosed {
+                Accessibility.Private
+            } else {
+                Accessibility.ProtectedAndProtected
+            }
+            let copy = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Constructor,
+                declaredAccessibility: access)
+            copy.SetParameters([SourceParameterSymbol("other", owner, copy, owner, ns, [location], references)])
+            copy.MarkRecordCopyConstructor()
+        }
+
+        if owner.IsValueType {
+            return
+        }
+
+        let cloneName = Compilation.RuntimeRecordCloneMethodName
+        if !SynthesizedMemberSignatures.HasMethod(owner, cloneName, MethodKind.Ordinary) {
+            let baseClone: MethodSymbol? = if let parent: NamedTypeSymbol = owner.BaseType {
+                parent.GetMembers(cloneName).OfType<MethodSymbol>().FirstOrDefault(
+                    static func(method) => !method.IsStatic && method.Parameters.IsEmpty)
+            } else {
+                null
+            }
+            // One return type keeps the same virtual slot throughout a record hierarchy.
+            var result: NamedTypeSymbol = owner
+            while result.BaseType is NamedTypeSymbol parent &&
+                parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } {
+                result = parent
+            }
+            let derived = !ReferenceEquals(result, owner)
+            let clone = SourceMethodSymbol(cloneName, result, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+                isVirtual: derived || !owner.IsClosed, isOverride: derived, isAbstract: owner.IsAbstract,
+                declaredAccessibility: Accessibility.Public)
+            if let inherited: MethodSymbol = baseClone {
+                clone.SetOverriddenMethod(inherited)
+            }
+        }
+    }
+
+    private static func SynthesizeRecordOperator(name: string, owner: SourceNamedTypeSymbol, parameterType: TypeSymbol,
+        boolType: TypeSymbol, ns: SourceNamespaceSymbol?, location: Location) {
+        if SynthesizedMemberSignatures.HasMethod(owner, name, MethodKind.UserDefinedOperator, owner, owner) {
+            return
+        }
+
+        let method = SourceMethodSymbol(name, boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [location], [], isStatic: true, methodKind: MethodKind.UserDefinedOperator,
+            declaredAccessibility: Accessibility.Public)
+        method.SetParameters([
+            SourceParameterSymbol("left", parameterType, method, owner, ns, [location], []),
+            SourceParameterSymbol("right", parameterType, method, owner, ns, [location], [])
+        ])
+    }
+
+    private static func HasCopyConstructor(owner: SourceNamedTypeSymbol) -> bool {
+        for constructor in owner.InstanceConstructors {
+            if SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, owner) {
+                return true
+            }
+        }
+        return false
+    }
+}

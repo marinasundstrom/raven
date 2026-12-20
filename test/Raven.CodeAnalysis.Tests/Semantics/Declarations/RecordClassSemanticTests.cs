@@ -11,6 +11,52 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class RecordClassSemanticTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("func Equals<T>(other: Entity?) -> bool => false")]
+    [InlineData("func Equals(ref other: Entity) -> bool => false")]
+    public void RecordSynthesis_OverridesOnlyByValueNonGenericEquality(string overload)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open record Entity(Id: int) {
+                {{overload}}
+            }
+            record Item(Id: int) : Entity(Id)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().ToArray();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        var entity = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var bridge = Assert.Single(item.GetMembers("Equals").OfType<SourceMethodSymbol>().Where(m =>
+            m.IsOverride && m.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), entity)));
+        var target = Assert.IsAssignableFrom<MethodSymbol>(bridge.OverriddenMethod);
+        Assert.False(target.IsGenericMethod);
+        var parameter = Assert.Single(target.Parameters);
+        Assert.Equal(RefKind.None, parameter.RefKind);
+        Assert.Same(entity, parameter.Type.GetNonNullableType());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void RecordSynthesis_ByRefConstructorDoesNotReplaceCopyConstructor()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            record Item(Value: int) {
+                init(ref other: Item) : self(0) { }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var copies = item.InstanceConstructors.Where(m => m.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), item)).ToArray();
+        Assert.Single(copies, m => m.Parameters[0].RefKind == RefKind.Ref);
+        var copy = Assert.Single(copies, m => m.Parameters[0].RefKind == RefKind.None);
+        Assert.True(compilation.TryGetSynthesizedMethodBody(copy, BoundTreeView.Original, out _));
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
     public void DerivedRecordReusesInheritedPropertyInPositionalOrder(bool diagnosticsFirst)

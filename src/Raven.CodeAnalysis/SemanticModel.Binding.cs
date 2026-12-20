@@ -4750,8 +4750,6 @@ public partial class SemanticModel
         if (equalsObject is null || getHashCode is null)
             return;
 
-        var objectToString = GetObjectToStringMethod();
-
         if (!recordSymbol.IsValueType && !recordSymbol.GetMembers("EqualityContract").OfType<PropertySymbol>().Any())
         {
             var baseGetter = recordSymbol.BaseType?.GetMembers("EqualityContract")
@@ -4804,8 +4802,7 @@ public partial class SemanticModel
 
         if (!recordSymbol.IsValueType && recordSymbol.BaseType is { SpecialType: not SpecialType.System_Object } recordBase &&
             recordBase.GetMembers("Equals").OfType<MethodSymbol>().FirstOrDefault(candidate =>
-                !candidate.IsStatic && candidate.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type.GetNonNullableType(), recordBase)) is { } baseTypedEquals &&
+                SynthesizedMemberSignatures.HasRecordSelfSignature(candidate, recordBase)) is { } baseTypedEquals &&
             !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, baseTypedEquals.Parameters[0].Type))
         {
             var baseEqualsOverride = new SourceMethodSymbol("Equals", boolType,
@@ -4885,7 +4882,7 @@ public partial class SemanticModel
                 isOverride: true,
                 declaredAccessibility: Accessibility.Public);
 
-            toStringMethod.SetOverriddenMethod(objectToString);
+            toStringMethod.SetOverriddenMethod(GetObjectToStringMethod());
         }
 
         if (Compilation.Options.SynthesizeStructuralToString &&
@@ -4908,108 +4905,11 @@ public partial class SemanticModel
                 printMembers.SetOverriddenMethod(basePrint);
         }
 
-        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "op_Equality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
-        {
-            var equalsOperator = new SourceMethodSymbol(
-                "op_Equality",
-                boolType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.UserDefinedOperator,
-                declaredAccessibility: Accessibility.Public);
-
-            var leftParameter = new SourceParameterSymbol(
-                "left",
-                recordComparisonParameterType,
-                equalsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var rightParameter = new SourceParameterSymbol(
-                "right",
-                recordComparisonParameterType,
-                equalsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            equalsOperator.SetParameters(ImmutableArray.Create(leftParameter, rightParameter));
-        }
-
-        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "op_Inequality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
-        {
-            var notEqualsOperator = new SourceMethodSymbol(
-                "op_Inequality",
-                boolType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.UserDefinedOperator,
-                declaredAccessibility: Accessibility.Public);
-
-            var leftParameter = new SourceParameterSymbol(
-                "left",
-                recordComparisonParameterType,
-                notEqualsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var rightParameter = new SourceParameterSymbol(
-                "right",
-                recordComparisonParameterType,
-                notEqualsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            notEqualsOperator.SetParameters(ImmutableArray.Create(leftParameter, rightParameter));
-        }
+        SynthesizeRecordOperator("op_Equality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
+        SynthesizeRecordOperator("op_Inequality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
 
         if (!recordSymbol.RecordProperties.IsDefaultOrEmpty && !HasDeconstruct(recordSymbol))
-        {
-            var deconstructMethod = new SourceMethodSymbol(
-                "Deconstruct",
-                unitType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Public);
-
-            var deconstructProperties = GetRecordValueProperties(recordSymbol);
-            var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(deconstructProperties.Length);
-            foreach (var property in deconstructProperties)
-            {
-                var parameter = new SourceParameterSymbol(
-                    property.Name,
-                    property.Type,
-                    deconstructMethod,
-                    recordSymbol,
-                    namespaceSymbol,
-                    [location],
-                    references,
-                    refKind: RefKind.Out);
-
-                parameters.Add(parameter);
-            }
-
-            deconstructMethod.SetParameters(parameters.ToImmutable());
-        }
+            SynthesizeDeconstructMethod(classDecl, classBinder, recordSymbol, GetRecordValueProperties(recordSymbol));
 
         if (!HasCopyConstructor(recordSymbol))
         {
@@ -5039,10 +4939,13 @@ public partial class SemanticModel
             copyConstructor.MarkRecordCopyConstructor();
         }
 
-        if (!recordSymbol.IsValueType &&
-            !SynthesizedMemberSignatures.HasMethod(recordSymbol, Compilation.RuntimeRecordCloneMethodName, MethodKind.Ordinary))
+        if (recordSymbol.IsValueType)
+            return;
+
+        var cloneName = Compilation.RuntimeRecordCloneMethodName;
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, cloneName, MethodKind.Ordinary))
         {
-            var baseClone = recordSymbol.BaseType?.GetMembers(Compilation.RuntimeRecordCloneMethodName)
+            var baseClone = recordSymbol.BaseType?.GetMembers(cloneName)
                 .OfType<MethodSymbol>().FirstOrDefault(method => !method.IsStatic && method.Parameters.IsEmpty);
             // Keep one virtual slot across the hierarchy without requiring runtime
             // support for covariant return metadata. Callers cast back to their
@@ -5053,7 +4956,7 @@ public partial class SemanticModel
                 cloneReturnType = baseRecord;
             var hasRecordBase = !ReferenceEquals(cloneReturnType, recordSymbol);
             var clone = new SourceMethodSymbol(
-                Compilation.RuntimeRecordCloneMethodName,
+                cloneName,
                 cloneReturnType,
                 ImmutableArray<SourceParameterSymbol>.Empty,
                 recordSymbol,
@@ -5070,6 +4973,20 @@ public partial class SemanticModel
             if (baseClone is not null)
                 clone.SetOverriddenMethod(baseClone);
         }
+    }
+
+    private static void SynthesizeRecordOperator(string name, SourceNamedTypeSymbol owner, TypeSymbol parameterType,
+        TypeSymbol boolType, SourceNamespaceSymbol? ns, Location location)
+    {
+        if (SynthesizedMemberSignatures.HasMethod(owner, name, MethodKind.UserDefinedOperator, owner, owner))
+            return;
+
+        var method = new SourceMethodSymbol(name, boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [location], [], isStatic: true, methodKind: MethodKind.UserDefinedOperator,
+            declaredAccessibility: Accessibility.Public);
+        method.SetParameters(ImmutableArray.Create(
+            new SourceParameterSymbol("left", parameterType, method, owner, ns, [location], []),
+            new SourceParameterSymbol("right", parameterType, method, owner, ns, [location], [])));
     }
 
     private static bool HasDeconstruct(SourceNamedTypeSymbol typeSymbol, ImmutableArray<SourcePropertySymbol>? deconstructProperties = null)
@@ -5159,13 +5076,7 @@ public partial class SemanticModel
     {
         foreach (var constructor in typeSymbol.InstanceConstructors)
         {
-            if (constructor.IsStatic)
-                continue;
-
-            if (constructor.Parameters.Length != 1)
-                continue;
-
-            if (SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type.GetNonNullableType(), typeSymbol))
+            if (SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, typeSymbol))
                 return true;
         }
 

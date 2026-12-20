@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port record member synthesis and align equality and copy overloads (2026-12-20)
+
+The shared binder selects non-generic instance methods with one by-value
+record parameter for base equality and copying. The generated clone body
+and .NET constructor prelude apply the same check. Both sources reuse the
+deconstruction helper and one operator factory. Object.ToString lookup now
+runs only when generating the override.
+
+All four added tests failed before the fix, including a clone emission
+failure for a by-reference constructor. The original 118 focused cases
+still pass. The C# and IL-verified Raven hybrid runs matched on 122 focused,
+348 adjacent and 7,494 parity cases on .NET 11. The hybrid routed record
+member registration, operator synthesis, copy detection, signature matching
+and clone body creation through Raven. Native neoCLR execution and standalone
+bootstrapping remain unverified.
+
 ## Port primary constructors, promoted properties and deconstruction (2026-12-20)
 
 Both sources reuse the constructor declared at the same syntax tree and span.

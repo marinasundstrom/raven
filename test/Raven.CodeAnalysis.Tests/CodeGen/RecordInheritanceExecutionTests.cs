@@ -5,6 +5,31 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class RecordInheritanceExecutionTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void RecordSynthesis_DotNetCloneSkipsByRefConstructor()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open record Entity(Id: int) {
+                init(ref other: Entity) : self(0) { }
+            }
+            record Item(Id: int, Name: string) : Entity(Id)
+            public class Probe {
+                static func Run() -> bool {
+                    let original: Entity = Item(42, "first")
+                    let copy = original with { }
+                    return copy.Id == 42 && copy is Item && !System.Object.ReferenceEquals(original, copy)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RecordCopyOverload", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Theory]
     [InlineData("abstract override func ToString() -> string")]
     [InlineData("override func ToString() -> string => \"base\"")]

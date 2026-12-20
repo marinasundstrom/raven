@@ -3,6 +3,13 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class SynthesizedMemberSignatures {
+    internal static func HasRecordSelfSignature(method: MethodSymbol, owner: NamedTypeSymbol) -> bool {
+        let parameters = method.Parameters
+        return !method.IsStatic && !method.IsGenericMethod && parameters.Length == 1 &&
+            parameters[0].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), owner)
+    }
+
     internal static func HasMethod(type: SourceNamedTypeSymbol, name: string, kind: MethodKind, params parameters: TypeSymbol[]) -> bool {
         for member in type.GetMembers(name) {
             if member is MethodSymbol method && Matches(method, kind, parameters) {

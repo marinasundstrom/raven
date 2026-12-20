@@ -10,8 +10,8 @@ internal static partial class SynthesizedMethodBodyFactory
 {
     internal static BoundBlockStatement CreateRecordCloneBody(NamedTypeSymbol type)
     {
-        var copy = type.Constructors.Single(constructor => constructor.Parameters.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type));
+        var copy = type.Constructors.Single(constructor =>
+            SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, type));
         return new BoundBlockStatement([new BoundReturnStatement(new BoundObjectCreationExpression(
             copy, [new BoundSelfExpression(type)]))]);
     }

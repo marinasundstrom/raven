@@ -8,8 +8,8 @@ import Raven.CodeAnalysis.Symbols.*
 
 internal static partial class SynthesizedMethodBodyFactory {
     internal static func CreateRecordCloneBody(type: NamedTypeSymbol) -> BoundBlockStatement {
-        let copy = type.Constructors.Single(constructor => constructor.Parameters.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type))
+        let copy = type.Constructors.Single(constructor =>
+            SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, type))
         return BoundBlockStatement([BoundReturnStatement(BoundObjectCreationExpression(
             copy, [BoundSelfExpression(type)]))])
     }

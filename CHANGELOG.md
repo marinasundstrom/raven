@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed derived record equality selecting a generic or by-reference `Equals`
+  overload. A constructor taking the record by reference no longer suppresses
+  the copy constructor or breaks `with` during emission.
+
 - Fixed missing `RAV0330` diagnostics when a concrete type nested in an
   interface omits a required abstract or interface member.
 

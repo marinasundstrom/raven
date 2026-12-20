@@ -14,6 +14,20 @@ then passes the right operand (including null) to typed equality. Inequality
 negates equality. This allows authored equality to decide how to handle null,
 as in C#.
 
+## Selecting equality and copy members
+
+The binder uses `SynthesizedMemberSignatures.HasRecordSelfSignature` to
+select the base equality override and recognize copy constructors. Candidates
+must be non-static and non-generic with exactly one by-value parameter of
+the owning type. Nullable reference annotations do not change that signature.
+Clone synthesis and .NET base constructor emission use the same test. This
+keeps an overload such as `init(ref other: Entity)` available for explicit
+calls without passing a value to a constructor that needs a reference.
+
+`RecordClassSemanticTests` checks the override target and both constructor
+signatures. `RecordInheritanceExecutionTests` copies a derived record through
+a base reference on .NET and checks its runtime type, state and identity.
+
 ## Record copying (2026-11-01)
 
 Record classes now synthesize a public parameterless clone operation. Open roots

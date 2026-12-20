@@ -9942,7 +9942,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
         foreach (var ctor in receiverType.InstanceConstructors)
         {
-            if (ctor.IsStatic || ctor.Parameters.Length != 1)
+            if (ctor.IsStatic || ctor.Parameters.Length != 1 || ctor.Parameters[0].RefKind != RefKind.None)
                 continue;
 
             if (!SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, receiverType))
