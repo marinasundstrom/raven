@@ -10,6 +10,33 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ExpressionTreeCodeGenTests
 {
     [Fact]
+    public void DotNet_LambdaReturnedAsObjectRemainsCallable()
+    {
+        const string code = """
+            import System.*
+
+            class Factory {
+                static func Build() -> object {
+                    return (value: int) => value + 1
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("boxed-lambda", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Factory", throwOnError: true)!.GetMethod("Build")!;
+        var callback = Assert.IsAssignableFrom<Delegate>(build.Invoke(null, null));
+        Assert.Equal(42, callback.DynamicInvoke(41));
+    }
+
+    [Fact]
     public void DotNet_ExpressionTreePreservesParameterIdentityOrderAndCapturedValues()
     {
         const string code = """

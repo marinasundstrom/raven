@@ -1,30 +1,20 @@
-using Raven.CodeAnalysis.Symbols;
-
 namespace Raven.CodeAnalysis;
 
 internal sealed partial class Lowerer : ExpressionTreeLoweringServices
 {
     private BoundExpression? LowerExpressionTree(BoundConversionExpression conversion, BoundFunctionExpression lambda)
     {
-        if (conversion.Type is not { } target)
+        if (conversion.Type is not { } target || !ExpressionTreeTypes.TryGetDelegateType(target, out var callback))
             return null;
 
-        if (!ExpressionTreeTypes.TryGetDelegateType(target, out var callback))
-        {
-            callback = lambda.DelegateType as NamedTypeSymbol;
-            if (callback?.GetDelegateInvokeMethod() is null)
-                return null;
-        }
-
-        var compilation = GetCompilation();
-        var expression = compilation.GetTypeByMetadataName("System.Linq.Expressions.Expression");
-        var parameter = compilation.GetTypeByMetadataName("System.Linq.Expressions.ParameterExpression");
-        var systemType = compilation.GetSpecialType(SpecialType.System_Type);
+        var expression = _context.ExpressionFactoryType;
+        var parameter = _context.ExpressionParameterType;
+        var systemType = _context.GetSpecialType(SpecialType.System_Type);
         if (expression is null || parameter is null || systemType.TypeKind == TypeKind.Error)
             return null;
 
         return new ExpressionTreeLowering(this, expression, parameter, systemType,
-            compilation.GetSpecialType(SpecialType.System_String), compilation.UnitTypeSymbol)
+            _context.GetSpecialType(SpecialType.System_String), _context.UnitTypeSymbol)
             .Lower(lambda, callback, target);
     }
 
@@ -32,8 +22,8 @@ internal sealed partial class Lowerer : ExpressionTreeLoweringServices
         => CreateTempLocal(name, type, isMutable: false);
 
     TypeSymbol ExpressionTreeLoweringServices.ArrayOf(TypeSymbol element)
-        => GetCompilation().CreateArrayTypeSymbol(element, 1);
+        => _context.CreateArrayTypeSymbol(element, 1, null);
 
     Conversion ExpressionTreeLoweringServices.Classify(TypeSymbol source, TypeSymbol target)
-        => GetCompilation().ClassifyConversion(source, target);
+        => _context.Operators.ClassifyConversion(source, target, includeUserDefined: true);
 }

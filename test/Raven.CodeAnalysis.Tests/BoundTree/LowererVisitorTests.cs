@@ -19,6 +19,9 @@ internal sealed class LowererTestContext : LoweringContext
     public NamedTypeSymbol? GetDisposalType(string metadataName, string? assemblyName = null) => null;
     public NamedTypeSymbol GetSpecialType(SpecialType specialType) => Operators.GetSpecialType(specialType);
     public Targets.LockMethods? GetLockMethods() => null;
+    public NamedTypeSymbol? ExpressionFactoryType => throw new NotSupportedException();
+    public NamedTypeSymbol? ExpressionParameterType => throw new NotSupportedException();
+    public TypeSymbol CreateArrayTypeSymbol(TypeSymbol elementType, int rank, int? fixedLength) => throw new NotSupportedException();
 }
 
 [Trait("Target", "Shared")]
@@ -28,6 +31,20 @@ public sealed class LowererVisitorTests
     private readonly MethodSymbol _owner = Make<MethodSymbol>(SymbolKind.Method, "Owner");
 
     public LowererVisitorTests() => Set(_owner, "get_IsAsync", false);
+
+    [Fact]
+    public void ObjectConversionSkipsExpressionTreeFactories()
+    {
+        ConversionLoweringServices visitor = new Lowerer(_owner, _types, null);
+        var target = Named("Core", "System.Object");
+        Set(target, "get_Arity", 0);
+        var callback = Make<NamedTypeSymbol>(SymbolKind.Type, "Callback", TypeKind.Delegate);
+        var result = _types.UnitTypeSymbol;
+        var lambda = new BoundFunctionExpression([], result, new BoundUnitExpression(result), _owner, callback, [], []);
+        var conversion = new BoundConversionExpression(lambda, target, new Conversion(isReference: true));
+
+        Assert.Null(visitor.TryRewriteExpressionTree(conversion, lambda));
+    }
 
     [Theory]
     [InlineData(true)]

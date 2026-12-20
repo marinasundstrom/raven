@@ -12,6 +12,12 @@ internal interface LoweringContext : UseLoweringServices {
     val LoweringTrace: ILoweringTraceSink? { get; }
 
     func GetLockMethods() -> LockMethods?
+
+    val ExpressionFactoryType: NamedTypeSymbol? { get; }
+
+    val ExpressionParameterType: NamedTypeSymbol? { get; }
+
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int, fixedLength: int?) -> TypeSymbol
 }
 
 internal partial class Lowerer : BlockLoweringServices, ScopeExitServices, ObjectCreationLoweringServices {

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- On .NET, a lambda returned as `object` now remains a callable delegate.
+  Only a conversion to `Expression<TDelegate>` builds an expression tree.
+
 - Preserve a lambda block’s scope when lowering it as a statement and
   converting it back to an expression.
 

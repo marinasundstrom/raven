@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lambda conversions and expression tree dispatch (2026-12-20)
+
+Port conversion dispatch and expression tree services to the Raven visitor.
+Check the destination before looking up expression factories. The prior
+delegate fallback returned an expression tree for a lambda converted to
+object. A .NET runtime test reproduced that result and now invokes the
+returned delegate successfully. Both visitors use the lowering context for
+factory types, array construction and conversion classification.
+
+On .NET 11, 7,121 C# parity cases and 161 focused tests passed. The isolated
+Raven visitor passed IL verification and 223 shared cases with the current
+loop helper and earlier Raven snapshot. The shared regression checks that
+an object conversion never requests expression tree factories. Full Raven
+host execution and native neoCLR execution remain pending.
+
 ## Block, propagation and resource lowering visitors (2026-12-20)
 
 Port block and conditional statement dispatch, scope-exit cleanup services,

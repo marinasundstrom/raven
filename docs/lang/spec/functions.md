@@ -781,5 +781,9 @@ not merely the source name `Expression`. A user type named `Expression<T>` in
 another namespace does not receive this conversion. Aliases to the framework
 expression type and its delegate argument preserve their meaning.
 
+A lambda with an inferred delegate type retains that callable value when
+converted to `object`. To pass a tree through an `object` parameter, first
+assign the lambda to an `Expression<TDelegate>` variable.
+
 See [feature meaning](../feature-meaning.md#expression-trees-represent-typed-operations-as-data)
 for the distinction between callable values and inspectable operation graphs.

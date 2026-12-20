@@ -9,5 +9,5 @@ internal sealed partial class Lowerer : ConversionLoweringServices
         => LowerExpressionTree(node, lambda);
 
     Conversion ConversionLoweringServices.ClassifyArgument(TypeSymbol source, TypeSymbol destination)
-        => GetCompilation().ClassifyConversion(source, destination, includeUserDefined: false);
+        => _context.Operators.ClassifyConversion(source, destination, includeUserDefined: false);
 }
