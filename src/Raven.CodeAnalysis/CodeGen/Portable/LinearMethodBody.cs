@@ -1751,8 +1751,17 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     Add(indexGetter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(indexGetter), Syntax(expression), method: indexGetter); return true;
                 case BoundCollectionExpression collection when SupportedArray(collection.Type):
                     return ArrayLiteral((IArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression));
+                case BoundCollectionExpression { Type: INamedTypeSymbol { TypeArguments: [var itemType] } view } literal
+                    when capabilities?.AllowsSpanLiteral(view) == true:
+                    // Reuse ordinary array construction and the library's checked array-to-view conversion.
+                    var backingType = model.Compilation.CreateArrayTypeSymbol(itemType);
+                    var toView = model.Compilation.ClassifyConversion(backingType, view);
+                    if (!SupportedArray(backingType) || !toView.IsImplicit || !toView.IsUserDefined)
+                        return Reject("span literal requires an implicit array conversion", Syntax(expression));
+                    var backing = new BoundCollectionExpression(backingType, literal.Elements);
+                    return LowerValue(new BoundConversionExpression(backing, view, toView));
                 case BoundEmptyCollectionExpression { Type: INamedTypeSymbol emptyType } empty
-                    when capabilities?.AllowsDefaultEmptyCollection(emptyType) == true:
+                    when capabilities?.AllowsSpanLiteral(emptyType) == true:
                     return LowerValue(new BoundDefaultValueExpression(empty.Type));
                 case BoundEmptyCollectionExpression empty when SupportedArray(empty.Type):
                     return ArrayLiteral((IArrayTypeSymbol)empty.Type, [], Syntax(expression));

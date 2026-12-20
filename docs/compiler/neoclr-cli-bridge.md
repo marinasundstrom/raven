@@ -1,3 +1,12 @@
+> **Span literals on neoCLR, 2026-12-20.** The binder recognizes the
+> canonical Span names and produces a collection with the declared view type.
+> The neoCLR capability admits the two source-core or explicitly tagged
+> borrowed types. Portable lowering creates a backing array and reuses the
+> target library's implicit conversion. Empty literals still produce default
+> views. The array implementation limits on spreads and comprehensions remain.
+> No new CLI encoding, metadata tag, runtime setting or .NET emission policy.
+> The native byte-copy fixture exercises both types across System.Runtime.
+
 > **Borrowed views, 2026-12-20.** The neoCLR Runtime Contract keeps
 > `RuntimeHelpers.GetSlice<T>` and requires a ref-like `System.Span<T>` with
 > the array element type. The semantic model exposes that type for array

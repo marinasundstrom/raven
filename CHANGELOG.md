@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: Restore nonempty Span and ReadOnlySpan literals on neoCLR
+  after the borrowed type rename. The portable emitter uses an array and
+  the library's implicit conversion. Empty literals still use default.
+
 - 2026-12-20: Rename neoCLR borrowed types to System.Span<T> and
   System.ReadOnlySpan<T>. Rebuild native consumers with matching metadata
   tools and libraries. Slice methods and .NET array copies are unchanged.

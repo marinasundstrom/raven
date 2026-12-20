@@ -1,3 +1,9 @@
+> **neoCLR development, 2026-12-20.** The array range helper and Runtime
+> Contract settings are unchanged. The span literal capability covers empty
+> and populated collections. Nonempty literals require supported arrays and
+> an implicit user-defined array conversion on the selected view. The binder
+> retains the span type. See [native lowering](neoclr-cli-bridge.md).
+
 # Runtime Contracts
 
 ## Generic function signatures under investigation
