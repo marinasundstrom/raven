@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable safe casts, pattern values and runtime type queries (2026-12-20)
+
+Moved value-producing `as`, `is` and runtime `typeof` lowering into matching
+C# and Raven `LinearTypeTests` helpers. Safe casts reuse the pattern receiver’s
+storage and target checks. Discard declarations test the operand directly.
+Other patterns use the existing branch callback. Runtime type queries still
+resolve the configured contract through the target.
+
+On .NET 11 the 207-test baseline, 278 focused C# tests and 7,419 C# parity
+tests passed. The 13 new component tests also passed against isolated Raven.
+Both Raven assemblies passed IL verification. The hybrid compiler passed 265
+focused tests with 108 references redirected across the ported components.
+A subsequent seven-test reference capability run passed on both compilers,
+including a source-level safe cast with each required capability removed in
+turn. These are compiler tests on .NET, without a native neoCLR run or a full
+Raven self-rebuild.
+
 ## Portable tuple and object construction (2026-12-20)
 
 Moved tuple construction, synthesized value defaults and source and external

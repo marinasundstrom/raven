@@ -83,6 +83,24 @@ public class ReferenceOperationCapabilityTests
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void SafeCastRequiresBothTypeTestAndReferenceConversion()
+    {
+        var app = Compilation.Create("SafeCastAdmission", [SyntaxTree.ParseText("""
+            static class Consumer {
+                static func Read(value: object?) -> string? => value as string
+            }
+            """)], TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(app.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = app.SyntaxTrees[0].GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = (MethodSymbol)app.GetSemanticModel(syntax.SyntaxTree).GetDeclaredSymbol(syntax)!;
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, ReferenceCapabilities()));
+        Assert.False(plan!.TryLowerBody(app, _ => false, out _, out _, ReferenceCapabilities(LinearInstructionKind.ReferenceConvert)));
+        Assert.False(plan.TryLowerBody(app, _ => false, out _, out _, ReferenceCapabilities(LinearInstructionKind.TypeTest)));
+        Assert.True(plan.TryLowerBody(app, _ => false, out _, out var failure, ReferenceCapabilities()), failure?.Detail);
+    }
+
+    [Fact]
     public void NullComparisonAndDiscardTypeTestRequireCapabilities()
     {
         var app = Compilation.Create("ReferenceAdmission", [SyntaxTree.ParseText("""
@@ -99,15 +117,16 @@ public class ReferenceOperationCapabilityTests
             }
             """)], TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(app.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        EmissionCapabilities Capabilities(LinearInstructionKind? excluded = null) => new(Enum.GetValues<EmissionPrimitiveType>(),
+        var syntax = app.SyntaxTrees[0].GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = (MethodSymbol)app.GetSemanticModel(syntax.SyntaxTree).GetDeclaredSymbol(syntax)!;
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, ReferenceCapabilities()));
+        Assert.False(plan!.TryLowerBody(app, _ => false, out _, out _, ReferenceCapabilities(LinearInstructionKind.ReferenceIsNull)));
+        Assert.False(plan.TryLowerBody(app, _ => false, out _, out _, ReferenceCapabilities(LinearInstructionKind.TypeTest)));
+        Assert.True(plan.TryLowerBody(app, _ => false, out _, out var failure, ReferenceCapabilities()), failure?.Detail);
+    }
+
+    private static EmissionCapabilities ReferenceCapabilities(LinearInstructionKind? excluded = null) => new(Enum.GetValues<EmissionPrimitiveType>(),
             Enum.GetValues<LinearInstructionKind>().Where(kind => kind != excluded),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassSignatures: true, allowsExternalReferenceSignatures: true);
-        var syntax = app.SyntaxTrees[0].GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var method = (MethodSymbol)app.GetSemanticModel(syntax.SyntaxTree).GetDeclaredSymbol(syntax)!;
-        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, Capabilities()));
-        Assert.False(plan!.TryLowerBody(app, _ => false, out _, out _, Capabilities(LinearInstructionKind.ReferenceIsNull)));
-        Assert.False(plan.TryLowerBody(app, _ => false, out _, out _, Capabilities(LinearInstructionKind.TypeTest)));
-        Assert.True(plan.TryLowerBody(app, _ => false, out _, out var failure, Capabilities()), failure?.Detail);
-    }
 }

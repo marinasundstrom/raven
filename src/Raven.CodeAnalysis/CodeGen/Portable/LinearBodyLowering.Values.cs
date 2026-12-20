@@ -157,54 +157,12 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
             case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access when memberProperty.GetMethod is { } memberGetter && memberAccess.SupportsPropertyCall(memberGetter):
                 if (!PropertyReceiver(access.Receiver, memberGetter, Syntax(expression))) return false;
                 Add(memberGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(memberGetter, access.Receiver), Syntax(expression), method: memberGetter); return true;
-            case BoundAsExpression safeCast when
-                capabilities?.Allows(LinearInstructionKind.TypeTest) == true &&
-                capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
-                patterns.Receiver.UsesReferenceStorage(safeCast.Expression.Type) &&
-                TryType(safeCast.Type, false, out var safeCastType) && capabilities.Allows(safeCastType):
-                // Retain the single evaluated operand across the test. A failed
-                // test (including null) produces the nullable default, not a throw.
-                if (!LowerValue(safeCast.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                var castAccepted = instructions.DefineLabel();
-                var castComplete = instructions.DefineLabel();
-                Add(LinearInstructionKind.Duplicate, Syntax(expression));
-                instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: safeCast.Type.GetNonNullableType()));
-                Add(LinearInstructionKind.BranchTrue, Syntax(expression), castAccepted);
-                Add(LinearInstructionKind.Pop, Syntax(expression));
-                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: safeCast.Type));
-                Add(LinearInstructionKind.Branch, Syntax(expression), castComplete);
-                Add(LinearInstructionKind.Label, Syntax(expression), castAccepted);
-                instructions.Add(new(LinearInstructionKind.ReferenceConvert, Syntax(expression), Type: safeCast.Type));
-                Add(LinearInstructionKind.Label, Syntax(expression), castComplete);
-                return true;
-            case BoundIsPatternExpression { Pattern: BoundDeclarationPattern { Designator: BoundDiscardDesignator } tested } typeTest when
-                patterns.Receiver.CanTest(typeTest.Expression.Type, tested.DeclaredType):
-                if (!LowerValue(typeTest.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: tested.DeclaredType));
-                return true;
-            case BoundIsPatternExpression caseTest when capabilities?.AllowsCasePatterns == true:
-                var failedPattern = instructions.DefineLabel();
-                var completedPattern = instructions.DefineLabel();
-                if (!LowerPattern(caseTest.Expression, caseTest.Pattern, failedPattern, Syntax(expression), atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Boolean, Syntax(expression), 1);
-                Add(LinearInstructionKind.Branch, Syntax(expression), completedPattern);
-                Add(LinearInstructionKind.Label, Syntax(expression), failedPattern);
-                Add(LinearInstructionKind.Boolean, Syntax(expression), 0);
-                Add(LinearInstructionKind.Label, Syntax(expression), completedPattern);
-                return true;
-            case BoundTypeOfExpression typeOf when typeOf.SystemType.SpecialType != SpecialType.System_Int32 &&
-                capabilities?.Allows(LinearInstructionKind.LoadTypeToken) == true &&
-                model.Compilation.ResolveRuntimeTypeOfContract() is { } typeOfBinding:
-                if (typeOfBinding.Resolver.IsVirtual || typeOfBinding.Resolver.IsOverride ||
-                    typeOf.OperandType is NamedTypeSymbol { IsUnboundGenericType: true } ||
-                    !TryType(typeOf.OperandType, false, out var tokenType) || !capabilities.Allows(tokenType) ||
-                    !TrySignature(typeOfBinding.CurrentGetter, out var currentSignature) || !capabilities.Allows(currentSignature) ||
-                    !TrySignature(typeOfBinding.Resolver, out var resolverSignature) || !capabilities.Allows(resolverSignature))
-                    return Reject("unsupported runtime typeof contract or operand", Syntax(expression));
-                Add(LinearInstructionKind.Call, Syntax(expression), method: typeOfBinding.CurrentGetter);
-                instructions.Add(new(LinearInstructionKind.LoadTypeToken, Syntax(expression), Type: typeOf.OperandType));
-                Add(LinearBodyMembers.InstanceCallKind(typeOfBinding.Resolver), Syntax(expression), method: typeOfBinding.Resolver);
-                return true;
+            case BoundAsExpression safeCast:
+                return typeTests.SafeCast(ref this, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary);
+            case BoundIsPatternExpression test:
+                return typeTests.Pattern(ref this, test, patterns.Receiver, Syntax(expression), atStatementBoundary);
+            case BoundTypeOfExpression typeOf:
+                return typeTests.RuntimeType(ref this, typeOf, model.Compilation, Syntax(expression));
             case BoundLiteralExpression { Value: (char or System.Text.Rune or GraphemeLiteralValue) and var characterValue } when
                 (model.Compilation.Options.UseGraphemeChar || characterValue is GraphemeLiteralValue) &&
                 LinearGrapheme.Text(characterValue) is { } characterText:
