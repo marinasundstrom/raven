@@ -1,0 +1,72 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private static readonly field TypeNameDiagnosticFormat: SymbolDisplayFormat =
+        SymbolDisplayFormat.MinimallyQualifiedFormat.WithGenericsOptions(
+            SymbolDisplayGenericsOptions.IncludeTypeParameters | SymbolDisplayGenericsOptions.IncludeVariance)
+
+    internal static func ValidateDelegateSignatureAccessibility(delegateSymbol: NamedTypeSymbol,
+        declaration: DelegateDeclarationSyntax, invoke: MethodSymbol, diagnostics: DiagnosticBag) -> () {
+        // Report diagnostics in the binder completing this declaration, even when discovery reused the symbol.
+        let name = delegateSymbol.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat)
+        ValidateTypeAccessibility(invoke.ReturnType, delegateSymbol.DeclaredAccessibility,
+            delegateSymbol.ContainingType, "delegate", name, "return", diagnostics,
+            declaration.ReturnType?.Type.GetLocation() ?? declaration.Identifier.GetLocation())
+        for i in 0..invoke.Parameters.Length {
+            let parameter = invoke.Parameters[i]
+            let syntax = declaration.ParameterList.Parameters[i]
+            ValidateTypeAccessibility(parameter.Type, delegateSymbol.DeclaredAccessibility,
+                delegateSymbol.ContainingType, "delegate", name, "parameter '${parameter.Name}'", diagnostics,
+                syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation())
+        }
+    }
+
+    internal static func ValidateTypeAccessibility(type: TypeSymbol, memberAccessibility: Accessibility,
+        containingType: NamedTypeSymbol?, memberKind: string, memberName: string, typeRole: string,
+        diagnostics: DiagnosticBag, location: Location) -> () {
+        if type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        let effective = AccessibilityUtilities.GetEffectiveAccessibility(memberAccessibility, containingType)
+        for inaccessible in AccessibilityUtilities.GetLessAccessibleConstituentTypes(type, effective) {
+            let display = inaccessible.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat)
+            DiagnosticBagExtensions.ReportTypeIsLessAccessibleThanMember(
+                diagnostics, typeRole, display, memberKind, memberName, location)
+        }
+    }
+
+    internal static func ValidateTypeParameterConstraintAccessibility(typeParameters: IEnumerable<TypeParameterSymbol>,
+        memberAccessibility: Accessibility, containingType: NamedTypeSymbol?, memberKind: string,
+        memberName: string, diagnostics: DiagnosticBag) -> () {
+        for parameter in typeParameters {
+            let typeParameter: SourceTypeParameterSymbol = parameter else {
+                continue
+            }
+
+            TypeParameterConstraintAnalyzer.ValidateStructuralConstraints(typeParameter, diagnostics)
+            let constraints = typeParameter.ConstraintTypes
+            let references = typeParameter.ConstraintTypeReferences
+            for i in 0..constraints.Length {
+                let location = if i < references.Length && references[i].GetSyntax() is TypeSyntax constraintSyntax {
+                    constraintSyntax.GetLocation()
+                } else {
+                    typeParameter.Locations.FirstOrDefault() ?? Location.None
+                }
+
+                ValidateTypeAccessibility(constraints[i], memberAccessibility, containingType,
+                    memberKind, memberName, "constraint", diagnostics, location)
+            }
+        }
+    }
+
+    private func ValidateTypeAccessibility(type: TypeSymbol, memberAccessibility: Accessibility,
+        memberKind: string, memberName: string, typeRole: string, location: Location) -> () =>
+        ValidateTypeAccessibility(type, memberAccessibility, _containingType, memberKind, memberName,
+            typeRole, _diagnostics, location)
+}

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member signature and constraint accessibility checks (2026-12-20)
+
+Matching TypeMemberBinder partials check delegate signatures, effective
+visibility and the constituent types of generic constraints. Both loops
+skip non-source parameters without allocating an OfType iterator and read
+constraint types and syntax references once per source parameter.
+
+The .NET 11 build passed. A temporary hybrid routed the three static
+validation methods through the IL-verified Raven partials. It passed the
+same 115 focused cases and 7,444 parity cases by name as C#. The surrounding
+member binder still runs in C#. No native neoCLR execution was attempted.
+
 ## Port sealed hierarchy binding and compare permitted type identities (2026-12-20)
 
 The C# and Raven binders now share the same rules for resolving permits,
