@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal open partial class TypeMemberBinder {
+    private static func FindInheritedMethod(model: SemanticModel, owner: NamedTypeSymbol, name: string, isStatic: bool,
+        parameters: (type: TypeSymbol, refKind: RefKind)[], typeParameters: ImmutableArray<TypeParameterSymbol>,
+        overrideReturnType: TypeSymbol?) -> MethodSymbol? {
+        var arguments: TypeSymbol[]? = null
+        var current = owner.BaseType
+        while let parent: NamedTypeSymbol = current {
+            // A partial base may declare its signature in a later syntax tree.
+            model.TryEnsureSourceTypeMemberSignatureDeclared(parent, name, out let lookupType)
+            for member in lookupType.GetMembers(name) {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+
+                if method.Arity != typeParameters.Length || method.IsStatic != isStatic ||
+                    method.Parameters.Length != parameters.Length || !method.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
+                    continue
+                }
+
+                if overrideReturnType is null && !AccessibilityUtilities.IsAccessible(method, owner) {
+                    continue
+                }
+
+                // Compare positions in the derived method's type parameter context.
+                let signature = if method.Arity == 0 {
+                    method
+                } else {
+                    let types = arguments ?? typeParameters.Cast<TypeSymbol>().ToArray()
+                    arguments = types
+                    method.Construct(types)
+                }
+
+                if !SignaturesMatch(signature, parameters) {
+                    continue
+                }
+
+                if let result: TypeSymbol = overrideReturnType {
+                    if !OverrideReturnTypesMatch(model.Compilation, signature.ReturnType, result) {
+                        continue
+                    }
+                }
+
+                return method
+            }
+
+            current = parent.BaseType
+        }
+
+        return null
+    }
+
+    private static func SignaturesMatch(existing: MethodSymbol, parameters: (type: TypeSymbol, refKind: RefKind)[]) -> bool {
+        let existingParameters = existing.Parameters
+        if existingParameters.Length != parameters.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            let existingParam = existingParameters[i]
+            let newParam = parameters[i]
+            if existingParam.RefKind != newParam.refKind {
+                return false
+            }
+
+            let existingType = StripNullableReference(existingParam.Type)
+            let newType = StripNullableReference(newParam.type)
+            if !SymbolEqualityComparer.Default.Equals(existingType, newType) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func OverrideReturnTypesMatch(compilation: Compilation, overriddenReturnType: TypeSymbol,
+        overridingReturnType: TypeSymbol) -> bool {
+        if overriddenReturnType.TypeKind == TypeKind.Error || overridingReturnType.TypeKind == TypeKind.Error {
+            return true
+        }
+
+        if compilation.SupportsCovariantMethodReturns &&
+            compilation.IsCovariantMethodReturn(overriddenReturnType, overridingReturnType) {
+            return true
+        }
+
+        // A stronger reference-return guarantee preserves the inherited CLR signature.
+        if overriddenReturnType is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } nullableBase &&
+            overridingReturnType.IsReferenceType && !overridingReturnType.IsNullable &&
+            TypesMatchForExplicitImplementation(nullableBase.UnderlyingType, overridingReturnType) {
+            return true
+        }
+
+        let overriddenProjection = overriddenReturnType.GetNullableAbiProjection()
+        let overridingProjection = overridingReturnType.GetNullableAbiProjection()
+        if overriddenProjection == NullableAbiProjection.NullableValueType ||
+            overridingProjection == NullableAbiProjection.NullableValueType {
+            if overriddenProjection != overridingProjection {
+                return false
+            }
+        } else if overriddenReturnType.IsNullable != overridingReturnType.IsNullable &&
+            !IsAnnotatedValueTypeProjection(overriddenReturnType) && !IsAnnotatedValueTypeProjection(overridingReturnType) {
+            return false
+        }
+
+        return ReturnTypesMatch(GetOverrideAbiType(overriddenReturnType), GetOverrideAbiType(overridingReturnType))
+    }
+
+    private static func IsAnnotatedValueTypeProjection(type: TypeSymbol) -> bool =>
+        type is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType &&
+            nullable.UnderlyingType.IsValueType
+
+    private static func GetOverrideAbiType(type: TypeSymbol) -> TypeSymbol {
+        return if type is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            nullable.UnderlyingType
+        } else {
+            type
+        }
+    }
+
+    private static func ReturnTypesMatch(candidateReturnType: TypeSymbol, interfaceReturnType: TypeSymbol) -> bool {
+        if TypesMatchForExplicitImplementation(candidateReturnType, interfaceReturnType) {
+            return true
+        }
+
+        return candidateReturnType.SpecialType == SpecialType.System_Unit && interfaceReturnType.SpecialType == SpecialType.System_Void ||
+            candidateReturnType.SpecialType == SpecialType.System_Void && interfaceReturnType.SpecialType == SpecialType.System_Unit
+    }
+
+    private static func TypesMatchForExplicitImplementation(existingType: TypeSymbol, newType: TypeSymbol) -> bool {
+        let existing = StripNullableReference(existingType)
+        let candidate = StripNullableReference(newType)
+        if existing.TypeKind == TypeKind.Error || candidate.TypeKind == TypeKind.Error {
+            return true
+        }
+
+        return existing.MetadataIdentityEquals(candidate) || SymbolEqualityComparer.Default.Equals(existing, candidate)
+    }
+}

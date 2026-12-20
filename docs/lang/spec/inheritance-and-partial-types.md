@@ -351,6 +351,18 @@ nullable value-type storage is not erased. This nullability adjustment retains t
 [the C# method override specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/classes#1565-override-methods).
 
 
+### Generic method hiding
+
+A derived method that hides an accessible base method without `new`
+produces warning `RAV0331`. The two signatures must have the same number
+of method type parameters. Their positions determine whether parameter
+types match, including inside constructed types. For example,
+`Read<U>(value: Box<U>)` hides `Read<T>(value: Box<T>)`. In contrast,
+`Read()` and `Read<T>()` are distinct overloads.
+
+An explicit interface implementation belongs to its interface slot.
+It cannot serve as a class method to hide or override.
+
 ### Generic and covariant method overrides
 
 Generic overrides match method type parameters by position, including occurrences

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed method hiding warnings (`RAV0331`) for generic methods. Renaming
+  a type parameter preserves the signature, while changing the number of
+  type parameters creates a distinct overload.
+
 - Fixed duplicate static constructors in static classes with field
   initializers, including partial declarations and explicit static initialization.
 

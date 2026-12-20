@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -1159,9 +1158,8 @@ internal partial class TypeMemberBinder : Binder
 
         if (explicitInterfaceType is null && isOverride)
         {
-            var candidate = FindOverrideCandidate(name, returnType, signatureArray, methodSymbol.TypeParameters);
-
-            var name2 = CreateSignature(name, returnType, signatureArray);
+            var candidate = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+                signatureArray, methodSymbol.TypeParameters, overrideReturnType: returnType);
 
             if (candidate is null || !candidate.IsVirtual)
             {
@@ -1188,7 +1186,8 @@ internal partial class TypeMemberBinder : Binder
 
         if (explicitInterfaceType is null && !isOverride && !hasOverrideModifier && !isExtensionContainer)
         {
-            var hiddenMember = FindHidingMethodCandidate(name, isStatic, signatureArray);
+            var hiddenMember = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+                signatureArray, methodSymbol.TypeParameters, overrideReturnType: null);
             ReportMemberHidingIfNeeded(hiddenMember, name, hasNewModifier, identifierToken.GetLocation());
         }
 
@@ -1458,33 +1457,6 @@ internal partial class TypeMemberBinder : Binder
         }
 
         return true;
-    }
-
-    private string CreateSignature(
-        string name,
-        TypeSymbol returnType,
-        (TypeSymbol type, RefKind refKind)[] signatureArray)
-    {
-        static string RefPrefix(RefKind refKind) => refKind switch
-        {
-            RefKind.None => string.Empty,
-            RefKind.Ref => "ref ",
-            RefKind.Out => "out ",
-            RefKind.In => "in ",
-            RefKind.RefReadOnly => "ref readonly ",
-            RefKind.RefReadOnlyParameter => "ref readonly ",
-            _ => string.Empty
-        };
-
-        var paramStrings = signatureArray.Select(p =>
-            RefPrefix(p.refKind) +
-            p.type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
-
-        var paramsString = string.Join(", ", paramStrings);
-
-        var returnString = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-
-        return $"{name}({paramsString}) -> {returnString}";
     }
 
     public MethodBinder BindOperatorDeclaration(OperatorDeclarationSyntax operatorDecl)
@@ -2172,20 +2144,6 @@ internal partial class TypeMemberBinder : Binder
         return metadataName;
     }
 
-    private static bool ReturnTypesMatch(TypeSymbol candidateReturnType, TypeSymbol interfaceReturnType)
-    {
-        if (TypesMatchForExplicitImplementation(candidateReturnType, interfaceReturnType))
-            return true;
-
-        if (candidateReturnType.SpecialType == SpecialType.System_Unit && interfaceReturnType.SpecialType == SpecialType.System_Void)
-            return true;
-
-        if (candidateReturnType.SpecialType == SpecialType.System_Void && interfaceReturnType.SpecialType == SpecialType.System_Unit)
-            return true;
-
-        return false;
-    }
-
     private static bool ExplicitImplementationSignaturesMatch(MethodSymbol existing, (TypeSymbol type, RefKind refKind)[] parameters)
     {
         if (existing.Parameters.Length != parameters.Length)
@@ -2204,20 +2162,6 @@ internal partial class TypeMemberBinder : Binder
         }
 
         return true;
-    }
-
-    private static bool TypesMatchForExplicitImplementation(TypeSymbol existingType, TypeSymbol newType)
-    {
-        var existing = StripNullableReference(existingType);
-        var candidate = StripNullableReference(newType);
-
-        if (existing.TypeKind == TypeKind.Error || candidate.TypeKind == TypeKind.Error)
-            return true;
-
-        if (existing.MetadataIdentityEquals(candidate))
-            return true;
-
-        return SymbolEqualityComparer.Default.Equals(existing, candidate);
     }
 
     private static bool IsPotentiallyUnboundSourceMethodSignature(MethodSymbol method, int expectedParameterCount)
@@ -2886,29 +2830,6 @@ internal partial class TypeMemberBinder : Binder
     {
         if (string.Equals(memberName, _containingType.Name, StringComparison.Ordinal))
             _diagnostics.ReportMemberNameCannotMatchContainingType(memberName, _containingType.Name, location);
-    }
-
-    private static bool SignaturesMatch(MethodSymbol existing, (TypeSymbol type, RefKind refKind)[] parameters)
-    {
-        if (existing.Parameters.Length != parameters.Length)
-            return false;
-
-        for (int i = 0; i < parameters.Length; i++)
-        {
-            var existingParam = existing.Parameters[i];
-            var newParam = parameters[i];
-
-            if (existingParam.RefKind != newParam.refKind)
-                return false;
-
-            var existingType = StripNullableReference(existingParam.Type);
-            var newType = StripNullableReference(newParam.type);
-
-            if (!SymbolEqualityComparer.Default.Equals(existingType, newType))
-                return false;
-        }
-
-        return true;
     }
 
     public Dictionary<AccessorDeclarationSyntax, Binder> BindEventDeclaration(EventDeclarationSyntax eventDecl)
@@ -4274,108 +4195,6 @@ internal partial class TypeMemberBinder : Binder
                     continue;
 
                 return @event;
-            }
-        }
-
-        return null;
-    }
-
-    private MethodSymbol? FindOverrideCandidate(
-        string name,
-        TypeSymbol returnType,
-        (TypeSymbol type, RefKind refKind)[] parameters,
-        ImmutableArray<TypeParameterSymbol> typeParameters)
-    {
-        for (var baseType = _containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
-        {
-            // A partial source base may live in a later syntax tree. Declare the
-            // matching signature before deciding that an override does not exist.
-            SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(baseType, name, out var lookupType);
-            foreach (var method in lookupType.GetMembers(name).OfType<MethodSymbol>())
-            {
-                if (method.Arity != typeParameters.Length)
-                    continue;
-
-                // Compare generic signatures in the overriding method's type-parameter
-                // context. Names and declaring-method identities need not match.
-                var signature = method.Arity == 0
-                    ? method
-                    : method.Construct(typeParameters.Cast<TypeSymbol>().ToArray());
-                if (OverrideReturnTypesMatch(signature.ReturnType, returnType) &&
-                    SignaturesMatch(signature, parameters))
-                    return method;
-            }
-        }
-
-        return null;
-    }
-
-    private bool OverrideReturnTypesMatch(TypeSymbol overriddenReturnType, TypeSymbol overridingReturnType)
-    {
-        if (overriddenReturnType.TypeKind == TypeKind.Error || overridingReturnType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (Compilation.SupportsCovariantMethodReturns &&
-            Compilation.IsCovariantMethodReturn(overriddenReturnType, overridingReturnType))
-            return true;
-
-        // A stronger reference-return guarantee preserves the inherited CLR signature.
-        // Keep value-nullable storage and unrelated return types on the existing path.
-        if (overriddenReturnType is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } nullableBase &&
-            overridingReturnType.IsReferenceType && !overridingReturnType.IsNullable &&
-            TypesMatchForExplicitImplementation(nullableBase.UnderlyingType, overridingReturnType))
-            return true;
-
-        var overriddenProjection = overriddenReturnType.GetNullableAbiProjection();
-        var overridingProjection = overridingReturnType.GetNullableAbiProjection();
-
-        if (overriddenProjection == NullableAbiProjection.NullableValueType ||
-            overridingProjection == NullableAbiProjection.NullableValueType)
-        {
-            if (overriddenProjection != overridingProjection)
-                return false;
-        }
-        else if (overriddenReturnType.IsNullable != overridingReturnType.IsNullable &&
-                 !IsAnnotatedValueTypeProjection(overriddenReturnType) &&
-                 !IsAnnotatedValueTypeProjection(overridingReturnType))
-        {
-            return false;
-        }
-
-        overriddenReturnType = GetOverrideAbiType(overriddenReturnType);
-        overridingReturnType = GetOverrideAbiType(overridingReturnType);
-
-        if (TypesMatchForExplicitImplementation(overriddenReturnType, overridingReturnType))
-            return true;
-
-        return overriddenReturnType.SpecialType == SpecialType.System_Void &&
-               overridingReturnType.SpecialType == SpecialType.System_Unit ||
-               overriddenReturnType.SpecialType == SpecialType.System_Unit &&
-               overridingReturnType.SpecialType == SpecialType.System_Void;
-    }
-
-    private static bool IsAnnotatedValueTypeProjection(TypeSymbol type)
-        => type is NullableTypeSymbol nullable &&
-           nullable.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType &&
-           nullable.UnderlyingType.IsValueType;
-
-    private static TypeSymbol GetOverrideAbiType(TypeSymbol type)
-        => type is NullableTypeSymbol nullable &&
-           nullable.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType
-            ? nullable.UnderlyingType
-            : type;
-
-    private MethodSymbol? FindHidingMethodCandidate(string name, bool isStatic, (TypeSymbol type, RefKind refKind)[] parameters)
-    {
-        for (var baseType = _containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
-        {
-            foreach (var method in baseType.GetMembers(name).OfType<MethodSymbol>())
-            {
-                if (method.IsStatic != isStatic || !AccessibilityUtilities.IsAccessible(method, _containingType))
-                    continue;
-
-                if (SignaturesMatch(method, parameters))
-                    return method;
             }
         }
 

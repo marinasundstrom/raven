@@ -42,6 +42,15 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `TypeMemberBinder.FindInheritedMethod` asks the semantic model to admit
+  a matching member before inspecting each base type. Profile how often
+  `TryEnsureSourceTypeMemberSignatureDeclared` scans both value members
+  and methods for this lookup. Consider a method-only path that avoids
+  materializing unused member arrays. Preserve base-header completion,
+  generic substitution, reentrant lookup and both partial declaration
+  orders. Check `InheritedMethodSignatureTests` and
+  `PartialGenericOverrideQueryOrderTests` before and after the change.
+
 - `BlockBinder.ReportIndexerResolutionFailure` discovers readable instance
   indexers again after an unsuccessful read. Measure failed lookups during
   editing before retaining candidates across probes. Limit reuse to the

@@ -760,6 +760,16 @@ C# consumers need only implement the interface's declared abstract members. This
 is a shared CLI-emitter correction; native neoCLR code generation is not validated
 by the modern .NET runtime tests.
 
+### Inherited method signatures
+
+Method hiding and override lookup request the matching base signature
+across partial declarations. They compare generic arity and substitute
+the derived method’s type parameters by position before comparing parameter
+types and passing modes. Hiding checks accessibility and ignores return
+type. Overrides also check return compatibility and retain the original
+base method as the overridden symbol. Explicit interface implementations
+are excluded from class method candidates.
+
 ### Preliminary property and event contracts
 
 Source property accessor signatures retain declared abstract, virtual, override

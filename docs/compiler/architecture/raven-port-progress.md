@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port inherited method matching and align generic hiding diagnostics (2026-12-20)
+
+The C# and Raven member binders compare generic arity and substitute type
+parameters by position for hiding and overriding. They skip explicit
+interface implementations and admit partial base signatures before lookup.
+The lookup reuses the type argument array and removes an unused formatted
+signature from each override.
+
+The 123-case baseline passed. Four new hiding cases initially disagreed
+with C# CS0108. The .NET 11 build and IL verification passed after the
+fix. A temporary hybrid routed inherited method lookup and signature
+comparisons through Raven inside the C# host. Both implementations passed
+the same 143 focused tests and 7,444 parity tests by name. Two additional
+neoCLR target-selection tests passed on each with host references. Native
+neoCLR execution remains unverified.
+
 ## Port class declaration binding and prevent duplicate static constructors (2026-12-20)
 
 ClassDeclarationBinder and initial declaration discovery now share the
