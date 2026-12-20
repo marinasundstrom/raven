@@ -43,7 +43,7 @@ internal partial struct LinearBodyLowering
             return true;
         }
         if (expression is BoundAddressOfExpression { Storage: BoundArrayAccessExpression arrayStorage })
-            return ArrayElementAddress(arrayStorage);
+            return arrays.Read(ref this, arrayStorage, Syntax(arrayStorage), address: true);
         if (expression is BoundAddressOfExpression { Storage: BoundDereferenceExpression dereferencedStorage })
             return LowerIndirectAddress(dereferencedStorage.Reference);
 

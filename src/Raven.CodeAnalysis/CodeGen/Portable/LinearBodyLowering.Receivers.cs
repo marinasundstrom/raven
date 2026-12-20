@@ -48,7 +48,7 @@ internal partial struct LinearBodyLowering
                     (capabilities.AllowsValueCapture(valueType) || TryType(valueType, false, out var captureType) && captureType.Primitive is not null) &&
                     frame.CaptureIndex(parameter.Parameter) >= 0 => TemporaryReceiver(parameter, syntax),
                 BoundLocalAccess local => LowerReference(new BoundAddressOfExpression(local)),
-                BoundArrayAccessExpression array => ArrayElementAddress(array),
+                BoundArrayAccessExpression array => arrays.Read(ref this, array, Syntax(array), address: true),
                 BoundParameterAccess parameter => LowerReference(parameter),
                 BoundDereferenceExpression dereference => LowerReference(dereference.Reference),
                 BoundFieldAccess { Field: { IsReadOnly: true } or { IsConst: true } } field => TemporaryReceiver(field, syntax),

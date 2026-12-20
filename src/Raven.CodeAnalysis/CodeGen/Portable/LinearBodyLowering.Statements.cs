@@ -172,20 +172,8 @@ internal partial struct LinearBodyLowering
             }
             if (memberAssignment is BoundArrayAssignmentExpression arrayAssignment)
             {
-                if (!ArrayReceiverAndIndex(arrayAssignment.Left, out var arrayStorage)) return false;
-                var storeSyntax = Syntax(statement);
-                if (atStatementBoundary)
-                {
-                    // Empty the stack before a possible early exit in the value.
-                    if (!TryType(model.Compilation.GetSpecialType(SpecialType.System_Int32), false, out var indexStorage))
-                        return Reject("unsupported array assignment storage", storeSyntax);
-                    var indexSlot = LinearOperands.Store(instructions, locals, indexStorage, storeSyntax);
-                    var arraySlot = LinearOperands.Store(instructions, locals, arrayStorage, storeSyntax);
-                    if (!SpillOperand(arrayAssignment.Right, arrayAssignment.Left.ElementType, out var valueSlot)) return false;
-                    LinearOperands.ReloadArrayStore(instructions, storeSyntax, arraySlot, indexSlot, valueSlot);
-                }
-                else if (!LowerValue(arrayAssignment.Right, arrayAssignment.Left.ElementType)) return false;
-                instructions.Add(new(LinearInstructionKind.StoreElement, storeSyntax, Type: arrayAssignment.Left.ElementType));
+                if (!arrays.Store(ref this, arrayAssignment, Syntax(arrayAssignment.Left), Syntax(statement), atStatementBoundary))
+                    return false;
                 continue;
             }
             // An owned auto-property has no setter behavior to preserve. Initialize

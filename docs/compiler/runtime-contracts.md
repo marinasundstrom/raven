@@ -1,3 +1,11 @@
+> **Portable array lowering, 2026-12-20.** An index must have a bound
+> type before the planner evaluates the receiver. An untyped index fails
+> planning at the access site. Reads and stores evaluate the receiver and
+> index once in source order. At a statement boundary, the planner saves
+> both before evaluating the assigned value so an early return skips the
+> store. Element addresses require target support for managed references
+> and element addressing.
+
 > **Generic receiver storage, .NET, 2026-12-20.** An interface constraint
 > alone does not establish whether a type argument is a struct. For constrained
 > instance calls on a writable `ref T` or assigned `out T` parameter, the

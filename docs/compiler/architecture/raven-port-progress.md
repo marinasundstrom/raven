@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable array lowering (2026-12-20)
+
+Moved array reads, addresses, stores, creation, literals and range
+comprehensions into parallel C# and Raven `LinearArrayLowering` helpers.
+A constrained `ref` emitter keeps recursive evaluation in the calling
+session. Both implementations reject an untyped index before evaluating
+the receiver and release iteration bindings even when the selector fails.
+
+On .NET 11 the 201 baseline cases passed, followed by 207 focused C# cases
+and 7,274 C# parity cases. The six new shared cases also passed against
+the isolated Raven helpers. A temporary hybrid host redirected 213
+references and passed the original 201 cases. Both Raven component
+assemblies passed IL verification. No native neoCLR execution or complete
+Raven self-build was attempted.
+
 ## Recursive portable pattern evaluation (2026-12-20)
 
 Moved recursive pattern evaluation into `LinearPatterns` in C# and Raven.

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable array lowering now reports an untyped index as unsupported
+  instead of throwing while inspecting its type.
+
 - Fixed the scope of output locals declared in the subject of an `if let`
   or `while let` statement. They remain available after a failed match.
 

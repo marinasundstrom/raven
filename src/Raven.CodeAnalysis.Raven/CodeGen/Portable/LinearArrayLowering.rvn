@@ -1,0 +1,186 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearArrayLowering(private val types: LinearBodyTypes, private val members: LinearBodyMembers,
+    private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder, private val services: IntrinsicTypeServices) {
+    internal func Supports(type: TypeSymbol?) -> bool =>
+        type is {} arrayType && LinearArrays.TryStorage(types, arrayType, out _)
+
+    private func ReceiverAndIndex<T>(ref emitter: T, access: BoundArrayAccessExpression, syntax: SyntaxNode,
+        out storage: EmissionType) -> bool where T: LinearArrayEmitter {
+        storage = default
+        if access.Receiver.Type is not {} receiverType || !LinearArrays.TryStorage(types, receiverType, out storage) ||
+            LinearArrays.SingleIndex(access.Indices) is not {} index {
+            return emitter.RejectArray("only supported vectors with one index", syntax)
+        }
+        let indexType: TypeSymbol = index.Type else {
+            return emitter.RejectArray("only Int32 or System.Index vector indexes", syntax)
+        }
+        if indexType.SpecialType == SpecialType.System_Int32 {
+            return emitter.ArrayValue(access.Receiver, null) && emitter.ArrayValue(index, null)
+        }
+
+        if let direct: BoundIndexExpression = index {
+            if !emitter.ArrayValue(access.Receiver, null) {
+                return false
+            }
+            if direct.IsFromEnd {
+                builder.Emit(LinearInstructionKind.Duplicate, syntax)
+                builder.Emit(LinearInstructionKind.ArrayLength, syntax)
+            }
+            if !emitter.ArrayValue(direct.Value, null) {
+                return false
+            }
+            if direct.IsFromEnd {
+                builder.Emit(LinearInstructionKind.Subtract, syntax)
+            }
+            return true
+        }
+        if LinearArrays.OffsetMethod(indexType) is not {} getOffset || !members.SupportsInstanceCall(getOffset) {
+            return emitter.RejectArray("only Int32 or System.Index vector indexes", syntax)
+        }
+        if !emitter.ArrayValue(access.Receiver, null) {
+            return false
+        }
+        let slot = LinearArrays.SaveReceiver(builder, locals, storage, syntax)
+        if !emitter.ArrayIndexReceiver(index, syntax) {
+            return false
+        }
+        LinearArrays.EmitOffset(builder, slot, getOffset, syntax)
+        return true
+    }
+
+    internal func Read<T>(ref emitter: T, access: BoundArrayAccessExpression, syntax: SyntaxNode,
+        address: bool) -> bool where T: LinearArrayEmitter {
+        let target = types.Capabilities
+        if address && (target?.AllowsManagedReferences != true || target?.Allows(LinearInstructionKind.ElementAddress) != true) {
+            return emitter.RejectArray("target does not support array element addresses", syntax)
+        }
+        if !ReceiverAndIndex<T>(ref emitter, access, syntax, out _) {
+            return false
+        }
+        let kind = if address { LinearInstructionKind.ElementAddress } else { LinearInstructionKind.LoadElement }
+        builder.Add(LinearInstruction(kind, syntax, Type: access.ElementType))
+        return true
+    }
+
+    internal func Store<T>(ref emitter: T, assignment: BoundArrayAssignmentExpression, accessSyntax: SyntaxNode,
+        syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearArrayEmitter {
+        if !ReceiverAndIndex<T>(ref emitter, assignment.Left, accessSyntax, out let arrayStorage) {
+            return false
+        }
+        let element = assignment.Left.ElementType
+        if atStatementBoundary {
+            // Empty the stack before a possible early exit in the value.
+            if !types.TryType(services.GetSpecialType(SpecialType.System_Int32), false, out let indexStorage) {
+                return emitter.RejectArray("unsupported array assignment storage", syntax)
+            }
+            let indexSlot = LinearOperands.Store(builder, locals, indexStorage, syntax)
+            let arraySlot = LinearOperands.Store(builder, locals, arrayStorage, syntax)
+            if !emitter.SpillArrayValue(assignment.Right, element, out let valueSlot) {
+                return false
+            }
+            LinearOperands.ReloadArrayStore(builder, syntax, arraySlot, indexSlot, valueSlot)
+        } else if !emitter.ArrayValue(assignment.Right, element) {
+            return false
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.StoreElement, syntax, Type: element))
+        return true
+    }
+
+    internal func Create<T>(ref emitter: T, creation: BoundArrayCreationExpression, syntax: SyntaxNode) -> bool where T: LinearArrayEmitter {
+        if !emitter.ArrayValue(creation.Length, null) {
+            return false
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.NewArray, syntax, Type: creation.ArrayType.ElementType))
+        return true
+    }
+
+    internal func Literal<T>(ref emitter: T, type: ArrayTypeSymbol, values: IEnumerable<BoundExpression>,
+        syntax: SyntaxNode) -> bool where T: LinearArrayEmitter {
+        let items = LinearArrays.LiteralElements(values, out let comprehension)
+        if let range: BoundCollectionComprehensionExpression = comprehension {
+            return RangeArray<T>(ref emitter, type, range, syntax)
+        }
+        let elements: IReadOnlyList<BoundExpression> = items else {
+            return emitter.RejectArray("array spreads/mixed comprehensions", syntax)
+        }
+        let element = type.ElementType
+        let count = elements.Count
+        builder.Emit(LinearInstructionKind.Constant, syntax, count)
+        builder.Add(LinearInstruction(LinearInstructionKind.NewArray, syntax, Type: element))
+        for i in 0..count {
+            builder.Emit(LinearInstructionKind.Duplicate, syntax)
+            builder.Emit(LinearInstructionKind.Constant, syntax, i)
+            if !emitter.ArrayValue(elements[i], element) {
+                return false
+            }
+            builder.Add(LinearInstruction(LinearInstructionKind.StoreElement, syntax, Type: element))
+        }
+        return true
+    }
+
+    private func RangeArray<T>(ref emitter: T, type: ArrayTypeSymbol, comprehension: BoundCollectionComprehensionExpression,
+        syntax: SyntaxNode) -> bool where T: LinearArrayEmitter {
+        let target = types.Capabilities
+        let range: BoundRangeExpression = comprehension.Source else {
+            return emitter.RejectArray("array comprehension requires an unfiltered constant Int32 range", syntax)
+        }
+        let dynamicBounds = range.Left?.Value is not BoundLiteralExpression || range.Right?.Value is not BoundLiteralExpression
+        let message = if dynamicBounds {
+            "array comprehension requires an unfiltered Int32 range"
+        } else {
+            "array comprehension requires an unfiltered constant Int32 range"
+        }
+        if target?.AllowsArrays != true || target?.AllowsRangeEnumeration != true ||
+            comprehension.Condition is not null || comprehension.IterationLocal.Type.SpecialType != SpecialType.System_Int32 ||
+            range.Left is not { IsFromEnd: false } left || range.Right is not { IsFromEnd: false } right ||
+            !types.TryType(type, false, out let arrayType) {
+            return emitter.RejectArray(message, syntax)
+        }
+
+        if dynamicBounds {
+            if target?.Allows(LinearInstructionKind.CheckedConvert) != true ||
+                left.Value.Type?.SpecialType != SpecialType.System_Int32 || right.Value.Type?.SpecialType != SpecialType.System_Int32 {
+                return emitter.RejectArray(message, syntax)
+            }
+            // Evaluate both endpoints once, left-to-right, before allocating the array.
+            let first = locals.Reserve(EmissionType(Primitive: EmissionPrimitiveType.Int32))
+            if !emitter.ArrayValue(left.Value, null) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.StoreLocal, syntax, first)
+            if !emitter.ArrayValue(right.Value, null) {
+                return false
+            }
+            let length = LinearRangeArray.EmitLength(builder, locals, services, syntax, first, range.IsUpperExclusive)
+            return RangeSelector<T>(ref emitter, type, comprehension, syntax, arrayType, first, length, true)
+        }
+
+        if left.Value is not BoundLiteralExpression { Value: int start } ||
+            right.Value is not BoundLiteralExpression { Value: int end } {
+            return emitter.RejectArray(message, syntax)
+        }
+        if !LinearRangeArray.TryLength(start, end, range.IsUpperExclusive, out let count) {
+            return emitter.RejectArray("array comprehension cardinality exceeds Int32", syntax)
+        }
+        return RangeSelector<T>(ref emitter, type, comprehension, syntax, arrayType, start, count, false)
+    }
+
+    private func RangeSelector<T>(ref emitter: T, type: ArrayTypeSymbol, comprehension: BoundCollectionComprehensionExpression,
+        syntax: SyntaxNode, arrayType: EmissionType, first: int, length: int, fromLocals: bool) -> bool where T: LinearArrayEmitter {
+        let element = type.ElementType
+        let plan = LinearRangeArray.Start(builder, locals, syntax, arrayType, element,
+            comprehension.IterationLocal, first, length, fromLocals)
+        let success = emitter.ArrayValue(comprehension.Selector, element)
+        locals.Unbind(comprehension.IterationLocal)
+        if success {
+            plan.Finish(builder, syntax, element)
+        }
+        return success
+    }
+}

@@ -154,29 +154,26 @@ internal partial struct LinearBodyLowering
             case BoundIndexerAccessExpression indexer when indexer.Indexer.GetMethod is { } indexGetter:
                 if (!LowerIndexerReceiverAndArguments(indexer, indexGetter, false)) return false;
                 Add(indexGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(indexGetter, indexer.Receiver), Syntax(expression), method: indexGetter); return true;
-            case BoundArrayCreationExpression arrayCreation when SupportedArray(arrayCreation.Type):
-                if (!LowerValue(arrayCreation.Length)) return false;
-                instructions.Add(new(LinearInstructionKind.NewArray, Syntax(expression), Type: arrayCreation.ArrayType.ElementType));
-                return true;
-            case BoundCollectionExpression collection when SupportedArray(collection.Type):
-                return ArrayLiteral((ArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression));
+            case BoundArrayCreationExpression arrayCreation when arrays.Supports(arrayCreation.Type):
+                return arrays.Create(ref this, arrayCreation, Syntax(expression));
+            case BoundCollectionExpression collection when arrays.Supports(collection.Type):
+                return arrays.Literal(ref this, (ArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression));
             case BoundCollectionExpression { Type: NamedTypeSymbol { TypeArguments: [var itemType] } view } literal
                 when capabilities?.AllowsSpanLiteral(view) == true:
                 // Reuse ordinary array construction and the library's checked array-to-view conversion.
                 var backingType = model.Compilation.CreateArrayTypeSymbol(itemType);
                 var toView = model.Compilation.ClassifyConversion(backingType, view);
-                if (!SupportedArray(backingType) || !toView.IsImplicit || !toView.IsUserDefined)
+                if (!arrays.Supports(backingType) || !toView.IsImplicit || !toView.IsUserDefined)
                     return Reject("span literal requires an implicit array conversion", Syntax(expression));
                 var backing = new BoundCollectionExpression(backingType, literal.Elements);
                 return LowerValue(new BoundConversionExpression(backing, view, toView));
             case BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType } empty
                 when capabilities?.AllowsSpanLiteral(emptyType) == true:
                 return LowerValue(new BoundDefaultValueExpression(empty.Type));
-            case BoundEmptyCollectionExpression empty when SupportedArray(empty.Type):
-                return ArrayLiteral((ArrayTypeSymbol)empty.Type, [], Syntax(expression));
+            case BoundEmptyCollectionExpression empty when arrays.Supports(empty.Type):
+                return arrays.Literal(ref this, (ArrayTypeSymbol)empty.Type, [], Syntax(expression));
             case BoundArrayAccessExpression access:
-                if (!ArrayReceiverAndIndex(access, out _)) return false;
-                instructions.Add(new(LinearInstructionKind.LoadElement, Syntax(expression), Type: access.ElementType)); return true;
+                return arrays.Read(ref this, access, Syntax(expression), address: false);
             case BoundMemberAccessExpression { Member: StructuralFunctionPropertySymbol functionProperty } functionAccess:
                 var functionBinding = functionProperty.Binding;
                 if (!TrySignature(functionBinding.CurrentGetter, out var functionCurrent) ||
@@ -194,7 +191,7 @@ internal partial struct LinearBodyLowering
                 Add(LinearBodyMembers.InstanceCallKind(functionBinding.Resolver), Syntax(expression), method: functionBinding.Resolver);
                 return true;
             case BoundMemberAccessExpression { Member: PropertySymbol { Name: "Length", IsStatic: false, Type.SpecialType: SpecialType.System_Int32, GetMethod.Parameters.Length: 0 } lengthProperty } length
-                when SupportedArray(length.Receiver.Type) && (lengthProperty.ContainingType?.SpecialType == SpecialType.System_Array ||
+                when arrays.Supports(length.Receiver.Type) && (lengthProperty.ContainingType?.SpecialType == SpecialType.System_Array ||
                     lengthProperty.ContainingType is { } arrayShape && model.Compilation.IsRuntimeArrayShape(arrayShape)):
                 if (!LowerValue(length.Receiver)) return false;
                 Add(LinearInstructionKind.ArrayLength, Syntax(expression)); return true;

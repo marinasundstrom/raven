@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearArrayEmitter {
+    func ArrayValue(expression: BoundExpression, expected: TypeSymbol?) -> bool
+
+    func ArrayIndexReceiver(index: BoundExpression, syntax: SyntaxNode) -> bool
+
+    func SpillArrayValue(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool
+
+    func RejectArray(detail: string, syntax: SyntaxNode) -> bool
+}
