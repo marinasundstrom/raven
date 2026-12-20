@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable union pattern extraction and payload access (2026-12-20)
+
+Ported extractor selection, payload storage and case property access to
+`LinearUnionPattern` in C# and Raven. The recursive pattern driver remains
+in C#. Preserve bound overloads, use the element type for by-reference
+outputs and reject ambiguous contracts without throwing. Portable planning
+and the .NET emitter now share the case property naming rule.
+
+On .NET 11, 140 focused C# tests, 7,245 C# parity tests and 134 isolated
+Raven component tests passed. A temporary hybrid compiler redirected 255
+helper calls to Raven and passed 130 focused tests. Both Raven component
+assemblies passed IL verification. These checks do not establish native
+neoCLR execution or a complete Raven self-build.
+
 ## Portable grapheme literals and comparison receivers (2026-12-20)
 
 The C# and Raven helpers preserve character, scalar and grapheme payloads

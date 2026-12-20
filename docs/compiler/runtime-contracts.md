@@ -1,3 +1,11 @@
+> **Portable union pattern extraction, 2026-12-20.** Case and member
+> patterns preserve the extractor selected by binding. Declaration patterns
+> require one matching instance `bool TryGetValue(out T)`. The payload local
+> stores `T` even when metadata describes the parameter as a by-reference
+> type. Each case parameter maps to a single readable property with a
+> parameterless instance getter. Missing or ambiguous contracts fail planning
+> at the pattern location.
+
 > **Portable pattern equality, 2026-12-20.** Runtime value patterns
 > evaluate the candidate once, even for a null subject. A non-null subject
 > dispatches through the supported virtual `Object.Equals(object)` slot.

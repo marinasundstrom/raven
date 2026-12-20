@@ -467,60 +467,36 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
                 return true;
             }
-            var tryGet = pattern switch
-            {
-                BoundCasePattern c => c.TryGetMethod,
-                BoundUnionMemberPattern m => m.TryGetMethod,
-                BoundDeclarationPattern d when input.TryGetUnion() is not null && input is NamedTypeSymbol union =>
-                    union.GetMembers("TryGetValue").OfType<MethodSymbol>().SingleOrDefault(m => !m.IsStatic && m.Parameters is [{ RefKind: RefKind.Out } p] &&
-                        m.ReturnType.SpecialType == SpecialType.System_Boolean && CallableSignature.SameStorageType(p.GetByRefElementType(), d.DeclaredType)),
-                _ => null
-            };
-            if (tryGet is null || !SymbolEqualityComparer.Default.Equals(input, tryGet.ContainingType) ||
-                !memberAccess.SupportsInstanceCall(tryGet) || tryGet.Parameters is not [{ RefKind: RefKind.Out } output] ||
-                !TryType(input, false, out var inputType) || !TryType(output.Type, false, out var caseType) ||
-                capabilities?.Allows(inputType) != true || !capabilities.Allows(caseType))
+            if (!LinearUnionPattern.TryExtract(input, pattern, bodyTypes, memberAccess, locals, instructions, syntax, fail, out var payload))
                 return Reject("unsupported pattern " + pattern.GetType().Name + " from " + input.ToDisplayString() + " to " + pattern.Type.ToDisplayString(), syntax);
-            var receiver = locals.Reserve(inputType);
-            Add(LinearInstructionKind.StoreLocal, syntax, receiver);
-            var payload = locals.Reserve(caseType);
-            Add(input.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiver);
-            Add(LinearInstructionKind.LocalAddress, syntax, payload);
-            Add(LinearBodyMembers.InstanceCallKind(tryGet), syntax, method: tryGet);
-            Add(LinearInstructionKind.BranchFalse, syntax, fail);
             if (pattern is BoundUnionMemberPattern member)
             {
-                Add(LinearInstructionKind.LoadLocal, syntax, payload);
-                return PatternPayload(output.Type, member.Pattern, fail, syntax);
+                Add(LinearInstructionKind.LoadLocal, syntax, payload.Slot);
+                return PatternPayload(payload.PayloadType, member.Pattern, fail, syntax);
             }
             if (pattern is BoundDeclarationPattern extracted)
             {
-                Add(LinearInstructionKind.LoadLocal, syntax, payload);
-                return PatternDesignator(extracted.Designator, output.Type, syntax);
+                Add(LinearInstructionKind.LoadLocal, syntax, payload.Slot);
+                return PatternDesignator(extracted.Designator, payload.PayloadType, syntax);
             }
             var casePattern = (BoundCasePattern)pattern;
-            if (casePattern.Arguments.Length != casePattern.CaseSymbol.ConstructorParameters.Length)
+            var parameters = casePattern.CaseSymbol.ConstructorParameters;
+            if (casePattern.Arguments.Length != parameters.Length)
                 return Reject("case payload arity mismatch", syntax);
-            for (var i = 0; i < casePattern.Arguments.Length; i++)
+            for (var i = 0; i < parameters.Length; i++)
             {
-                var name = casePattern.CaseSymbol.ConstructorParameters[i].Name;
-                var propertyName = name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..];
-                var property = casePattern.CaseSymbol.GetMembers(propertyName).OfType<PropertySymbol>().SingleOrDefault();
-                if (property?.GetMethod is not { } getter || !memberAccess.SupportsInstanceCall(getter)) return Reject("unsupported case payload accessor", syntax);
-                Add(output.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, payload);
-                Add(LinearBodyMembers.InstanceCallKind(getter), syntax, method: getter);
-                if (!PatternPayload(property.Type, casePattern.Arguments[i], fail, syntax)) return false;
+                if (payload.LoadProperty(casePattern.CaseSymbol, parameters[i].Name, memberAccess, instructions, syntax) is not { } propertyType)
+                    return Reject("unsupported case payload accessor", syntax);
+                if (!PatternPayload(propertyType, casePattern.Arguments[i], fail, syntax)) return false;
             }
             if (casePattern.Designator is not null)
             {
-                Add(LinearInstructionKind.LoadLocal, syntax, payload);
-                if (!PatternDesignator(casePattern.Designator, output.Type, syntax)) return false;
+                Add(LinearInstructionKind.LoadLocal, syntax, payload.Slot);
+                return PatternDesignator(casePattern.Designator, payload.PayloadType, syntax);
             }
             return true;
         }
 
-        // Consume a receiver and invoke its declared Deconstruct once. Both pattern
-        // matching and assignment reuse this ordinary instance/out-parameter contract.
         bool PatternDesignator(BoundDesignator designator, TypeSymbol input, SyntaxNode syntax)
         {
             if (!patternBindings.TryBind(designator, input, syntax, out var slot))

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable union pattern planning now uses the element type of by-reference
+  payloads and reports ambiguous extractors or case properties as unsupported
+  instead of throwing during lookup.
+
 - Portable grapheme comparisons now allow an early return in the left
   operand at an empty-stack statement boundary. Literal patterns and binary
   comparisons both decline ambiguous character equality methods.

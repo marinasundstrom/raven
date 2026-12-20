@@ -482,7 +482,7 @@ internal partial class ExpressionGenerator
                     for (var i = 0; i < parameterCount2; i++)
                     {
                         var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-                        var propertyName = GetCasePropertyName(parameter.Name);
+                        var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
                         var propertySymbol = casePattern.CaseSymbol
                             .GetMembers(propertyName)
@@ -550,7 +550,7 @@ internal partial class ExpressionGenerator
             for (var i = 0; i < parameterCount; i++)
             {
                 var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-                var propertyName = GetCasePropertyName(parameter.Name);
+                var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
                 var propertySymbol = casePattern.CaseSymbol
                     .GetMembers(propertyName)
@@ -2596,7 +2596,7 @@ internal partial class ExpressionGenerator
         for (var i = 0; i < parameterCount; i++)
         {
             var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-            var propertyName = GetCasePropertyName(parameter.Name);
+            var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
             var propertySymbol = casePattern.CaseSymbol
                 .GetMembers(propertyName)
@@ -2731,20 +2731,6 @@ internal partial class ExpressionGenerator
 
         return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
                Equals(left.Assembly, right.Assembly);
-    }
-
-    private static string GetCasePropertyName(string parameterName)
-    {
-        if (string.IsNullOrEmpty(parameterName))
-            return parameterName;
-
-        if (char.IsUpper(parameterName[0]))
-            return parameterName;
-
-        Span<char> buffer = stackalloc char[parameterName.Length];
-        parameterName.AsSpan().CopyTo(buffer);
-        buffer[0] = char.ToUpperInvariant(buffer[0]);
-        return new string(buffer);
     }
 
     private IILocal? EmitDesignation(BoundDesignator designation, Generator scope)
@@ -3088,7 +3074,7 @@ internal partial class ExpressionGenerator
         for (var i = 0; i < parameterCount; i++)
         {
             var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-            var propertyName = GetCasePropertyName(parameter.Name);
+            var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
             var propertySymbol = casePattern.CaseSymbol
                 .GetMembers(propertyName)
@@ -3231,7 +3217,7 @@ internal partial class ExpressionGenerator
                     for (var i = 0; i < parameterCount2; i++)
                     {
                         var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-                        var propertyName = GetCasePropertyName(parameter.Name);
+                        var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
                         var propertySymbol = casePattern.CaseSymbol
                             .GetMembers(propertyName)
@@ -3288,7 +3274,7 @@ internal partial class ExpressionGenerator
             for (var i = 0; i < parameterCount; i++)
             {
                 var parameter = casePattern.CaseSymbol.ConstructorParameters[i];
-                var propertyName = GetCasePropertyName(parameter.Name);
+                var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
 
                 var propertySymbol = casePattern.CaseSymbol
                     .GetMembers(propertyName)

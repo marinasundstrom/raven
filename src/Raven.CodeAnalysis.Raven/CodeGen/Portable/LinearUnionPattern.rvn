@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct LinearUnionPattern(val PayloadType: TypeSymbol, val Slot: int) {
+    // Preserve the binder's selected overload for case and member patterns.
+    internal static func Extractor(input: TypeSymbol, pattern: BoundPattern) -> MethodSymbol? =>
+        pattern match {
+            BoundCasePattern variant => variant.TryGetMethod
+            BoundUnionMemberPattern member => member.TryGetMethod
+            BoundDeclarationPattern declaration => FindExtractor(input, declaration.DeclaredType)
+            _ => null
+        }
+
+    private static func FindExtractor(input: TypeSymbol, declaredType: TypeSymbol) -> MethodSymbol? {
+        let carrier: NamedTypeSymbol = input else {
+            return null
+        }
+        if input.TryGetUnion() is null {
+            return null
+        }
+
+        var result: MethodSymbol? = null
+        for symbol in carrier.GetMembers("TryGetValue") {
+            if symbol is not MethodSymbol { IsStatic: false } method ||
+                method.Parameters is not [{ RefKind: RefKind.Out } output] ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+                !CallableSignature.SameStorageType(output.GetByRefElementType(), declaredType) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    internal static func TryExtract(input: TypeSymbol, pattern: BoundPattern, types: LinearBodyTypes, members: LinearBodyMembers,
+        locals: LinearBodyLocals, builder: LinearBodyBuilder, syntax: SyntaxNode, fail: int, out payload: LinearUnionPattern) -> bool {
+        payload = default
+        let target: EmissionCapabilities = types.Capabilities else {
+            return false
+        }
+        let method: MethodSymbol = Extractor(input, pattern) else {
+            return false
+        }
+        if !SymbolEqualityComparer.Default.Equals(input, method.ContainingType) ||
+            method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+            method.Parameters is not [{ RefKind: RefKind.Out } output] || !members.SupportsInstanceCall(method) {
+            return false
+        }
+
+        let element = output.GetByRefElementType()
+        if !types.TryType(input, false, out let inputType) || !types.TryType(element, false, out let caseType) ||
+            !target.Allows(inputType) || !target.Allows(caseType) {
+            return false
+        }
+
+        let receiver = LinearOperands.Store(builder, locals, inputType, syntax)
+        let slot = locals.Reserve(caseType)
+        let load = if input.IsValueType { LinearInstructionKind.LocalAddress } else { LinearInstructionKind.LoadLocal }
+        builder.Emit(load, syntax, receiver)
+        builder.Emit(LinearInstructionKind.LocalAddress, syntax, slot)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(method), syntax, method: method)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+        payload = LinearUnionPattern(element, slot)
+        return true
+    }
+
+    internal static func CaseProperty(variant: UnionCaseTypeSymbol, parameterName: string) -> PropertySymbol? {
+        var result: PropertySymbol? = null
+        for symbol in variant.GetMembers(UnionFacts.GetCasePropertyName(parameterName)) {
+            let property: PropertySymbol = symbol else {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = property
+        }
+        return result
+    }
+
+    internal func LoadProperty(variant: UnionCaseTypeSymbol, parameterName: string, members: LinearBodyMembers,
+        builder: LinearBodyBuilder, syntax: SyntaxNode) -> TypeSymbol? {
+        let property: PropertySymbol = CaseProperty(variant, parameterName) else {
+            return null
+        }
+        let getter: MethodSymbol = property.GetMethod else {
+            return null
+        }
+        if !getter.Parameters.IsEmpty || !members.SupportsInstanceCall(getter) {
+            return null
+        }
+        let load = if PayloadType.IsValueType { LinearInstructionKind.LocalAddress } else { LinearInstructionKind.LoadLocal }
+        builder.Emit(load, syntax, Slot)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(getter), syntax, method: getter)
+        return property.Type
+    }
+}
