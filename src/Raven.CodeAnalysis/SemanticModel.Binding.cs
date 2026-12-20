@@ -4475,8 +4475,8 @@ public partial class SemanticModel
 
         // Nullable reference annotations do not distinguish constructor signatures.
         // A positional self parameter would replace the record copy operation.
-        if (isRecord && classSymbol.IsReferenceType && signature.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(signature[0].Type.GetNonNullableType(), classSymbol))
+        if (isRecord && classSymbol.IsReferenceType &&
+            SynthesizedMemberSignatures.HasRecordSelfSignature(constructorSymbol, classSymbol))
         {
             classBinder.Diagnostics.ReportTypeAlreadyDefinesMember(
                 classSymbol.Name, ".ctor", classDecl.ParameterList!.GetLocation());

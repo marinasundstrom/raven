@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Distinguish by-reference and nullable value parameters from record copies (2026-12-20)
+
+Primary constructor collision checks use the same signature test as record
+copy synthesis. A by-reference parameter does not collide. Only nullable
+annotations projected onto the underlying runtime type are stripped. A
+nullable record struct remains a separate overload.
+
+Both new tests failed on the previous compiler. The C# and IL-verified Raven
+hybrid passed identical sets of 124 focused, 348 adjacent and 7,494 parity
+cases on .NET 11. Native execution and standalone bootstrap remain unverified.
+
 ## Port record member synthesis and align equality and copy overloads (2026-12-20)
 
 The shared binder selects non-generic instance methods with one by-value

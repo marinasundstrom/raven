@@ -478,7 +478,10 @@ Authored typed `Equals` controls generated object equality and equality operator
 The typed equality method takes one record instance by value. Generic methods
 and by-reference overloads do not fill that role. A copy constructor also
 takes its record argument by value, so an `init(ref other: R)` overload leaves
-the generated copy constructor in place.
+the generated copy constructor in place. The same rule applies to a primary
+constructor with a `ref` parameter. For a record class, `R?` and `R` have the
+same constructor signature. For a record struct, `R?` is a distinct value
+type and a constructor taking it is a separate overload.
 Open record classes expose virtual typed equality; derived records preserve
 derived-state comparison through base-typed references. The generated
 `EqualityContract` distinguishes reference-record types and participates in root

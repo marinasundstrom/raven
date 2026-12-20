@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class RecordClassSemanticTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("record Item(ref other: Item)")]
+    [InlineData("record struct Item(Value: int) { init(other: Item?) : self(0) { } }")]
+    public void DistinctRecordConstructorKeepsByValueCopy(string source)
+    {
+        var (compilation, tree) = CreateCompilation(source);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var copy = Assert.Single(item.InstanceConstructors, m => m.Parameters.Length == 1 &&
+            m.Parameters[0].RefKind == RefKind.None && !m.Parameters[0].Type.IsNullable &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, item));
+        Assert.True(compilation.TryGetSynthesizedMethodBody(copy, BoundTreeView.Original, out _));
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("func Equals<T>(other: Entity?) -> bool => false")]
     [InlineData("func Equals(ref other: Entity) -> bool => false")]
     public void RecordSynthesis_OverridesOnlyByValueNonGenericEquality(string overload)

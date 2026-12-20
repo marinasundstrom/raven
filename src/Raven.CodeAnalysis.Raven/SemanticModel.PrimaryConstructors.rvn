@@ -122,8 +122,8 @@ public open partial class SemanticModel {
 
         let signature = parameters.MoveToImmutable()
         constructor.SetParameters(signature)
-        if isRecord && owner.IsReferenceType && signature.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(signature[0].Type.GetNonNullableType(), owner) {
+        if isRecord && owner.IsReferenceType &&
+            SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, owner) {
             DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(diagnostics, owner.Name, ".ctor", parameterList.GetLocation())
         }
 

@@ -7,7 +7,7 @@ internal static class SynthesizedMemberSignatures {
         let parameters = method.Parameters
         return !method.IsStatic && !method.IsGenericMethod && parameters.Length == 1 &&
             parameters[0].RefKind == RefKind.None &&
-            SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), owner)
+            SymbolEqualityComparer.Default.Equals(StripAnnotation(parameters[0].Type), owner)
     }
 
     internal static func HasMethod(type: SourceNamedTypeSymbol, name: string, kind: MethodKind, params parameters: TypeSymbol[]) -> bool {

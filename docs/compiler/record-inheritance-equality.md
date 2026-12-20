@@ -19,7 +19,10 @@ as in C#.
 The binder uses `SynthesizedMemberSignatures.HasRecordSelfSignature` to
 select the base equality override and recognize copy constructors. Candidates
 must be non-static and non-generic with exactly one by-value parameter of
-the owning type. Nullable reference annotations do not change that signature.
+the owning type. Primary constructor collision checks use the same predicate. It strips
+nullable annotations only when the runtime representation is the underlying
+type. A nullable value type retains its wrapper and cannot replace a
+by-value copy constructor.
 Clone synthesis and .NET base constructor emission use the same test. This
 keeps an overload such as `init(ref other: Entity)` available for explicit
 calls without passing a value to a constructor that needs a reference.

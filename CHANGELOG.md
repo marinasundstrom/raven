@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed record copy signature checks for primary constructors with a `ref`
+  parameter and for constructors taking a nullable record struct.
+
 - Fixed derived record equality selecting a generic or by-reference `Equals`
   overload. A constructor taking the record by reference no longer suppresses
   the copy constructor or breaks `with` during emission.
