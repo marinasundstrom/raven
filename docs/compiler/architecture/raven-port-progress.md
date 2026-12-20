@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Classic async expression rewriting (2026-12-20)
+
+Port AsyncExpressionRewriter and share the generated node visitors for
+ordinary operands. Materialize one-shot sequences once and copy stable lists
+only when children change. Visit receiver, constructor arguments and both
+initializer entry kinds before building resume dispatch. Keep nested callables
+separate. Preserve block scope, disposal locals and checked conversion flags.
+
+The pre-fix .NET runtime test converted 256 to byte after await without
+throwing. It now throws OverflowException and accepts 255. Four shared
+component regressions also passed after the change. On .NET 11, 7,050 C#
+parity tests and 202 focused tests passed. The isolated Raven component
+passed IL verification and 255 shared tests with the same dictionary visitor
+adapter as the preceding slice. The end-to-end overflow test ran on the C#
+compiler. Full Raven integration and native neoCLR execution remain unverified.
+
 ## State-machine pattern and match traversal (2026-12-20)
 
 Share StateMachinePatternRewriter between classic async and iterator

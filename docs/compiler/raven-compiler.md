@@ -297,6 +297,11 @@ Classic async lowering (runtime-async off):
   state-machine fields. It evaluates initializers in declaration order even
   when only some locals move to fields. Rewriting an ordinary initializer
   preserves its fixed-address and pinning information.
+- Classic .NET async lowering visits expression lists before building the
+  resume dispatch table. Rewriting an operand preserves checked conversions
+  and nullable suppression. Construction visits the receiver, arguments and
+  initializer entries in order. Expression blocks keep their original scope
+  and disposal locals.
 - Classic .NET async methods and iterators rewrite the match input, then
   each arm’s pattern, guard and result in source order. Expressions inside
   patterns, including dictionary keys and range bounds, read the same

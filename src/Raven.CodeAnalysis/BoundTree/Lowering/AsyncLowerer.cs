@@ -630,11 +630,10 @@ internal static class AsyncLowerer
     private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
         AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
 
-    private sealed class AwaitLoweringRewriter : AsyncStorageRewriter
+    private sealed class AwaitLoweringRewriter : AsyncExpressionRewriter
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
-        private readonly AsyncMethodExpressionSubstituter _substituter;
         private readonly List<AsyncResumePoint> _dispatches = new();
         private int _nextState;
         private int _nextAwaitResultId;
@@ -648,7 +647,6 @@ internal static class AsyncLowerer
             bool deferCompletion) : base(stateMachine ?? throw new ArgumentNullException(nameof(stateMachine)))
         {
             _stateMachine = stateMachine;
-            _substituter = new AsyncMethodExpressionSubstituter(stateMachine);
             _builderMembers = builderMembers;
             _nextAwaitResultId = 0;
             _nextAwaiterLocalId = 0;
@@ -1063,7 +1061,7 @@ internal static class AsyncLowerer
                 return null;
 
             var expression = VisitExpression(node.Expression) ?? node.Expression;
-            expression = _substituter.Substitute(expression);
+            expression = Substituter.Substitute(expression);
 
             var resultType = SubstituteStateMachineTypeParameters(node.ResultType);
             var awaiterType = SubstituteStateMachineTypeParameters(node.AwaiterType);
@@ -1254,237 +1252,6 @@ internal static class AsyncLowerer
 
             return node;
         }
-
-        public override BoundExpression? VisitExpression(BoundExpression? node)
-        {
-            if (node is null)
-                return null;
-
-            switch (node)
-            {
-                case BoundAwaitExpression awaitExpression:
-                    return (BoundExpression?)VisitAwaitExpression(awaitExpression);
-
-                case BoundCarrierConditionalAccessExpression carrierConditionalAccessExpression:
-                    {
-                        // Keep object identity stable for dispatch/guard mapping in the async
-                        // rewriter; carrier symbols are already rewritten by node-specific visits.
-                        var visited = (BoundExpression?)base.VisitCarrierConditionalAccessExpression(carrierConditionalAccessExpression)
-                                      ?? carrierConditionalAccessExpression;
-
-                        return visited;
-                    }
-
-                case BoundPropagateExpression propagateExpression:
-                    {
-                        // Keep object identity stable for dispatch/guard mapping in the async
-                        // rewriter; propagate symbols are rewritten by node-specific visits.
-                        var visited = (BoundExpression?)base.VisitPropagateExpression(propagateExpression)
-                                      ?? propagateExpression;
-
-                        return visited;
-                    }
-
-                case BoundBinaryExpression binaryExpression:
-                    {
-                        var left = VisitExpression(binaryExpression.Left) ?? binaryExpression.Left;
-                        var right = VisitExpression(binaryExpression.Right) ?? binaryExpression.Right;
-
-                        if (!ReferenceEquals(left, binaryExpression.Left) || !ReferenceEquals(right, binaryExpression.Right))
-                        {
-                            var rewritten = new BoundBinaryExpression(left, binaryExpression.Operator, right);
-                            return _substituter.Substitute(rewritten);
-                        }
-
-                        return _substituter.Substitute(binaryExpression);
-                    }
-
-                case BoundUnaryExpression unaryExpression:
-                    {
-                        var operand = VisitExpression(unaryExpression.Operand) ?? unaryExpression.Operand;
-                        if (!ReferenceEquals(operand, unaryExpression.Operand))
-                        {
-                            var rewritten = new BoundUnaryExpression(unaryExpression.Operator, operand);
-                            return _substituter.Substitute(rewritten);
-                        }
-
-                        return _substituter.Substitute(unaryExpression);
-                    }
-
-                case BoundInvocationExpression invocationExpression:
-                    return _substituter.Substitute(AsyncMethodExpressionSubstituter.RewriteInvocation(this, invocationExpression));
-
-                case BoundObjectCreationExpression objectCreationExpression:
-                    {
-                        var receiver = VisitExpression(objectCreationExpression.Receiver) ?? objectCreationExpression.Receiver;
-                        var originalArguments = objectCreationExpression.Arguments.ToArray();
-                        var rewrittenArguments = new BoundExpression[originalArguments.Length];
-                        var changed = !ReferenceEquals(receiver, objectCreationExpression.Receiver);
-
-                        for (var i = 0; i < originalArguments.Length; i++)
-                        {
-                            var rewritten = VisitExpression(originalArguments[i]) ?? originalArguments[i];
-                            rewrittenArguments[i] = rewritten;
-                            if (!ReferenceEquals(rewritten, originalArguments[i]))
-                                changed = true;
-                        }
-
-                        if (changed)
-                            return new BoundObjectCreationExpression(objectCreationExpression.Constructor, rewrittenArguments, receiver);
-
-                        return objectCreationExpression;
-                    }
-
-                case BoundConversionExpression conversionExpression:
-                    {
-                        var operand = VisitExpression(conversionExpression.Expression) ?? conversionExpression.Expression;
-                        if (!ReferenceEquals(operand, conversionExpression.Expression))
-                            return new BoundConversionExpression(operand, conversionExpression.Type, conversionExpression.Conversion);
-
-                        return conversionExpression;
-                    }
-
-                case BoundAsExpression asExpression:
-                    {
-                        var operand = VisitExpression(asExpression.Expression) ?? asExpression.Expression;
-                        if (!ReferenceEquals(operand, asExpression.Expression))
-                            return new BoundAsExpression(operand, asExpression.Type, asExpression.Conversion);
-
-                        return asExpression;
-                    }
-
-                case BoundParenthesizedExpression parenthesizedExpression:
-                    {
-                        var inner = VisitExpression(parenthesizedExpression.Expression) ?? parenthesizedExpression.Expression;
-                        if (!ReferenceEquals(inner, parenthesizedExpression.Expression))
-                            return new BoundParenthesizedExpression(inner);
-
-                        return parenthesizedExpression;
-                    }
-
-                case BoundConditionalAccessExpression conditionalAccessExpression:
-                    {
-                        var receiver = VisitExpression(conditionalAccessExpression.Receiver) ?? conditionalAccessExpression.Receiver;
-                        var whenNotNull = VisitExpression(conditionalAccessExpression.WhenNotNull) ?? conditionalAccessExpression.WhenNotNull;
-
-                        if (!ReferenceEquals(receiver, conditionalAccessExpression.Receiver) ||
-                            !ReferenceEquals(whenNotNull, conditionalAccessExpression.WhenNotNull))
-                        {
-                            return new BoundConditionalAccessExpression(receiver, whenNotNull, conditionalAccessExpression.Type);
-                        }
-
-                        return conditionalAccessExpression;
-                    }
-
-                case BoundArrayAccessExpression arrayAccessExpression:
-                    {
-                        var receiver = VisitExpression(arrayAccessExpression.Receiver) ?? arrayAccessExpression.Receiver;
-                        var originalIndices = arrayAccessExpression.Indices.ToArray();
-                        var rewrittenIndices = new BoundExpression[originalIndices.Length];
-                        var changed = !ReferenceEquals(receiver, arrayAccessExpression.Receiver);
-
-                        for (var i = 0; i < originalIndices.Length; i++)
-                        {
-                            var rewritten = VisitExpression(originalIndices[i]) ?? originalIndices[i];
-                            rewrittenIndices[i] = rewritten;
-                            if (!ReferenceEquals(rewritten, originalIndices[i]))
-                                changed = true;
-                        }
-
-                        if (changed)
-                            return new BoundArrayAccessExpression(receiver, rewrittenIndices, arrayAccessExpression.ElementType);
-
-                        return arrayAccessExpression;
-                    }
-
-                case BoundIfExpression ifExpression:
-                    {
-                        var condition = VisitExpression(ifExpression.Condition) ?? ifExpression.Condition;
-                        var thenBranch = VisitExpression(ifExpression.ThenBranch) ?? ifExpression.ThenBranch;
-                        var elseBranch = VisitExpression(ifExpression.ElseBranch) ?? ifExpression.ElseBranch;
-
-                        if (!ReferenceEquals(condition, ifExpression.Condition) ||
-                            !ReferenceEquals(thenBranch, ifExpression.ThenBranch) ||
-                            !ReferenceEquals(elseBranch, ifExpression.ElseBranch))
-                        {
-                            return new BoundIfExpression(condition, thenBranch, elseBranch);
-                        }
-
-                        return ifExpression;
-                    }
-
-                case BoundTupleExpression tupleExpression:
-                    {
-                        var originalElements = tupleExpression.Elements.ToArray();
-                        var rewrittenElements = new BoundExpression[originalElements.Length];
-                        var changed = false;
-
-                        for (var i = 0; i < originalElements.Length; i++)
-                        {
-                            var rewritten = VisitExpression(originalElements[i]) ?? originalElements[i];
-                            rewrittenElements[i] = rewritten;
-                            if (!ReferenceEquals(rewritten, originalElements[i]))
-                                changed = true;
-                        }
-
-                        if (changed)
-                            return new BoundTupleExpression(rewrittenElements, tupleExpression.Type);
-
-                        return tupleExpression;
-                    }
-
-                case BoundFunctionExpression:
-                    // Nested lambdas are lowered separately; avoid rewriting them with the enclosing
-                    // async state machine's builder/awaiter fields.
-                    return node;
-
-                case BoundCollectionExpression collectionExpression:
-                    {
-                        var originalElements = collectionExpression.Elements.ToArray();
-                        var rewrittenElements = new BoundExpression[originalElements.Length];
-                        var changed = false;
-
-                        for (var i = 0; i < originalElements.Length; i++)
-                        {
-                            var rewritten = VisitExpression(originalElements[i]) ?? originalElements[i];
-                            rewrittenElements[i] = rewritten;
-                            if (!ReferenceEquals(rewritten, originalElements[i]))
-                                changed = true;
-                        }
-
-                        if (changed)
-                            return new BoundCollectionExpression(collectionExpression.Type!, rewrittenElements, collectionExpression.CollectionSymbol, collectionExpression.Reason);
-
-                        return collectionExpression;
-                    }
-
-                case BoundDictionaryExpression dictionaryExpression:
-                    return new DictionaryLowering(this).Lower(dictionaryExpression, visitSymbols: false);
-
-                case BoundBlockExpression blockExpression:
-                    {
-                        var statements = new List<BoundStatement>();
-                        var changed = false;
-
-                        foreach (var statement in blockExpression.Statements)
-                        {
-                            var rewritten = VisitStatement(statement);
-                            statements.Add(rewritten);
-                            if (!ReferenceEquals(rewritten, statement))
-                                changed = true;
-                        }
-
-                        if (changed)
-                            return new BoundBlockExpression(statements, blockExpression.UnitType, blockExpression.LocalsToDispose);
-
-                        return blockExpression;
-                    }
-            }
-
-            return base.VisitExpression(node);
-        }
-
-        public override BoundNode DefaultVisit(BoundNode boundNode) => boundNode;
 
         private BoundExpression LowerAwaitExpressionToBlock(BoundAwaitExpression awaitExpression)
         {

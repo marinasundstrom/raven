@@ -14,7 +14,7 @@ public sealed class AsyncStorageAccessTests
     private readonly SynthesizedAsyncStateMachineTypeSymbol _machine;
     private readonly SourceParameterSymbol _parameter;
     private readonly SourceLocalSymbol _local;
-    private readonly AsyncStorageRewriter _visitor;
+    private readonly AsyncExpressionRewriter _visitor;
 
     public AsyncStorageAccessTests()
     {
@@ -25,7 +25,7 @@ public sealed class AsyncStorageAccessTests
         method.SetParameters([_parameter]);
         _machine = new SynthesizedAsyncStateMachineTypeSymbol(_services, method, "State");
         _local = new SourceLocalSymbol("item", type, true, method, owner, null, [], []);
-        _visitor = new AsyncStorageRewriter(_machine);
+        _visitor = new AsyncExpressionRewriter(_machine);
         var suspend = new BoundAwaitExpression(new BoundDefaultValueExpression(type), type, type,
             Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"), Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
             Make<PropertySymbol>(SymbolKind.Property, "IsCompleted"));
@@ -33,6 +33,80 @@ public sealed class AsyncStorageAccessTests
             new BoundLocalDeclarationStatement([new BoundVariableDeclarator(_local, null)]),
             new BoundExpressionStatement(suspend)
         ]));
+    }
+
+    [Fact]
+    public void RewritingBlockPreservesScopeDisposalAndConversionFlags()
+    {
+        var conversion = new BoundConversionExpression(new BoundParameterAccess(_parameter), _local.Type, default,
+            isNullableSuppression: true, isChecked: true);
+        var block = new BoundBlockExpression([new BoundExpressionStatement(conversion)],
+            _services.GetSpecialType(SpecialType.System_Unit), [_local], introduceILScope: false);
+        var rewritten = Assert.IsType<BoundBlockExpression>(_visitor.VisitExpression(block));
+
+        Assert.False(rewritten.IntroduceILScope);
+        Assert.Equal(block.LocalsToDispose, rewritten.LocalsToDispose);
+        var statement = Assert.IsType<BoundExpressionStatement>(Assert.Single(rewritten.Statements));
+        var result = Assert.IsType<BoundConversionExpression>(statement.Expression);
+        Assert.True(result.IsChecked);
+        Assert.True(result.IsNullableSuppression);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], result.Expression.Symbol);
+    }
+
+    [Fact]
+    public void ConstructionRewritesArgumentsAndBothKindsOfInitializer()
+    {
+        var input = new BoundParameterAccess(_parameter);
+        var local = new BoundLocalAccess(_local);
+        var initializer = new BoundObjectInitializer([
+            new BoundObjectInitializerAssignmentEntry(_machine.StateField, local),
+            new BoundObjectInitializerExpressionEntry(input)
+        ]);
+        var original = new BoundObjectCreationExpression(_machine.Constructor, [input], local, initializer);
+        var result = Assert.IsType<BoundObjectCreationExpression>(_visitor.VisitExpression(original));
+        Assert.Same(_visitor.Storage.Find(_local), result.Receiver!.Symbol);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], Assert.Single(result.Arguments).Symbol);
+        Assert.Collection(result.Initializer!.Entries,
+            entry => Assert.Same(result.Receiver.Symbol, Assert.IsType<BoundObjectInitializerAssignmentEntry>(entry).Value.Symbol),
+            entry => Assert.Same(_machine.ParameterFieldMap[_parameter], Assert.IsType<BoundObjectInitializerExpressionEntry>(entry).Expression.Symbol));
+    }
+
+    [Fact]
+    public void CollectionInputsAreVisitedEagerlyAndExactlyOnce()
+    {
+        var visits = 0;
+        IEnumerable<BoundExpression> Inputs()
+        {
+            visits++;
+            yield return new BoundParameterAccess(_parameter);
+        }
+
+        var original = new BoundCollectionExpression(_local.Type, Inputs(), _machine.StateField, BoundExpressionReason.TypeMismatch);
+        var result = Assert.IsType<BoundCollectionExpression>(_visitor.VisitExpression(original));
+        Assert.Equal(1, visits);
+        Assert.Same(original.CollectionSymbol, result.CollectionSymbol);
+        Assert.Equal(original.Reason, result.Reason);
+        var element = Assert.Single(result.Elements);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], element.Symbol);
+        Assert.Same(element, Assert.Single(result.Elements));
+        Assert.Equal(1, visits);
+    }
+
+    [Fact]
+    public void StableListsKeepIdentityAndChangedIndicesDoNotMutateTheInput()
+    {
+        var literal = new BoundDefaultValueExpression(_local.Type);
+        var tuple = new BoundTupleExpression([literal], _local.Type);
+        Assert.Same(tuple, _visitor.VisitExpression(tuple));
+
+        BoundExpression[] indices = [literal, new BoundParameterAccess(_parameter)];
+        var access = new BoundArrayAccessExpression(tuple, indices, _local.Type);
+        var result = Assert.IsType<BoundArrayAccessExpression>(_visitor.VisitExpression(access));
+        Assert.Same(tuple, result.Receiver);
+        Assert.Same(_parameter, indices[1].Symbol);
+        Assert.Collection(result.Indices,
+            first => Assert.Same(literal, first),
+            last => Assert.Same(_machine.ParameterFieldMap[_parameter], last.Symbol));
     }
 
     [Theory]
@@ -138,7 +212,7 @@ public sealed class AsyncStorageAccessTests
         Assert.Equal<BoundExpression>([input, endpoint, guard, result, fallback], visitor.Expressions);
     }
 
-    private sealed class RecordingVisitor(SynthesizedAsyncStateMachineTypeSymbol machine) : AsyncStorageRewriter(machine)
+    private sealed class RecordingVisitor(SynthesizedAsyncStateMachineTypeSymbol machine) : AsyncExpressionRewriter(machine)
     {
         public List<BoundExpression> Expressions { get; } = [];
 

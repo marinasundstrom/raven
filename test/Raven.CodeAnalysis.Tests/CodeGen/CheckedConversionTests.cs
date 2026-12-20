@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Operations;
 using Raven.CodeAnalysis.Syntax;
@@ -10,6 +11,26 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CheckedConversionTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public async Task DotNetCheckedConversionAfterAwaitPreservesOverflow()
+    {
+        using var loaded = Load("""
+            import System.Threading.Tasks.*
+
+            class Runner {
+                static async func Run(value: int) -> Task<byte> {
+                    await Task.Delay(1)
+                    return checked((byte)value)
+                }
+            }
+            """);
+        var method = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Task<byte> Run(int value) => (Task<byte>)method.Invoke(null, [value])!;
+
+        Assert.Equal((byte)255, await Run(255));
+        await Assert.ThrowsAsync<OverflowException>(() => Run(256));
+    }
+
     [Fact, Trait("Target", "DotNet")]
     public void DotNetNullableUnboxingPreservesNullAndChecksTheBoxedType()
     {

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve checked conversions in classic .NET async methods when operands
+  move into state-machine fields. After `await`, `checked((byte)value)` now
+  throws `OverflowException` for 256. Rewriting constructor arguments also
+  retains object initializers.
+
 - Fix references to hoisted variables inside match arms and nested patterns
   in classic .NET async methods and iterators.
 
