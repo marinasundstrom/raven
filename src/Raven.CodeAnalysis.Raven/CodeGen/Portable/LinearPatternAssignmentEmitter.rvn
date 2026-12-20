@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearPatternAssignmentEmitter {
+    func PatternValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool, materializeUnit: bool) -> bool
+
+    func PatternConversion(input: TypeSymbol, target: TypeSymbol) -> Conversion
+
+    func HoistedReceiver(owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool
+
+    func RejectBinding(detail: string, syntax: SyntaxNode) -> bool
+}

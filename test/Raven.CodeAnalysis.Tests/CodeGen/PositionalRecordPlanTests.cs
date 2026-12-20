@@ -49,10 +49,14 @@ public sealed class PositionalRecordPlanTests : CompilationTestBase
         Assert.False(SourceTypePlan.TryCreate(type, out _, Capabilities(true)));
     }
 
-    [Fact]
-    public void DeconstructionAssignmentUsesDeclaredMethodContract()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("pair", 42)]
+    [InlineData("if pair.Key > 0 { if pair.Value == 0 { return -1 }; pair } else { pair }", 42)]
+    [InlineData("if pair.Key > 0 { if pair.Value == 32 { return -1 }; pair } else { pair }", -1)]
+    public void DeconstructionAssignmentUsesDeclaredMethodContract(string initializer, int expected)
     {
-        var (compilation, _) = CreateCompilation("""
+        var (compilation, _) = CreateCompilation($$"""
             struct Pair {
                 public field Key: int
                 public field Value: int
@@ -68,7 +72,7 @@ public sealed class PositionalRecordPlanTests : CompilationTestBase
             class Program {
                 static func Main() -> int {
                     let pair = Pair(10, 32)
-                    let (key, value) = pair
+                    let (key, value) = {{initializer}}
                     return key + value
                 }
             }
@@ -80,6 +84,12 @@ public sealed class PositionalRecordPlanTests : CompilationTestBase
         Assert.True(SourceCallablePlan.TryCreate(method, out var plan, Capabilities(true)));
         Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, Capabilities(true)), failure?.Detail);
         Assert.True(plan.TryLowerBody(compilation, _ => false, out _, out var ordinaryFailure, Capabilities(false)), ordinaryFailure?.Detail);
+
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        var entry = System.Reflection.Assembly.Load(output.ToArray()).EntryPoint!;
+        Assert.Equal(expected, entry.Invoke(null, entry.GetParameters().Length == 0 ? null : [Array.Empty<string>()]));
     }
 
     [Fact]

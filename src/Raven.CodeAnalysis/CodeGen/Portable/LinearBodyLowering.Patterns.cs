@@ -3,7 +3,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearBranchEmitter, LinearPatternEmitter
+internal partial struct LinearBodyLowering : LinearBranchEmitter, LinearPatternEmitter, LinearPatternAssignmentEmitter
 {
     private bool LowerPattern(BoundExpression input, BoundPattern pattern, int fail, SyntaxNode syntax, bool atStatementBoundary = false)
     {
@@ -37,23 +37,18 @@ internal partial struct LinearBodyLowering : LinearBranchEmitter, LinearPatternE
     bool LinearPatternEmitter.EmitCandidate(BoundExpression expression) => LowerValue(expression);
 
     bool LinearPatternEmitter.BindPattern(BoundDesignator designator, TypeSymbol input, SyntaxNode syntax) =>
-        PatternDesignator(designator, input, syntax);
+        patternAssignments.Bind(ref this, designator, input, syntax);
 
     bool LinearPatternEmitter.RejectPattern(string detail, SyntaxNode syntax) => Reject(detail, syntax);
 
-    private bool PatternDesignator(BoundDesignator designator, TypeSymbol input, SyntaxNode syntax)
-    {
-        if (!patterns.Bindings.TryBind(designator, input, syntax, out var slot))
-            return Reject("unsupported pattern binding", syntax);
-        if (designator is BoundSingleVariableDesignator variable &&
-            source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
-            machine.TryGetHoistedLocalField(variable.Local, out var field))
-        {
-            if (!memberAccess.SupportsField(field) || !Receiver(null, machine, syntax))
-                return Reject("unsupported hoisted pattern binding", syntax);
-            Add(LinearInstructionKind.LoadLocal, syntax, slot);
-            instructions.Add(new(LinearInstructionKind.StoreField, syntax, Field: field));
-        }
-        return true;
-    }
+    bool LinearPatternAssignmentEmitter.PatternValue(BoundExpression expression, TypeSymbol? expected, bool atStatementBoundary, bool materializeUnit) =>
+        LowerValue(expression, expected, atStatementBoundary, materializeUnit);
+
+    Conversion LinearPatternAssignmentEmitter.PatternConversion(TypeSymbol input, TypeSymbol target) =>
+        model.Compilation.ClassifyConversion(input, target, includeUserDefined: false);
+
+    bool LinearPatternAssignmentEmitter.HoistedReceiver(NamedTypeSymbol owner, SyntaxNode syntax) =>
+        Receiver(null, owner, syntax);
+
+    bool LinearPatternAssignmentEmitter.RejectBinding(string detail, SyntaxNode syntax) => Reject(detail, syntax);
 }

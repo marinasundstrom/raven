@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable pattern assignments and early returns (2026-12-20)
+
+Ported discard, declaration, deconstruction and hoisted pattern binding
+to parallel `LinearPatternAssignments` helpers. A new regression reproduced
+a rejected return inside a deconstruction initializer. Both implementations
+now preserve the enclosing boundary when evaluating the receiver. Nested
+expressions retain their restrictions. Output binding starts only after
+the receiver succeeds.
+
+On .NET 11 the 189 baseline cases passed before adding the regression.
+All 200 focused C# cases and 7,324 C# parity cases passed after the fix.
+The nine new shared cases passed against the isolated Raven helper. A
+temporary hybrid host redirected 193 references and passed 191 cases,
+including emitted programs returning 42 and -1. Both Raven component
+assemblies passed IL verification. Native neoCLR execution and
+self-hosting remain unverified.
+
 ## Portable assignment lowering (2026-12-20)
 
 Ported field, property, indexer, indirect and local stores to parallel

@@ -1,3 +1,11 @@
+> **Portable deconstruction assignments, 2026-12-20.** The initializer
+> inherits the enclosing statement’s evaluation boundary. At an empty
+> stack it can return from the method before any output addresses are
+> prepared or bindings are assigned. Nested expressions with pending
+> operands retain the existing restriction on early exits. When evaluation
+> continues, the declared deconstruction method receives one address per
+> output, including discarded positions.
+
 > **Portable assignments, 2026-12-20.** An instance field needs a
 > containing type. Ordinary field writes evaluate the receiver before the
 > assigned value. When a generated async state machine assigns to its own

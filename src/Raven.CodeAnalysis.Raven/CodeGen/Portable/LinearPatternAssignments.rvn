@@ -1,0 +1,89 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearPatternAssignments(private val source: MethodSymbol, private val types: LinearBodyTypes,
+    private val members: LinearBodyMembers, private val bindings: LinearPatternBindings, private val builder: LinearBodyBuilder) {
+    internal func Bind<T>(ref emitter: T, designator: BoundDesignator, input: TypeSymbol, syntax: SyntaxNode) -> bool where T: LinearPatternAssignmentEmitter {
+        if !bindings.TryBind(designator, input, syntax, out let slot) {
+            return emitter.RejectBinding("unsupported pattern binding", syntax)
+        }
+        if designator is BoundSingleVariableDesignator variable &&
+            source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
+            machine.TryGetHoistedLocalField(variable.Local, out let member) {
+            if !members.SupportsField(member) || !emitter.HoistedReceiver(machine, syntax) {
+                return emitter.RejectBinding("unsupported hoisted pattern binding", syntax)
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot)
+            builder.Add(LinearInstruction(LinearInstructionKind.StoreField, syntax, Field: member))
+        }
+        return true
+    }
+
+    internal func Discard<T>(ref emitter: T, value: BoundExpression, syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearPatternAssignmentEmitter {
+        if value is BoundUnitExpression {
+            return true
+        }
+        if !emitter.PatternValue(value, null, atStatementBoundary, false) {
+            return false
+        }
+        if let call: BoundInvocationExpression = value {
+            if !types.ReturnsValue(call.Method) {
+                return true
+            }
+        } else if value.Type is not {} input || !types.TryType(input, false, out _) {
+            return emitter.RejectBinding("unsupported discarded result", syntax)
+        }
+        builder.Emit(LinearInstructionKind.Pop, syntax)
+        return true
+    }
+
+    internal func Declare<T>(ref emitter: T, pattern: BoundDeclarationPattern, value: BoundExpression,
+        syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearPatternAssignmentEmitter {
+        let input = pattern.DeclaredType
+        return emitter.PatternValue(value, input, atStatementBoundary, true) &&
+            Bind<T>(ref emitter, pattern.Designator, input, syntax)
+    }
+
+    internal func Deconstruct<T>(ref emitter: T, pattern: BoundDeconstructPattern, value: BoundExpression,
+        syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearPatternAssignmentEmitter {
+        let input: TypeSymbol = value.Type else {
+            return emitter.RejectBinding("unsupported deconstruction receiver", syntax)
+        }
+        let target = pattern.ReceiverType
+        var receiver = value
+        if !CallableSignature.SameStorageType(input, target) {
+            let conversion = emitter.PatternConversion(input, target)
+            if !conversion.IsImplicit || !conversion.IsReference {
+                return emitter.RejectBinding("unsupported deconstruction receiver", syntax)
+            }
+            receiver = BoundConversionExpression(value, target, conversion)
+        }
+        // No output addresses are on the stack while evaluating the receiver.
+        if !emitter.PatternValue(receiver, null, atStatementBoundary, true) {
+            return false
+        }
+        if let detail: string = bindings.Deconstruct(pattern, members, syntax, out let firstOutput) {
+            return emitter.RejectBinding(detail, syntax)
+        }
+        let parameters = pattern.DeconstructMethod.Parameters
+        let arguments = pattern.Arguments
+        for index in 0..arguments.Length {
+            let argument = arguments[index]
+            if argument is BoundDiscardPattern {
+                continue
+            }
+            if argument is not BoundDeclarationPattern binding ||
+                !CallableSignature.SameStorageType(parameters[index].Type, binding.DeclaredType) {
+                return emitter.RejectBinding("only simple bindings in deconstruction assignments", syntax)
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, firstOutput + index)
+            if !Bind<T>(ref emitter, binding.Designator, binding.DeclaredType, syntax) {
+                return false
+            }
+        }
+        return true
+    }
+}

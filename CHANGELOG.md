@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed portable lowering of a deconstruction assignment whose initializer
+  can return from the enclosing method before calling `Deconstruct`.
+
 - Portable assignment lowering now reports an instance field with no
   containing type as unsupported before evaluating the receiver or value.
 

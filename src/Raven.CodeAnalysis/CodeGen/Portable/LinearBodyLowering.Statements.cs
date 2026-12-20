@@ -95,57 +95,18 @@ internal partial struct LinearBodyLowering : LinearLocalEmitter, LinearAssignmen
                 BoundExpressionStatement { Expression: BoundAssignmentExpression expression } => expression,
                 _ => null
             };
-            if (memberAssignment is BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern } discard)
-            {
-                if (discard.Right is BoundUnitExpression) continue;
-                // A discard consumes no earlier operand. Preserve the enclosing
-                // statement boundary so a lowered await may suspend here, while
-                // discards nested inside a value expression retain its restrictions.
-                if (!LowerValue(discard.Right, atStatementBoundary: atStatementBoundary, materializeUnit: false)) return false;
-                if (discard.Right is BoundInvocationExpression discardedCall)
-                {
-                    if (ReturnsValue(discardedCall.Method)) Add(LinearInstructionKind.Pop, Syntax(statement));
-                }
-                else if (TryType(discard.Right.Type, false, out _))
-                    Add(LinearInstructionKind.Pop, Syntax(statement));
-                else return Reject("unsupported discarded result", Syntax(statement));
-                continue;
-            }
-            if (memberAssignment is BoundPatternAssignmentExpression { Pattern: BoundDeclarationPattern assignedDeclaration } patternAssignment &&
-                CallableSignature.SameStorageType(patternAssignment.Right.Type, assignedDeclaration.DeclaredType))
-            {
-                if (!LowerValue(patternAssignment.Right, assignedDeclaration.DeclaredType, atStatementBoundary) ||
-                    !PatternDesignator(assignedDeclaration.Designator, assignedDeclaration.DeclaredType, Syntax(statement))) return false;
-                continue;
-            }
-            if (memberAssignment is BoundPatternAssignmentExpression { Pattern: BoundDeconstructPattern deconstruction } deconstructAssignment)
-            {
-                var method = deconstruction.DeconstructMethod;
-                var syntax = Syntax(statement);
-                BoundExpression receiver = deconstructAssignment.Right;
-                if (!CallableSignature.SameStorageType(receiver.Type, deconstruction.ReceiverType))
-                {
-                    var conversion = model.Compilation.ClassifyConversion(receiver.Type, deconstruction.ReceiverType, includeUserDefined: false);
-                    if (!conversion.IsImplicit || !conversion.IsReference)
-                        return Reject("unsupported deconstruction receiver", syntax);
-                    receiver = new BoundConversionExpression(receiver, deconstruction.ReceiverType, conversion);
-                }
-                if (!LowerValue(receiver)) return false;
-                if (patterns.Bindings.Deconstruct(deconstruction, memberAccess, syntax, out var firstOutput) is { } error)
-                    return Reject(error, syntax);
-                for (var index = 0; index < deconstruction.Arguments.Length; index++)
-                {
-                    if (deconstruction.Arguments[index] is BoundDiscardPattern) continue;
-                    if (deconstruction.Arguments[index] is not BoundDeclarationPattern binding ||
-                        !CallableSignature.SameStorageType(method.Parameters[index].Type, binding.DeclaredType))
-                        return Reject("only simple bindings in deconstruction assignments", syntax);
-                    Add(LinearInstructionKind.LoadLocal, syntax, firstOutput + index);
-                    if (!PatternDesignator(binding.Designator, binding.DeclaredType, syntax)) return false;
-                }
-                continue;
-            }
             switch (memberAssignment)
             {
+                case BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern } discard:
+                    if (!patternAssignments.Discard(ref this, discard.Right, Syntax(statement), atStatementBoundary)) return false;
+                    continue;
+                case BoundPatternAssignmentExpression { Pattern: BoundDeclarationPattern binding } declared
+                    when declared.Right.Type is { } input && CallableSignature.SameStorageType(input, binding.DeclaredType):
+                    if (!patternAssignments.Declare(ref this, binding, declared.Right, Syntax(statement), atStatementBoundary)) return false;
+                    continue;
+                case BoundPatternAssignmentExpression { Pattern: BoundDeconstructPattern pattern } deconstruction:
+                    if (!patternAssignments.Deconstruct(ref this, pattern, deconstruction.Right, Syntax(statement), atStatementBoundary)) return false;
+                    continue;
                 case BoundIndexerAssignmentExpression indexed:
                     if (!assignments.Indexer(ref this, indexed, Syntax(statement))) return false;
                     continue;
