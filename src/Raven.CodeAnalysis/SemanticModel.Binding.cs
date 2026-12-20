@@ -2166,7 +2166,7 @@ public partial class SemanticModel
         var aliases = new Dictionary<string, IReadOnlyList<AliasSymbol>>();
         var unresolvedAliases = new List<AliasDirectiveSyntax>();
         var deferredWildcardImports = new List<NameSyntax>();
-        var deferredConstantImports = new List<NameSyntax>();
+        var deferredMemberImports = new List<NameSyntax>();
         var globalImportKeys = Compilation.GlobalImportKeys;
 
         var provisionalImportBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
@@ -2215,7 +2215,8 @@ public partial class SemanticModel
             }
 
             TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(import.Name) is GenericNameSyntax
-                ? ResolveGenericType(targetNamespace, import.Name, open: true)
+                ? MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, targetNamespace, import.Name)
+                    ?? ResolveGenericType(targetNamespace, import.Name, open: true)
                 : ResolveType(targetNamespace, name);
 
             if (typeSymbol != null)
@@ -2232,7 +2233,7 @@ public partial class SemanticModel
             }
             else
             {
-                deferredConstantImports.Add(import.Name);
+                deferredMemberImports.Add(import.Name);
             }
         }
 
@@ -2263,7 +2264,7 @@ public partial class SemanticModel
         var canBindIncrementalMemberSignatures =
             unresolvedAliases.Count == 0 &&
             deferredWildcardImports.Count == 0 &&
-            deferredConstantImports.Count == 0;
+            deferredMemberImports.Count == 0;
         BindNamespaceMembers(
             cu,
             compilationUnitBinder,
@@ -2288,7 +2289,7 @@ public partial class SemanticModel
         }
 
         if (!allowSourceDeclarationCompletion &&
-            (deferredWildcardImports.Count > 0 || deferredConstantImports.Count > 0))
+            (deferredWildcardImports.Count > 0 || deferredMemberImports.Count > 0))
         {
             // Resolve source import targets from declaration shells first. Completing
             // member signatures here re-enters this cached, unfinished import scope
@@ -2316,19 +2317,24 @@ public partial class SemanticModel
             }
         }
 
-        foreach (var constantImport in deferredConstantImports)
+        foreach (var memberImport in deferredMemberImports)
         {
-            if (TryResolveImportedConstant(targetNamespace, constantImport) is { } constant)
+            if (TypeNameSyntaxFacts.Terminal(memberImport) is GenericNameSyntax &&
+                MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, targetNamespace, memberImport) is { } definition)
+            {
+                typeImports.Add(definition);
+            }
+            else if (TryResolveImportedConstant(targetNamespace, memberImport) is { } constant)
             {
                 AddAliasImport(constant.Name, constant);
             }
-            else if (TryResolveImportedNamespaceMember(targetNamespace, constantImport) is { } namespaceMember)
+            else if (TryResolveImportedNamespaceMember(targetNamespace, memberImport) is { } namespaceMember)
             {
                 AddAliasImport(namespaceMember.Name, namespaceMember);
             }
             else
             {
-                var location = constantImport.GetLocation();
+                var location = memberImport.GetLocation();
                 namespaceBinder.Diagnostics.ReportInvalidImportTarget(location);
                 _declarationDiagnostics.ReportInvalidImportTarget(location);
             }

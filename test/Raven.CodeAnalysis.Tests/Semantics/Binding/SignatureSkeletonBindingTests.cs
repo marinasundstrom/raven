@@ -11,6 +11,71 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Binding;
 
 public sealed class SignatureSkeletonBindingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("namespace Contracts", "class Item {}\nclass Item<T> {}", "")]
+    [InlineData("namespace Contracts", "class Item<T> {}\nclass Item {}", "")]
+    [InlineData("", "", "class Item {}\nclass Item<T> {}")]
+    [InlineData("", "", "class Item<T> {}\nclass Item {}")]
+    [InlineData("import Contracts.Item<>", "", "")]
+    [InlineData("import Contracts.*", "", "")]
+    [InlineData("global { import Contracts.Item<> }", "", "")]
+    public void PreliminaryLookup_SelectsRequestedArity(string scope, string siblings, string nested)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            {{scope}}
+            {{siblings}}
+            class Consumer {
+                {{nested}}
+                func Use(value: Item<int>) {}
+            }
+            """);
+        var imports = SyntaxTree.ParseText("namespace Contracts\nclass Item {}\nclass Item<T> {}");
+        var compilation = Compilation.Create("SignatureArity", scope.Contains("import", StringComparison.Ordinal)
+            ? [imports, tree] : [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareMethodSignature(model, declaration);
+        Assert.True(compilation.TryGetMethodSymbol(declaration, out var method));
+        var preliminary = Assert.Single(method.Parameters).Type;
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var bound = Assert.Single(Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration)).Parameters).Type;
+        var named = Assert.IsAssignableFrom<NamedTypeSymbol>(bound);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(named.TypeArguments).SpecialType);
+        Assert.True(SymbolEqualityComparer.Default.Equals(bound, preliminary), $"Expected {bound}, got {preliminary}");
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpenGenericSourceImport_BindsOnFirstDiagnosticQuery(bool consumerFirst)
+    {
+        var declarations = SyntaxTree.ParseText("""
+            namespace Contracts
+            class Pair {}
+            class Pair<T, U> {}
+            """);
+        var consumer = SyntaxTree.ParseText("""
+            import Contracts.Pair<,>
+            class Consumer {
+                func Use(value: Pair<int, string>) {}
+            }
+            """);
+        var compilation = Compilation.Create("ColdImport", consumerFirst
+            ? [consumer, declarations] : [declarations, consumer], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(consumer);
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var declaration = consumer.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        var pair = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(method.Parameters).Type);
+        Assert.Same(compilation.Assembly, pair.ContainingAssembly);
+        Assert.Collection(pair.TypeArguments,
+            first => Assert.Equal(SpecialType.System_Int32, first.SpecialType),
+            second => Assert.Equal(SpecialType.System_String, second.SpecialType));
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData("callback: (int, string) -> bool")]
     [InlineData("callback: int -> string")]

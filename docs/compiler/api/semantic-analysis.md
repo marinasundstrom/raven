@@ -152,6 +152,13 @@ including spaces inside backticks. A fully omitted argument list selects
 an open definition. A partially supplied list remains incomplete. Closed
 generic aliases still bind their arguments before construction.
 
+Preliminary member signatures distinguish nested and namespace declarations
+of the same name by arity, regardless of declaration order. An open import
+such as `import Contracts.Pair<,>` can select a source definition in another
+file before its members are complete. Import binding uses available source
+declarations first and retries deferred source imports after declaration
+discovery. Global imports come from the current compilation snapshot.
+
 ## Generic name binding
 
 A generic name selects an accessible definition by identifier and arity,

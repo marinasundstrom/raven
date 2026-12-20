@@ -120,7 +120,7 @@ internal static class NamedTypeLookup
         return LookupMetadata(services, WithArity(name, requested));
     }
 
-    private static string WithArity(string name, int? arity)
+    internal static string WithArity(string name, int? arity)
         => arity is > 0 ? $"{name}`{arity.Value}" : name;
 
     private static NamedTypeSymbol? LookupMetadata(CompilationLookupServices services, string name)

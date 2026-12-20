@@ -129,7 +129,7 @@ internal static class NamedTypeLookup {
         return LookupMetadata(services, WithArity(name, requested))
     }
 
-    private static func WithArity(name: string, arity: int?) -> string {
+    internal static func WithArity(name: string, arity: int?) -> string {
         if arity is int count && count > 0 {
             return "${name}`${count}"
         }

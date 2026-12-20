@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed preliminary member signatures selecting the wrong generic arity
+  when a nested type or namespace contains both `Item` and `Item<T>`.
+  Open generic imports now resolve source types across files on the first
+  semantic query.
+
 - Fixed early member queries losing function parameter types and reporting
   the element type instead of the collection for variadic parameters.
 

@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port preliminary type lookup and resolve open source imports (2026-12-20)
+
+Ported member signature lookup for type parameters, nested types,
+namespaces and imports. Both sources reuse the global import snapshot and
+read the terminal syntax before building a metadata name. Lookup avoids
+capturing predicates over type parameters and skips candidate collection
+for empty and single-member results.
+
+The original lookup lost nested generic definitions and depended on
+declaration order for same-name namespace types. Open generic source
+imports also failed during full binding. The C# compilation-unit binder now
+uses the shared declaration lookup before binding member signatures and
+retries deferred generic imports when source declarations are available.
+
+The .NET 11 build and 7,426 C# parity cases passed. The same 228 focused
+and 86 adjacent C# cases passed on the reference compiler and a temporary
+.NET host using verified Raven IL for preliminary lookup and the source
+import helper. Nine new cases cover declaration order, imports and first
+diagnostic queries in both file orders. Compilation-unit orchestration
+remains in C#. No native neoCLR execution was performed.
+
 ## Port preliminary member types and preserve callable and collector signatures (2026-12-20)
 
 Ported preliminary parameter creation and recursive member type resolution.
