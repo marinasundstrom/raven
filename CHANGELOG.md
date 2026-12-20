@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: Rename neoCLR borrowed types to System.Span<T> and
+  System.ReadOnlySpan<T>. Rebuild native consumers with matching metadata
+  tools and libraries. Slice methods and .NET array copies are unchanged.
+
 - 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata
   dependency, including current extended CLI persistence/loading. Paired main and
   bootstrap compiler consumers pass interpretation in both formats; main's

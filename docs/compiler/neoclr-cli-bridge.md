@@ -1,3 +1,16 @@
+> **Borrowed views, 2026-12-20.** The neoCLR Runtime Contract keeps
+> `RuntimeHelpers.GetSlice<T>` and requires a ref-like `System.Span<T>` with
+> the array element type. The semantic model exposes that type for array
+> ranges. Source-core admission, emission and import use `System.Span<T>`
+> and `System.ReadOnlySpan<T>`. The runtime validates these identities with
+> the existing native memory_view tags and extended CLI #Nex kinds 0 and 1.
+> Ordinary CLI structs cannot express this opaque lifetime contract.
+> Rebuild consumers against matching libraries. Earlier Slice type names
+> below describe prior builds. No new configuration or syntax is required.
+> Ordinary .NET array ranges still use GetSubArray and copy. The focused
+> array range, span semantic and code generation tests passed (23 tests).
+> The neoCLR compiler built System.Runtime with the new declarations.
+
 > 2026-11-14: [Opt-in extended CLI persistence](neoclr-extended-cli.md) now selects
 > the authoritative table/signature/body writer for bounded global forwarding
 > libraries. Parameter names use standard Param rows; tuple/union identity and scoped

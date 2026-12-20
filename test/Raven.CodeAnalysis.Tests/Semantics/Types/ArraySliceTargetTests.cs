@@ -26,18 +26,18 @@ public sealed class ArraySliceTargetTests
         var model = compilation.GetSemanticModel(access.SyntaxTree);
         var type = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(access).Type);
         Assert.True(type.IsRefLikeType);
-        Assert.Equal("System.Slice`1", type.OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Span`1", type.OriginalDefinition.ToFullyQualifiedMetadataName());
         Assert.Equal(SpecialType.System_Int32, Assert.Single(type.TypeArguments).SpecialType);
         Assert.Equal("GetSlice", Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(access).Symbol).Name);
     }
 
     [Theory]
     [Trait("Target", "NeoCLR")]
-    [InlineData("struct Slice<T> {}", "System.Slice<T>", "GetSlice")]
+    [InlineData("struct Span<T> {}", "System.Span<T>", "GetSlice")]
     [InlineData("ref struct Other<T> {}", "System.Other<T>", "GetSlice")]
-    [InlineData("ref struct Slice<T> {}", "System.Slice<string>", "GetSlice")]
-    [InlineData("ref struct Slice<T> {}", "T[]", "GetSlice")]
-    [InlineData("ref struct Slice<T> {}", "System.Slice<T>", "MissingHelper")]
+    [InlineData("ref struct Span<T> {}", "System.Span<string>", "GetSlice")]
+    [InlineData("ref struct Span<T> {}", "T[]", "GetSlice")]
+    [InlineData("ref struct Span<T> {}", "System.Span<T>", "MissingHelper")]
     public void NeoClrRejectsInvalidViewContractWithoutFallingBackToArrayCopy(
         string declaration, string returnType, string methodName)
     {
@@ -51,8 +51,8 @@ public sealed class ArraySliceTargetTests
 
     private static (Compilation Compilation, ElementAccessExpressionSyntax Access) Create(
         TargetPlatform? target = null,
-        string declaration = "ref struct Slice<T> {}",
-        string returnType = "System.Slice<T>",
+        string declaration = "ref struct Span<T> {}",
+        string returnType = "System.Span<T>",
         string methodName = "GetSlice")
     {
         var source = SyntaxTree.ParseText("""

@@ -99,7 +99,7 @@ This is a focused architecture checkpoint. No full release/bootstrapping gate,
 `BlockBinder` no longer selects array helpers by `TargetPlatform` or embeds the
 native return-shape rule. `CliRuntimeContract.ArraySlices` owns runtime-helper
 lookup and common signature matching. Concrete .NET and neoCLR contracts select
-the helper name; the native contract validates its ref-like `System.Slice<T>`
+the helper name; the native contract validates its ref-like `System.Span<T>`
 result. The shared binder retains range conversion, array-rank validation,
 source diagnostics and invocation construction. Public semantic APIs, lazy
 binding and default .NET selection are unchanged.

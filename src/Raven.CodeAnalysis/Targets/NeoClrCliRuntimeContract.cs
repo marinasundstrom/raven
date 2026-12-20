@@ -8,7 +8,7 @@ internal sealed partial class NeoClrCliRuntimeContract(CompilationOptions option
 
     protected override bool IsArraySliceResultType(ITypeSymbol resultType, ITypeSymbol elementType)
         => resultType is INamedTypeSymbol { IsRefLikeType: true, Arity: 1 } view &&
-           view.OriginalDefinition.ToFullyQualifiedMetadataName() == "System.Slice`1" &&
+           view.OriginalDefinition.ToFullyQualifiedMetadataName() == "System.Span`1" &&
            SymbolEqualityComparer.Default.Equals(view.TypeArguments[0], elementType);
 
     internal override string UnionInterfaceTypeName => "System.Runtime.CompilerServices.UnionValue";

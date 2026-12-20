@@ -149,7 +149,7 @@ No backend switch or new public semantic API is exposed to language services.
 
 `DotNetRuntimeContract` selects `RuntimeHelpers.GetSubArray<T>` and retains its
 existing helper signature policy. `NeoClrCliRuntimeContract` selects `GetSlice<T>`
-and requires a ref-like `System.Slice<T>` result with the array's element type.
+and requires a ref-like `System.Span<T>` result with the array's element type.
 Missing or incompatible native helpers do not fall back to the .NET array-copy
 helper. Resolution is lazy and uses the current compilation's symbols; target
 contracts do not cache symbols across snapshots. No configuration, metadata
