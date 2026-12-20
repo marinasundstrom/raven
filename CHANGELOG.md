@@ -18,6 +18,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-20: Fix a classic .NET async emission failure when passing a value parameter by address after `await`. Reads and addresses now use the same state-machine field.
 
+- 2026-12-20: Lower conditional chains returning the same Result or
+  Optional type in portable emission. Failed links skip member arguments.
+  This enables multiline Neo.Web endpoint builder chains on neoCLR.
+
 - 2026-12-20: Pass and return System.Ptr<T> directly in neoCLR native
   imports. Raven emits a managed adapter around a raw pointer import.
   This is qualified for the development interpreter.
