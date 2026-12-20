@@ -719,7 +719,7 @@ internal static class AsyncLowerer
                 AddHoistedLocal(local);
 
             var rewritten = RewriteBlockStatement(body, appendDisposeStatements: false);
-            RemapGuardBlocks();
+            AsyncStateDispatch.RemapGuards(_dispatches, _blockMap);
             return rewritten;
         }
 
@@ -855,50 +855,6 @@ internal static class AsyncLowerer
                 Labels[node.Label] = _active.ToImmutableArray();
                 base.VisitLabeledStatement(node);
             }
-        }
-
-        private void RemapGuardBlocks()
-        {
-            for (var i = 0; i < _dispatches.Count; i++)
-            {
-                var dispatch = _dispatches[i];
-                if (dispatch.GuardPath.IsDefaultOrEmpty || dispatch.GuardPath.Length == 0)
-                    continue;
-
-                var guards = dispatch.GuardPath;
-                var changed = false;
-                var builder = ImmutableArray.CreateBuilder<BoundBlockStatement>(guards.Length);
-
-                for (var guardIndex = 0; guardIndex < guards.Length; guardIndex++)
-                {
-                    var guard = guards[guardIndex];
-                    var mapped = ResolveMappedGuardBlock(guard);
-                    if (!ReferenceEquals(mapped, guard))
-                    {
-                        builder.Add(mapped);
-                        changed = true;
-                    }
-                    else
-                    {
-                        builder.Add(guard);
-                    }
-                }
-
-                if (changed)
-                    _dispatches[i] = new AsyncResumePoint(dispatch.State, dispatch.Label, builder.MoveToImmutable());
-            }
-        }
-
-        private BoundBlockStatement ResolveMappedGuardBlock(BoundBlockStatement guard)
-        {
-            var current = guard;
-
-            // Guard blocks can be rewritten more than once (placeholder -> intermediate -> final).
-            // Follow the remap chain so dispatch guards always reference the final block instance.
-            while (_blockMap.TryGetValue(current, out var mapped) && !ReferenceEquals(mapped, current))
-                current = mapped;
-
-            return current;
         }
 
         private ImmutableArray<BoundBlockStatement> GetCurrentGuardPath()

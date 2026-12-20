@@ -15,6 +15,33 @@ internal sealed class AsyncStateDispatch : BoundTreeRewriter
     private readonly Dictionary<BoundBlockStatement, LabelSymbol> _entries = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<BoundNode, List<BoundStatement>> _branches = new(ReferenceEqualityComparer.Instance);
 
+    internal static void RemapGuards(List<AsyncResumePoint> points,
+        IReadOnlyDictionary<BoundBlockStatement, BoundBlockStatement> blocks)
+    {
+        for (var i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            var guards = point.GuardPath;
+            if (guards.IsDefaultOrEmpty)
+                continue;
+
+            ImmutableArray<BoundBlockStatement>.Builder? changes = null;
+            for (var j = 0; j < guards.Length; j++)
+            {
+                // A placeholder can pass through several rewrites before reaching its final block.
+                var current = guards[j];
+                while (blocks.TryGetValue(current, out var mapped) && !ReferenceEquals(mapped, current))
+                    current = mapped;
+
+                if (!ReferenceEquals(current, guards[j]))
+                    (changes ??= guards.ToBuilder())[j] = current;
+            }
+
+            if (changes is not null)
+                points[i] = new AsyncResumePoint(point.State, point.Label, changes.MoveToImmutable());
+        }
+    }
+
     internal static BoundBlockStatement Rewrite(BinaryOperatorServices operators, MethodSymbol owner, FieldSymbol state,
         BoundBlockStatement body, LabelSymbol entry, ImmutableArray<AsyncResumePoint> points, List<BoundStatement> prologue)
     {

@@ -16,6 +16,36 @@ internal class AsyncStateDispatch : BoundTreeRewriter {
     private val _branches: Dictionary<BoundNode, List<BoundStatement>> =
         Dictionary<BoundNode, List<BoundStatement>>(ReferenceEqualityComparer.Instance)
 
+    internal static func RemapGuards(points: List<AsyncResumePoint>,
+        blocks: IReadOnlyDictionary<BoundBlockStatement, BoundBlockStatement>) {
+        for i in 0..points.Count {
+            let point = points[i]
+            let guards = point.GuardPath
+            if guards.IsDefaultOrEmpty {
+                continue
+            }
+
+            var changes: ImmutableArray<BoundBlockStatement>.Builder? = null
+            for j in 0..guards.Length {
+                // A placeholder can pass through several rewrites before reaching its final block.
+                var current = guards[j]
+                while blocks.TryGetValue(current, out let mapped) && !Object.ReferenceEquals(mapped, current) {
+                    current = mapped
+                }
+
+                if !Object.ReferenceEquals(current, guards[j]) {
+                    let builder = changes ?? guards.ToBuilder()
+                    builder[j] = current
+                    changes = builder
+                }
+            }
+
+            if let result: ImmutableArray<BoundBlockStatement>.Builder = changes {
+                points[i] = AsyncResumePoint(point.State, point.Label, result.MoveToImmutable())
+            }
+        }
+    }
+
     internal static func Rewrite(operators: BinaryOperatorServices, owner: MethodSymbol, state: FieldSymbol,
         body: BoundBlockStatement, entry: LabelSymbol, points: ImmutableArray<AsyncResumePoint>,
         prologue: List<BoundStatement>) -> BoundBlockStatement {

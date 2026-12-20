@@ -40,6 +40,45 @@ public sealed class AsyncStateDispatchTests
     }
 
     [Fact]
+    public void GuardRemappingFollowsRewritesAndPreservesTheOriginalPath()
+    {
+        var label = Label("resume");
+        var outer = new BoundBlockStatement([]);
+        var placeholder = new BoundBlockStatement([]);
+        var intermediate = new BoundBlockStatement([]);
+        var final = new BoundBlockStatement([]);
+        ImmutableArray<BoundBlockStatement> original = [placeholder, outer, intermediate];
+        List<AsyncResumePoint> points = [new(7, label, original)];
+        AsyncStateDispatch.RemapGuards(points, new Dictionary<BoundBlockStatement, BoundBlockStatement>(ReferenceEqualityComparer.Instance)
+        {
+            [placeholder] = intermediate,
+            [intermediate] = final,
+            [final] = final
+        });
+
+        var point = Assert.Single(points);
+        Assert.Equal(7, point.State);
+        Assert.Same(label, point.Label);
+        Assert.Same(final, point.GuardPath[0]);
+        Assert.Same(outer, point.GuardPath[1]);
+        Assert.Same(final, point.GuardPath[2]);
+        Assert.Same(placeholder, original[0]);
+        Assert.Same(intermediate, original[2]);
+    }
+
+    [Fact]
+    public void GuardRemappingReusesUnchangedPathsAndSkipsMissingPaths()
+    {
+        var guard = new BoundBlockStatement([]);
+        ImmutableArray<BoundBlockStatement> path = [guard];
+        List<AsyncResumePoint> points = [new(0, Label("none"), default), new(1, Label("empty"), []), new(2, Label("same"), path)];
+        AsyncStateDispatch.RemapGuards(points, new Dictionary<BoundBlockStatement, BoundBlockStatement> { [guard] = guard });
+        Assert.True(points[0].GuardPath.IsDefault);
+        Assert.True(points[1].GuardPath.IsEmpty);
+        Assert.True(points[2].GuardPath == path);
+    }
+
+    [Fact]
     public void NoSuspensionKeepsBodyAndUsesTheInitialEntry()
     {
         var body = new BoundBlockStatement([]);

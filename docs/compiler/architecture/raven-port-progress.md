@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async resume paths through rewritten try blocks (2026-12-20)
+
+Move guard remapping into AsyncStateDispatch in C# and Raven. Follow each
+placeholder through intermediate rewrites and copy the path only on the first
+change. Two shared tests cover multiple replacements, identity mappings,
+missing and empty paths, and preservation of the original resume data.
+
+On .NET 11 the 50-test baseline grew to 52 passing dispatch, lowering and
+async runtime tests. All 7,028 C# parity cases passed. The isolated Raven
+assembly passed IL verification and all 235 tests. This is part of the .NET
+state machine implementation. No native neoCLR execution was tested.
+
 ## Async generic expression substitution (2026-12-20)
 
 Port AsyncMethodExpressionSubstituter and reuse one visitor per async rewrite.
