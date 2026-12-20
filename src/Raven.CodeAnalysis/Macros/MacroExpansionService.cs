@@ -157,7 +157,7 @@ internal static partial class MacroExpansionService
             cancellationToken,
             registerGeneratedSyntax: true);
 
-    private static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
+    internal static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
         MacroExpansionServices services,
         FreestandingMacroInvocation invocation,
         DiagnosticBag diagnostics,

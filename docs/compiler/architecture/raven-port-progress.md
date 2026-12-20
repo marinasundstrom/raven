@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port freestanding macro queries and dependency invalidation (2026-12-20)
+
+Port the three carrier overloads, speculative fragment handling, cache
+invalidation, observed file paths and the semantic model expansion
+adapter. Both compilers now check the cache before building a carrier
+and reuse the validated invocation on misses. Check result identity and
+dependency visibility after deletion while exercising file refresh.
+
+On .NET 11, 182 macro tests passed in C# and with 17 compilation and
+semantic model methods redirected to an IL-verified Raven component.
+The temporary harness used the C# model fields, diagnostic state, context
+constructors and macro engine. The Raven model currently owns its diagnostic
+fields directly. Preserve that state when connecting the rest of binding.
+The C# parity suite passed 7,426 tests. No native neoCLR execution.
+
 ## Connect compilation trees to semantic models (2026-12-20)
 
 Port the compilation store initialization, direct and position-based

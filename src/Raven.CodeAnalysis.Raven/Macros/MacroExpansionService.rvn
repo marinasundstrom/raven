@@ -62,7 +62,7 @@ internal static class MacroExpansionService {
 
     static func ExpandFreestandingMacro(services: MacroExpansionServices, declaration: FreestandingMacroDeclarationSyntax, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? => ExpandFreestandingMacro(services, FreestandingMacroInvocation.Create(declaration), diagnostics, cancellationToken, registerGeneratedSyntax: true)
 
-    private static func ExpandFreestandingMacro(services: MacroExpansionServices, invocation: FreestandingMacroInvocation, diagnostics: DiagnosticBag, cancellationToken: CancellationToken, registerGeneratedSyntax: bool) -> FreestandingMacroExpansionResult? {
+    internal static func ExpandFreestandingMacro(services: MacroExpansionServices, invocation: FreestandingMacroInvocation, diagnostics: DiagnosticBag, cancellationToken: CancellationToken, registerGeneratedSyntax: bool) -> FreestandingMacroExpansionResult? {
         cancellationToken.ThrowIfCancellationRequested()
         services.RecordFreestandingExpansionInvocation()
         if !MacroSemanticValidator.TryResolveFreestandingMacro(services, invocation, diagnostics, out let loaded) {

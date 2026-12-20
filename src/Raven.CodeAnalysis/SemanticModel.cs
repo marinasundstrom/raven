@@ -9945,40 +9945,23 @@ public partial class SemanticModel : MacroLoweringServices
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
 
         ArgumentNullException.ThrowIfNull(invocation);
-        if (!FreestandingMacroInvocation.TryCreate(invocation, out _))
-            throw new ArgumentException("Syntax is not a freestanding macro carrier.", nameof(invocation));
-
-        if (_freestandingMacroExpansionCache.TryGetValue(invocation, out var cached) &&
-            cached.IsCurrent())
+        if (_freestandingMacroExpansionCache.TryGetValue(invocation, out var cached))
         {
-            return cached.Result;
+            if (cached.IsCurrent())
+                return cached.Result;
+
+            InvalidateFreestandingMacroExpansion(invocation);
         }
 
-        if (cached is not null)
-            InvalidateFreestandingMacroExpansion(invocation);
+        if (!FreestandingMacroInvocation.TryCreate(invocation, out var carrier))
+            throw new ArgumentException("Syntax is not a freestanding macro carrier.", nameof(invocation));
 
-        var result = invocation switch
-        {
-            FreestandingMacroExpressionSyntax expression => MacroExpansionService.ExpandFreestandingMacro(
-                Compilation,
-                this,
-                expression,
-                _declarationDiagnostics,
-                cancellationToken),
-            FreestandingMacroMemberDeclarationSyntax member => MacroExpansionService.ExpandFreestandingMacro(
-                Compilation,
-                this,
-                member,
-                _declarationDiagnostics,
-                cancellationToken),
-            FreestandingMacroDeclarationSyntax declaration => MacroExpansionService.ExpandFreestandingMacro(
-                Compilation,
-                this,
-                declaration,
-                _declarationDiagnostics,
-                cancellationToken),
-            _ => null
-        };
+        var result = MacroExpansionService.ExpandFreestandingMacro(
+            new SemanticModelMacroExpansionServices(Compilation, this),
+            carrier,
+            _declarationDiagnostics,
+            cancellationToken,
+            registerGeneratedSyntax: true);
         _freestandingMacroExpansionCache[invocation] =
             new FreestandingMacroExpansionCacheEntry(result);
         _diagnostics = null;

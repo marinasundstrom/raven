@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class SemanticModelMacroExpansionServices(private val compilation: Compilation,
+    private val semanticModel: SemanticModel) : MacroExpansionServices {
+    func RecordAttachedExpansionInvocation() =>
+        compilation.Options.PerformanceInstrumentation.Macros.RecordAttachedExpansionInvocation()
+
+    func RecordFreestandingExpansionInvocation() =>
+        compilation.Options.PerformanceInstrumentation.Macros.RecordFreestandingExpansionInvocation()
+
+    func CreateAttachedContext(attribute: AttributeSyntax, target: SyntaxNode, current: SyntaxNode,
+        cancellationToken: CancellationToken) -> AttachedMacroContext =>
+        AttachedMacroContext(compilation, semanticModel, attribute, target, current, cancellationToken)
+
+    func CreateTokenTreeContext(invocation: FreestandingMacroInvocation, macro: IMacroDefinition,
+        cancellationToken: CancellationToken) -> TokenTreeMacroContext =>
+        TokenTreeMacroContext(compilation, semanticModel, invocation, macro, cancellationToken)
+
+    func CreateFreestandingContext(invocation: FreestandingMacroInvocation,
+        cancellationToken: CancellationToken) -> FreestandingMacroContext =>
+        FreestandingMacroContext(compilation, semanticModel, invocation, cancellationToken)
+
+    func ResolveMacroTypeArguments(name: TypeSyntax) -> ImmutableArray<TypeSymbol> =>
+        semanticModel.ResolveMacroTypeArguments(name)
+
+    func RegisterGeneratedSyntaxTree(tree: SyntaxTree) => compilation.RegisterGeneratedSyntaxTree(tree, semanticModel)
+
+    func TryResolveAttachedMacro(context: SyntaxNode, name: string, out macro: LoadedAttachedMacro,
+        out isAmbiguous: bool) -> bool =>
+        ((MacroResolutionServices)compilation).TryResolveAttachedMacro(context, name, out macro, out isAmbiguous)
+
+    func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro,
+        out isAmbiguous: bool) -> bool =>
+        ((MacroResolutionServices)compilation).TryResolveFreestandingMacro(context, name, out macro, out isAmbiguous)
+
+    func TryResolveLocalMacro(context: SyntaxNode, name: string, arity: int, out kind: MacroKind,
+        out isAmbiguous: bool) -> bool =>
+        ((MacroResolutionServices)compilation).TryResolveLocalMacro(context, name, arity, out kind, out isAmbiguous)
+}

@@ -1,0 +1,93 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _freestandingMacroExpansionCache = ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>()
+
+    private readonly field _macroReplacementSyntaxMap = ConcurrentDictionary<SyntaxNode, SyntaxNode>()
+
+    private field _expandedRoot: CompilationUnitSyntax?
+
+    private readonly field _declarationDiagnostics = DiagnosticBag()
+
+    private field _diagnostics: IImmutableList<Diagnostic>?
+
+    private field _documentDiagnostics: IImmutableList<Diagnostic>?
+
+    func GetMacroExpansion(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? =>
+        GetFreestandingMacroExpansion(expression, cancellationToken)
+
+    func GetMacroExpansion(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? =>
+        GetFreestandingMacroExpansion(member, cancellationToken)
+
+    func GetMacroExpansion(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? =>
+        GetFreestandingMacroExpansion(declaration, cancellationToken)
+
+    internal func GetFreestandingMacroExpansion(invocation: SyntaxNode,
+        cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult? {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        ArgumentNullException.ThrowIfNull(invocation, nameof(invocation))
+        if _freestandingMacroExpansionCache.TryGetValue(invocation, out let cached) {
+            if cached.IsCurrent() {
+                return cached.Result
+            }
+
+            InvalidateFreestandingMacroExpansion(invocation)
+        }
+
+        if !FreestandingMacroInvocation.TryCreate(invocation, out let carrier) {
+            throw ArgumentException("Syntax is not a freestanding macro carrier.", nameof(invocation))
+        }
+
+        let result = MacroExpansionService.ExpandFreestandingMacro(
+            SemanticModelMacroExpansionServices(Compilation, self), carrier,
+            _declarationDiagnostics, cancellationToken, registerGeneratedSyntax: true)
+        _freestandingMacroExpansionCache[invocation] = FreestandingMacroExpansionCacheEntry(result)
+        _diagnostics = null
+        _documentDiagnostics = null
+        return result
+    }
+
+    internal func GetFreestandingMacroExpansionForFragmentTooling(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        ArgumentNullException.ThrowIfNull(expression, nameof(expression))
+        // Speculative fragment diagnostics and generated syntax must stay out of the authored document.
+        return MacroExpansionService.ExpandFreestandingMacro(
+            SemanticModelMacroExpansionServices(Compilation, self), expression,
+            DiagnosticBag(), cancellationToken, registerGeneratedSyntax: false)
+    }
+
+    private func InvalidateStaleFreestandingMacroExpansions() {
+        for entry in _freestandingMacroExpansionCache {
+            if !entry.Value.IsCurrent() {
+                InvalidateFreestandingMacroExpansion(entry.Key)
+            }
+        }
+    }
+
+    private func InvalidateFreestandingMacroExpansion(invocation: SyntaxNode) {
+        _freestandingMacroExpansionCache.TryRemove(invocation, out _)
+        _declarationDiagnostics.ClearDiagnostics(invocation.Span)
+        _diagnostics = null
+        _documentDiagnostics = null
+        _expandedRoot = null
+        _macroReplacementSyntaxMap.Clear()
+    }
+
+    internal func GetObservedMacroFilePaths() -> IEnumerable<string> =>
+        _freestandingMacroExpansionCache.Values
+            .SelectMany(static func(entry) => entry.Result?.FileDependencies ?? ImmutableArray<MacroFileDependency>.Empty)
+            .Select(static func(dependency) => dependency.Path)
+}
