@@ -18,6 +18,42 @@ public sealed class RuntimeAsyncCodeGenTests
     [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task DotNet_AsyncClosurePreservesDistinctReceiversAfterSuspension(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Counter {
+    field Value: int
+
+    async func Sum(other: Counter) -> Task<int> {
+        let read = async () => {
+            await Task.Yield()
+            return self.Value + other.Value
+        }
+        return await read()
+    }
+
+    static async func Run() -> Task<int> {
+        let first = Counter()
+        first.Value = 40
+        let second = Counter()
+        second.Value = 2
+        return await first.Sum(second)
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var counter = loaded.Assembly.GetType("Counter", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task<int>>(counter.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(42, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DotNet_ResumeEntersNestedTryRegionsWithoutRepeatingEffects(bool useRuntimeAsync)
     {
         const string code = """

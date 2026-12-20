@@ -11,6 +11,16 @@ public sealed class AsyncReceiverAnalysisTests
     private readonly NamedTypeSymbol _frame = Named("Core", "Example.<>c__DisplayClass_1");
 
     [Fact]
+    public void CapturedSelfIsDistinctFromTheClosureFrameAndOtherCaptures()
+    {
+        var local = Make<LocalSymbol>(SymbolKind.Local, "other");
+        Set(local, "get_Type", _owner);
+        Assert.Null(AsyncReceiverAnalysis.CapturedSelf(Lambda(local, Field(_frame))));
+        Assert.Same(_owner, AsyncReceiverAnalysis.CapturedSelf(Lambda(local, Field(_frame), _owner)));
+        Assert.Null(AsyncReceiverAnalysis.CapturedSelf(Make<MethodSymbol>(SymbolKind.Method, "Run")));
+    }
+
+    [Fact]
     public void CapturedSelfIsFoundInsideNestedBlocks()
     {
         var lambda = Lambda(Make<LocalSymbol>(SymbolKind.Local, "value"));

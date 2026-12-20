@@ -9,6 +9,20 @@ internal sealed class AsyncReceiverAnalysis : BoundTreeWalker
     private TypeSymbol? _self;
     private NamedTypeSymbol? _frame;
 
+    internal static TypeSymbol? CapturedSelf(MethodSymbol method)
+    {
+        if (method is SourceLambdaSymbol lambda)
+        {
+            foreach (var capture in lambda.CapturedVariables)
+            {
+                if (capture is TypeSymbol type)
+                    return type;
+            }
+        }
+
+        return null;
+    }
+
     internal static TypeSymbol? Resolve(SourceLambdaSymbol lambda, BoundBlockStatement body, TypeSymbol? selfType)
     {
         if (selfType is not null)

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async lambda closures and captured self (2026-12-20)
+
+Port AsyncLambdaClosureRewriter and the captured receiver analysis. Preserve
+explicit receivers and static reads. Recognize generated local and parameter
+names without matching property backing fields. Allocate lookup tables on
+demand and reuse storage across both passes. Six of nine closure tests failed
+on the extracted C# implementation before these changes.
+
+The runtime case exposed invalid IL in classic .NET lowering. After suspension,
+MoveNext read Counter.Value from a closure object instead of its captured
+Counter. Preserve the source self expression for the emitter to resolve.
+Carry this distinction into the Raven await rewriter when it is ported.
+The native neoCLR adapter uses its own suspension and capture path.
+
+Passed 69 focused .NET tests including both async modes, 7,017 C# parity
+tests and 224 isolated Raven tests. IL verification reproduced the original
+receiver mismatch and passed for the fix, five adjacent variants and the
+Raven component assembly. Runtime execution used the C# bootstrap compiler.
+
 ## Async iterator receiver rewriting (2026-12-20)
 
 Extract and port the receiver pass using the two named types and capture field

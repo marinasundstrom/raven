@@ -8,6 +8,18 @@ internal class AsyncReceiverAnalysis : BoundTreeWalker {
 
     private var _frame: NamedTypeSymbol? = null
 
+    internal static func CapturedSelf(method: MethodSymbol) -> TypeSymbol? {
+        if let lambda: SourceLambdaSymbol = method {
+            for capture in lambda.CapturedVariables {
+                if let type: TypeSymbol = capture {
+                    return type
+                }
+            }
+        }
+
+        return null
+    }
+
     internal static func Resolve(lambda: SourceLambdaSymbol, body: BoundBlockStatement, selfType: TypeSymbol?) -> TypeSymbol? {
         if selfType is not null {
             return selfType

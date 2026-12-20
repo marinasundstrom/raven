@@ -314,6 +314,12 @@ What runtime-async fills:
   each protected region from the outside before jumping to the resume label.
   Inserting these branches preserves statement and expression block scopes
   and their disposal locals.
+- The classic .NET async closure rewriter preserves explicit field receivers
+  and static accesses. When a lambda captures `self`, the state machine holds
+  the closure frame. The emitter loads the original receiver from that frame
+  before reading its members. The rewriter recognizes the compiler's
+  `<name>__ordinal` capture names for locals and parameters. A backing field such as
+  `<Value>k__BackingField` does not allocate a new state-machine field.
 - For .NET async iterators, the generated async state machine captures the
   iterator instance. An implicit instance field assignment uses that capture.
   An explicit receiver still selects its original instance, and a static field

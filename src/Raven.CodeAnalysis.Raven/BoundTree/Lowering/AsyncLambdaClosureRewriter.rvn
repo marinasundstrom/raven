@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncLambdaClosureRewriter : BoundTreeRewriter {
+    private val _machine: SynthesizedAsyncStateMachineTypeSymbol
+
+    private val _closureField: FieldSymbol
+
+    private val _hasCaptures: bool
+
+    private val _locals: Dictionary<string, LocalSymbol>?
+
+    private var _hoists: Dictionary<string, SourceFieldSymbol>? = null
+
+    internal init(machine: SynthesizedAsyncStateMachineTypeSymbol, closureField: FieldSymbol) {
+        ArgumentNullException.ThrowIfNull(machine)
+        ArgumentNullException.ThrowIfNull(closureField)
+        _machine = machine
+        _closureField = closureField
+
+        var locals: Dictionary<string, LocalSymbol>? = null
+        if machine.AsyncMethod is SourceLambdaSymbol { HasCaptures: true } lambda {
+            _hasCaptures = true
+            for capture in lambda.CapturedVariables {
+                if let local: LocalSymbol = capture {
+                    let entries = locals ?? Dictionary<string, LocalSymbol>(StringComparer.Ordinal)
+                    entries[local.Name] = local
+                    locals = entries
+                }
+            }
+        } else {
+            _hasCaptures = false
+        }
+        _locals = locals
+    }
+
+    internal func Rewrite(body: BoundBlockStatement) -> BoundBlockStatement {
+        ArgumentNullException.ThrowIfNull(body)
+        return (VisitBlockStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected a closure block.")
+    }
+
+    override func DefaultVisit(boundNode: BoundNode) -> BoundNode => boundNode
+
+    override func VisitSelfExpression(node: BoundSelfExpression) -> BoundNode =>
+        if _hasCaptures && SymbolEqualityComparer.Default.Equals(node.Type, _closureField.Type) &&
+            !SymbolEqualityComparer.Default.Equals(node.Type, _machine) {
+            Closure()
+        } else {
+            node
+        }
+
+    override func VisitFieldAccess(node: BoundFieldAccess) -> BoundNode? =>
+        RewriteField(node.Receiver, node.Field, node.Reason) ?? base.VisitFieldAccess(node)
+
+    override func VisitMemberAccessExpression(node: BoundMemberAccessExpression) -> BoundNode? =>
+        if let member: FieldSymbol = node.Member {
+            RewriteField(node.Receiver, member, node.Reason) ?? base.VisitMemberAccessExpression(node)
+        } else {
+            base.VisitMemberAccessExpression(node)
+        }
+
+    private func Closure() -> BoundMemberAccessExpression =>
+        BoundMemberAccessExpression(BoundSelfExpression(_machine), _closureField)
+
+    private func RewriteField(receiver: BoundExpression?, member: FieldSymbol, reason: BoundExpressionReason) -> BoundExpression? {
+        // Only implicit and self accesses can refer to this lambda's captured storage.
+        if receiver is not (null or BoundSelfExpression) || member.IsStatic {
+            return null
+        }
+
+        let owner = member.ContainingType
+        if _hasCaptures && SymbolEqualityComparer.Default.Equals(owner, _closureField.Type) {
+            return BoundMemberAccessExpression(Closure(), member, reason)
+        }
+
+        let name = member.Name
+        let length = CaptureNameLength(name)
+        if length == 0 {
+            return null
+        }
+
+        if let container: NamedTypeSymbol = owner {
+            if _hasCaptures && container.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) {
+                return BoundMemberAccessExpression(Closure(), member, reason)
+            }
+        }
+
+        let hoists = _hoists ?? Dictionary<string, SourceFieldSymbol>(StringComparer.Ordinal)
+        _hoists = hoists
+        if hoists.TryGetValue(name, out let existing) {
+            return BoundMemberAccessExpression(BoundSelfExpression(_machine), existing, reason)
+        }
+
+        let hoisted = Hoist(member, name, length)
+        hoists.Add(name, hoisted)
+        return BoundMemberAccessExpression(BoundSelfExpression(_machine), hoisted, reason)
+    }
+
+    private func Hoist(member: FieldSymbol, name: string, length: int) -> SourceFieldSymbol {
+        if let locals: Dictionary<string, LocalSymbol> = _locals {
+            if locals.TryGetValue(name.Substring(1, length), out let local) {
+                if _machine.TryGetHoistedLocalField(local, out let stored) {
+                    return stored
+                }
+                return _machine.AddHoistedLocal("<>local${_machine.HoistedLocals.Length}", local.Type, false, local)
+            }
+        }
+        return _machine.AddHoistedLocal("<>local${_machine.HoistedLocals.Length}", member.Type)
+    }
+
+    // TypeGenerator emits <name>__ordinal for locals and parameters. A backing
+    // field such as <Value>k__BackingField must never become a captured local.
+    private static func CaptureNameLength(name: string) -> int {
+        if name.Length < 6 || name[0] != '<' {
+            return 0
+        }
+
+        let end = name.IndexOf('>')
+        if end < 2 || end + 3 >= name.Length || name[end + 1] != '_' || name[end + 2] != '_' {
+            return 0
+        }
+
+        for i in (end + 3)..name.Length {
+            if !char.IsAsciiDigit(name[i]) {
+                return 0
+            }
+        }
+        return end - 1
+    }
+}
