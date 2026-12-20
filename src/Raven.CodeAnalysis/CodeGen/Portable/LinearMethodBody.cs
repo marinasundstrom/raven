@@ -87,6 +87,7 @@ internal sealed class LinearMethodBody(
 
         var instructions = new LinearBodyBuilder(capabilities);
         var locals = new LinearBodyLocals();
+        var patternBindings = new LinearPatternBindings(bodyTypes, locals, instructions);
         LinearBodyFailure? rejected = null;
         // Arrow clauses expose their bound statement block in the original view, as
         // consumed by the general generator. Reuse compiler lowering for conversions
@@ -429,10 +430,11 @@ internal sealed class LinearMethodBody(
                 else if (!input.IsValueType || !CallableSignature.SameStorageType(input, receiverType) ||
                     deconstruct.NarrowedType is { } narrowed && !CallableSignature.SameStorageType(input, narrowed))
                     return Reject("unsupported deconstruction pattern receiver", syntax);
-                if (!DeconstructPayload(deconstruct, syntax, out var outputs)) return false;
-                for (var index = 0; index < outputs.Length; index++)
+                if (patternBindings.Deconstruct(deconstruct, memberAccess, syntax, out var firstOutput) is { } error)
+                    return Reject(error, syntax);
+                for (var index = 0; index < deconstruct.Arguments.Length; index++)
                 {
-                    Add(LinearInstructionKind.LoadLocal, syntax, outputs[index]);
+                    Add(LinearInstructionKind.LoadLocal, syntax, firstOutput + index);
                     if (!PatternPayload(deconstruct.DeconstructMethod.Parameters[index].Type, deconstruct.Arguments[index], fail, syntax)) return false;
                 }
                 return true;
@@ -580,45 +582,12 @@ internal sealed class LinearMethodBody(
 
         // Consume a receiver and invoke its declared Deconstruct once. Both pattern
         // matching and assignment reuse this ordinary instance/out-parameter contract.
-        bool DeconstructPayload(BoundDeconstructPattern pattern, SyntaxNode syntax, out int[] outputs)
-        {
-            outputs = [];
-            var method = pattern.DeconstructMethod;
-            if (method.IsStatic || method.IsExtensionMethod || !memberAccess.SupportsInstanceCall(method) ||
-                method.Parameters.Length != pattern.Arguments.Length ||
-                !TryType(pattern.ReceiverType, false, out var receiverType) || capabilities?.Allows(receiverType) != true ||
-                !capabilities.Allows(LinearInstructionKind.LocalAddress))
-                return Reject("unsupported deconstruction contract", syntax);
-            var receiver = locals.Reserve(receiverType);
-            Add(LinearInstructionKind.StoreLocal, syntax, receiver);
-            Add(pattern.ReceiverType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiver);
-            outputs = new int[method.Parameters.Length];
-            for (var index = 0; index < outputs.Length; index++)
-            {
-                var parameter = method.Parameters[index];
-                if (parameter.RefKind != RefKind.Out || !TryType(parameter.Type, false, out var outputType) || !capabilities.Allows(outputType))
-                    return Reject("unsupported deconstruction output", syntax);
-                outputs[index] = locals.Reserve(outputType);
-                Add(LinearInstructionKind.LocalAddress, syntax, outputs[index]);
-            }
-            Add(LinearBodyMembers.InstanceCallKind(method), syntax, method: method);
-            if (ReturnsValue(method)) Add(LinearInstructionKind.Pop, syntax);
-            return true;
-        }
-
         bool PatternDesignator(BoundDesignator designator, TypeSymbol input, SyntaxNode syntax)
         {
-            if (designator is BoundDiscardDesignator) { Add(LinearInstructionKind.Pop, syntax); return true; }
-            if (designator is not BoundSingleVariableDesignator variable ||
-                !CallableSignature.SameStorageType(input, variable.Local.Type) || !TryType(input, false, out var type) || capabilities?.Allows(type) != true)
+            if (!patternBindings.TryBind(designator, input, syntax, out var slot))
                 return Reject("unsupported pattern binding", syntax);
-            if (!locals.TryGetSlot(variable.Local, out var slot))
-            {
-                slot = locals.Reserve(type);
-                locals.Bind(variable.Local, slot);
-            }
-            Add(LinearInstructionKind.StoreLocal, syntax, slot);
-            if (source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
+            if (designator is BoundSingleVariableDesignator variable &&
+                source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
                 machine.TryGetHoistedLocalField(variable.Local, out var field))
             {
                 if (!memberAccess.SupportsField(field) || !Receiver(null, machine, syntax))
@@ -772,14 +741,16 @@ internal sealed class LinearMethodBody(
                             return Reject("unsupported deconstruction receiver", syntax);
                         receiver = new BoundConversionExpression(receiver, deconstruction.ReceiverType, conversion);
                     }
-                    if (!LowerValue(receiver) || !DeconstructPayload(deconstruction, syntax, out var outputs)) return false;
-                    for (var index = 0; index < outputs.Length; index++)
+                    if (!LowerValue(receiver)) return false;
+                    if (patternBindings.Deconstruct(deconstruction, memberAccess, syntax, out var firstOutput) is { } error)
+                        return Reject(error, syntax);
+                    for (var index = 0; index < deconstruction.Arguments.Length; index++)
                     {
                         if (deconstruction.Arguments[index] is BoundDiscardPattern) continue;
                         if (deconstruction.Arguments[index] is not BoundDeclarationPattern binding ||
                             !CallableSignature.SameStorageType(method.Parameters[index].Type, binding.DeclaredType))
                             return Reject("only simple bindings in deconstruction assignments", syntax);
-                        Add(LinearInstructionKind.LoadLocal, syntax, outputs[index]);
+                        Add(LinearInstructionKind.LoadLocal, syntax, firstOutput + index);
                         if (!PatternDesignator(binding.Designator, binding.DeclaredType, syntax)) return false;
                     }
                     continue;

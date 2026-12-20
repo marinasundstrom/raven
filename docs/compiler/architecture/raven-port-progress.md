@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable pattern bindings and deconstruction (2026-12-20)
+
+Ported discard and variable binding and the deconstruction call plan.
+The receiver and outputs occupy consecutive slots reserved before any
+nested pattern is processed. Both consumers now use the first output slot
+and the argument position instead of allocating an index array. Recursive
+matching and async state-machine field stores remain in the C# driver.
+
+On .NET 11, 503 focused tests and 7,232 C# parity cases passed. The isolated
+Raven component passed 121 tests. A compiler copy with 253 calls redirected
+to Raven helpers passed 406 tests, including deconstruction assignments,
+value patterns and neoCLR target planning. Both component assemblies
+passed ILVerify. No native neoCLR execution.
+
 ## Portable tuple access and nested assignment (2026-12-20)
 
 Both read forms previously accepted an unknown tuple element and produced
