@@ -158,6 +158,19 @@ public sealed class IteratorLoopLoweringContractTests
     }
 
     [Fact]
+    public void MatchPatternsReadIteratorFieldsBeforeLowering()
+    {
+        var (visitor, machine, parameter) = CreateVisitor();
+        var input = new BoundParameterAccess(parameter);
+        var pattern = new BoundConstantPattern(input);
+        var original = new BoundMatchStatement(input, [new BoundMatchArm(pattern, null, input)]);
+        var result = Assert.IsType<BoundMatchStatement>(visitor.VisitStatement(original));
+        var arm = Assert.Single(result.Arms);
+        Assert.Same(machine.ParameterFieldMap[parameter], Assert.IsType<BoundConstantPattern>(arm.Pattern).Expression!.Symbol);
+        Assert.Same(machine.ParameterFieldMap[parameter], arm.Expression.Symbol);
+    }
+
+    [Fact]
     public void IteratorLambdaKeepsOuterLocalsInTheClosure()
     {
         var services = IteratorServices();

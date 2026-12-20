@@ -6,7 +6,7 @@ namespace Raven.CodeAnalysis;
 
 // The await rewriter owns suspension points. All child expressions go through
 // its virtual visitor so storage rewriting never skips a nested suspension.
-internal class AsyncStorageRewriter(SynthesizedAsyncStateMachineTypeSymbol machine) : BoundTreeRewriter
+internal class AsyncStorageRewriter(SynthesizedAsyncStateMachineTypeSymbol machine) : StateMachinePatternRewriter
 {
     private readonly TypeSymbol? _capturedSelf = AsyncReceiverAnalysis.CapturedSelf(machine.AsyncMethod);
 

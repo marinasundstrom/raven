@@ -9,7 +9,7 @@ namespace Raven.CodeAnalysis;
 
 // Nested callables own their transfers. Both state machines use the same
 // scoped targets, but each chooses how to store and clean up for-loop state.
-internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweringServices
+internal abstract class StateMachineLoopRewriter : StateMachinePatternRewriter, LoopLoweringServices
 {
     private readonly LoopLowering loops;
 

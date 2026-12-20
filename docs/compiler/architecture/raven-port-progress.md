@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## State-machine pattern and match traversal (2026-12-20)
+
+Share StateMachinePatternRewriter between classic async and iterator
+lowering in C# and Raven. Reuse generated pattern dispatch and visit match
+inputs, arm patterns, guards and results in order. Allocate a builder only
+when a child changes. Preserve sequence metadata, open range bounds and
+unchanged arm identities.
+
+Four regression cases failed before the fix. On .NET 11, 7,046 C# parity
+tests, 143 focused async tests and 47 iterator and pattern tests passed.
+The isolated Raven component passed IL verification and 251 shared tests,
+including the additional visit-order test. The test harness used the current
+dictionary node and a temporary visitor adapter because the 7b30a2f1f
+reference predates dictionary dispatch. Full Raven integration and native
+neoCLR execution remain unverified.
+
 ## Async local, parameter and receiver access (2026-12-20)
 
 Port AsyncStorageRewriter and use it as the base of the classic await

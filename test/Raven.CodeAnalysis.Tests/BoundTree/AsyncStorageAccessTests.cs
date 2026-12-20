@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Tests.Symbols;
 
@@ -91,5 +93,100 @@ public sealed class AsyncStorageAccessTests
         Assert.Equal(source.Reason, read.Reason);
         var result = Assert.IsType<BoundBaseExpression>(_visitor.VisitExpression(new BoundBaseExpression(owner)));
         Assert.Same(_machine.ThisField, Assert.IsType<BoundMemberAccessExpression>(result.Receiver).Member);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MatchArmsRewritePatternGuardAndResultInPlace(bool expression)
+    {
+        var input = new BoundParameterAccess(_parameter);
+        var pattern = new BoundComparisonPattern(input.Type!, BoundComparisonPatternOperator.GreaterThan, input,
+            BoundExpressionReason.TypeMismatch);
+        var guard = new BoundIsPatternExpression(input, pattern, _services.GetSpecialType(SpecialType.System_Boolean));
+        var arm = new BoundMatchArm(pattern, guard, new BoundLocalAccess(_local));
+        var literal = new BoundDefaultValueExpression(_local.Type);
+        var unchanged = new BoundMatchArm(new BoundDiscardPattern(_local.Type), null, literal);
+        var arms = expression
+            ? Assert.IsType<BoundMatchExpression>(_visitor.VisitExpression(new BoundMatchExpression(input, [unchanged, arm], _local.Type))).Arms
+            : Assert.IsType<BoundMatchStatement>(_visitor.VisitStatement(new BoundMatchStatement(input, [unchanged, arm]))).Arms;
+
+        Assert.Same(unchanged, arms[0]);
+        var comparison = Assert.IsType<BoundComparisonPattern>(arms[1].Pattern);
+        Assert.Equal(pattern.Reason, comparison.Reason);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], comparison.Value.Symbol);
+        var rewrittenGuard = Assert.IsType<BoundIsPatternExpression>(arms[1].Guard);
+        Assert.Same(comparison.Value.Symbol, rewrittenGuard.Expression.Symbol);
+        Assert.Same(comparison.Value.Symbol, Assert.IsType<BoundComparisonPattern>(rewrittenGuard.Pattern).Value.Symbol);
+        Assert.Same(_visitor.Storage.Find(_local), arms[1].Expression.Symbol);
+        Assert.Same(input, pattern.Value);
+    }
+
+    [Fact]
+    public void MatchVisitsInputsOnceInSourceOrder()
+    {
+        var input = new BoundParameterAccess(_parameter);
+        var endpoint = new BoundLocalAccess(_local);
+        var guard = new BoundDefaultValueExpression(_services.GetSpecialType(SpecialType.System_Boolean));
+        var result = new BoundDefaultValueExpression(_local.Type);
+        var fallback = new BoundLocalAccess(_local);
+        var first = new BoundMatchArm(new BoundRangePattern(_local.Type, endpoint, null), guard, result);
+        var last = new BoundMatchArm(new BoundDiscardPattern(_local.Type), null, fallback);
+        var visitor = new RecordingVisitor(_machine);
+        visitor.VisitStatement(new BoundMatchStatement(input, [first, last]));
+
+        Assert.Equal<BoundExpression>([input, endpoint, guard, result, fallback], visitor.Expressions);
+    }
+
+    private sealed class RecordingVisitor(SynthesizedAsyncStateMachineTypeSymbol machine) : AsyncStorageRewriter(machine)
+    {
+        public List<BoundExpression> Expressions { get; } = [];
+
+        public override BoundExpression? VisitExpression(BoundExpression? node)
+        {
+            if (node is not null)
+                Expressions.Add(node);
+
+            return base.VisitExpression(node);
+        }
+    }
+
+    [Fact]
+    public void UnchangedMatchRetainsTheOriginalArms()
+    {
+        var literal = new BoundDefaultValueExpression(_local.Type);
+        var arm = new BoundMatchArm(new BoundRangePattern(_local.Type, null, literal), null, literal);
+        var original = new BoundMatchExpression(literal, [arm], _local.Type);
+        Assert.Same(original, _visitor.VisitExpression(original));
+    }
+
+    [Fact]
+    public void NestedPatternsPreserveShapeAndRewriteKeysAndEndpoints()
+    {
+        var input = new BoundParameterAccess(_parameter);
+        var type = _local.Type;
+        var range = new BoundRangePattern(type, input, null, isUpperExclusive: false);
+        var constant = new BoundConstantPattern(new BoundLocalAccess(_local));
+        var guard = new BoundGuardedPattern(new BoundNotPattern(range), constant, input);
+        var sequence = new BoundPositionalPattern(type, [guard], restIndex: 0, elementWidths: [2],
+            elementKinds: [BoundPositionalPattern.SequenceElementKind.FixedSegment], isSequence: true);
+        var property = new BoundPropertyPattern(type, type, type, null, [new BoundPropertySubpattern(_machine.StateField, type, sequence)]);
+        var dictionary = new BoundDictionaryPattern(type, type, type, type, null, [new BoundDictionarySubpattern(input, property)]);
+        var result = Assert.IsType<BoundDictionaryPattern>(_visitor.VisitPattern(dictionary));
+        var entry = Assert.Single(result.Entries);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], entry.Key.Symbol);
+        var rewrittenProperty = Assert.IsType<BoundPropertyPattern>(entry.Pattern);
+        var rewrittenSequence = Assert.IsType<BoundPositionalPattern>(Assert.Single(rewrittenProperty.Properties).Pattern);
+        Assert.True(rewrittenSequence.IsSequence);
+        Assert.Equal(sequence.RestIndex, rewrittenSequence.RestIndex);
+        Assert.Equal(sequence.ElementWidths, rewrittenSequence.ElementWidths);
+        Assert.Equal(sequence.ElementKinds, rewrittenSequence.ElementKinds);
+        var rewrittenGuard = Assert.IsType<BoundGuardedPattern>(Assert.Single(rewrittenSequence.Elements));
+        var rewrittenRange = Assert.IsType<BoundRangePattern>(Assert.IsType<BoundNotPattern>(rewrittenGuard.Pattern).Pattern);
+        Assert.False(rewrittenRange.IsUpperExclusive);
+        Assert.Null(rewrittenRange.UpperBound);
+        Assert.Same(entry.Key.Symbol, rewrittenRange.LowerBound!.Symbol);
+        Assert.Same(entry.Key.Symbol, rewrittenGuard.GuardExpression!.Symbol);
+        Assert.Same(_visitor.Storage.Find(_local), Assert.IsType<BoundConstantPattern>(rewrittenGuard.GuardPattern).Expression!.Symbol);
     }
 }

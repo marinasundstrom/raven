@@ -5,7 +5,7 @@ import Raven.CodeAnalysis.Symbols.*
 
 // The await rewriter owns suspension points. All child expressions go through
 // its virtual visitor so storage rewriting never skips a nested suspension.
-internal open class AsyncStorageRewriter(machine: SynthesizedAsyncStateMachineTypeSymbol) : BoundTreeRewriter {
+internal open class AsyncStorageRewriter(machine: SynthesizedAsyncStateMachineTypeSymbol) : StateMachinePatternRewriter {
     private val _capturedSelf: TypeSymbol? = AsyncReceiverAnalysis.CapturedSelf(machine.AsyncMethod)
 
     internal val Storage: AsyncLocalStorage { get; } = AsyncLocalStorage(machine)

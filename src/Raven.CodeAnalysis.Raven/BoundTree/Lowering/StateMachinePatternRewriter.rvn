@@ -1,0 +1,179 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+
+// Generated visitors dispatch the pattern kinds and rewrite logical patterns.
+// These nodes also carry expressions that must use the machine's storage.
+internal abstract class StateMachinePatternRewriter : BoundTreeRewriter {
+    private func RewritePattern(pattern: BoundPattern) -> BoundPattern => (BoundPattern)VisitPattern(pattern)
+
+    private func RewriteValue(expression: BoundExpression) -> BoundExpression => VisitExpression(expression) ?? expression
+
+    override func VisitIsPatternExpression(node: BoundIsPatternExpression) -> BoundNode =>
+        node.Update(RewriteValue(node.Expression), RewritePattern(node.Pattern), node.BooleanType, node.Reason)
+
+    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode =>
+        node.Update(RewriteValue(node.Expression), RewriteArms(node.Arms))
+
+    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode =>
+        node.Update(RewriteValue(node.Expression), RewriteArms(node.Arms), node.Type!)
+
+    override func VisitMatchArm(node: BoundMatchArm) -> BoundNode {
+        let pattern = RewritePattern(node.Pattern)
+        let guard = VisitExpression(node.Guard) ?? node.Guard
+        let expression = RewriteValue(node.Expression)
+        if Object.ReferenceEquals(pattern, node.Pattern) && Object.ReferenceEquals(guard, node.Guard) && Object.ReferenceEquals(expression, node.Expression) {
+            return node
+        }
+        return BoundMatchArm(pattern, guard, expression)
+    }
+
+    private func RewriteArms(arms: ImmutableArray<BoundMatchArm>) -> ImmutableArray<BoundMatchArm> {
+        var changes: ImmutableArray<BoundMatchArm>.Builder? = null
+        for i in 0..arms.Length {
+            let arm = (BoundMatchArm)VisitMatchArm(arms[i])
+            if !Object.ReferenceEquals(arm, arms[i]) {
+                let builder = changes ?? arms.ToBuilder()
+                builder[i] = arm
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundMatchArm>.Builder = changes else {
+            return arms
+        }
+        return result.MoveToImmutable()
+    }
+
+    private func RewritePatterns(patterns: ImmutableArray<BoundPattern>) -> ImmutableArray<BoundPattern> {
+        var changes: ImmutableArray<BoundPattern>.Builder? = null
+        for i in 0..patterns.Length {
+            let pattern = RewritePattern(patterns[i])
+            if !Object.ReferenceEquals(pattern, patterns[i]) {
+                let builder = changes ?? patterns.ToBuilder()
+                builder[i] = pattern
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundPattern>.Builder = changes else {
+            return patterns
+        }
+        return result.MoveToImmutable()
+    }
+
+    override func VisitGuardedPattern(node: BoundGuardedPattern) -> BoundNode {
+        let inner = RewritePattern(node.Pattern)
+        let guard: BoundPattern? = if let pattern: BoundPattern = node.GuardPattern {
+            RewritePattern(pattern)
+        } else {
+            null
+        }
+        let expression = VisitExpression(node.GuardExpression) ?? node.GuardExpression
+        if Object.ReferenceEquals(inner, node.Pattern) && Object.ReferenceEquals(guard, node.GuardPattern) && Object.ReferenceEquals(expression, node.GuardExpression) {
+            return node
+        }
+        return BoundGuardedPattern(inner, guard, expression, node.Reason)
+    }
+
+    override func VisitCasePattern(node: BoundCasePattern) -> BoundNode {
+        let arguments = RewritePatterns(node.Arguments)
+        if arguments == node.Arguments {
+            return node
+        }
+        return BoundCasePattern(node.CaseSymbol, node.TryGetMethod, arguments, node.Designator, node.Reason)
+    }
+
+    override func VisitUnionMemberPattern(node: BoundUnionMemberPattern) -> BoundNode {
+        let inner = RewritePattern(node.Pattern)
+        if Object.ReferenceEquals(inner, node.Pattern) {
+            return node
+        }
+        return BoundUnionMemberPattern(node.UnionType, node.MemberType, node.TryGetMethod, inner, node.Reason)
+    }
+
+    override func VisitPositionalPattern(node: BoundPositionalPattern) -> BoundNode {
+        let elements = RewritePatterns(node.Elements)
+        if elements == node.Elements {
+            return node
+        }
+        return BoundPositionalPattern(node.Type, elements, node.Designator, node.Reason,
+            node.RestIndex, node.ElementWidths, node.ElementKinds, node.IsSequence)
+    }
+
+    override func VisitDeconstructPattern(node: BoundDeconstructPattern) -> BoundNode {
+        let arguments = RewritePatterns(node.Arguments)
+        if arguments == node.Arguments {
+            return node
+        }
+        return BoundDeconstructPattern(node.InputType, node.ReceiverType, node.NarrowedType,
+            node.DeconstructMethod, arguments, node.Designator, node.Reason)
+    }
+
+    override func VisitConstantPattern(node: BoundConstantPattern) -> BoundNode {
+        let expression: BoundExpression = node.Expression else {
+            return node
+        }
+
+        let value = RewriteValue(expression)
+        if Object.ReferenceEquals(value, expression) {
+            return node
+        }
+        return BoundConstantPattern(value, node.Designator, node.Reason)
+    }
+
+    override func VisitPropertyPattern(node: BoundPropertyPattern) -> BoundNode {
+        let items = node.Properties
+        var changes: ImmutableArray<BoundPropertySubpattern>.Builder? = null
+        for i in 0..items.Length {
+            let item = items[i]
+            let pattern = RewritePattern(item.Pattern)
+            if !Object.ReferenceEquals(pattern, item.Pattern) {
+                let builder = changes ?? items.ToBuilder()
+                builder[i] = BoundPropertySubpattern(item.Member, item.Type, pattern)
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundPropertySubpattern>.Builder = changes else {
+            return node
+        }
+        return BoundPropertyPattern(node.InputType, node.ReceiverType, node.NarrowedType,
+            node.Designator, result.MoveToImmutable(), node.Reason)
+    }
+
+    override func VisitDictionaryPattern(node: BoundDictionaryPattern) -> BoundNode {
+        let items = node.Entries
+        var changes: ImmutableArray<BoundDictionarySubpattern>.Builder? = null
+        for i in 0..items.Length {
+            let item = items[i]
+            let key = RewriteValue(item.Key)
+            let pattern = RewritePattern(item.Pattern)
+            if !Object.ReferenceEquals(key, item.Key) || !Object.ReferenceEquals(pattern, item.Pattern) {
+                let builder = changes ?? items.ToBuilder()
+                builder[i] = BoundDictionarySubpattern(key, pattern)
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundDictionarySubpattern>.Builder = changes else {
+            return node
+        }
+        return BoundDictionaryPattern(node.InputType, node.ReceiverType, node.KeyType, node.ValueType,
+            node.Designator, result.MoveToImmutable(), node.Reason)
+    }
+
+    override func VisitComparisonPattern(node: BoundComparisonPattern) -> BoundNode {
+        let value = RewriteValue(node.Value)
+        if Object.ReferenceEquals(value, node.Value) {
+            return node
+        }
+        return BoundComparisonPattern(node.InputType, node.Operator, value, node.Reason)
+    }
+
+    override func VisitRangePattern(node: BoundRangePattern) -> BoundNode {
+        let lower = VisitExpression(node.LowerBound) ?? node.LowerBound
+        let upper = VisitExpression(node.UpperBound) ?? node.UpperBound
+        if Object.ReferenceEquals(lower, node.LowerBound) && Object.ReferenceEquals(upper, node.UpperBound) {
+            return node
+        }
+        return BoundRangePattern(node.Type, lower, upper, node.IsUpperExclusive, node.Reason)
+    }
+}

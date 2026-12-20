@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix references to hoisted variables inside match arms and nested patterns
+  in classic .NET async methods and iterators.
+
 - Conditional member access across a line break (`?` followed by a dot) composes
   compatible Result and Optional members once per link. Inner failures and
   absence now flow through the chain. Use explicit `Map` to preserve nesting.

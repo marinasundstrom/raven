@@ -338,34 +338,11 @@ internal abstract class IteratorMoveNextRewriter : IteratorLoopLowering
         return new BoundBlockExpression(rewritten.Statements, node.Type, rewritten.LocalsToDispose);
     }
 
-    public override BoundNode? VisitMatchExpression(BoundMatchExpression node)
-    {
-        var expression = VisitExpression(node.Expression) ?? node.Expression;
-        var arms = RewriteMatchArms(node.Arms);
-        var rewritten = node.Update(expression, arms, node.Type);
-        return LowerMatchExpression(rewritten);
-    }
+    public override BoundNode VisitMatchExpression(BoundMatchExpression node) =>
+        LowerMatchExpression((BoundMatchExpression)base.VisitMatchExpression(node));
 
-    public override BoundNode? VisitMatchStatement(BoundMatchStatement node)
-    {
-        var expression = VisitExpression(node.Expression) ?? node.Expression;
-        var arms = RewriteMatchArms(node.Arms);
-        var rewritten = node.Update(expression, arms);
-        return LowerMatchStatement(rewritten);
-    }
-
-    private ImmutableArray<BoundMatchArm> RewriteMatchArms(ImmutableArray<BoundMatchArm> arms)
-    {
-        var rewritten = ImmutableArray.CreateBuilder<BoundMatchArm>(arms.Length);
-        foreach (var arm in arms)
-        {
-            var guard = arm.Guard is null ? null : VisitExpression(arm.Guard) ?? arm.Guard;
-            var expression = VisitExpression(arm.Expression) ?? arm.Expression;
-            rewritten.Add(new BoundMatchArm(arm.Pattern, guard, expression));
-        }
-
-        return rewritten.MoveToImmutable();
-    }
+    public override BoundNode VisitMatchStatement(BoundMatchStatement node) =>
+        LowerMatchStatement((BoundMatchStatement)base.VisitMatchStatement(node));
 
     private BoundExpression ApplyElementConversion(BoundExpression expression)
     {

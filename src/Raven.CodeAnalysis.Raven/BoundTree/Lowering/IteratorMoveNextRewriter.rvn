@@ -274,27 +274,11 @@ internal abstract class IteratorMoveNextRewriter : IteratorLoopLowering {
         return BoundBlockExpression(rewritten.Statements, node.Type!, rewritten.LocalsToDispose)
     }
 
-    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode? {
-        let expression = VisitExpression(node.Expression) ?? node.Expression
-        let arms = RewriteMatchArms(node.Arms)
-        return LowerMatchExpression(node.Update(expression, arms, node.Type!))
-    }
+    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode =>
+        LowerMatchExpression((BoundMatchExpression)base.VisitMatchExpression(node))
 
-    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode? {
-        let expression = VisitExpression(node.Expression) ?? node.Expression
-        let arms = RewriteMatchArms(node.Arms)
-        return LowerMatchStatement(node.Update(expression, arms))
-    }
-
-    private func RewriteMatchArms(arms: ImmutableArray<BoundMatchArm>) -> ImmutableArray<BoundMatchArm> {
-        let rewritten = ImmutableArray.CreateBuilder<BoundMatchArm>(arms.Length)
-        for arm in arms {
-            let guard = VisitExpression(arm.Guard) ?? arm.Guard
-            let expression = VisitExpression(arm.Expression) ?? arm.Expression
-            rewritten.Add(BoundMatchArm(arm.Pattern, guard, expression))
-        }
-        return rewritten.MoveToImmutable()
-    }
+    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode =>
+        LowerMatchStatement((BoundMatchStatement)base.VisitMatchStatement(node))
 
     private func ApplyElementConversion(expression: BoundExpression) -> BoundExpression {
         let target = machine.ElementType
