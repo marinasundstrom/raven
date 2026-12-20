@@ -1,5 +1,7 @@
 using NeoCLR.Metadata.Experimental.Model;
 
+using Raven.CodeAnalysis.Symbols;
+
 namespace Raven.CodeAnalysis.NeoClr;
 
 // The managed Function keeps its logical unit result. C adapters discard it for
@@ -10,10 +12,42 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
     private readonly Dictionary<SignatureType, (MethodBuilder Constructor, MethodBuilder Invoke)> adapters = [];
     private int importCount;
 
-    internal void SetImport(MethodBuilder method, NativeImportDefinition import)
+    internal void SetImport(MethodBuilder method, NativeImportDefinition import, MethodSymbol symbol,
+        Func<MethodSymbol, ImportedMethodReference> importMethod)
     {
         var source = method.Signature;
         var parameters = source.ParameterTypes.ToArray();
+        // Only project a closed System.Runtime pointer. Use the actual imported
+        // accessors so neither the compiler nor the ABI depends on field layout.
+        ImportedConstructedMethodReference? PointerMember(TypeSymbol type, SignatureType signature, bool result)
+        {
+            if (signature.ImportedType is not
+                {
+                    AssemblyIdentity.Name: "System.Runtime", Namespace: "System", Name: "Ptr`1",
+                    DeclaringType: null, IsValueType: true, TypeArguments: [var element]
+                } ||
+                type.OriginalDefinition is not NamedTypeSymbol owner)
+                return null;
+
+            var member = result
+                ? owner.InstanceConstructors.SingleOrDefault(m => m.Parameters is [{ Type: PointerTypeSymbol }])
+                : owner.GetMembers("Pointer").OfType<PropertySymbol>().SingleOrDefault()?.GetMethod;
+            if (member is null || member.IsStatic || member.DeclaredAccessibility != Accessibility.Public)
+                throw new InvalidDataException("System.Ptr<T> requires its public pointer constructor and getter");
+            var reference = importMethod(member).MakeConstructedReference([element]);
+            var raw = result ? reference.Signature.ParameterTypes.Single() : reference.Signature.ReturnType;
+            if (raw != SignatureType.PointerTo(element))
+                throw new InvalidDataException("System.Ptr<T> must wrap a matching native pointer");
+            return reference;
+        }
+
+        var getters = new Dictionary<int, ImportedConstructedMethodReference>();
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            if (PointerMember(symbol.Parameters[i].Type, parameters[i], false) is not { } getter) continue;
+            parameters[i] = getter.Signature.ReturnType;
+            getters.Add(i, getter);
+        }
         var adapted = new Dictionary<int, (MethodBuilder Constructor, MethodBuilder Invoke)>();
         foreach (var index in import.CallbackParameters.Keys)
         {
@@ -23,7 +57,8 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
             parameters[index] = SignatureType.Function(new MethodSignature(PrimitiveType.Void, shape.ParameterTypes));
             adapted.Add(index, Adapter(input, parameters[index]));
         }
-        var nativeResult = source.ReturnType;
+        var constructor = PointerMember(symbol.ReturnType, source.ReturnType, true);
+        var nativeResult = constructor?.Signature.ParameterTypes.Single() ?? source.ReturnType;
         (MethodBuilder Constructor, MethodBuilder Invoke)? resultAdapter = null;
         if (import.FunctionReturn is not null && nativeResult.FunctionSignature is { NoResult: false } resultShape &&
             resultShape.ReturnType == unitType())
@@ -31,7 +66,7 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
             nativeResult = SignatureType.Function(new MethodSignature(PrimitiveType.Void, resultShape.ParameterTypes));
             resultAdapter = Adapter(nativeResult, source.ReturnType);
         }
-        if (adapted.Count == 0 && resultAdapter is null)
+        if (adapted.Count == 0 && resultAdapter is null && getters.Count == 0 && constructor is null)
         {
             method.SetNativeImport(import);
             return;
@@ -45,6 +80,12 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
         var body = method.GetILGenerator();
         for (var i = 0; i < parameters.Length; i++)
         {
+            if (getters.TryGetValue(i, out var getter))
+            {
+                body.LoadArgumentAddress(i);
+                body.Call(getter);
+                continue;
+            }
             body.LoadArgument(i);
             if (adapted.TryGetValue(i, out var adapter))
             {
@@ -53,6 +94,7 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
             }
         }
         body.Call(native);
+        if (constructor is not null) body.NewObject(constructor);
         if (resultAdapter is { } returned)
         {
             body.NewObject(returned.Constructor);

@@ -1,3 +1,12 @@
+> **System.Ptr<T> in native imports, 2026-12-20.** No new Runtime
+> Contract setting or binder rule is required. With a matching System.Runtime
+> dependency the neoCLR emitter recognizes the top-level imported System.Ptr
+> value type of arity one and checks its substituted pointer accessor or
+> constructor. Use closed by-value parameters and returns. Ordinary .NET
+> emission, raw pointer declarations, callbacks and native integers retain
+> their existing contracts. The wrapper transports an address and supplies
+> no ownership or guarantee of a compatible C layout.
+
 > **neoCLR development, 2026-12-20.** The array range helper and Runtime
 > Contract settings are unchanged. The span literal capability covers empty
 > and populated collections. Nonempty literals require supported arrays and

@@ -1,3 +1,16 @@
+> **Typed native imports, 2026-12-20.** The neoCLR adapter preserves
+> System.Runtime's closed System.Ptr<T> on the source-facing method.
+> It calls the public Pointer getter for each typed parameter and the
+> pointer constructor for a typed return. Only the internal static import
+> receives NativeImport metadata and raw PTR signatures. Reflection over
+> the public method therefore sees a managed body. The temporary CLI
+> representation has no wrapper-specific marshalling marker. Native
+> metadata uses ordinary constructed member references and the existing
+> pointer ABI. A future direct lowering must retain native borrow checks,
+> nulls and allocation identity. The neoCLR NativeBufferTests and
+> native-pointers/imports consumer cover byte and int addresses on the
+> interpreter. Scalar JIT/AOT support remains separate.
+
 > **Span literals on neoCLR, 2026-12-20.** The binder recognizes the
 > canonical Span names and produces a collection with the declared view type.
 > The neoCLR capability admits the two source-core or explicitly tagged
