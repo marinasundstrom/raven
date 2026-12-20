@@ -5176,8 +5176,9 @@ public partial class SemanticModel
     {
         // The method binder owns final override validation. This guard prevents an
         // early missing-abstract diagnostic while source member state is still being completed.
-        foreach (var member in GetEffectiveTypeMembers(declaration).Select(static member => member.EffectiveSyntax))
+        foreach (var item in GetEffectiveTypeMembers(declaration))
         {
+            var member = item.EffectiveSyntax;
             if (member is MethodDeclarationSyntax method &&
                 method.Identifier.ValueText == abstractMember.Name &&
                 method.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.OverrideKeyword) &&
@@ -5373,32 +5374,35 @@ public partial class SemanticModel
 
     private bool ImplementsInterfaceMethod(NamedTypeSymbol typeSymbol, MethodSymbol interfaceMethod)
     {
-        foreach (var candidate in EnumerateTypeAndBaseMethods(typeSymbol))
+        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
         {
-            if (candidate.IsStatic != interfaceMethod.IsStatic)
-                continue;
-
-            if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
-                    SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
-                && (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod)
-                    || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))))
+            foreach (var candidate in current.GetMembers().OfType<MethodSymbol>())
             {
-                return true;
-            }
+                if (candidate.IsStatic != interfaceMethod.IsStatic)
+                    continue;
 
-            if (interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
-                candidate.DeclaredAccessibility != Accessibility.Public)
-                continue;
+                if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
+                        SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
+                    && (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod)
+                        || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))))
+                {
+                    return true;
+                }
 
-            if (candidate.Name != interfaceMethod.Name)
-                continue;
+                if (interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public)
+                    continue;
 
-            if (candidate is SourceMethodSymbol { IsSignatureSkeleton: true })
-                return true;
+                if (candidate.Name != interfaceMethod.Name)
+                    continue;
 
-            if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)))
-            {
-                return true;
+                if (candidate is SourceMethodSymbol { IsSignatureSkeleton: true })
+                    return true;
+
+                if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)))
+                {
+                    return true;
+                }
             }
         }
 
@@ -5407,34 +5411,37 @@ public partial class SemanticModel
 
     private bool ImplementsInterfaceProperty(NamedTypeSymbol typeSymbol, PropertySymbol interfaceProperty)
     {
-        foreach (var candidate in EnumerateTypeAndBaseProperties(typeSymbol))
+        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
         {
-            if (candidate.IsStatic != interfaceProperty.IsStatic)
-                continue;
-
-            if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
-                    SymbolEqualityComparer.Default.Equals(implementation, interfaceProperty)))
+            foreach (var candidate in current.GetMembers().OfType<PropertySymbol>())
             {
-                return true;
-            }
+                if (candidate.IsStatic != interfaceProperty.IsStatic)
+                    continue;
 
-            if (interfaceProperty.DeclaredAccessibility != Accessibility.Public ||
-                candidate.DeclaredAccessibility != Accessibility.Public ||
-                interfaceProperty.GetMethod is { } requiredGetter &&
-                    (requiredGetter.DeclaredAccessibility != Accessibility.Public || candidate.GetMethod?.DeclaredAccessibility != Accessibility.Public) ||
-                interfaceProperty.SetMethod is { } requiredSetter &&
-                    (requiredSetter.DeclaredAccessibility != Accessibility.Public || candidate.SetMethod?.DeclaredAccessibility != Accessibility.Public))
-                continue;
+                if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
+                        SymbolEqualityComparer.Default.Equals(implementation, interfaceProperty)))
+                {
+                    return true;
+                }
 
-            if (candidate.Name != interfaceProperty.Name &&
-                !(candidate.IsIndexer && interfaceProperty.IsIndexer))
-            {
-                continue;
-            }
+                if (interfaceProperty.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public ||
+                    interfaceProperty.GetMethod is { } requiredGetter &&
+                        (requiredGetter.DeclaredAccessibility != Accessibility.Public || candidate.GetMethod?.DeclaredAccessibility != Accessibility.Public) ||
+                    interfaceProperty.SetMethod is { } requiredSetter &&
+                        (requiredSetter.DeclaredAccessibility != Accessibility.Public || candidate.SetMethod?.DeclaredAccessibility != Accessibility.Public))
+                    continue;
 
-            if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)))
-            {
-                return true;
+                if (candidate.Name != interfaceProperty.Name &&
+                    !(candidate.IsIndexer && interfaceProperty.IsIndexer))
+                {
+                    continue;
+                }
+
+                if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)))
+                {
+                    return true;
+                }
             }
         }
 
@@ -5479,42 +5486,6 @@ public partial class SemanticModel
         }
 
         return true;
-    }
-
-    private static IEnumerable<MethodSymbol> EnumerateTypeAndBaseMethods(NamedTypeSymbol typeSymbol, string name)
-    {
-        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers(name).OfType<MethodSymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<MethodSymbol> EnumerateTypeAndBaseMethods(NamedTypeSymbol typeSymbol)
-    {
-        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers().OfType<MethodSymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<PropertySymbol> EnumerateTypeAndBaseProperties(NamedTypeSymbol typeSymbol, string name)
-    {
-        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers(name).OfType<PropertySymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<PropertySymbol> EnumerateTypeAndBaseProperties(NamedTypeSymbol typeSymbol)
-    {
-        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers().OfType<PropertySymbol>())
-                yield return candidate;
-        }
     }
 
     private bool ImplementsAbstractMember(NamedTypeSymbol typeSymbol, MethodSymbol abstractMember)

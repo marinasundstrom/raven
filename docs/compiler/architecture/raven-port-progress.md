@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port abstract and interface implementation checks (2026-12-20)
+
+Ported the missing-member diagnostics, partial override discovery, default
+interface lookup and signature comparisons. Both sources walk base types
+directly in declaration order and avoid a projection over effective members.
+The Raven match covers both cases of the closed property syntax hierarchy.
+
+All 20 methods were routed through the IL-verified Raven semantic model
+hybrid. It matched C# on 105 implementation, 258 adjacent, 37 Self and
+7,494 parity cases on .NET 11. The member binder was tested separately.
+These runs do not establish native execution or standalone self-hosting.
+
 ## Project native Self when matching explicit implementations (2026-12-20)
 
 A derived class explicitly redeclaring conformance failed RAV0315 and

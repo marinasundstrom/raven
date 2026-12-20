@@ -1,0 +1,438 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func ReportMissingAbstractBaseMembers(
+        typeSymbol: NamedTypeSymbol,
+        declaration: TypeDeclarationSyntax,
+        diagnostics: DiagnosticBag
+    ) {
+        if typeSymbol.IsAbstract {
+            return
+        }
+        let baseType: NamedTypeSymbol = typeSymbol.BaseType else {
+            return
+        }
+        if baseType.TypeKind != TypeKind.Class {
+            return
+        }
+
+        for member in baseType.GetMembers().OfType<MethodSymbol>() {
+            if !member.IsAbstract || member.IsStatic ||
+                member.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor {
+                continue
+            }
+            if ImplementsAbstractMember(typeSymbol, member) ||
+                HasDeclaredOverrideCandidate(typeSymbol, declaration, member) {
+                continue
+            }
+
+            diagnostics.ReportTypeDoesNotImplementAbstractMember(
+                typeSymbol.Name,
+                GetAbstractMemberDisplay(member),
+                baseType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                declaration.Identifier.GetLocation())
+        }
+    }
+
+    private func HasDeclaredOverrideCandidate(
+        typeSymbol: NamedTypeSymbol,
+        declaration: TypeDeclarationSyntax,
+        abstractMember: MethodSymbol
+    ) -> bool {
+        if HasDeclaredOverrideCandidate(declaration, abstractMember) {
+            return true
+        }
+
+        // Generated and handwritten parts can still be completing one another.
+        for reference in typeSymbol.DeclaringSyntaxReferences {
+            let part: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if Object.ReferenceEquals(part, declaration) {
+                continue
+            }
+            let declaringModel = Compilation.GetSemanticModel(reference.SyntaxTree)
+            if declaringModel.HasDeclaredOverrideCandidate(part, abstractMember) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasDeclaredOverrideCandidate(declaration: TypeDeclarationSyntax, abstractMember: MethodSymbol) -> bool {
+        // The method binder validates overrides after the signature is complete.
+        for item in GetEffectiveTypeMembers(declaration) {
+            item.EffectiveSyntax match {
+                MethodDeclarationSyntax method => {
+                    if method.Identifier.ValueText == abstractMember.Name &&
+                        method.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.OverrideKeyword) &&
+                        HasCompatibleParameterSurface(method, abstractMember) {
+                        return true
+                    }
+                }
+                PropertyDeclarationSyntax prop => {
+                    if let property: PropertySymbol = abstractMember.AssociatedSymbol {
+                        if prop.Identifier.ValueText == property.Name &&
+                            prop.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.OverrideKeyword) {
+                            return true
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return false
+    }
+
+    private static func HasCompatibleParameterSurface(method: MethodDeclarationSyntax, abstractMember: MethodSymbol) -> bool {
+        let parameters = method.ParameterList.Parameters
+        if parameters.Count != abstractMember.Parameters.Length {
+            return false
+        }
+        var i = 0
+        while i < parameters.Count {
+            if ParameterSyntaxUtilities.GetRefKind(parameters[i]) != abstractMember.Parameters[i].RefKind {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private func ReportMissingInterfaceMembers(
+        typeSymbol: NamedTypeSymbol,
+        declaration: BaseTypeDeclarationSyntax,
+        diagnostics: DiagnosticBag
+    ) {
+        if typeSymbol.IsAbstract {
+            return
+        }
+
+        for contract in typeSymbol.AllInterfaces {
+            if let parent: NamedTypeSymbol = typeSymbol.BaseType {
+                if parent.AllInterfaces.Any(func(inherited) => SymbolEqualityComparer.Default.Equals(inherited, contract)) &&
+                    (!RuntimeSelfTypes.HasSelfContract(Compilation, contract) ||
+                        !RuntimeSelfTypes.ConformanceOwner(typeSymbol, contract).MetadataIdentityEquals(typeSymbol)) {
+                    continue
+                }
+            }
+
+            for method in contract.GetMembers().OfType<MethodSymbol>() {
+                if !RequiresInterfaceImplementation(method) ||
+                    HasInheritedDefaultInterfaceImplementation(typeSymbol, method) ||
+                    ImplementsInterfaceMethod(typeSymbol, method) {
+                    continue
+                }
+                diagnostics.ReportTypeDoesNotImplementAbstractMember(
+                    typeSymbol.Name,
+                    GetAbstractMemberDisplay(method),
+                    contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    declaration.Identifier.GetLocation())
+            }
+
+            for property in contract.GetMembers().OfType<PropertySymbol>() {
+                if !RequiresInterfacePropertyImplementation(property) ||
+                    ImplementsInterfaceProperty(typeSymbol, property) {
+                    continue
+                }
+                diagnostics.ReportTypeDoesNotImplementAbstractMember(
+                    typeSymbol.Name,
+                    GetInterfacePropertyDisplay(property),
+                    contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    declaration.Identifier.GetLocation())
+            }
+        }
+    }
+
+    private static func HasInheritedDefaultInterfaceImplementation(typeSymbol: NamedTypeSymbol, interfaceMethod: MethodSymbol) -> bool {
+        for contract in typeSymbol.AllInterfaces {
+            for method in contract.GetMembers().OfType<MethodSymbol>() {
+                if method.IsAbstract {
+                    continue
+                }
+                if method.ExplicitInterfaceImplementations.Any(func(impl) => SymbolEqualityComparer.Default.Equals(impl, interfaceMethod)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func RequiresInterfaceImplementation(method: MethodSymbol) -> bool {
+        if method.AssociatedSymbol is PropertySymbol ||
+            method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor {
+            return false
+        }
+        return method.IsAbstract || IsSourceInterfaceMethodWithoutBody(method)
+    }
+
+    private static func IsSourceInterfaceMethodWithoutBody(method: MethodSymbol) -> bool {
+        if method.ContainingType?.TypeKind != TypeKind.Interface {
+            return false
+        }
+        let source: SourceMethodSymbol = (method as SourceMethodSymbol) ??
+            (method.OriginalDefinition as SourceMethodSymbol) ??
+            (method.UnderlyingSymbol as SourceMethodSymbol) else {
+            return false
+        }
+        for reference in source.DeclaringSyntaxReferences {
+            if let declaration: MethodDeclarationSyntax = reference.GetSyntax() {
+                return declaration.Body is null && declaration.ExpressionBody is null
+            }
+        }
+        return false
+    }
+
+    private static func RequiresInterfacePropertyImplementation(property: PropertySymbol) -> bool {
+        return property.GetMethod is { IsAbstract: true } ||
+            property.SetMethod is { IsAbstract: true } ||
+            IsSourceInterfacePropertyWithoutImplementation(property)
+    }
+
+    private static func IsSourceInterfacePropertyWithoutImplementation(property: PropertySymbol) -> bool {
+        if property.ContainingType?.TypeKind != TypeKind.Interface {
+            return false
+        }
+        let source: SourcePropertySymbol = (property as SourcePropertySymbol) ??
+            (property.OriginalDefinition as SourcePropertySymbol) ??
+            (property.UnderlyingSymbol as SourcePropertySymbol) else {
+            return false
+        }
+        for reference in source.DeclaringSyntaxReferences {
+            let declaration: BasePropertyDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            let hasBody = declaration match {
+                PropertyDeclarationSyntax prop => prop.ExpressionBody is not null
+                IndexerDeclarationSyntax indexer => indexer.ExpressionBody is not null
+            }
+            if hasBody {
+                continue
+            }
+            let accessors: AccessorListSyntax = declaration.AccessorList else {
+                return true
+            }
+            if accessors.Accessors.Any(
+                static func(accessor) => accessor.Body is null && accessor.ExpressionBody is null) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ImplementsInterfaceMethod(typeSymbol: NamedTypeSymbol, interfaceMethod: MethodSymbol) -> bool {
+        var current: NamedTypeSymbol? = typeSymbol
+        while let owner: NamedTypeSymbol = current {
+            for candidate in owner.GetMembers().OfType<MethodSymbol>() {
+                if candidate.IsStatic != interfaceMethod.IsStatic {
+                    continue
+                }
+                if candidate.ExplicitInterfaceImplementations.Any(func(impl) => SymbolEqualityComparer.Default.Equals(impl, interfaceMethod)) &&
+                    (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod) ||
+                        MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))) {
+                    return true
+                }
+                if interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.Name != interfaceMethod.Name {
+                    continue
+                }
+                if candidate is SourceMethodSymbol { IsSignatureSkeleton: true } {
+                    return true
+                }
+                if MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)) {
+                    return true
+                }
+            }
+            current = owner.BaseType
+        }
+        return false
+    }
+
+    private func ImplementsInterfaceProperty(typeSymbol: NamedTypeSymbol, interfaceProperty: PropertySymbol) -> bool {
+        var current: NamedTypeSymbol? = typeSymbol
+        while let owner: NamedTypeSymbol = current {
+            for candidate in owner.GetMembers().OfType<PropertySymbol>() {
+                if candidate.IsStatic != interfaceProperty.IsStatic {
+                    continue
+                }
+                if candidate.ExplicitInterfaceImplementations.Any(func(impl) => SymbolEqualityComparer.Default.Equals(impl, interfaceProperty)) {
+                    return true
+                }
+                if interfaceProperty.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public {
+                    continue
+                }
+                if let getter: MethodSymbol = interfaceProperty.GetMethod {
+                    if getter.DeclaredAccessibility != Accessibility.Public || candidate.GetMethod?.DeclaredAccessibility != Accessibility.Public {
+                        continue
+                    }
+                }
+                if let setter: MethodSymbol = interfaceProperty.SetMethod {
+                    if setter.DeclaredAccessibility != Accessibility.Public || candidate.SetMethod?.DeclaredAccessibility != Accessibility.Public {
+                        continue
+                    }
+                }
+                if candidate.Name != interfaceProperty.Name && !(candidate.IsIndexer && interfaceProperty.IsIndexer) {
+                    continue
+                }
+                if PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)) {
+                    return true
+                }
+            }
+            current = owner.BaseType
+        }
+        return false
+    }
+
+    private func PropertySignaturesMatch(candidate: PropertySymbol, contract: PropertySymbol, implementingType: NamedTypeSymbol) -> bool {
+        if candidate.IsIndexer != contract.IsIndexer {
+            return false
+        }
+        if !SymbolEqualityComparer.Default.Equals(
+            StripNullableAnnotation(candidate.Type),
+            StripNullableAnnotation(RuntimeSelfTypes.Substitute(Compilation, contract.Type, implementingType))) {
+            return false
+        }
+        if (contract.GetMethod is not null && candidate.GetMethod is null) ||
+            (contract.SetMethod is not null && candidate.SetMethod is null) ||
+            candidate.Parameters.Length != contract.Parameters.Length {
+            return false
+        }
+
+        var i = 0
+        while i < candidate.Parameters.Length {
+            let actual = candidate.Parameters[i]
+            let required = contract.Parameters[i]
+            if actual.RefKind != required.RefKind ||
+                !SymbolEqualityComparer.Default.Equals(
+                    StripNullableAnnotation(actual.Type),
+                    StripNullableAnnotation(RuntimeSelfTypes.Substitute(Compilation, required.Type, implementingType))) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private func ImplementsAbstractMember(typeSymbol: NamedTypeSymbol, abstractMember: MethodSymbol) -> bool {
+        for candidate in typeSymbol.GetMembers(abstractMember.Name).OfType<MethodSymbol>() {
+            let source = candidate as SourceMethodSymbol
+            if !candidate.IsOverride && !HasOverrideModifier(source) {
+                continue
+            }
+            if let overridden: MethodSymbol = source?.OverriddenMethod {
+                if SymbolEqualityComparer.Default.Equals(overridden, abstractMember) {
+                    return true
+                }
+            }
+            if candidate is SourceMethodSymbol { IsSignatureSkeleton: true } || MethodSignaturesMatch(candidate, abstractMember) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func HasOverrideModifier(method: SourceMethodSymbol?) -> bool {
+        let source: SourceMethodSymbol = method else {
+            return false
+        }
+        for reference in source.DeclaringSyntaxReferences {
+            if let declaration: MethodDeclarationSyntax = reference.GetSyntax() {
+                if declaration.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.OverrideKeyword) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func MethodSignaturesMatch(candidate: MethodSymbol, contract: MethodSymbol, implementingType: NamedTypeSymbol? = null) -> bool {
+        if candidate.TypeParameters.Length != contract.TypeParameters.Length {
+            return false
+        }
+        let owner = implementingType ?? candidate.ContainingType!
+        if !SignatureTypesMatch(candidate.ReturnType, RuntimeSelfTypes.Substitute(Compilation, contract.ReturnType, owner)) ||
+            candidate.Parameters.Length != contract.Parameters.Length {
+            return false
+        }
+        var i = 0
+        while i < candidate.Parameters.Length {
+            let actual = candidate.Parameters[i]
+            let required = contract.Parameters[i]
+            if actual.RefKind != required.RefKind ||
+                !SignatureTypesMatch(actual.Type, RuntimeSelfTypes.Substitute(Compilation, required.Type, owner)) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private static func SignatureTypesMatch(candidate: TypeSymbol, contract: TypeSymbol) -> bool {
+        let left = StripNullableAnnotation(candidate)
+        let right = StripNullableAnnotation(contract)
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return true
+        }
+        left match {
+            TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } parameter => {
+                return right is TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } other &&
+                    parameter.Ordinal == other.Ordinal
+            }
+            NamedTypeSymbol named => {
+                let other: NamedTypeSymbol = right else {
+                    return false
+                }
+                if !SymbolEqualityComparer.Default.Equals(named.ConstructedFrom, other.ConstructedFrom) ||
+                    named.TypeArguments.Length != other.TypeArguments.Length {
+                    return false
+                }
+                var i = 0
+                while i < named.TypeArguments.Length {
+                    if !SignatureTypesMatch(named.TypeArguments[i], other.TypeArguments[i]) {
+                        return false
+                    }
+                    i += 1
+                }
+                return true
+            }
+            ArrayTypeSymbol array => {
+                return right is ArrayTypeSymbol other && array.Rank == other.Rank &&
+                    SignatureTypesMatch(array.ElementType, other.ElementType)
+            }
+            PointerTypeSymbol pointer => {
+                return right is PointerTypeSymbol other && SignatureTypesMatch(pointer.PointedAtType, other.PointedAtType)
+            }
+            AddressTypeSymbol address => {
+                return right is AddressTypeSymbol other && SignatureTypesMatch(address.ReferencedType, other.ReferencedType)
+            }
+            _ => return false
+        }
+    }
+
+    private static func StripNullableAnnotation(type: TypeSymbol) -> TypeSymbol {
+        if type is NullableTypeSymbol { AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType } nullable {
+            return StripNullableAnnotation(nullable.UnderlyingType)
+        }
+        return type
+    }
+
+    private static func GetAbstractMemberDisplay(member: MethodSymbol) -> string {
+        if let property: PropertySymbol = member.AssociatedSymbol {
+            return GetInterfacePropertyDisplay(property)
+        }
+        let format = SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
+        return member.ToDisplayString(format)
+    }
+
+    private static func GetInterfacePropertyDisplay(property: PropertySymbol) -> string {
+        let format = SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.None)
+        return property.ToDisplayString(format)
+    }
+}
