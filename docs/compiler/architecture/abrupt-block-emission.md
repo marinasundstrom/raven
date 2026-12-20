@@ -14,10 +14,21 @@ Tests exercise actual return/throw paths and captured local calls, with and
 without resource cleanup. Metadata-normalizer component validation additionally
 checks the affected method with ILVerify.
 
-The native portable path already normalizes abrupt block expressions at statement
-boundaries in `LinearMethodBody`. No native metadata Reader/Writer API or image
-encoding changes are needed. Modern .NET execution does not establish native
-neoCLR execution.
+The portable path uses `LinearBodyStatements` in C# and Raven. At a statement
+boundary it unwraps parentheses and required-result markers, including those
+inside ordinary conversions around a return. It preserves executable conversions,
+user-defined conversion boundaries and the cleanup locals of abrupt blocks.
+A local initializer can move its prefix to the declaration boundary only when
+the initializer has no cleanup and the variable has no fixed storage.
+
+A value block nested in another expression can start with earlier operands
+still on the stack. Before lowering its prefix, collect the labels and control
+transfers in source order. Reject the first return or jump outside that block.
+A jump to a later label in the same block is valid. An empty-stack statement
+boundary skips this check. The trailing value is lowered separately.
+
+No native metadata Reader/Writer API or image encoding changes are needed.
+Modern .NET execution does not establish native neoCLR execution.
 
 Evidence is recorded in `artifacts/compiler-port/record-value-copy-20261210`.
 

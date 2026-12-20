@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now recognizes a return wrapped in parentheses inside a
+  conversion and preserves conversions that still need to run.
+
 - Portable constructor lowering now rejects mismatched bound `self(...)`
   arguments and ambiguous implicit base constructor targets before emission.
 

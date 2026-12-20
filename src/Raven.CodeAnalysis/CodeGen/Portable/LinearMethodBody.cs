@@ -182,67 +182,6 @@ internal sealed class LinearMethodBody(
             return index;
         }
 
-        static BoundStatement NormalizeStatementExpression(BoundStatement statement)
-        {
-            if (statement is BoundExpressionStatement expressionStatement)
-            {
-                var expression = expressionStatement.Expression;
-                while (expression is BoundRequiredResultExpression or BoundParenthesizedExpression)
-                    expression = expression is BoundRequiredResultExpression required ? required.Operand :
-                        ((BoundParenthesizedExpression)expression).Expression;
-                // A conversion around a terminal expression is unreachable. The
-                // return's own operand already carries the method return conversion.
-                var terminal = expression;
-                while (terminal is BoundConversionExpression { IsUserDefined: false } || terminal is BoundRequiredResultExpression)
-                    terminal = terminal is BoundConversionExpression c ? c.Expression : ((BoundRequiredResultExpression)terminal).Operand;
-                if (terminal is BoundReturnExpression returned)
-                    return new BoundReturnStatement(returned.Expression);
-                if (terminal is BoundBlockExpression terminalBlock && BoundNodeFacts.IsAbruptExpression(terminalBlock))
-                    return new BoundBlockStatement(terminalBlock.Statements, terminalBlock.LocalsToDispose);
-                // At a statement boundary the expression is discarded; wrappers used
-                // by match lowering must not hide blocks, calls or assignments.
-                if (!ReferenceEquals(expression, expressionStatement.Expression))
-                    return new BoundExpressionStatement(expression);
-            }
-            return statement;
-        }
-
-        IEnumerable<BoundStatement> Flatten(BoundStatement statement)
-        {
-            statement = NormalizeStatementExpression(statement);
-            if (statement is BoundBlockStatement block && block.LocalsToDispose.IsEmpty)
-            {
-                foreach (var child in block.Statements)
-                    foreach (var nested in Flatten(child)) yield return nested;
-            }
-            else if (statement is BoundLocalDeclarationStatement { IsUsing: false } declaration &&
-                declaration.Declarators.Any(variable => variable.Initializer is BoundBlockExpression))
-            {
-                foreach (var variable in declaration.Declarators)
-                {
-                    if (variable.FixedAddressInitializer is null && variable.FixedPinnedLocal is null &&
-                        variable.Initializer is BoundBlockExpression { LocalsToDispose.IsEmpty: true } initializer &&
-                        initializer.Statements.ToImmutableArray() is var parts && !parts.IsEmpty &&
-                        parts[^1] is BoundExpressionStatement trailing)
-                    {
-                        // An initializer is a statement evaluation boundary. Hoist its
-                        // lowered prefix so early returns do not live inside a value block.
-                        foreach (var prefix in parts.AsSpan()[..^1].ToArray())
-                            foreach (var nested in Flatten(prefix)) yield return nested;
-                        yield return new BoundLocalDeclarationStatement([
-                            new BoundVariableDeclarator(variable.Local, trailing.Expression)]);
-                    }
-                    else yield return new BoundLocalDeclarationStatement([variable]);
-                }
-            }
-            else
-            {
-                yield return statement;
-                if (statement is BoundLabeledStatement labeled)
-                    foreach (var nested in Flatten(labeled.Statement)) yield return nested;
-            }
-        }
-
         bool LowerBody(BoundBlockStatement body)
         {
             if (!TrySignature(source, out var signature)) return Reject("only supported value signatures and unconstrained generics (Unit only as result)", bodySyntax);
@@ -714,7 +653,7 @@ internal sealed class LinearMethodBody(
 
         bool LowerStatements(BoundStatement body, bool atStatementBoundary = true)
         {
-            foreach (var statement in Flatten(body))
+            foreach (var statement in LinearBodyStatements.Flatten(body))
             {
                 if (statement is BoundForStatement loop && capabilities?.AllowsReferenceEnumeration == true &&
                     Lowerer.TryLowerPortableEnumeration(source, loop, out var enumerated))
@@ -1027,26 +966,6 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.Return, Syntax(statement));
             }
             return true;
-        }
-
-        static IEnumerable<BoundStatement> WalkStatements(BoundStatement statement)
-        {
-            statement = NormalizeStatementExpression(statement);
-            yield return statement;
-            IEnumerable<BoundStatement> children = statement switch
-            {
-                BoundBlockStatement block => block.Statements,
-                BoundLocalDeclarationStatement declaration => declaration.Declarators
-                    .Select(variable => variable.Initializer).OfType<BoundBlockExpression>()
-                    .SelectMany(initializer => initializer.Statements),
-                BoundExpressionStatement { Expression: BoundBlockExpression block } => block.Statements,
-                BoundIfStatement conditional => conditional.ElseNode is { } alternative
-                    ? [conditional.ThenNode, alternative] : [conditional.ThenNode],
-                BoundLabeledStatement labeled => [labeled.Statement],
-                _ => []
-            };
-            foreach (var child in children)
-                foreach (var nested in WalkStatements(child)) yield return nested;
         }
 
         bool SupportedField(FieldSymbol field) => (!field.IsStatic || capabilities?.AllowsStaticFields == true) &&
@@ -1822,16 +1741,8 @@ internal sealed class LinearMethodBody(
                     // A value block may be evaluated with earlier operands still on the
                     // stack. Only an empty-stack statement boundary admits a method return
                     // or an async-lowered branch to the enclosing method's completion label.
-                    var controlFlow = statements.Take(statements.Length - 1).SelectMany(WalkStatements).ToArray();
-                    var localLabels = controlFlow.OfType<BoundLabeledStatement>()
-                        .Select(label => label.Label).ToHashSet<LabelSymbol>(SymbolEqualityComparer.Default);
-                    foreach (var statement in controlFlow)
-                    {
-                        if (!atStatementBoundary && (statement is (BoundReturnStatement or BoundExpressionStatement { Expression: BoundReturnExpression }) ||
-                            statement is BoundGotoStatement jump && !localLabels.Contains(jump.Target) ||
-                            statement is BoundConditionalGotoStatement branch && !localLabels.Contains(branch.Target)))
-                            return Reject("value block cannot exit its enclosing expression", Syntax(statement));
-                    }
+                    if (!atStatementBoundary && LinearBodyStatements.FirstExit(statements) is { } exit)
+                        return Reject("value block cannot exit its enclosing expression", Syntax(exit));
                     foreach (var prefix in statements.AsSpan()[..^1])
                         if (!LowerStatements(prefix, atStatementBoundary)) return false;
                     return LowerValue(result, atStatementBoundary: atStatementBoundary);

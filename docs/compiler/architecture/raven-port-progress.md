@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable statement normalization and value-block exits (2026-12-20)
+
+Port statement flattening, initializer prefixes and exit detection. Both
+implementations recognize a return inside a parenthesized conversion while
+retaining ordinary conversions and cleanup scopes. Skip the exit scan at
+empty-stack boundaries. Elsewhere collect only labels and transfers, keeping
+forward jumps legal and reporting the first external exit. Iterate initializer
+prefixes without copying them to temporary arrays.
+
+On .NET 11 the C# build, 7,167 parity cases, 368 focused cases and all
+52 isolated Raven cases passed. A temporary C# compiler copy using the Raven
+helpers at 92 call sites passed 310 cases. IL verification passed for both
+component builds. These tests do not establish native neoCLR execution.
+
 ## Portable constructor delegation and base resolution (2026-12-20)
 
 Port explicit and implicit constructor resolution to LinearConstructorCall.
