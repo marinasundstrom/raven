@@ -4171,7 +4171,7 @@ public partial class SemanticModel
             var refKind = ParameterSyntaxUtilities.GetRefKind(p);
             var typeSyntax = p.TypeAnnotation!.Type;
             var pType = ResolveParameterTypeSyntaxForSignature(typeSyntax, refKind);
-            pType = TypeMemberBinder.NormalizeVarParamsParameterType(
+            pType = VariadicParameters.Normalize(
                 Compilation, p, pType, p.Identifier.ValueText, binder.Diagnostics, out var isVarParams);
 
             TypeMemberBinder.ValidateTypeAccessibility(
@@ -4907,7 +4907,7 @@ public partial class SemanticModel
                                 additionalDiagnostics: _declarationDiagnostics);
                         }
 
-                        parameterType = TypeMemberBinder.NormalizeVarParamsParameterType(
+                        parameterType = VariadicParameters.Normalize(
                             Compilation,
                             parameterSyntax,
                             parameterType,
@@ -6593,7 +6593,7 @@ public partial class SemanticModel
                 parameterType = classBinder.EnsureTypeValidForStorageLocation(parameterType, boundTypeSyntax.GetLocation());
             }
 
-            parameterType = TypeMemberBinder.NormalizeVarParamsParameterType(
+            parameterType = VariadicParameters.Normalize(
                 Compilation,
                 parameterSyntax,
                 parameterType,

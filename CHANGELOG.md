@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed variadic parameter declarations accepting unrelated types named
+  `IEnumerable<T>` as collections. Declarations and calls now agree on the
+  element type.
+
 - Fixed enum parameter defaults reported through the semantic model.
   `default` now preserves the enum’s underlying integral type.
 

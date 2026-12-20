@@ -845,7 +845,7 @@ internal static class MemberSignatureDeclarationPass
             hasExplicitDefaultValue,
             defaultEvaluation.ExplicitDefaultValue,
             isMutable: refKind is RefKind.Ref or RefKind.Out,
-            isVarParams: ParameterDefaults.IsVarParamsSyntax(parameter),
+            isVarParams: VariadicParameters.IsMarked(parameter),
             scopedKind: scopedKind,
             macroRole: macroRole);
     }

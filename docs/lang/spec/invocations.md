@@ -102,11 +102,16 @@ matched positionally before defaults are considered.
 
 ## Collector parameters
 
-Parameters may collect a variable number of arguments using a trailing `...`
-after the
-parameter type. A collector parameter must be the final parameter. The
-convenience form `items: T ...` binds as `IList<T>`; use explicit `params`
-syntax, such as `params items: int[]`, to control the collection type.
+A collector parameter must be the final parameter. Use `params items: int[]`
+to specify the collection type. The type must be a one-dimensional array
+or provide the generic enumerable contract. An unrelated interface named
+`IEnumerable<T>` does not qualify and reports RAV0924.
+
+With a trailing `...`, an existing collection type is preserved. Otherwise
+the declared type is the element type. For example, `items: int ...` binds
+as `IList<int>` when that interface is available, with an array fallback
+when it is missing. A nullable reference annotation preserves the collection
+type. A nullable value type is collected as an element.
 
 Passing a compatible array to an array collector uses the normal form of the
 call. For example, when both `Pick<T>(item: T)` and `Pick<T>(params items: T[])`

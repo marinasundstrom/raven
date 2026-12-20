@@ -7,14 +7,10 @@ import Raven.CodeAnalysis.Syntax.*
 internal static class ParameterDefaults {
     internal readonly record struct Evaluation(HasExplicitDefaultValue: bool, ExplicitDefaultValue: object?)
 
-    internal static func IsVarParamsSyntax(parameterSyntax: ParameterSyntax) -> bool =>
-        parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken ||
-            parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword
-
     internal static func Process(parameterSyntax: ParameterSyntax, parameterType: TypeSymbol,
         parameterName: string, diagnostics: DiagnosticBag, ref seenOptionalParameter: bool, context: Binder? = null) -> Evaluation {
         let clause: EqualsValueClauseSyntax = parameterSyntax.DefaultValue else {
-            if seenOptionalParameter && !IsVarParamsSyntax(parameterSyntax) {
+            if seenOptionalParameter && !VariadicParameters.IsMarked(parameterSyntax) {
                 diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterSyntax.Identifier.GetLocation())
             }
             return default

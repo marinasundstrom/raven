@@ -11,6 +11,9 @@ namespace Raven.CodeAnalysis;
 
 internal partial class TypeMemberBinder : Binder
 {
+    private readonly record struct ResolvedParameter(string Name, TypeSymbol Type, RefKind RefKind,
+        ParameterSyntax Syntax, bool IsMutable, bool IsVarParams);
+
     private readonly NamedTypeSymbol _containingType;
     private readonly TypeSyntax? _extensionReceiverTypeSyntax;
     private TypeSymbol? _extensionReceiverType;
@@ -1097,20 +1100,20 @@ internal partial class TypeMemberBinder : Binder
             hasInvalidAsyncReturnType = true;
         }
 
-        var resolvedParamInfos = new List<(string name, TypeSymbol type, RefKind refKind, ParameterSyntax syntax, bool isMutable)>();
+        var resolvedParamInfos = new List<ResolvedParameter>(paramInfos.Count);
         foreach (var (paramName, typeSyntax, refKind, syntax, isMutable) in paramInfos)
         {
             var resolvedType = typeSyntax is null
                 ? Compilation.ErrorTypeSymbol
                 : ResolveParameterTypeSyntaxForSignature(methodBinder, typeSyntax, refKind, signatureTypeResolutionOptions);
-            resolvedType = NormalizeVarParamsParameterType(
+            resolvedType = VariadicParameters.Normalize(
                 Compilation,
                 syntax,
                 resolvedType,
                 paramName,
                 _diagnostics,
-                out _);
-            resolvedParamInfos.Add((paramName, resolvedType, refKind, syntax, isMutable));
+                out var isVarParams);
+            resolvedParamInfos.Add(new(paramName, resolvedType, refKind, syntax, isMutable, isVarParams));
         }
 
         TypeSymbol? receiverType = null;
@@ -1123,7 +1126,7 @@ internal partial class TypeMemberBinder : Binder
                 signatureTypeResolutionOptions);
         }
 
-        var signatureParameters = resolvedParamInfos.Select(p => (p.type, p.refKind)).ToList();
+        var signatureParameters = resolvedParamInfos.Select(p => (type: p.Type, refKind: p.RefKind)).ToList();
         if (receiverType is not null)
             signatureParameters.Insert(0, (receiverType, RefKind.None));
         var signatureArray = signatureParameters.ToArray();
@@ -1149,7 +1152,7 @@ internal partial class TypeMemberBinder : Binder
                 _extensionReceiverTypeSyntax.GetLocation());
         }
 
-        foreach (var (paramName, paramType, _, syntax, _) in resolvedParamInfos)
+        foreach (var (paramName, paramType, _, syntax, _, _) in resolvedParamInfos)
         {
             ValidateTypeAccessibility(
                 paramType,
@@ -1235,24 +1238,17 @@ internal partial class TypeMemberBinder : Binder
             parameters.Add(selfParameter);
         }
 
-        foreach (var (paramName, paramType, refKind, syntax, isMutable) in resolvedParamInfos)
+        foreach (var (paramName, paramType, refKind, syntax, isMutable, isVarParams) in resolvedParamInfos)
         {
-            var effectiveParamType = NormalizeVarParamsParameterType(
-                Compilation,
-                syntax,
-                paramType,
-                paramName,
-                _diagnostics,
-                out var isVarParams);
             var defaultResult = ParameterDefaults.Process(
                 syntax,
-                effectiveParamType,
+                paramType,
                 paramName,
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
             var pSymbol = new SourceParameterSymbol(
                 paramName,
-                effectiveParamType,
+                paramType,
                 methodSymbol,
                 _containingType,
                 CurrentNamespace!.AsSourceNamespace(),
@@ -1263,7 +1259,7 @@ internal partial class TypeMemberBinder : Binder
                 defaultResult.ExplicitDefaultValue,
                 isMutable,
                 isVarParams,
-                ParameterSyntaxUtilities.GetScopedKind(syntax, effectiveParamType, _diagnostics),
+                ParameterSyntaxUtilities.GetScopedKind(syntax, paramType, _diagnostics),
                 hasImplicitName: syntax.Pattern is not null
             );
             parameters.Add(pSymbol);
@@ -1433,7 +1429,7 @@ internal partial class TypeMemberBinder : Binder
                 refKind);
 
             if (skeletonParameter.RefKind != refKind ||
-                skeletonParameter.IsVarParams != ParameterDefaults.IsVarParamsSyntax(parameterSyntax) ||
+                skeletonParameter.IsVarParams != VariadicParameters.IsMarked(parameterSyntax) ||
                 !SignatureTypesMatch(skeletonParameter.Type, parameterType))
             {
                 return false;
@@ -1599,7 +1595,7 @@ internal partial class TypeMemberBinder : Binder
         if (isCompound && returnType.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void)
             _diagnostics.ReportCompoundOperatorMustReturnUnit(operatorText, operatorDecl.ReturnType!.GetLocation());
 
-        var resolvedParamInfos = new List<(string name, TypeSymbol type, RefKind refKind, ParameterSyntax syntax, bool isMutable)>();
+        var resolvedParamInfos = new List<ResolvedParameter>(operatorDecl.ParameterList.Parameters.Count);
         foreach (var p in operatorDecl.ParameterList.Parameters)
         {
             var typeSyntax = p.TypeAnnotation!.Type;
@@ -1610,13 +1606,13 @@ internal partial class TypeMemberBinder : Binder
                 _diagnostics.ReportCompoundOperatorParameterMustBeValue(operatorText, p.GetLocation());
 
             var pType = ResolveParameterTypeSyntaxForSignature(operatorBinder, typeSyntax, refKind);
-            pType = NormalizeVarParamsParameterType(
+            pType = VariadicParameters.Normalize(
                 Compilation,
                 p,
                 pType,
                 p.Identifier.ValueText,
                 _diagnostics,
-                out _);
+                out var isVarParams);
             if (p.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
             {
                 _diagnostics.ReportParameterBindingKeywordNotAllowed(
@@ -1626,7 +1622,7 @@ internal partial class TypeMemberBinder : Binder
             }
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
-            resolvedParamInfos.Add((p.Identifier.ValueText, pType, refKind, p, isMutable));
+            resolvedParamInfos.Add(new(p.Identifier.ValueText, pType, refKind, p, isMutable, isVarParams));
         }
 
         ValidateTypeAccessibility(
@@ -1637,7 +1633,7 @@ internal partial class TypeMemberBinder : Binder
             "return",
             operatorDecl.ReturnType?.Type.GetLocation() ?? operatorDecl.OperatorToken.GetLocation());
 
-        foreach (var (paramName, paramType, _, syntax, _) in resolvedParamInfos)
+        foreach (var (paramName, paramType, _, syntax, _, _) in resolvedParamInfos)
         {
             ValidateTypeAccessibility(
                 paramType,
@@ -1651,8 +1647,8 @@ internal partial class TypeMemberBinder : Binder
         if (operatorDecl.OperatorToken.Kind is SyntaxKind.TrueKeyword or SyntaxKind.FalseKeyword)
         {
             if (returnType.SpecialType != SpecialType.System_Boolean || resolvedParamInfos.Count != 1 ||
-                resolvedParamInfos[0].refKind != RefKind.None ||
-                !SymbolEqualityComparer.Default.Equals(resolvedParamInfos[0].type.GetNonNullableType(), _containingType))
+                resolvedParamInfos[0].RefKind != RefKind.None ||
+                !SymbolEqualityComparer.Default.Equals(resolvedParamInfos[0].Type.GetNonNullableType(), _containingType))
                 _diagnostics.ReportTruthOperatorInvalidSignature(operatorText, operatorDecl.GetLocation());
 
             var partner = operatorDecl.OperatorToken.Kind == SyntaxKind.TrueKeyword ? SyntaxKind.FalseKeyword : SyntaxKind.TrueKeyword;
@@ -1662,41 +1658,34 @@ internal partial class TypeMemberBinder : Binder
                     declaration.ParameterList.Parameters.Count == 1 && resolvedParamInfos.Count == 1 &&
                     declaration.ParameterList.Parameters[0].TypeAnnotation is { } annotation &&
                     SymbolEqualityComparer.Default.Equals(
-                        ResolveTypeSyntaxForSignature(operatorBinder, annotation.Type, RefKind.None), resolvedParamInfos[0].type));
+                        ResolveTypeSyntaxForSignature(operatorBinder, annotation.Type, RefKind.None), resolvedParamInfos[0].Type));
             if (!paired)
                 _diagnostics.ReportTruthOperatorPairRequired(operatorText, OperatorFacts.GetDisplayText(partner), operatorDecl.GetLocation());
         }
 
+        var signatureArray = resolvedParamInfos.Select(p => (type: p.Type, refKind: p.RefKind)).ToArray();
         if (operatorDecl.CheckedKeyword.Kind == SyntaxKind.CheckedKeyword)
         {
             OperatorFacts.TryGetUserDefinedOperatorInfo(operatorDecl.OperatorToken.Kind, parameterCount, out var ordinaryInfo);
             ValidateCheckedOperatorPair(operatorDecl, ordinaryInfo.MetadataName, operatorText, returnType,
-                resolvedParamInfos.Select(p => (p.type, p.refKind)).ToArray(), operatorBinder, isStatic: !isCompound);
+                signatureArray, operatorBinder, isStatic: !isCompound);
         }
 
-        var signatureArray = resolvedParamInfos.Select(p => (p.type, p.refKind)).ToArray();
         CheckForDuplicateSignature(operatorInfo.MetadataName, displayName, signatureArray, operatorDecl.OperatorToken.GetLocation(), operatorDecl);
 
         var parameters = new List<SourceParameterSymbol>();
         var seenOptionalParameter = false;
-        foreach (var (paramName, paramType, refKind, syntax, isMutable) in resolvedParamInfos)
+        foreach (var (paramName, paramType, refKind, syntax, isMutable, isVarParams) in resolvedParamInfos)
         {
-            var effectiveParamType = NormalizeVarParamsParameterType(
-                Compilation,
-                syntax,
-                paramType,
-                paramName,
-                _diagnostics,
-                out var isVarParams);
             var defaultResult = ParameterDefaults.Process(
                 syntax,
-                effectiveParamType,
+                paramType,
                 paramName,
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
             var pSymbol = new SourceParameterSymbol(
                 paramName,
-                effectiveParamType,
+                paramType,
                 operatorSymbol,
                 _containingType,
                 CurrentNamespace!.AsSourceNamespace(),
@@ -1707,7 +1696,7 @@ internal partial class TypeMemberBinder : Binder
                 defaultResult.ExplicitDefaultValue,
                 isMutable,
                 isVarParams,
-                ParameterSyntaxUtilities.GetScopedKind(syntax, effectiveParamType, _diagnostics)
+                ParameterSyntaxUtilities.GetScopedKind(syntax, paramType, _diagnostics)
             );
             parameters.Add(pSymbol);
         }
@@ -1776,7 +1765,7 @@ internal partial class TypeMemberBinder : Binder
             ? defaultReturnType
             : ResolveTypeSyntaxForSignature(conversionBinder, conversionDecl.ReturnType.Type, RefKind.None);
 
-        var resolvedParamInfos = new List<(string name, TypeSymbol type, RefKind refKind, ParameterSyntax syntax, bool isMutable)>();
+        var resolvedParamInfos = new List<ResolvedParameter>(conversionDecl.ParameterList.Parameters.Count);
         foreach (var p in conversionDecl.ParameterList.Parameters)
         {
             var typeSyntax = p.TypeAnnotation!.Type;
@@ -1784,13 +1773,13 @@ internal partial class TypeMemberBinder : Binder
             var refKind = ParameterSyntaxUtilities.GetRefKind(p);
 
             var pType = ResolveParameterTypeSyntaxForSignature(conversionBinder, typeSyntax, refKind);
-            pType = NormalizeVarParamsParameterType(
+            pType = VariadicParameters.Normalize(
                 Compilation,
                 p,
                 pType,
                 p.Identifier.ValueText,
                 _diagnostics,
-                out _);
+                out var isVarParams);
             if (p.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
             {
                 _diagnostics.ReportParameterBindingKeywordNotAllowed(
@@ -1800,7 +1789,7 @@ internal partial class TypeMemberBinder : Binder
             }
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
-            resolvedParamInfos.Add((p.Identifier.ValueText, pType, refKind, p, isMutable));
+            resolvedParamInfos.Add(new(p.Identifier.ValueText, pType, refKind, p, isMutable, isVarParams));
         }
 
         ValidateTypeAccessibility(
@@ -1811,7 +1800,7 @@ internal partial class TypeMemberBinder : Binder
             "return",
             conversionDecl.ReturnType?.Type.GetLocation() ?? conversionDecl.ConversionKindKeyword.GetLocation());
 
-        foreach (var (paramName, paramType, _, syntax, _) in resolvedParamInfos)
+        foreach (var (paramName, paramType, _, syntax, _, _) in resolvedParamInfos)
         {
             ValidateTypeAccessibility(
                 paramType,
@@ -1822,36 +1811,29 @@ internal partial class TypeMemberBinder : Binder
                 syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation());
         }
 
+        var signatureArray = resolvedParamInfos.Select(p => (type: p.Type, refKind: p.RefKind)).ToArray();
         if (conversionDecl.CheckedKeyword.Kind == SyntaxKind.CheckedKeyword)
         {
             OperatorFacts.TryGetConversionOperatorMetadataName(conversionDecl.ConversionKindKeyword.Kind, out var ordinaryName);
             ValidateCheckedOperatorPair(conversionDecl, ordinaryName, operatorText, returnType,
-                resolvedParamInfos.Select(p => (p.type, p.refKind)).ToArray(), conversionBinder, isStatic: true);
+                signatureArray, conversionBinder, isStatic: true);
         }
 
-        var signatureArray = resolvedParamInfos.Select(p => (p.type, p.refKind)).ToArray();
         CheckForDuplicateSignature(metadataName, operatorText, signatureArray, conversionDecl.ConversionKindKeyword.GetLocation(), conversionDecl, conversionReturnType: returnType);
 
         var parameters = new List<SourceParameterSymbol>();
         var seenOptionalParameter = false;
-        foreach (var (paramName, paramType, refKind, syntax, isMutable) in resolvedParamInfos)
+        foreach (var (paramName, paramType, refKind, syntax, isMutable, isVarParams) in resolvedParamInfos)
         {
-            var effectiveParamType = NormalizeVarParamsParameterType(
-                Compilation,
-                syntax,
-                paramType,
-                paramName,
-                _diagnostics,
-                out var isVarParams);
             var defaultResult = ParameterDefaults.Process(
                 syntax,
-                effectiveParamType,
+                paramType,
                 paramName,
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
             var pSymbol = new SourceParameterSymbol(
                 paramName,
-                effectiveParamType,
+                paramType,
                 conversionSymbol,
                 _containingType,
                 CurrentNamespace!.AsSourceNamespace(),
@@ -1862,7 +1844,7 @@ internal partial class TypeMemberBinder : Binder
                 defaultResult.ExplicitDefaultValue,
                 isMutable,
                 isVarParams,
-                ParameterSyntaxUtilities.GetScopedKind(syntax, effectiveParamType, _diagnostics)
+                ParameterSyntaxUtilities.GetScopedKind(syntax, paramType, _diagnostics)
             );
             parameters.Add(pSymbol);
         }
@@ -2317,7 +2299,7 @@ internal partial class TypeMemberBinder : Binder
             "init",
             ctorDecl.GetLocation());
 
-        var paramInfos = new List<(string name, TypeSymbol type, RefKind refKind, ParameterSyntax syntax, bool isMutable)>();
+        var paramInfos = new List<ResolvedParameter>(ctorDecl.ParameterList.Parameters.Count);
         foreach (var p in ctorDecl.ParameterList.Parameters)
         {
             var typeSyntax = p.TypeAnnotation?.Type;
@@ -2327,13 +2309,13 @@ internal partial class TypeMemberBinder : Binder
             var pType = typeSyntax is null
                 ? Compilation.ErrorTypeSymbol
                 : ResolveParameterTypeSyntaxForSignature(this, typeSyntax, refKind);
-            pType = NormalizeVarParamsParameterType(
+            pType = VariadicParameters.Normalize(
                 Compilation,
                 p,
                 pType,
                 p.Identifier.ValueText,
                 _diagnostics,
-                out _);
+                out var isVarParams);
             if (typeSyntax is null)
             {
                 _diagnostics.ReportParameterTypeAnnotationRequired(
@@ -2359,10 +2341,10 @@ internal partial class TypeMemberBinder : Binder
             }
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
-            paramInfos.Add((p.Identifier.ValueText, pType, refKind, p, isMutable));
+            paramInfos.Add(new(p.Identifier.ValueText, pType, refKind, p, isMutable, isVarParams));
         }
 
-        foreach (var (paramName, paramType, _, syntax, _) in paramInfos)
+        foreach (var (paramName, paramType, _, syntax, _, _) in paramInfos)
         {
             ValidateTypeAccessibility(
                 paramType,
@@ -2376,7 +2358,7 @@ internal partial class TypeMemberBinder : Binder
         var constructorMetadataName = isStatic ? ".cctor" : ".ctor";
         var constructorKind = isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor;
 
-        CheckForDuplicateSignature(constructorMetadataName, _containingType.Name, paramInfos.Select(p => (p.type, p.refKind)).ToArray(), ctorDecl.GetLocation(), ctorDecl);
+        CheckForDuplicateSignature(constructorMetadataName, _containingType.Name, paramInfos.Select(p => (p.Type, p.RefKind)).ToArray(), ctorDecl.GetLocation(), ctorDecl);
 
         var ctorSymbol = existing ?? new SourceMethodSymbol(
             constructorMetadataName,
@@ -2393,24 +2375,17 @@ internal partial class TypeMemberBinder : Binder
 
         var parameters = new List<SourceParameterSymbol>();
         var seenOptionalParameter = false;
-        foreach (var (paramName, paramType, refKind, syntax, isMutable) in paramInfos)
+        foreach (var (paramName, paramType, refKind, syntax, isMutable, isVarParams) in paramInfos)
         {
-            var effectiveParamType = NormalizeVarParamsParameterType(
-                Compilation,
-                syntax,
-                paramType,
-                paramName,
-                _diagnostics,
-                out var isVarParams);
             var defaultResult = ParameterDefaults.Process(
                 syntax,
-                effectiveParamType,
+                paramType,
                 paramName,
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
             var pSymbol = new SourceParameterSymbol(
                 paramName,
-                effectiveParamType,
+                paramType,
                 ctorSymbol,
                 _containingType,
                 CurrentNamespace!.AsSourceNamespace(),
@@ -2421,7 +2396,7 @@ internal partial class TypeMemberBinder : Binder
                 defaultResult.ExplicitDefaultValue,
                 isMutable,
                 isVarParams,
-                ParameterSyntaxUtilities.GetScopedKind(syntax, effectiveParamType, _diagnostics)
+                ParameterSyntaxUtilities.GetScopedKind(syntax, paramType, _diagnostics)
             );
             parameters.Add(pSymbol);
         }
@@ -2750,7 +2725,7 @@ internal partial class TypeMemberBinder : Binder
             var refKind = ParameterSyntaxUtilities.GetRefKind(p);
             var typeSyntax = p.TypeAnnotation!.Type;
             var pType = ResolveParameterTypeSyntaxForSignature(binder, typeSyntax, refKind);
-            pType = NormalizeVarParamsParameterType(
+            pType = VariadicParameters.Normalize(
                 Compilation, p, pType, p.Identifier.ValueText, _diagnostics, out var isVarParams);
 
             ValidateTypeAccessibility(
@@ -3680,7 +3655,7 @@ internal partial class TypeMemberBinder : Binder
             var refKind = ParameterSyntaxUtilities.GetRefKind(p);
 
             var type = ResolveParameterTypeSyntaxForSignature(this, typeSyntax, refKind);
-            type = NormalizeVarParamsParameterType(
+            type = VariadicParameters.Normalize(
                 Compilation,
                 p,
                 type,
@@ -4541,69 +4516,6 @@ internal partial class TypeMemberBinder : Binder
             return explicitInterfaceSpecifier.Identifier;
 
         return identifier;
-    }
-
-    internal static TypeSymbol NormalizeVarParamsParameterType(
-        Compilation compilation,
-        ParameterSyntax parameterSyntax,
-        TypeSymbol parameterType,
-        string parameterName,
-        DiagnosticBag diagnostics,
-        out bool isVarParams)
-    {
-        var hasDotMarker = parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-        var hasParamsKeyword = parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword;
-
-        if (hasDotMarker && hasParamsKeyword)
-        {
-            diagnostics.ReportVarParamsMarkersAreMutuallyExclusive(parameterName, parameterSyntax.GetLocation());
-            isVarParams = false;
-            return parameterType;
-        }
-
-        isVarParams = hasDotMarker || hasParamsKeyword;
-        if (!isVarParams || parameterType.TypeKind == TypeKind.Error)
-            return parameterType;
-
-        if (hasParamsKeyword && !IsCollectionLikeType(parameterType))
-        {
-            diagnostics.ReportParamsKeywordRequiresCollectionType(parameterName, parameterSyntax.GetLocation());
-            isVarParams = false;
-            return parameterType;
-        }
-
-        if (hasDotMarker)
-        {
-            if (IsCollectionLikeType(parameterType))
-                return parameterType;
-
-            var iListType = compilation.GetTypeByMetadataName("System.Collections.Generic.IList`1") as NamedTypeSymbol;
-            if (iListType is not null)
-                return iListType.Construct(parameterType);
-
-            // Fallback when IList<T> metadata is unavailable.
-            return compilation.CreateArrayTypeSymbol(parameterType);
-        }
-
-        return parameterType;
-    }
-
-    private static bool IsCollectionLikeType(TypeSymbol type)
-    {
-        // Reference annotations preserve collection identity; nullable value types do not.
-        if (!type.IsValueType)
-            type = type.GetNonNullableType();
-
-        if (type is ArrayTypeSymbol { Rank: 1 })
-            return true;
-
-        if (type is not NamedTypeSymbol namedType)
-            return false;
-
-        if (namedType.MetadataName == "IEnumerable`1")
-            return true;
-
-        return namedType.AllInterfaces.Any(i => i.MetadataName == "IEnumerable`1");
     }
 
     private string GetMemberDisplayName(string memberName)

@@ -11,6 +11,41 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ParamsParameterSemanticTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_UnrelatedEnumerableIsNotACollector()
+        => VerifyUnrelatedEnumerable(TargetPlatform.DotNet);
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrWithHostReferences_UnrelatedEnumerableIsNotACollector()
+        => VerifyUnrelatedEnumerable(TargetPlatform.NeoCLR);
+
+    private static void VerifyUnrelatedEnumerable(TargetPlatform target)
+    {
+        const string source = """
+            interface IEnumerable<T> {}
+
+            class Container {
+                static func Reject(params items: IEnumerable<int>) -> unit {}
+                static func Collect(items: IEnumerable<int> ...) -> unit {}
+            }
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("unrelated-enumerable", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var diagnostic = Assert.Single(model.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.ParamsKeywordRequiresCollectionType.Id, diagnostic.Id);
+
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Select(node => Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(node))).ToArray();
+        Assert.False(Assert.Single(methods[0].Parameters).IsVarParams);
+        var collector = Assert.Single(methods[1].Parameters);
+        Assert.True(collector.IsVarParams);
+        Assert.True(ParameterCollectionTypes.TryGetElementType(collector.Type, out var element));
+        Assert.Equal("IEnumerable", element!.Name);
+        Assert.True(element.ContainingNamespace!.IsGlobalNamespace);
+    }
+
     [Theory]
     [InlineData("int[]?")]
     [InlineData("System.Collections.Generic.IEnumerable<int>?")]

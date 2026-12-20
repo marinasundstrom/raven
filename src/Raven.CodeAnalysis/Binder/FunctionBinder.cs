@@ -186,7 +186,7 @@ class FunctionBinder : Binder
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
 
-            type = TypeMemberBinder.NormalizeVarParamsParameterType(
+            type = VariadicParameters.Normalize(
                 Compilation,
                 p,
                 type,

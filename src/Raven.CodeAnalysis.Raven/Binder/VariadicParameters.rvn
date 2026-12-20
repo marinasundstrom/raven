@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class VariadicParameters {
+    internal static func IsMarked(parameter: ParameterSyntax) -> bool =>
+        parameter.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken ||
+            parameter.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword
+
+    internal static func Normalize(compilation: Compilation, parameterSyntax: ParameterSyntax,
+        parameterType: TypeSymbol, parameterName: string, diagnostics: DiagnosticBag, out isVarParams: bool) -> TypeSymbol {
+        let hasDots = parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken
+        let hasKeyword = parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword
+        if hasDots && hasKeyword {
+            diagnostics.ReportVarParamsMarkersAreMutuallyExclusive(parameterName, parameterSyntax.GetLocation())
+            isVarParams = false
+            return parameterType
+        }
+
+        isVarParams = hasDots || hasKeyword
+        if !isVarParams || parameterType.TypeKind == TypeKind.Error {
+            return parameterType
+        }
+
+        // A nullable struct is an element, even if its underlying type is a collection.
+        if !(parameterType.IsValueType && parameterType.IsNullable) &&
+            ParameterCollectionTypes.TryGetElementType(parameterType, out _) {
+            return parameterType
+        }
+
+        if hasKeyword {
+            diagnostics.ReportParamsKeywordRequiresCollectionType(parameterName, parameterSyntax.GetLocation())
+            isVarParams = false
+            return parameterType
+        }
+
+        let list = compilation.GetSpecialType(SpecialType.System_Collections_Generic_IList_T)
+        return if list.TypeKind == TypeKind.Error {
+            compilation.CreateArrayTypeSymbol(parameterType)
+        } else {
+            list.Construct(parameterType)
+        }
+    }
+}

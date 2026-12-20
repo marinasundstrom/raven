@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port variadic parameter declarations and share collector classification (2026-12-20)
+
+Moved collector marker and type resolution into VariadicParameters in both
+sources. Declarations use the element lookup already used for calls and
+obtain the default list interface through the target special-type contract.
+The C# member binder keeps the resolved type and variadic flag together
+for symbol construction. Checked operators reuse their signature arrays.
+
+Both target configurations previously accepted an unrelated interface
+named IEnumerable<T> as a collector. The new cases verify RAV0924 for
+params and that trailing dots collect instances of the unrelated type.
+All 247 case names matched and passed on C# and the .NET hybrid host.
+The hybrid exercised IL-verified Raven marker, normalization, element and
+default handling. All 7,426 C# parity checks passed. The neoCLR semantic
+checks used host references.
+
 ## Port parameter defaults and preserve enum storage types (2026-12-20)
 
 Extracted ParameterDefaults from TypeMemberBinder for shared use by member

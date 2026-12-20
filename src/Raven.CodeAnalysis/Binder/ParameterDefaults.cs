@@ -10,16 +10,12 @@ internal static class ParameterDefaults
 {
     internal readonly record struct Evaluation(bool HasExplicitDefaultValue, object? ExplicitDefaultValue);
 
-    internal static bool IsVarParamsSyntax(ParameterSyntax parameterSyntax)
-        => parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken ||
-           parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword;
-
     internal static Evaluation Process(ParameterSyntax parameterSyntax, TypeSymbol parameterType,
         string parameterName, DiagnosticBag diagnostics, ref bool seenOptionalParameter, Binder? context = null)
     {
         if (parameterSyntax.DefaultValue is not { } clause)
         {
-            if (seenOptionalParameter && !IsVarParamsSyntax(parameterSyntax))
+            if (seenOptionalParameter && !VariadicParameters.IsMarked(parameterSyntax))
                 diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterSyntax.Identifier.GetLocation());
             return default;
         }
