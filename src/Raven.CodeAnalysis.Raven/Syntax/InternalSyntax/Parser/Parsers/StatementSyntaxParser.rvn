@@ -1137,7 +1137,7 @@ internal open class StatementSyntaxParser : SyntaxParser {
 
                 if (PeekToken(1).Kind != SyntaxKind.OpenParenToken) {
                     let declaration = ParseVariableDeclarationSyntax()
-                    let declarationTerminator = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true)
+                    let declarationTerminator = ConsumeTerminatorWithSkippedTokens()
 
                     return LocalDeclarationStatement(declaration!, declarationTerminator)
                 }
@@ -1168,7 +1168,7 @@ internal open class StatementSyntaxParser : SyntaxParser {
             return EmptyStatement(terminatorToken2)
         }
 
-        let terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true)
+        let terminatorToken = ConsumeTerminatorWithSkippedTokens()
 
         if (expression is AssignmentExpressionSyntax assignment) {
             let kind = GetAssignmentStatementKind(assignment.Kind, assignment.Left)
@@ -1253,7 +1253,7 @@ internal open class StatementSyntaxParser : SyntaxParser {
             elseClause = ElseClause(elseKeyword, statement)
         }
 
-        let terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true)
+        let terminatorToken = ConsumeTerminatorWithSkippedTokens()
 
         return PatternDeclarationAssignmentStatement(
             bindingKeyword,
@@ -1269,7 +1269,7 @@ internal open class StatementSyntaxParser : SyntaxParser {
         let matchExpression = ExpressionSyntaxParser(
             self,
             parseAbruptTransfersInBlocksAsExpressions: false).ParseMatchExpressionKeywordFirst()
-        let terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true)
+        let terminatorToken = ConsumeTerminatorWithSkippedTokens()
         return MatchStatement(
             matchExpression.MatchKeyword,
             matchExpression.Expression,
@@ -1308,91 +1308,50 @@ internal open class StatementSyntaxParser : SyntaxParser {
     private func ParseLocalDeclarationStatementSyntax() -> LocalDeclarationStatementSyntax {
         let declaration = ParseVariableDeclarationSyntax()
 
-        let terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true)
+        let terminatorToken = ConsumeTerminatorWithSkippedTokens()
 
         return LocalDeclarationStatement(declaration!, terminatorToken)
     }
 
-    private func ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: bool) -> SyntaxToken {
-        let skippedTokens = System.Collections.Generic.List<SyntaxToken>()
-        var reportedDiagnostic: bool = false
-
-        while (true) {
+    private func ConsumeTerminatorWithSkippedTokens() -> SyntaxToken {
+        var skipped: System.Collections.Generic.List<SyntaxToken>? = null
+        loop {
             let current = PeekToken()
-
-            if (HasLineBreakBeforePeekToken()) {
-                return CreateMissingTerminatorWithSkippedTokens(skippedTokens)
-            }
-
-            if (current.Kind == SyntaxKind.SemicolonToken) {
-                let terminator = ReadToken()
-                let tokenWithTrivia = AttachSkippedTokens(terminator, skippedTokens)
-                return tokenWithTrivia
-            }
-
-            if (current.Kind == SyntaxKind.EndOfFileToken || current.Kind == SyntaxKind.CloseBraceToken) {
-                if (addSemicolonDiagnostic && skippedTokens.Count > 0 && !reportedDiagnostic) {
-                    AddDiagnostic(
-                        DiagnosticInfo.Create(
-                            CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
-                            GetEndOfLastToken()))
+            // The enclosing conditional consumes else, including after an unbraced expression.
+            if HasLineBreakBeforePeekToken() ||
+                current.Kind is SyntaxKind.EndOfFileToken or SyntaxKind.CloseBraceToken or SyntaxKind.ElseKeyword {
+                let tokens: System.Collections.Generic.List<SyntaxToken> = skipped else {
+                    return Token(SyntaxKind.None)
                 }
 
-                return CreateMissingTerminatorWithSkippedTokens(skippedTokens)
+                return SyntaxToken(SyntaxKind.None, string.Empty,
+                    SyntaxTriviaList.Create([SkippedTrivia(tokens)]), SyntaxTriviaList.Empty)
             }
 
-            if (addSemicolonDiagnostic && !reportedDiagnostic) {
-                AddDiagnostic(
-                    DiagnosticInfo.Create(
-                        CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
-                        GetInsertionSpanBeforePeekedToken()))
-                reportedDiagnostic = true
+            if current.Kind == SyntaxKind.SemicolonToken {
+                let terminator = ReadToken()
+                let tokens: System.Collections.Generic.List<SyntaxToken> = skipped else {
+                    return terminator
+                }
+
+                let leading = terminator.LeadingTrivia.Add(SkippedTrivia(tokens))
+                let updated = SyntaxToken(terminator.Kind, terminator.Text, terminator.GetValue(),
+                    terminator.Width, leading, terminator.TrailingTrivia)
+                UpdateLastToken(updated)
+                return updated
             }
 
-            skippedTokens.Add(ReadToken())
+            if let tokens: System.Collections.Generic.List<SyntaxToken> = skipped {
+                tokens.Add(ReadToken())
+            } else {
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
+                    GetInsertionSpanBeforePeekedToken()))
+                skipped = [ReadToken()]
+            }
         }
 
-        func AttachSkippedTokens(
-        terminator: SyntaxToken,
-        skippedTokens: System.Collections.Generic.List<SyntaxToken>) -> SyntaxToken {
-            if (skippedTokens.Count == 0) {
-                return terminator
-            }
-
-            let trivia = SyntaxTrivia(
-                SkippedTokensTrivia(SyntaxList(skippedTokens.ToArray()))
-            )
-
-            let leadingTrivia = terminator.LeadingTrivia.Add(trivia)
-            let newToken = SyntaxToken(
-                terminator.Kind,
-                terminator.Text,
-                terminator.GetValue(),
-                terminator.Width,
-                leadingTrivia,
-                terminator.TrailingTrivia)
-
-            UpdateLastToken(newToken)
-
-            return newToken
-        }
-
-        func CreateMissingTerminatorWithSkippedTokens(
-        skippedTokens: System.Collections.Generic.List<SyntaxToken>) -> SyntaxToken {
-            if (skippedTokens.Count == 0) {
-                return Token(SyntaxKind.None)
-            }
-
-            let trivia = SyntaxTrivia(
-                SkippedTokensTrivia(SyntaxList(skippedTokens.ToArray()))
-            )
-
-            return SyntaxToken(
-                SyntaxKind.None,
-                string.Empty,
-                SyntaxTriviaList.Create([trivia]),
-                SyntaxTriviaList.Empty)
-        }
+        static func SkippedTrivia(tokens: System.Collections.Generic.List<SyntaxToken>) -> SyntaxTrivia =>
+            SyntaxTrivia(SkippedTokensTrivia(SyntaxList(tokens.ToArray())))
     }
 
     private func ConsumeTerminator() -> SyntaxToken {

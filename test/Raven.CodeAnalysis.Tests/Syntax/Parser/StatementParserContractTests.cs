@@ -6,6 +6,25 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public sealed class StatementParserContractTests
 {
     [Theory]
+    [InlineData("if flag then Log() else Skip()")]
+    [InlineData("if flag then x = 1 else x = 2")]
+    [InlineData("if let x: int = value then Use(x) else Skip()")]
+    public void InlineThenBodyLeavesElseForTheConditional(string source)
+    {
+        var parser = Parser(source);
+        var statement = parser.ParseStatement().CreateRed();
+        Assert.Empty(parser.Diagnostics);
+        Assert.NotNull(statement switch
+        {
+            IfStatementSyntax conditional => conditional.ElseClause,
+            IfPatternStatementSyntax pattern => pattern.ElseClause,
+            _ => null
+        });
+        Assert.Equal(source, statement.ToFullString());
+        Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
+    }
+
+    [Theory]
     [InlineData(";", SyntaxKind.EmptyStatement)]
     [InlineData("return 1;", SyntaxKind.ReturnStatement)]
     [InlineData("return;", SyntaxKind.ReturnStatement)]

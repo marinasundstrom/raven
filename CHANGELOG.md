@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `if ready then Start() else Wait()` and the corresponding `if let`
+  form incorrectly reporting RAV1019 before `else`.
+
 - Fixed preliminary member signatures selecting the wrong generic arity
   when a nested type or namespace contains both `Item` and `Item<T>`.
   Open generic imports now resolve source types across files on the first

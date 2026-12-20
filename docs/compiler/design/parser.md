@@ -39,6 +39,11 @@ The parser keeps the full text of malformed constructs by threading unexpected t
 * If a token sequence cannot begin a statement, `IncompleteStatementSyntax` consumes the stray tokens and stores them as skipped trivia. This path covers regular blocks and global statements alike.
 * When the parser fails to form a member declaration (for example, after attributes or modifiers with no body), it produces an `IncompleteMemberDeclarationSyntax` and attaches the skipped tokens to a placeholder token so the compilation unit retains every character.
 
+An unbraced statement in an `if` or `if let` body ends before `else`.
+For example, in `if ready then Start() else Wait()`, statement recovery
+leaves `else` for the enclosing conditional. Only unexpected tokens before
+that boundary belong to the skipped trivia of the first branch.
+
 ### Block-aware resynchronization
 
 While consuming tokens the parser tracks block depth so it can resynchronize at the right structural boundary. Recovery routines such as `SkipUntil` stop before a closing brace whenever the parser is inside a block, allowing a stray `}` to close the current block instead of being swallowed as skipped trivia. Checkpoints record block depth alongside token position so rewinding restores the nesting state before retrying a parse path.

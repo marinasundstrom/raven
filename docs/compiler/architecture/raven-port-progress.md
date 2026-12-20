@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve else after inline statement bodies (2026-12-20)
+
+The method port exposed RAV1019 on a nested inline conditional. Both
+statement parsers treated else as skipped text after a call or assignment.
+They now stop before else and allocate the skipped-token list only on the
+first invalid token. The control-flow specification already defines this
+boundary. No grammar or target policy changed.
+
+The three new shared parser cases failed on both implementations before
+the repair. All 60 statement parser cases now match between the C# parser
+and the isolated Raven parser on .NET 11. The latter used a temporary
+friend reference to the preserved Raven syntax library and passed IL
+verification. The C# compiler passed 177 focused and 53 adjacent cases,
+including type inference for the nested conditional, plus 7,429 parity
+cases. No native neoCLR execution was tested.
+
 ## Port method and constructor signatures and share generic parameter creation (2026-12-20)
 
 Ported preliminary method and constructor registration, including extension

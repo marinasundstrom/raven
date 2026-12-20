@@ -25,18 +25,20 @@ public class IfExpressionTests : DiagnosticTestBase
         Assert.Empty(tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>());
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("if inner { Left() } else { Right() }")]
+    [InlineData("if inner then Left() else Right()")]
     [Trait("Target", "Shared")]
-    public void NestedTailConditionalSuppliesBlockValue()
+    public void NestedTailConditionalSuppliesBlockValue(string conditional)
     {
-        var tree = SyntaxTree.ParseText("""
+        var tree = SyntaxTree.ParseText($$"""
             abstract class Node { }
             class Left : Node { }
             class Right : Node { }
             class Probe {
                 static func Pick(outer: bool, inner: bool) -> Node {
                     let value: Node = if outer {
-                        if inner { Left() } else { Right() }
+                        {{conditional}}
                     } else { Left() }
                     return value
                 }
