@@ -303,7 +303,7 @@ internal sealed class LinearMethodBody(
                 patternReceiver.TryCapture(input, capture.DeclaredType, syntax, fail))
                 return PatternDesignator(capture.Designator, capture.DeclaredType, syntax);
             if (pattern is BoundConstantPattern constant && patternReceiver.UsesReferenceStorage(input) &&
-                (constant.LiteralType is { ConstantValue: null } || constant.Expression is { } value && IsNullLiteral(value)) &&
+                LinearConstantPattern.IsNull(constant) &&
                 constant.Designator is null or BoundDiscardDesignator && capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true)
             {
                 Add(LinearInstructionKind.ReferenceIsNull, syntax);
@@ -374,37 +374,25 @@ internal sealed class LinearMethodBody(
                 }
                 return true;
             }
-            if (pattern is BoundConstantPattern textPattern && textPattern.Expression is { } textExpression &&
-                input.GetNonNullableType().SpecialType == SpecialType.System_String &&
-                textExpression.Type.GetNonNullableType().SpecialType == SpecialType.System_String &&
-                textPattern.Designator is null or BoundDiscardDesignator)
+            if (pattern is BoundConstantPattern { Expression: { } candidate, Designator: null or BoundDiscardDesignator })
             {
-                var textOwner = model.Compilation.GetSpecialType(SpecialType.System_String);
-                if (comparisons.BeginText(textOwner, syntax, fail) is not { } equals)
-                    return Reject("string constant pattern requires text equality", syntax);
-                if (!LowerValue(textExpression)) return false;
-                Add(LinearInstructionKind.Call, syntax, method: equals);
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                return true;
-            }
-            if (pattern is BoundConstantPattern scalar && scalar.Expression is { } scalarExpression &&
-                (input.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Boolean || input.TypeKind == TypeKind.Enum) &&
-                (CallableSignature.SameStorageType(input, scalarExpression.Type) ||
-                    input.SpecialType == SpecialType.System_Int64 &&
-                    scalarExpression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral, Type.SpecialType: SpecialType.System_Int32 }) &&
-                scalar.Designator is null or BoundDiscardDesignator)
-            {
-                if (input.TypeKind == TypeKind.Enum) instructions.Add(new(LinearInstructionKind.EnumToInt32, syntax, Type: input));
-                if (!LowerValue(scalarExpression)) return false;
-                // Binding preserves the literal's Int32 type for an Int64 subject.
-                // Compare at the subject width; narrowing the subject would alias
-                // values whose low 32 bits happen to match the literal.
-                if (input.SpecialType == SpecialType.System_Int64 && scalarExpression.Type.SpecialType == SpecialType.System_Int32)
-                    Add(LinearInstructionKind.Convert64, syntax);
-                if (input.TypeKind == TypeKind.Enum) instructions.Add(new(LinearInstructionKind.EnumToInt32, syntax, Type: input));
-                Add(LinearInstructionKind.Equal, syntax);
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                return true;
+                if (LinearConstantPattern.IsText(input, candidate))
+                {
+                    var textOwner = model.Compilation.GetSpecialType(SpecialType.System_String);
+                    if (comparisons.BeginText(textOwner, syntax, fail) is not { } equals)
+                        return Reject("string constant pattern requires text equality", syntax);
+                    if (!LowerValue(candidate)) return false;
+                    Add(LinearInstructionKind.Call, syntax, method: equals);
+                    Add(LinearInstructionKind.BranchFalse, syntax, fail);
+                    return true;
+                }
+                if (LinearConstantPattern.TryScalar(input, candidate, out var scalar))
+                {
+                    scalar.NormalizeEnum(instructions, syntax);
+                    if (!LowerValue(candidate)) return false;
+                    scalar.Finish(instructions, syntax, fail);
+                    return true;
+                }
             }
             if (!LinearUnionPattern.TryExtract(input, pattern, bodyTypes, memberAccess, locals, instructions, syntax, fail, out var payload))
                 return Reject("unsupported pattern " + pattern.GetType().Name + " from " + input.ToDisplayString() + " to " + pattern.Type.ToDisplayString(), syntax);
@@ -1002,9 +990,6 @@ internal sealed class LinearMethodBody(
             return true;
         }
 
-        static bool IsNullLiteral(BoundExpression expression) => expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } ||
-            expression is BoundConversionExpression { IsUserDefined: false } conversion && IsNullLiteral(conversion.Expression);
-
         bool LowerIndirectAddress(BoundExpression expression)
         {
             // An unmanaged pointer is already an address. Loading its value must
@@ -1136,7 +1121,7 @@ internal sealed class LinearMethodBody(
             if (capabilities?.AllowsDecimalValueContracts == true &&
                 DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
                 return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);
-            if (nullTarget is not null && IsNullLiteral(expression)) return LowerTypedNull(nullTarget, Syntax(expression));
+            if (nullTarget is not null && LinearConstantPattern.IsNullLiteral(expression)) return LowerTypedNull(nullTarget, Syntax(expression));
             if (capabilities is not null && EmissionPrimitiveTypes.TryGetValueType(expression.Type, out var valueType) && !capabilities.Allows(valueType))
                 return Reject("target does not support value type " + valueType, Syntax(expression));
             switch (expression)
@@ -1584,7 +1569,7 @@ internal sealed class LinearMethodBody(
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     instructions.Add(new(LinearInstructionKind.ValueUnpack, Syntax(expression), Type: conversion.Type));
                     return true;
-                case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && IsNullLiteral(conversion.Expression):
+                case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && LinearConstantPattern.IsNullLiteral(conversion.Expression):
                     return LowerTypedNull(conversion.Type, Syntax(expression));
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     (conversion.IsBoxing || conversion.Expression.Type is TypeParameterSymbol) &&
@@ -1723,8 +1708,7 @@ internal sealed class LinearMethodBody(
                     return true;
                 case BoundBinaryExpression comparison when capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
                     comparison.Operator.MethodSymbol is null && comparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality &&
-                    (IsNullLiteral(comparison.Left) || IsNullLiteral(comparison.Right)):
-                    var reference = IsNullLiteral(comparison.Left) ? comparison.Right : comparison.Left;
+                    LinearConstantPattern.ComparedWithNull(comparison.Left, comparison.Right) is { } reference:
                     if (!reference.Type.IsReferenceType || !TryType(reference.Type, false, out var referenceType) || !capabilities.Allows(referenceType))
                         return Reject("null comparison requires a supported reference", Syntax(expression));
                     if (!LowerValue(reference)) return false;

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable constant patterns and null comparisons (2026-12-20)
+
+Ported scalar pattern admission, enum normalization, literal widening,
+text recognition and null detection to `LinearConstantPattern` in C# and
+Raven. Compare Int32 literals at the width of an Int64 subject. Walk
+built-in conversions iteratively and stop at user-defined conversions.
+Selecting the operand compared with null now examines each side at most
+once. The C# driver still evaluates candidate expressions.
+
+On .NET 11, 153 focused C# tests, 7,252 C# parity tests and 141 isolated
+Raven component tests passed. A temporary hybrid compiler redirected 256
+helper calls to Raven and passed 136 focused tests. Six additional portable
+enum and native-integer tests passed on each compiler. Both Raven component
+assemblies passed IL verification. Native neoCLR execution remains untested.
+
 ## Portable pattern receiver narrowing (2026-12-20)
 
 Moved reference storage checks, type-test admission and receiver narrowing

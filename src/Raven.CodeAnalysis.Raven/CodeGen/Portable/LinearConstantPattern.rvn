@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct LinearConstantPattern(val EnumType: TypeSymbol?, val WidenLiteral: bool) {
+    // Only built-in conversions preserve the literal for this test.
+    internal static func IsNullLiteral(expression: BoundExpression) -> bool {
+        var current = expression
+        while current is BoundConversionExpression { IsUserDefined: false } conversion {
+            current = conversion.Expression
+        }
+        return current is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
+    }
+
+    internal static func ComparedWithNull(left: BoundExpression, right: BoundExpression) -> BoundExpression? {
+        if IsNullLiteral(left) {
+            return right
+        }
+        return if IsNullLiteral(right) { left } else { null }
+    }
+
+    internal static func IsNull(pattern: BoundConstantPattern) -> bool =>
+        pattern.LiteralType is { ConstantValue: null } ||
+            pattern.Expression is {} value && IsNullLiteral(value)
+
+    internal static func IsText(input: TypeSymbol, value: BoundExpression) -> bool =>
+        input.GetNonNullableType().SpecialType == SpecialType.System_String &&
+            value.Type?.GetNonNullableType().SpecialType == SpecialType.System_String
+
+    internal static func TryScalar(input: TypeSymbol, value: BoundExpression, out plan: LinearConstantPattern) -> bool {
+        plan = default
+        let scalar: TypeSymbol = value.Type else {
+            return false
+        }
+        let isEnum = input.TypeKind == TypeKind.Enum
+        if !isEnum && input.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Boolean) {
+            return false
+        }
+
+        // Binding preserves the Int32 literal. Widen it so high subject bits still participate.
+        let widen = input.SpecialType == SpecialType.System_Int64 && scalar.SpecialType == SpecialType.System_Int32 &&
+            value is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral }
+        if !widen && !CallableSignature.SameStorageType(input, scalar) {
+            return false
+        }
+        plan = LinearConstantPattern(if isEnum { input } else { null }, widen)
+        return true
+    }
+
+    internal func NormalizeEnum(builder: LinearBodyBuilder, syntax: SyntaxNode) -> unit {
+        if let owner: TypeSymbol = EnumType {
+            builder.Add(LinearInstruction(LinearInstructionKind.EnumToInt32, syntax, Type: owner))
+        }
+    }
+
+    internal func Finish(builder: LinearBodyBuilder, syntax: SyntaxNode, fail: int) -> unit {
+        if WidenLiteral {
+            builder.Emit(LinearInstructionKind.Convert64, syntax)
+        }
+        NormalizeEnum(builder, syntax)
+        builder.Emit(LinearInstructionKind.Equal, syntax)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+    }
+}
