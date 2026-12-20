@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable call lowering now checks that an instance receiver has a known
+  reference type before saving it across an argument block. An untyped
+  receiver no longer triggers a null dereference in that check.
+
 - RAV1508 no longer suggests removing widening casts that determine an
   inferred variable type or the arithmetic performed before assignment.
 

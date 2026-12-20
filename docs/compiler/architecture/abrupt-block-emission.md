@@ -44,3 +44,18 @@ early when evaluation starts with an empty stack. The right operand cannot
 inherit that boundary because the left value is already pending. The planner
 declines such an early exit so each backend can apply its own fallback policy.
 This restriction concerns portable lowering, not source-language validity.
+
+## Portable calls and array stores
+
+At a statement boundary, the planner looks for argument blocks that could
+exit the current method. It skips nested functions because their returns
+belong to another body. For static calls and calls on known reference
+receivers with by-value parameters, it saves the receiver and arguments
+in evaluation order. Each argument can then start with an empty stack.
+The planner does not copy managed references or value-type receivers into
+ordinary value slots.
+
+For an array store, evaluate the receiver and index once. Save the index
+first because it is on top of the stack. Evaluate and save the value, then
+reload the receiver, index and value in that order. This lets a value block
+exit without leaving either earlier operand on the stack.

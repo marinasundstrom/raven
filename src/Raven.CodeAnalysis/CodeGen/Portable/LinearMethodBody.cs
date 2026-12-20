@@ -794,25 +794,20 @@ internal sealed class LinearMethodBody(
                 }
                 if (memberAssignment is BoundArrayAssignmentExpression arrayAssignment)
                 {
-                    if (!ArrayReceiverAndIndex(arrayAssignment.Left)) return false;
+                    if (!ArrayReceiverAndIndex(arrayAssignment.Left, out var arrayStorage)) return false;
+                    var storeSyntax = Syntax(statement);
                     if (atStatementBoundary)
                     {
-                        // Preserve receiver/index evaluation order, but empty the
-                        // operand stack before a lowered propagation block.
-                        if (!TryType(arrayAssignment.Left.Receiver.Type, false, out var arrayStorage) ||
-                            !TryType(model.Compilation.GetSpecialType(SpecialType.System_Int32), false, out var indexStorage))
-                            return Reject("unsupported array assignment storage", Syntax(statement));
-                        var indexSlot = locals.Reserve(indexStorage);
-                        var arraySlot = locals.Reserve(arrayStorage);
-                        Add(LinearInstructionKind.StoreLocal, Syntax(statement), indexSlot);
-                        Add(LinearInstructionKind.StoreLocal, Syntax(statement), arraySlot);
-                        var spills = new List<int> { arraySlot, indexSlot };
-                        if (!SpillOperand(arrayAssignment.Right, arrayAssignment.Left.ElementType, spills)) return false;
-                        foreach (var slot in spills)
-                            Add(LinearInstructionKind.LoadLocal, Syntax(statement), slot);
+                        // Empty the stack before a possible early exit in the value.
+                        if (!TryType(model.Compilation.GetSpecialType(SpecialType.System_Int32), false, out var indexStorage))
+                            return Reject("unsupported array assignment storage", storeSyntax);
+                        var indexSlot = LinearOperands.Store(instructions, locals, indexStorage, storeSyntax);
+                        var arraySlot = LinearOperands.Store(instructions, locals, arrayStorage, storeSyntax);
+                        if (!SpillOperand(arrayAssignment.Right, arrayAssignment.Left.ElementType, out var valueSlot)) return false;
+                        LinearOperands.ReloadArrayStore(instructions, storeSyntax, arraySlot, indexSlot, valueSlot);
                     }
                     else if (!LowerValue(arrayAssignment.Right, arrayAssignment.Left.ElementType)) return false;
-                    instructions.Add(new(LinearInstructionKind.StoreElement, Syntax(statement), Type: arrayAssignment.Left.ElementType));
+                    instructions.Add(new(LinearInstructionKind.StoreElement, storeSyntax, Type: arrayAssignment.Left.ElementType));
                     continue;
                 }
                 // An owned auto-property has no setter behavior to preserve. Initialize
@@ -1048,23 +1043,24 @@ internal sealed class LinearMethodBody(
 
         bool LowerIndexerReceiverAndArguments(BoundIndexerAccessExpression access, MethodSymbol accessor, bool setter)
         {
-            var arguments = access.Arguments.ToArray();
+            var arguments = LinearOperands.Indexed(access.Arguments);
             if (!memberAccess.SupportsPropertyCall(accessor) || capabilities is not null && !capabilities.Allows(EmissionDeclarationKind.IndexerAccessor) ||
-                arguments.Length != accessor.Parameters.Length - (setter ? 1 : 0) - (access.Indexer.IsExtensionProperty ? 1 : 0))
+                arguments.Count != accessor.Parameters.Length - (setter ? 1 : 0) - (access.Indexer.IsExtensionProperty ? 1 : 0))
                 return Reject("unsupported indexed property accessor or arguments", Syntax(access));
             if (access.Indexer.IsExtensionProperty)
             {
                 if (!LowerValue(access.Receiver)) return false;
             }
             else if (!PropertyReceiver(access.Receiver, accessor, Syntax(access))) return false;
-            foreach (var argument in arguments) if (!LowerValue(argument)) return false;
+            for (int i = 0; i < arguments.Count; i++)
+                if (!LowerValue(arguments[i])) return false;
             return true;
         }
         bool SupportedArray(TypeSymbol type) => LinearArrays.TryStorage(bodyTypes, type, out _);
 
-        bool ArrayReceiverAndIndex(BoundArrayAccessExpression access)
+        bool ArrayReceiverAndIndex(BoundArrayAccessExpression access, out EmissionType storage)
         {
-            if (!LinearArrays.TryStorage(bodyTypes, access.Receiver.Type, out var storage) ||
+            if (!LinearArrays.TryStorage(bodyTypes, access.Receiver.Type, out storage) ||
                 LinearArrays.SingleIndex(access.Indices) is not { } index)
                 return Reject("only supported vectors with one index", Syntax(access));
             if (index.Type.SpecialType == SpecialType.System_Int32)
@@ -1097,7 +1093,7 @@ internal sealed class LinearMethodBody(
             if (capabilities?.AllowsManagedReferences != true ||
                 !capabilities.Allows(LinearInstructionKind.ElementAddress))
                 return Reject("target does not support array element addresses", Syntax(access));
-            if (!ArrayReceiverAndIndex(access)) return false;
+            if (!ArrayReceiverAndIndex(access, out _)) return false;
             instructions.Add(new(LinearInstructionKind.ElementAddress, Syntax(access), Type: access.ElementType));
             return true;
         }
@@ -1271,15 +1267,13 @@ internal sealed class LinearMethodBody(
             return true;
         }
 
-        bool SpillOperand(BoundExpression expression, TypeSymbol type, List<int> spills)
+        bool SpillOperand(BoundExpression expression, TypeSymbol type, out int slot)
         {
-            if (!TryType(type, false, out var storage) || storage.IsByReference ||
-                capabilities is not null && !capabilities.Allows(storage))
+            slot = default;
+            if (!LinearOperands.TrySpillStorage(bodyTypes, type, out var storage))
                 return Reject("target does not support argument spill storage", Syntax(expression));
             if (!LowerValue(expression, type, atStatementBoundary: true)) return false;
-            var slot = locals.Reserve(storage);
-            Add(LinearInstructionKind.StoreLocal, Syntax(expression), slot);
-            spills.Add(slot);
+            slot = LinearOperands.Store(instructions, locals, storage, Syntax(expression));
             return true;
         }
 
@@ -1504,7 +1498,7 @@ internal sealed class LinearMethodBody(
                 case BoundEmptyCollectionExpression empty when SupportedArray(empty.Type):
                     return ArrayLiteral((ArrayTypeSymbol)empty.Type, [], Syntax(expression));
                 case BoundArrayAccessExpression access:
-                    if (!ArrayReceiverAndIndex(access)) return false;
+                    if (!ArrayReceiverAndIndex(access, out _)) return false;
                     instructions.Add(new(LinearInstructionKind.LoadElement, Syntax(expression), Type: access.ElementType)); return true;
                 case BoundMemberAccessExpression { Member: StructuralFunctionPropertySymbol functionProperty } functionAccess:
                     var functionBinding = functionProperty.Binding;
@@ -1583,9 +1577,9 @@ internal sealed class LinearMethodBody(
                      creation.Constructor.ContainingType is { } externalOwner && (CallableSignature.IsExternalValue(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) || CallableSignature.IsExternalReference(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true))) &&
                     TrySignature(creation.Constructor, out var constructorSignature) && memberAccess.SupportsTypeArguments(creation.Constructor) &&
                     (capabilities is null || capabilities.Allows(constructorSignature)):
-                    var constructorArguments = creation.Arguments.ToArray();
-                    if (constructorArguments.Length != creation.Constructor.Parameters.Length) return Reject("optional/expanded constructor arguments", Syntax(expression));
-                    for (var i = 0; i < constructorArguments.Length; i++)
+                    var constructorArguments = LinearOperands.Indexed(creation.Arguments);
+                    if (constructorArguments.Count != creation.Constructor.Parameters.Length) return Reject("optional/expanded constructor arguments", Syntax(expression));
+                    for (var i = 0; i < constructorArguments.Count; i++)
                         if (!LowerValue(constructorArguments[i], creation.Constructor.Parameters[i].Type)) return false;
                     Add(LinearInstructionKind.NewObject, Syntax(expression), method: creation.Constructor); return true;
                 case BoundObjectCreationExpression unsupportedCreation:
@@ -2069,13 +2063,13 @@ internal sealed class LinearMethodBody(
                 case BoundInvocationExpression call when capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
                     call.Method is { IsStatic: false, IsAbstract: true, IsGenericMethod: false, ContainingType.TypeKind: TypeKind.Interface } &&
                     call.Receiver?.Type is TypeParameterSymbol receiverParameter:
-                    var constrainedArguments = call.Arguments.ToArray();
+                    var constrainedArguments = LinearOperands.Indexed(call.Arguments);
                     if (!TrySignature(call.Method, out var constrainedSignature) || !capabilities.Allows(constrainedSignature) ||
-                        constrainedArguments.Length != call.Method.Parameters.Length || call.Method.Parameters.Any(p => p.RefKind != RefKind.None))
+                        constrainedArguments.Count != call.Method.Parameters.Length || call.Method.Parameters.Any(p => p.RefKind != RefKind.None))
                         return Reject("unsupported constrained instance signature", Syntax(expression));
                     if (!LowerReference(call.Receiver is BoundLocalAccess receiverLocal
                         ? new BoundAddressOfExpression(receiverLocal) : call.Receiver)) return false;
-                    for (int i = 0; i < constrainedArguments.Length; i++)
+                    for (int i = 0; i < constrainedArguments.Count; i++)
                         if (!LowerValue(constrainedArguments[i], call.Method.Parameters[i].Type)) return false;
                     instructions.Add(new(LinearInstructionKind.ConstrainedCall, Syntax(expression), Method: call.Method is NativeSelfMethodSymbol projectedCall ? projectedCall.AdapterMethod : call.Method, Type: receiverParameter));
                     return CompleteCallValue(call, materializeUnit);
@@ -2086,26 +2080,22 @@ internal sealed class LinearMethodBody(
                     if (capabilities is not null && (!capabilities.Allows(callSignature) ||
                         !memberAccess.SupportsTypeArguments(call.Method)))
                         return Reject("target does not support call signature types", Syntax(expression));
-                    var arguments = call.Arguments.ToArray();
-                    if (arguments.Length != call.Method.Parameters.Length) return Reject("optional/expanded arguments", Syntax(expression));
-                    // Late target rewrites (notably runtime-await cancellation) can
-                    // introduce method exits inside an argument. Spill operands in
-                    // source order so those blocks execute with an empty stack.
-                    var spillCall = atStatementBoundary && call.Method.Parameters.All(p => p.RefKind == RefKind.None) &&
-                        (call.Method.IsStatic || call.Receiver?.Type.IsReferenceType == true) &&
-                        arguments.Any(ContainsValueBlock);
-                    if (spillCall)
+                    var arguments = LinearOperands.Indexed(call.Arguments);
+                    if (arguments.Count != call.Method.Parameters.Length) return Reject("optional/expanded arguments", Syntax(expression));
+                    if (atStatementBoundary && LinearOperands.NeedsSpill(call.Method, call.Receiver, arguments))
                     {
-                        var spills = new List<int>();
-                        if (!call.Method.IsStatic && !SpillOperand(call.Receiver!, call.Receiver!.Type, spills)) return false;
-                        for (int i = 0; i < arguments.Length; i++)
-                            if (!SpillOperand(arguments[i], call.Method.Parameters[i].Type, spills)) return false;
-                        foreach (var spillSlot in spills) Add(LinearInstructionKind.LoadLocal, Syntax(expression), spillSlot);
+                        int offset = call.Method.IsStatic ? 0 : 1;
+                        var spills = new int[arguments.Count + offset];
+                        if (!call.Method.IsStatic && !SpillOperand(call.Receiver!, call.Receiver!.Type!, out spills[0])) return false;
+                        for (int i = 0; i < arguments.Count; i++)
+                            if (!SpillOperand(arguments[i], call.Method.Parameters[i].Type, out spills[i + offset])) return false;
+                        var callSyntax = Syntax(expression);
+                        foreach (var spillSlot in spills) Add(LinearInstructionKind.LoadLocal, callSyntax, spillSlot);
                     }
                     else
                     {
                         if (!call.Method.IsStatic && !Receiver(call.Receiver, call.Method.ContainingType!, Syntax(expression))) return false;
-                        for (int i = 0; i < arguments.Length; i++)
+                        for (int i = 0; i < arguments.Count; i++)
                         {
                             if (call.Method.Parameters[i].RefKind is RefKind.Ref or RefKind.Out
                                 ? !LowerReference(arguments[i]) : !LowerValue(arguments[i], call.Method.Parameters[i].Type,
@@ -2123,18 +2113,4 @@ internal sealed class LinearMethodBody(
             }
         }
     }
-    private static bool ContainsValueBlock(BoundExpression expression)
-    {
-        var finder = new ValueBlockFinder();
-        finder.VisitExpression(expression);
-        return finder.Found;
-    }
-
-    private sealed class ValueBlockFinder : BoundTreeWalker
-    {
-        internal bool Found { get; private set; }
-        public override void VisitBlockExpression(BoundBlockExpression node) => Found = true;
-        public override void VisitFunctionExpression(BoundFunctionExpression node) { }
-    }
-
 }

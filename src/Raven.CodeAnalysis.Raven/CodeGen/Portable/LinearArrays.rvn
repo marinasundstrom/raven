@@ -2,7 +2,6 @@ namespace Raven.CodeAnalysis.CodeGen.Portable
 
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
-import System.Linq.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Metadata.*
 import Raven.CodeAnalysis.Symbols.*
@@ -66,7 +65,7 @@ internal static class LinearArrays {
     internal static func LiteralElements(values: IEnumerable<BoundExpression>,
         out comprehension: BoundCollectionComprehensionExpression?) -> IReadOnlyList<BoundExpression>? {
         comprehension = null
-        let elements: IReadOnlyList<BoundExpression> = values as IReadOnlyList<BoundExpression> ?? values.ToArray()
+        let elements: IReadOnlyList<BoundExpression> = LinearOperands.Indexed(values)
         for i in 0..elements.Count {
             let item = elements[i]
             if item is not (BoundSpreadElement or BoundCollectionComprehensionExpression) {

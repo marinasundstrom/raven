@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable operand evaluation and spill planning (2026-12-20)
+
+The C# and Raven helpers reuse indexed argument storage and inspect argument
+blocks with one walker per candidate call. A nested function owns its exits.
+Raven caught the nullable receiver type in the original spill check. Both
+implementations now require a known reference type for instance spills.
+The C# driver still evaluates operands. It uses exact-sized call slots and
+direct array store slots, reusing the receiver storage already resolved.
+
+On .NET 11, 423 focused tests and 7,221 C# parity cases passed. The isolated
+Raven component passed 110 tests. A temporary compiler copy with 258 calls
+redirected to Raven helpers passed 337 tests. Both runs covered early exits
+during calls and stores and single evaluation of mutating indexes. Both
+component assemblies passed ILVerify. No native neoCLR execution.
+
 ## Portable vector access and literal classification (2026-12-20)
 
 Ported array storage checks, single-index selection, System.Index offset

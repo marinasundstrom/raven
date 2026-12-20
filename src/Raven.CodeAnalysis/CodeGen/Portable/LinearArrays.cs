@@ -63,7 +63,7 @@ internal static class LinearArrays
         out BoundCollectionComprehensionExpression? comprehension)
     {
         comprehension = null;
-        var elements = values as IReadOnlyList<BoundExpression> ?? values.ToArray();
+        var elements = LinearOperands.Indexed(values);
         for (int i = 0; i < elements.Count; i++)
         {
             var item = elements[i];
