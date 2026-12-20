@@ -47,15 +47,8 @@ internal static class ConversionClassifier {
         }
 
         // Only the erased carrier owned by the selected core assembly participates.
-        if host.ErasedValueCarrierMetadataName is string carrierName &&
-            source is NamedTypeSymbol { IsValueType: true, Arity: 0 } carrier &&
-            carrier.ToFullyQualifiedMetadataName() == carrierName &&
-            carrier.ContainingAssembly is AssemblySymbol owner &&
-            SymbolEqualityComparer.Default.Equals(owner,
-                host.GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
-            destination.SpecialType != SpecialType.System_Void &&
-            destination.TypeKind is not (TypeKind.Error or TypeKind.Pointer) &&
-            destination is not NamedTypeSymbol { IsRefLikeType: true } {
+        if ErasedValueConversion.CarrierOwner(host.ErasedValueCarrierMetadataName, source, destination) is {} owner &&
+            SymbolEqualityComparer.Default.Equals(owner, host.GetSpecialType(SpecialType.System_Object).ContainingAssembly) {
             return Conversion(isUnboxing: true)
         }
 

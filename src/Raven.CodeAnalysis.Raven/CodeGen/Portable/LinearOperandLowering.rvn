@@ -19,6 +19,71 @@ internal readonly struct LinearOperandLowering(private val types: LinearBodyType
     internal func ConvertNumeric(source: SpecialType, target: SpecialType, syntax: SyntaxNode, isChecked: bool) -> unit =>
         LinearNumeric.EmitConversion(builder, services, source, target, syntax, isChecked)
 
+    internal func Convert<T>(ref emitter: T, node: BoundConversionExpression, members: LinearBodyMembers, context: CompilationConversionServices,
+        syntax: SyntaxNode, boundary: bool) -> bool where T: LinearOperandEmitter {
+        let destination: TypeSymbol = node.Type else {
+            return emitter.RejectOperand("conversion requires a destination type", syntax)
+        }
+        let source: TypeSymbol = node.Expression.Type else {
+            return emitter.RejectOperand("conversion requires a source type", syntax)
+        }
+
+        let kind = LinearConversions(types, members, context).Classify(node, source, destination)
+        if kind == LinearConversionKind.Unsupported {
+            let suffix = if node.IsBoxing { "; boxing" } else { "" }
+            return emitter.RejectOperand("lowered expression BoundConversionExpression (" + source.ToDisplayString() + " -> " +
+                destination.ToDisplayString() + suffix + ")", syntax)
+        }
+        if kind == LinearConversionKind.TypedNull {
+            return TypedNull<T>(ref emitter, destination, syntax)
+        }
+        if !emitter.OperandValue(node.Expression, null, boundary) {
+            return false
+        }
+
+        match kind {
+            LinearConversionKind.Identity => return true
+            LinearConversionKind.UserCall => {
+                builder.Emit(LinearInstructionKind.Call, syntax, method: node.MethodSymbol)
+            }
+            LinearConversionKind.ValueUnpack => {
+                builder.Add(LinearInstruction(LinearInstructionKind.ValueUnpack, syntax, Type: destination))
+            }
+            LinearConversionKind.Box or LinearConversionKind.BoxAndConvert => {
+                builder.Add(LinearInstruction(LinearInstructionKind.BoxToObject, syntax, Type: source))
+                if kind == LinearConversionKind.BoxAndConvert {
+                    builder.Add(LinearInstruction(LinearInstructionKind.ReferenceConvert, syntax, Type: destination))
+                }
+            }
+            LinearConversionKind.Unbox => {
+                builder.Add(LinearInstruction(LinearInstructionKind.UnboxAny, syntax, Type: destination))
+            }
+            LinearConversionKind.Reference => {
+                builder.Add(LinearInstruction(LinearInstructionKind.ReferenceConvert, syntax, Type: destination))
+            }
+            LinearConversionKind.EnumFromInt32 => {
+                builder.Add(LinearInstruction(LinearInstructionKind.EnumFromInt32, syntax, Type: destination))
+            }
+            LinearConversionKind.EnumToInt32 => {
+                builder.Add(LinearInstruction(LinearInstructionKind.EnumToInt32, syntax, Type: source))
+            }
+            LinearConversionKind.IntegerToPointer or LinearConversionKind.PointerCast => {
+                if kind == LinearConversionKind.IntegerToPointer {
+                    ConvertNumeric(source.SpecialType, SpecialType.System_UIntPtr, syntax, node.IsChecked)
+                }
+                builder.Add(LinearInstruction(LinearInstructionKind.PointerCast, syntax, Type: destination))
+            }
+            LinearConversionKind.PointerToInteger => {
+                ConvertNumeric(SpecialType.System_UIntPtr, destination.SpecialType, syntax, node.IsChecked)
+            }
+            LinearConversionKind.Numeric => {
+                ConvertNumeric(source.SpecialType, destination.SpecialType, syntax, node.IsChecked)
+            }
+            _ => return emitter.RejectOperand("unsupported conversion", syntax)
+        }
+        return true
+    }
+
     internal func Binary<T>(ref emitter: T, operand: BoundExpression, expectedType: TypeSymbol, atStatementBoundary: bool) -> bool where T: LinearOperandEmitter {
         let input: TypeSymbol = operand.Type else {
             return emitter.RejectOperand("operator operand requires a type", emitter.OperandSyntax(operand))

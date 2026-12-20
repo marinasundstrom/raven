@@ -19,6 +19,68 @@ internal readonly struct LinearOperandLowering(LinearBodyTypes types, LinearBody
     internal void ConvertNumeric(SpecialType source, SpecialType target, SyntaxNode syntax, bool isChecked)
         => LinearNumeric.EmitConversion(builder, services, source, target, syntax, isChecked);
 
+    internal bool Convert<T>(ref T emitter, BoundConversionExpression node, LinearBodyMembers members, CompilationConversionServices context,
+        SyntaxNode syntax, bool boundary) where T : LinearOperandEmitter
+    {
+        if (node.Type is not { } destination)
+            return emitter.RejectOperand("conversion requires a destination type", syntax);
+        if (node.Expression.Type is not { } source)
+            return emitter.RejectOperand("conversion requires a source type", syntax);
+
+        var kind = new LinearConversions(types, members, context).Classify(node, source, destination);
+        if (kind == LinearConversionKind.Unsupported)
+            return emitter.RejectOperand("lowered expression BoundConversionExpression (" + source.ToDisplayString() + " -> " +
+                destination.ToDisplayString() + (node.IsBoxing ? "; boxing" : "") + ")", syntax);
+        if (kind == LinearConversionKind.TypedNull)
+            return TypedNull(ref emitter, destination, syntax);
+        if (!emitter.OperandValue(node.Expression, null, boundary)) return false;
+
+        switch (kind)
+        {
+            case LinearConversionKind.Identity:
+                break;
+            case LinearConversionKind.UserCall:
+                builder.Emit(LinearInstructionKind.Call, syntax, method: node.MethodSymbol);
+                break;
+            case LinearConversionKind.ValueUnpack:
+                builder.Add(new(LinearInstructionKind.ValueUnpack, syntax, Type: destination));
+                break;
+            case LinearConversionKind.Box:
+            case LinearConversionKind.BoxAndConvert:
+                builder.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: source));
+                if (kind == LinearConversionKind.BoxAndConvert)
+                    builder.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: destination));
+                break;
+            case LinearConversionKind.Unbox:
+                builder.Add(new(LinearInstructionKind.UnboxAny, syntax, Type: destination));
+                break;
+            case LinearConversionKind.Reference:
+                builder.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: destination));
+                break;
+            case LinearConversionKind.EnumFromInt32:
+                builder.Add(new(LinearInstructionKind.EnumFromInt32, syntax, Type: destination));
+                break;
+            case LinearConversionKind.EnumToInt32:
+                builder.Add(new(LinearInstructionKind.EnumToInt32, syntax, Type: source));
+                break;
+            case LinearConversionKind.IntegerToPointer:
+            case LinearConversionKind.PointerCast:
+                if (kind == LinearConversionKind.IntegerToPointer)
+                    ConvertNumeric(source.SpecialType, SpecialType.System_UIntPtr, syntax, node.IsChecked);
+                builder.Add(new(LinearInstructionKind.PointerCast, syntax, Type: destination));
+                break;
+            case LinearConversionKind.PointerToInteger:
+                ConvertNumeric(SpecialType.System_UIntPtr, destination.SpecialType, syntax, node.IsChecked);
+                break;
+            case LinearConversionKind.Numeric:
+                ConvertNumeric(source.SpecialType, destination.SpecialType, syntax, node.IsChecked);
+                break;
+            default:
+                return emitter.RejectOperand("unsupported conversion", syntax);
+        }
+        return true;
+    }
+
     internal bool Binary<T>(ref T emitter, BoundExpression operand, TypeSymbol expectedType, bool atStatementBoundary) where T : LinearOperandEmitter
     {
         if (operand.Type is not { } input)

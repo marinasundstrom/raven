@@ -7,9 +7,6 @@ internal partial struct LinearBodyLowering : LinearOperandEmitter
     private bool LowerTypedNull(TypeSymbol type, SyntaxNode syntax) =>
         operands.TypedNull(ref this, type, syntax);
 
-    private void ConvertNumeric(SpecialType source, SpecialType target, SyntaxNode syntax, bool isChecked) =>
-        operands.ConvertNumeric(source, target, syntax, isChecked);
-
     private bool LowerBinaryOperand(BoundExpression operand, TypeSymbol expectedType, bool atStatementBoundary = false) =>
         operands.Binary(ref this, operand, expectedType, atStatementBoundary);
 

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable conversion selection and evaluation (2026-12-20)
+
+Moved conversion selection into LinearConversions and evaluation into
+LinearOperandLowering in C# and Raven. The driver preserves statement
+boundaries and rejects missing operand types before evaluation. Binding
+and lowering now check erased value shape and ownership through
+ErasedValueConversion and the selected runtime contract. The default .NET
+contract does not select a carrier. A neoCLR application namesake or an
+unresolved owner cannot authorize extraction.
+
+On .NET 11, 309 baseline cases, 58 additional target and conversion
+contracts, 376 focused C# cases and 7,387 C# parity cases passed.
+The isolated Raven classifier and operand components passed 42 tests.
+The hybrid compiler passed 367 cases with 124 references redirected.
+Both component builds passed IL verification. These runs did not execute
+native neoCLR or perform a compiler self-rebuild.
+
 ## Portable unary and binary operator lowering (2026-12-20)
 
 Ported unary and binary operator dispatch to LinearOperators. Both versions

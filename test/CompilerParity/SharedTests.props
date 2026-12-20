@@ -53,6 +53,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/LinearConstantsTests.cs" Link="CodeGen/LinearConstantsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/LinearBodyFrameTests.cs" Link="CodeGen/LinearBodyFrameTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/LinearOperatorsTests.cs" Link="CodeGen/LinearOperatorsTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/LinearConversionsTests.cs" Link="CodeGen/LinearConversionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/LinearBodyStatementTests.cs" Link="CodeGen/LinearBodyStatementTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/SourceUnionPlanContractTests.cs" Link="CodeGen/SourceUnionPlanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmissionCapabilityContractTests.cs" Link="CodeGen/EmissionCapabilityContractTests.cs" />

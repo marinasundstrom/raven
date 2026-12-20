@@ -49,15 +49,8 @@ internal static class ConversionClassifier
 
         // neoCLR's owned erased carrier is independent of Object boxing. Only the
         // selected core owner participates; similarly named application types do not.
-        if (host.ErasedValueCarrierMetadataName is { } carrierName &&
-            source is NamedTypeSymbol { IsValueType: true, Arity: 0 } carrier &&
-            carrier.ToFullyQualifiedMetadataName() == carrierName &&
-            carrier.ContainingAssembly is AssemblySymbol owner &&
-            SymbolEqualityComparer.Default.Equals(owner,
-                host.GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
-            destination.SpecialType != SpecialType.System_Void &&
-            destination.TypeKind is not (TypeKind.Error or TypeKind.Pointer) &&
-            destination is not NamedTypeSymbol { IsRefLikeType: true })
+        if (ErasedValueConversion.CarrierOwner(host.ErasedValueCarrierMetadataName, source, destination) is { } owner &&
+            SymbolEqualityComparer.Default.Equals(owner, host.GetSpecialType(SpecialType.System_Object).ContainingAssembly))
             return new Conversion(isUnboxing: true);
 
         if (source is IntersectionTypeSymbol or StructuralUnionTypeSymbol || destination is IntersectionTypeSymbol or StructuralUnionTypeSymbol)

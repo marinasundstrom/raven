@@ -19914,7 +19914,12 @@ Explicit casts from the core Value owner now classify as checked extraction on t
 neoCLR target and lower to value.unpack T. Identity casts remain identity operations.
 This does not enable implicit packing or change .NET conversions. It does not unpack
 a union's active alternative, coerce numbers or grant Object ancestry. Application
-namesakes are excluded by core assembly identity. Native metadata retains structural
+namesakes are excluded by core assembly identity. Binding and portable lowering
+both check the target-selected carrier name, value type shape, destination and
+owner. A missing owner cannot authorize extraction. Tests on .NET exercise
+the core owner, an application namesake, unresolved owners and the default
+.NET target in both C# and Raven. These tests do not execute the native runtime.
+Native metadata retains structural
 type operands; executable CLI projection remains unsupported rather than encoding
 these values as Object. The compiler owns classification/emission, while neoCLR owns
 exact checking, copying, lifetime restrictions and the private native snapshot layout.

@@ -7793,4 +7793,14 @@ specialization. The separate `ErasedValueCarrierMetadataName` contract defaults
 to null on .NET. neoCLR selects `System.Runtime.Value` and the compiler also
 checks that the carrier belongs to the selected core assembly. An unresolved
 owner cannot establish that identity, even when the object type also lacks an
-owner. These are internal target policies with no new project settings.
+owner. Both conversion classification and portable lowering use
+`ErasedValueConversion.CarrierOwner` and compare the result with the assembly
+that defines the selected `System.Object`. Advertising `ValueUnpack` alone
+does not select a carrier. Ordinary reference unboxing remains separate.
+
+`LinearConversions` selects a conversion before evaluating the operand.
+`LinearOperandLowering` preserves the enclosing return boundary during
+evaluation and emits the selected conversion only after the operand succeeds.
+A typed null produces the target default directly. Missing source or destination
+types reject the portable plan at the conversion site. These are internal
+target policies with no new project settings.

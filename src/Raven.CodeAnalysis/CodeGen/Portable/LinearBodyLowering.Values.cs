@@ -247,118 +247,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
             case BoundParenthesizedExpression parenthesized:
                 return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression { IsUserDefined: true, MethodSymbol: { IsStatic: true, Parameters: [{ RefKind: RefKind.None } parameter] } conversionMethod } conversion when
-                CallableSignature.SameStorageType(parameter.Type, conversion.Expression.Type) &&
-                CallableSignature.SameStorageType(conversionMethod.ReturnType, conversion.Type) &&
-                TrySignature(conversionMethod, out var conversionSignature) && memberAccess.SupportsTypeArguments(conversionMethod) &&
-                (capabilities is null || capabilities.Allows(conversionSignature)):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Call, Syntax(expression), method: conversionMethod);
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.IsUnboxing &&
-                conversion.Expression.Type.ToFullyQualifiedMetadataName() == "System.Runtime.Value" &&
-                capabilities?.Allows(LinearInstructionKind.ValueUnpack) == true &&
-                TryType(conversion.Type, false, out var erasedTarget) && capabilities.Allows(erasedTarget):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.ValueUnpack, Syntax(expression), Type: conversion.Type));
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && LinearConstantPattern.IsNullLiteral(conversion.Expression):
-                return LowerTypedNull(conversion.Type, Syntax(expression));
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
-                (conversion.IsBoxing || conversion.Expression.Type is TypeParameterSymbol) &&
-                (conversion.Type.GetNonNullableType().TypeKind == TypeKind.Interface ||
-                 conversion.Type.GetNonNullableType().SpecialType is (SpecialType.System_ValueType or SpecialType.System_Enum) && capabilities?.Allows(EmissionDeclarationKind.ValueTypeAncestry) == true ||
-                 conversion.Type is StructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true) &&
-                capabilities?.Allows(LinearInstructionKind.BoxToObject) == true && capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
-                TryType(conversion.Expression.Type, false, out var interfaceValue) && capabilities.Allows(interfaceValue) &&
-                TryType(conversion.Type, false, out var interfaceTarget) && capabilities.Allows(interfaceTarget):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.BoxToObject, Syntax(expression), Type: conversion.Expression.Type));
-                instructions.Add(new(LinearInstructionKind.ReferenceConvert, Syntax(expression), Type: conversion.Type));
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
-                conversion.Type.GetNonNullableType().SpecialType == SpecialType.System_Object &&
-                (conversion.IsBoxing || conversion.Expression.Type is TypeParameterSymbol or FunctionReturnTypeSymbol) &&
-                capabilities?.Allows(LinearInstructionKind.BoxToObject) == true &&
-                TryType(conversion.Expression.Type, false, out var boxedType) && capabilities.Allows(boxedType):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.BoxToObject, Syntax(expression), Type: conversion.Expression.Type));
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
-                (conversion.Expression.Type.IsReferenceType ||
-                 conversion.Expression.Type is StructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true) &&
-                (conversion.Type is TypeParameterSymbol or FunctionReturnTypeSymbol || conversion.Conversion.IsUnboxing) &&
-                capabilities?.Allows(LinearInstructionKind.UnboxAny) == true &&
-                TryType(conversion.Type, false, out var unboxedType) && capabilities.Allows(unboxedType):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.UnboxAny, Syntax(expression), Type: conversion.Type));
-                return true;
-            case BoundConversionExpression conversion when conversion.Conversion.IsReference && conversion.Conversion.IsImplicit &&
-                !conversion.IsUserDefined && capabilities?.AllowsImportedCompositionCalls == true &&
-                conversion.Expression.Type is IntersectionTypeSymbol &&
-                conversion.Type is IntersectionTypeSymbol:
-                // Reference-only intersection views preserve storage. Union values
-                // require an explicit conversion because payload layouts can differ.
-                return LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression conversion when conversion.Conversion.IsReference && !conversion.IsUserDefined &&
-                capabilities?.Allows(LinearInstructionKind.ReferenceConvert) == true &&
-                (conversion.Expression.Type.IsReferenceType || conversion.Expression.Type is StructuralUnionTypeSymbol && capabilities.AllowsImportedCompositionCalls) &&
-                (conversion.Type.IsReferenceType || conversion.Type is StructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true) && conversion.Type.TypeKind != TypeKind.Delegate &&
-                TryType(conversion.Type, false, out var targetType) && capabilities.Allows(targetType) &&
-                TryType(conversion.Expression.Type, false, out var sourceType) && capabilities.Allows(sourceType):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.ReferenceConvert, Syntax(expression), Type: conversion.Type));
-                return true;
-            case BoundConversionExpression conversion when conversion.Conversion.IsReference && conversion.Conversion.IsImplicit &&
-                capabilities?.AllowsInterfaceDispatch == true && conversion.Type.GetNonNullableType() is NamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0 } target &&
-                SourceInterfacePlan.HasSupportedIdentity(target, capabilities) && TryType(conversion.Expression.Type, false, out var from) && capabilities.Allows(from):
-                return LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && capabilities?.Allows(EmissionDeclarationKind.Enum) == true &&
-                conversion.Expression.Type.SpecialType == SpecialType.System_Int32 && conversion.Type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 }:
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumFromInt32, Syntax(expression), Type: conversion.Type)); return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && capabilities?.Allows(EmissionDeclarationKind.Enum) == true &&
-                conversion.Type.SpecialType == SpecialType.System_Int32 && conversion.Expression.Type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 }:
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: conversion.Expression.Type)); return true;
-            case BoundConversionExpression conversion when conversion.Conversion.IsPointer &&
-                (conversion.Expression.Type is PointerTypeSymbol && LinearNumeric.IsNumeric(conversion.Type.SpecialType) ||
-                 conversion.Type is PointerTypeSymbol && LinearNumeric.IsNumeric(conversion.Expression.Type.SpecialType)) &&
-                TryType(conversion.Expression.Type, false, out var addressSource) &&
-                TryType(conversion.Type, false, out var addressTarget) &&
-                capabilities?.Allows(addressSource) == true && capabilities.Allows(addressTarget):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                if (conversion.Type is PointerTypeSymbol)
-                {
-                    ConvertNumeric(conversion.Expression.Type.SpecialType, SpecialType.System_UIntPtr, Syntax(expression), conversion.IsChecked);
-                    instructions.Add(new(LinearInstructionKind.PointerCast, Syntax(expression), Type: conversion.Type));
-                }
-                else
-                {
-                    ConvertNumeric(SpecialType.System_UIntPtr, conversion.Type.SpecialType, Syntax(expression), conversion.IsChecked);
-                }
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsIdentity && !conversion.IsUserDefined && conversion.Conversion.Exists &&
-                conversion.Expression.Type is PointerTypeSymbol && conversion.Type is PointerTypeSymbol &&
-                TryType(conversion.Expression.Type, false, out var sourcePointer) &&
-                TryType(conversion.Type, false, out var targetPointer) &&
-                capabilities?.Allows(sourcePointer) == true && capabilities.Allows(targetPointer) &&
-                capabilities.Allows(LinearInstructionKind.PointerCast):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                instructions.Add(new(LinearInstructionKind.PointerCast, Syntax(expression), Type: conversion.Type));
-                return true;
-            case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
-                conversion.Expression.Type is ArrayTypeSymbol { Rank: 1, FixedLength: not null } sizedArray &&
-                conversion.Type is ArrayTypeSymbol { Rank: 1, FixedLength: null } vector &&
-                SymbolEqualityComparer.Default.Equals(sizedArray.ElementType, vector.ElementType):
-                return LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression { IsIdentity: true } conversion:
-                return LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression conversion when conversion.Conversion.IsNumeric && !conversion.IsUserDefined &&
-                LinearNumeric.IsNumeric(conversion.Expression.Type.SpecialType) && LinearNumeric.IsNumeric(conversion.Type.SpecialType):
-                if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                ConvertNumeric(conversion.Expression.Type.SpecialType, conversion.Type.SpecialType, Syntax(expression), conversion.IsChecked);
-                return true;
+            case BoundConversionExpression conversion:
+                return operands.Convert(ref this, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary);
             case BoundBinaryExpression binary:
                 return operators.Binary(ref this, binary, Syntax(expression), atStatementBoundary);
             case BoundFunctionExpression function when capabilities?.AllowsFunctionValues == true &&
@@ -456,9 +346,6 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return CompleteCallValue(call, materializeUnit);
             case BoundInvocationExpression rejectedCall:
                 return Reject("invocation " + rejectedCall.Method.ToDisplayString(), Syntax(expression));
-            case BoundConversionExpression conversion:
-                return Reject("lowered expression BoundConversionExpression (" + conversion.Expression.Type.ToDisplayString() + " -> " +
-                    conversion.Type.ToDisplayString() + (conversion.IsBoxing ? "; boxing" : "") + ")", Syntax(expression));
             default: return Reject("lowered expression " + expression.GetType().Name, Syntax(expression));
         }
     }
