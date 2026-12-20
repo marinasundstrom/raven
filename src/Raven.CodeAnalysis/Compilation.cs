@@ -646,20 +646,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         return false;
     }
 
-    internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
-    {
-        var scope = GetFileScopeInfo(compilationUnit);
-        return scope.HasMacroCandidates ? GetBindableGlobalStatements(scope, GetMacroRegistry()) : scope.Globals;
-    }
-
-    internal bool HasRunnableFileScopeCode(CompilationUnitSyntax compilationUnit)
-        => HasRunnableFileScopeCode(GetBindableGlobalStatements(compilationUnit));
-
-    internal bool IsFileScopeLocalFunction(GlobalStatementSyntax globalStatement)
-        => !IsSubmission &&
-           globalStatement.Ancestors().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit &&
-           HasRunnableFileScopeCode(compilationUnit);
-
     internal NamedTypeSymbol? ResolveRuntimeUnitType()
         => Options.RuntimeUnitContract is { } contract
             ? SelectRuntimeUnitType(contract, _target.RuntimeContract.AllowsSourceUnit ? Assembly : null, Module.ReferencedAssemblySymbols)

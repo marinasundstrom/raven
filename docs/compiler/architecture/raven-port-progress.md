@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port runnable file-scope classification and preserve namespace functions (2026-12-20)
+
+A function inside a block namespace was treated as a local function when
+its file also contained executable statements. Both query orders failed
+before the fix. Declaration binding and capture analysis now check the
+immediate scope. The compiler uses the filtered global statement count
+instead of rescanning statements for every function.
+
+The IL-verified Raven hybrid routed file-scope lookup, macro registry access,
+declaration-only macro filtering and function classification through Raven.
+C# and the hybrid matched on 140 entry-point and file-scope tests, 149
+adjacent cases including the two new regressions, and 7,494 parity cases
+on .NET 11. Setup and capture queries still use C# host services. Native
+execution and standalone bootstrapping remain unverified.
+
 ## Port namespace member binding and declaration ordering (2026-12-20)
 
 The Raven semantic model now binds namespace members and their containers,

@@ -779,6 +779,33 @@ func Run() -> int {
         Assert.Equal(SpecialType.System_Int32, method.Parameters.Single().Type.SpecialType);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamespaceBlockFunctionRemainsCallableFromFileScope(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Helpers {
+                public func Value() -> int => 42
+            }
+
+            let result = Helpers.Value()
+            """);
+        var compilation = CreateCompilation(tree, new CompilationOptions(OutputKind.ConsoleApplication));
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var declaration = root.DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var invocation = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Equal("Helpers", method.ContainingNamespace?.Name);
+        Assert.True(method.IsStatic);
+        Assert.Same(method, model.GetSymbolInfo(invocation).Symbol);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
     [Fact]
     public void TopLevelFunction_WithFileScopeExecutableStatement_CapturesFileScopeStatementLocal()
     {

@@ -118,9 +118,16 @@ namespace-member containers is controlled separately by
 metadata containers intact but prevents container members from being imported or
 offered as namespace members.
 
-Top-level functions do not capture locals declared by file-scope statements. A
-top-level function body is a static function body, so it can only reference
-parameters, imported symbols, and accessible namespace/type members.
+A function declared inside a namespace block stays a static namespace member
+even when the same file contains executable statements. It can use parameters,
+imports, and accessible namespace and type members. It cannot capture locals
+from the file's entry point.
+
+In an ordinary compilation with executable file-scope code, a function
+declared directly alongside those statements at the file root or in a
+file-scoped namespace is local to the implicit entry point. It can capture
+locals from that scope. Without executable statements, these functions are
+namespace members. Script submissions have separate declaration rules.
 
 ## Entry points
 
@@ -152,7 +159,7 @@ statements execute in source order. Top-level type declarations are hoisted for
 binding, so helper types may appear anywhere in the file or its file-scoped
 namespace without changing the execution order of file-scope code.
 
-Top-level functions are hoisted and may be referenced from anywhere in their
+Namespace functions are hoisted and may be referenced from anywhere in their
 namespace scope, regardless of source order. When a file contains *only*
 top-level functions and constants, the compiler skips synthesizing the implicit
 `Program.Main` bridge; entry-point discovery falls back to user-defined

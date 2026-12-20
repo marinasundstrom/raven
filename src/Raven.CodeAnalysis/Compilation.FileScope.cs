@@ -13,6 +13,29 @@ public partial class Compilation
             ? _fileScopes.GetOrAdd(tree, static (_, unit) => FileScopeInfo.Collect(unit), root)
             : FileScopeInfo.Collect(root);
 
+    internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
+    {
+        var scope = GetFileScopeInfo(compilationUnit);
+        return scope.HasMacroCandidates ? GetBindableGlobalStatements(scope, GetMacroRegistry()) : scope.Globals;
+    }
+
+    // FileScopeInfo separates functions from statements before macro filtering.
+    internal bool HasRunnableFileScopeCode(CompilationUnitSyntax compilationUnit)
+        => GetBindableGlobalStatements(compilationUnit).Count != 0;
+
+    internal bool IsFileScopeLocalFunction(GlobalStatementSyntax globalStatement)
+        => !IsSubmission && IsInRunnableFileScope(globalStatement);
+
+    internal bool IsInRunnableFileScope(GlobalStatementSyntax globalStatement)
+    {
+        // A block namespace has its own members even in a file with executable code.
+        var parent = globalStatement.Parent;
+        if (parent is FileScopedNamespaceDeclarationSyntax)
+            parent = parent.Parent;
+
+        return parent is CompilationUnitSyntax unit && HasRunnableFileScopeCode(unit);
+    }
+
     internal bool HasNonGlobalMembers(CompilationUnitSyntax compilationUnit)
         => GetFileScopeInfo(compilationUnit).HasNonGlobalMembers;
 

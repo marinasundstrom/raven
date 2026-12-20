@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed functions in namespace blocks losing their namespace when the same
+  file contained executable statements. Qualified calls could report `RAV0234`.
+
 - Fixed neoCLR explicit interface implementations rejecting native `Self` in
   method results and parameters, properties and indexer parameters. Binding
   retains the original interface member for metadata.

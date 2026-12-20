@@ -235,6 +235,13 @@ the enclosing namespace and its imports have been considered. The namespace bind
 walk stops at its parent binder's namespace boundary so outer imports retain their
 lexical position. Explicit qualified segments still use direct namespace members.
 
+A function declared in a namespace block retains its namespace owner even
+when the file also has executable statements. For example, a qualified call
+to `Helpers.Value()` and the declaration of `Value` in `namespace Helpers { ... }`
+resolve to the same static method before and after diagnostics. Capture
+analysis uses the same scope boundary. Only direct file-level functions or
+functions in a file-scoped namespace can be local to the implicit entry point.
+
 The compiler admits indexed source types/namespaces lazily within the selected
 scope and preserves canonical metadata providers. Public symbol/type queries and
 normal diagnostic binding use this same path; callers need no namespace-cache or

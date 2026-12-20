@@ -290,10 +290,9 @@ public partial class SemanticModel
                 return true;
 
             if (current is GlobalStatementSyntax globalStatement &&
-                Compilation.IsTopLevelFunctionMember(globalStatement) &&
-                globalStatement.Ancestors().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit)
+                Compilation.IsTopLevelFunctionMember(globalStatement))
             {
-                return Compilation.HasRunnableFileScopeCode(compilationUnit);
+                return Compilation.IsInRunnableFileScope(globalStatement);
             }
 
             if (current is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)

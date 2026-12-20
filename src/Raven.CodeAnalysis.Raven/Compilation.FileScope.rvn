@@ -16,6 +16,33 @@ public open partial class Compilation {
         return _fileScopes.GetOrAdd(tree, static func(_, unit) => FileScopeInfo.Collect(unit), root)
     }
 
+    internal func GetBindableGlobalStatements(compilationUnit: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> {
+        let scope = GetFileScopeInfo(compilationUnit)
+        return if scope.HasMacroCandidates {
+            GetBindableGlobalStatements(scope, GetMacroRegistry())
+        } else {
+            scope.Globals
+        }
+    }
+
+    // FileScopeInfo separates functions from statements before macro filtering.
+    internal func HasRunnableFileScopeCode(compilationUnit: CompilationUnitSyntax) -> bool =>
+        GetBindableGlobalStatements(compilationUnit).Count != 0
+
+    internal func IsFileScopeLocalFunction(globalStatement: GlobalStatementSyntax) -> bool =>
+        !IsSubmission && IsInRunnableFileScope(globalStatement)
+
+    internal func IsInRunnableFileScope(globalStatement: GlobalStatementSyntax) -> bool {
+        // A block namespace has its own members even in a file with executable code.
+        let parent = globalStatement.Parent
+        let scope = if let ns: FileScopedNamespaceDeclarationSyntax = parent {
+            ns.Parent
+        } else {
+            parent
+        }
+        return scope is CompilationUnitSyntax unit && HasRunnableFileScopeCode(unit)
+    }
+
     internal func HasNonGlobalMembers(compilationUnit: CompilationUnitSyntax) -> bool
         => GetFileScopeInfo(compilationUnit).HasNonGlobalMembers
 

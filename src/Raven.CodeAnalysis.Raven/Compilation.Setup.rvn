@@ -46,6 +46,21 @@ public open partial class Compilation {
 
     internal val IsSetupComplete: bool => Volatile.Read(ref _setupComplete)
 
+    internal func GetMacroRegistry() -> MacroRegistry {
+        EnsureSetup()
+        if let registry: MacroRegistry = _macroRegistry {
+            return registry
+        }
+
+        let created = if _activeMacroReferences.IsDefault {
+            MacroRegistry.Create(_macroReferences)
+        } else {
+            MacroRegistry.Create(_activeMacroReferences)
+        }
+        _macroRegistry = created
+        return created
+    }
+
     internal func EnsureSetup(services: CompilationSetupServices) {
         if IsSetupComplete {
             return
