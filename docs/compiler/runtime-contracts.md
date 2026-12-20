@@ -4141,6 +4141,10 @@ Derived inheriting Base : Clonable retains Base-returning Clone, but does not
 satisfy a native Self bound as Derived. Redeclaring Clonable requires a matching
 Derived result. An explicit `func Clonable.Clone() -> Self` implementation can
 coexist with the inherited Base method; virtual overrides keep the Base signature.
+When matching an explicit implementation, the binder substitutes the implementing
+type for native `Self` in method results and parameters, property types and indexer
+parameters. Only the comparison uses the projected signature. The explicit mapping
+still points to the original interface member.
 Explicit and inferred generic calls validate this rule under the configured Self
 Runtime Contract, with no additional target option. Metadata retains the declared
 return types and explicit interface mapping. These are bounded feature changes;

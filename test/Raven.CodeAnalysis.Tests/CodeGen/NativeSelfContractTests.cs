@@ -143,6 +143,22 @@ public class NativeSelfContractTests
         Assert.Equal(redeclared, compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error));
     }
 
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("func Update(other: Self) -> int", "func Contract.Update(other: Self) -> int => 1")]
+    [InlineData("val Current: Self { get; }", "val Contract.Current: Self => self")]
+    [InlineData("val self[key: Self]: int { get; }", "val Contract.self[key: Self]: int => 1")]
+    public void ExplicitSelfSignatureUsesImplementingType(string requirement, string implementation)
+    {
+        var source = $$"""
+            interface Contract { {{requirement}} }
+            class Owner : Contract { {{implementation}} }
+            """;
+        var compilation = Compilation.Create("ExplicitSelf", [SyntaxTree.ParseText(source)], References(), SelfOptions());
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", diagnostics));
+    }
+
     [Fact]
     [Trait("Target", "NeoCLR")]
     public void NativeSelfKeepsInterfaceArityAndGenericResult()

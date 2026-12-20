@@ -35,6 +35,11 @@ An override preserves that result. A derived class can explicitly redeclare the
 conformance and implement `Cloneable.Clone` with a `Derived` result. Inheriting a
 Base-returning member alone does not promise a Derived result to generic callers.
 
+The same rule applies to explicit interface implementations. For example, when
+`Derived` redeclares `Cloneable`, `func Cloneable.Clone() -> Self` returns
+`Derived`. A `Self` parameter, property or indexer key also refers to the type
+declaring conformance.
+
 **Experimental implementation limits:** semantic analysis enforces these rules,
 but the native metadata writer currently rejects inherited-only Self conformance
 when validating the derived class. Explicit derived reimplementation has native

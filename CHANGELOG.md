@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed neoCLR explicit interface implementations rejecting native `Self` in
+  method results and parameters, properties and indexer parameters. Binding
+  retains the original interface member for metadata.
+
 - Fixed record copy signature checks for primary constructors with a `ref`
   parameter and for constructors taking a nullable record struct.
 

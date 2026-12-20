@@ -701,9 +701,13 @@ availability. See [target platforms](target-platforms.md) and the
 Native `Self` is owned by the runtime contract and binder; the native emitter
 writes a Self signature for interface results and concrete result types for
 implementations. The former CLI marker-type encoding cannot establish native
-metadata correctness. Semantic tests retain inheritance, redeclaration and generic
-caller checks; the source-core native probe checks emitted Self signatures,
-interface arity, explicit reimplementations and generic method result signatures.
+metadata correctness. The explicit interface binder projects native Self onto
+the implementing type for signature comparisons and retains the original slot.
+`NativeSelfContractTests` covers explicit method results, parameters, properties
+and indexer keys at binding time. Semantic tests retain inheritance,
+redeclaration and generic caller checks. The source-core native probe checks
+emitted Self signatures, interface arity, explicit reimplementations and generic
+method result signatures.
 Two native metadata-library gaps are tracked by rejection controls: nominal-bound
 instance calls require structural bounds, and inherited-only class conformance
 incorrectly rebinds Self to the derived class during validation. These are

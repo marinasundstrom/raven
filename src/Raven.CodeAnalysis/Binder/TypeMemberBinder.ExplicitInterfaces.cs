@@ -74,6 +74,10 @@ internal partial class TypeMemberBinder
 
             // Compare in the implementation's type parameter context, but retain the interface slot.
             MethodSymbol signature = method.Arity == 0 ? method : new ConstructedMethodSymbol(method, typeArguments);
+            var compilation = SemanticModel.Compilation;
+            if (compilation.HasNativeSelfContract && RuntimeSelfTypes.Contains(compilation, signature))
+                signature = new NativeSelfMethodSymbol(compilation, _containingType, signature);
+
             if (ReturnTypesMatch(returnType, signature.ReturnType) && ExplicitImplementationSignaturesMatch(signature, parameters))
                 return method;
         }
@@ -87,10 +91,17 @@ internal partial class TypeMemberBinder
     {
         foreach (var member in GetExplicitInterfaceMembers(interfaceType, propertyName))
         {
-            if (member is PropertySymbol property && !property.IsStatic && property.IsIndexer == isIndexer &&
-                AccessibilityUtilities.IsAccessible(property, _containingType) &&
-                TypesMatchForExplicitImplementation(property.Type, propertyType) &&
-                (!isIndexer || IndexerParametersMatch(property, parameters)))
+            if (member is not PropertySymbol property || property.IsStatic || property.IsIndexer != isIndexer ||
+                !AccessibilityUtilities.IsAccessible(property, _containingType))
+                continue;
+
+            var compilation = SemanticModel.Compilation;
+            PropertySymbol signature = compilation.HasNativeSelfContract &&
+                (isIndexer || RuntimeSelfTypes.Contains(compilation, property.Type))
+                ? new NativeSelfPropertySymbol(compilation, _containingType, property)
+                : property;
+            if (TypesMatchForExplicitImplementation(signature.Type, propertyType) &&
+                (!isIndexer || IndexerParametersMatch(signature, parameters)))
                 return property;
         }
 

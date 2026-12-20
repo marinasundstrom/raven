@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Project native Self when matching explicit implementations (2026-12-20)
+
+A derived class explicitly redeclaring conformance failed RAV0315 and
+RAV0330 on the previous compiler. Three new cases reproduced the same
+failure for parameters, properties and indexers. Both binders now compare
+the projected signature and retain the original interface slot. Projection
+requires a native Self contract.
+
+C# and the IL-verified Raven member binder hybrid passed identical sets of
+37 Self, 105 implementation, 258 adjacent and 7,494 parity tests on .NET 11.
+These exercise neoCLR binding without executing native code.
+
 ## Distinguish by-reference and nullable value parameters from record copies (2026-12-20)
 
 Primary constructor collision checks use the same signature test as record

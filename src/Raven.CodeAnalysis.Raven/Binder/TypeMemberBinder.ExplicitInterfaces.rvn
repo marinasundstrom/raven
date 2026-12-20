@@ -71,7 +71,13 @@ internal open partial class TypeMemberBinder {
             }
 
             // Compare in the implementation's type parameter context, but retain the interface slot.
-            let signature: MethodSymbol = if method.Arity == 0 then method else ConstructedMethodSymbol(method, typeArguments)
+            let constructed: MethodSymbol = if method.Arity == 0 then method else ConstructedMethodSymbol(method, typeArguments)
+            let compilation = SemanticModel.Compilation
+            let signature: MethodSymbol = if compilation.HasNativeSelfContract && RuntimeSelfTypes.Contains(compilation, constructed) {
+                NativeSelfMethodSymbol(compilation, _containingType, constructed)
+            } else {
+                constructed
+            }
             if ReturnTypesMatch(returnType, signature.ReturnType) && ExplicitImplementationSignaturesMatch(signature, parameters) {
                 return method
             }
@@ -87,10 +93,19 @@ internal open partial class TypeMemberBinder {
                 continue
             }
 
-            if !property.IsStatic && property.IsIndexer == isIndexer &&
-                AccessibilityUtilities.IsAccessible(property, _containingType) &&
-                TypesMatchForExplicitImplementation(property.Type, propertyType) &&
-                (!isIndexer || IndexerParametersMatch(property, parameters)) {
+            if property.IsStatic || property.IsIndexer != isIndexer || !AccessibilityUtilities.IsAccessible(property, _containingType) {
+                continue
+            }
+
+            let compilation = SemanticModel.Compilation
+            let signature: PropertySymbol = if compilation.HasNativeSelfContract &&
+                (isIndexer || RuntimeSelfTypes.Contains(compilation, property.Type)) {
+                NativeSelfPropertySymbol(compilation, _containingType, property)
+            } else {
+                property
+            }
+            if TypesMatchForExplicitImplementation(signature.Type, propertyType) &&
+                (!isIndexer || IndexerParametersMatch(signature, parameters)) {
                 return property
             }
         }
