@@ -64,7 +64,12 @@ internal static class SequenceCollectionMembers
             yield return property;
 
         if (type.TypeKind != TypeKind.Interface)
+        {
+            for (var owner = type.BaseType; owner is not null; owner = owner.BaseType)
+                foreach (var property in owner.GetMembers(name).OfType<PropertySymbol>())
+                    yield return property;
             yield break;
+        }
 
         foreach (var inherited in type.AllInterfaces)
         {

@@ -61,6 +61,8 @@ internal partial struct LinearBodyLowering : LinearArrayEmitter,
     func BranchPattern(test: BoundIsPatternExpression, fail: int, syntax: SyntaxNode, atStatementBoundary: bool) -> bool =>
         LowerPattern(test.Expression, test.Pattern, fail, syntax, atStatementBoundary)
 
+    func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? => model.Compilation.PatternCollection(input, keyed)
+
     val UseGraphemeChar: bool => model.Compilation.Options.UseGraphemeChar
 
     func PatternType(specialType: SpecialType) -> NamedTypeSymbol =>

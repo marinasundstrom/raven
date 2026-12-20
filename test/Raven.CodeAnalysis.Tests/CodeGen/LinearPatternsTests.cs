@@ -10,6 +10,8 @@ public sealed class LinearPatternsTests
 {
     private struct Emitter(bool accept) : LinearPatternEmitter
     {
+        public NamedTypeSymbol? PatternCollection(NamedTypeSymbol type, bool keyed) => null;
+
         public bool UseGraphemeChar => false;
 
         public int Count { get; private set; }

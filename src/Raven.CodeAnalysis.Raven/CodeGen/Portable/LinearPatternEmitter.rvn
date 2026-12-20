@@ -4,6 +4,8 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface LinearPatternEmitter {
+    func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol?
+
     val UseGraphemeChar: bool { get; }
 
     func PatternType(specialType: SpecialType) -> NamedTypeSymbol

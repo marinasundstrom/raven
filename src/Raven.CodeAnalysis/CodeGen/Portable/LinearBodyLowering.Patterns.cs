@@ -31,6 +31,8 @@ internal partial struct LinearBodyLowering : LinearBranchEmitter, LinearPatternE
     bool LinearBranchEmitter.BranchPattern(BoundIsPatternExpression test, int fail, SyntaxNode syntax, bool atStatementBoundary) =>
         LowerPattern(test.Expression, test.Pattern, fail, syntax, atStatementBoundary);
 
+    NamedTypeSymbol? LinearPatternEmitter.PatternCollection(NamedTypeSymbol type, bool keyed) => model.Compilation.PatternCollection(type, keyed);
+
     bool LinearPatternEmitter.UseGraphemeChar => model.Compilation.Options.UseGraphemeChar;
 
     NamedTypeSymbol LinearPatternEmitter.PatternType(SpecialType specialType) => model.Compilation.GetSpecialType(specialType);

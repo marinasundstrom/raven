@@ -11,7 +11,7 @@ namespace Raven.CodeAnalysis;
 internal interface DictionaryPatternServices
 {
     TypeSymbol ErrorType { get; }
-    NamedTypeSymbol? ResolveReceiver(TypeSymbol type);
+    NamedTypeSymbol? ResolveReceiver(TypeSymbol type, bool matching);
     BoundExpression BindKey(ExpressionSyntax syntax, TypeSymbol keyType);
     bool IsChecked(BoundExpression expression);
     BoundPattern BindValue(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword);
@@ -25,7 +25,7 @@ internal static class DictionaryPatternBinding
     internal static BoundDictionaryPattern Bind(DictionaryPatternServices services, DiagnosticBag diagnostics,
         DictionaryPatternSyntax syntax, TypeSymbol input, SyntaxKind? keyword)
     {
-        var receiver = services.ResolveReceiver(keyword is null ? input.GetNonNullableType() : input);
+        var receiver = services.ResolveReceiver(keyword is null ? input.GetNonNullableType() : input, keyword is null);
         if (receiver is null)
         {
             if (keyword is not null)

@@ -44,7 +44,9 @@ internal static class PatternOperatorBinding {
             }
             BinaryPatternSyntax binary => {
                 let left = services.BindArgument(binary.Left, input)
-                let right = services.BindArgument(binary.Right, input)
+                let expected = if binary.Kind == SyntaxKind.AndPattern && left is BoundDeclarationPattern declaration &&
+                    binary.Right is (DictionaryPatternSyntax or SequencePatternSyntax) { declaration.DeclaredType } else { input }
+                let right = services.BindArgument(binary.Right, expected)
                 return binary.Kind match {
                     SyntaxKind.AndPattern => BoundAndPattern(left, right)
                     SyntaxKind.OrPattern => BoundOrPattern(left, right)
