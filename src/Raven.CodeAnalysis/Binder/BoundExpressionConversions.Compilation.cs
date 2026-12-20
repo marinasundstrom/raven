@@ -17,7 +17,7 @@ internal static partial class BoundExpressionConversions
             => NullableConversion.NormalizeExplicitGeneric(destination);
 
         public bool IsChecked(BoundExpression expression)
-            => BlockBinder.IsCheckedContext(binder?.SemanticModel.GetSyntax(expression), defaultValue: true);
+            => CheckedBinding.IsCheckedContext(binder?.SemanticModel?.GetSyntax(expression), defaultValue: true);
 
         public Conversion ClassifyConstantConversion(TypeSymbol source, object? value, TypeSymbol destination)
             => compilation.ClassifyConversion(new LiteralTypeSymbol(source, value, compilation.Assembly),

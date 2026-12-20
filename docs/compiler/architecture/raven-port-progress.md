@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port compilation adapters for constant conversions and params inference (2026-12-20)
+
+Both compilers use the shared checked-context rules when classifying a
+constant with a global binder. Both avoid normalizing the destination for
+int and for sources ineligible for constant narrowing or enum conversion.
+
+The .NET 11 baseline passed 224 focused cases and 467 overload cases.
+Before the fix, four new global binder cases crashed across the .NET and
+neoCLR target configurations and two lookup-count assertions failed.
+C# and the IL-verified hybrid passed identical sets of 228 focused,
+467 overload and 7,452 parity cases. The hybrid ran both Raven conversion
+overloads and the params method body against C# compilation services.
+Another 72 matching cases exercised explicit Raven interface dispatch
+through a partial compilation wrapper, including direct checked-default
+assertions through ParamsInferenceServices.
+
+The full compilation service wiring remains in progress. These checks do
+not establish native neoCLR execution or a standalone Raven self-build.
+
 ## Preserve malformed parameter slots during syntax recovery (2026-12-20)
 
 The C# and Raven statement and type declaration parsers preserve the

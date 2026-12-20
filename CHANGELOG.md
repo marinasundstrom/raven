@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Constant argument conversion now uses checked arithmetic when a binder
+  has no semantic model. Both .NET and neoCLR can classify these arguments
+  without a null reference exception.
+
 - Malformed method, function and indexer parameters now preserve skipped
   tokens and list positions. Semantic queries no longer encounter null
   parameters when an unexpected token follows a separator.

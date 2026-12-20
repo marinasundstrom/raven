@@ -19,16 +19,21 @@ internal static partial class BoundExpressionConversions
 
         var underlyingSource = source.UnwrapLiteralType()!;
         var sourceKind = underlyingSource.SpecialType;
-        var enumDestination = services.NormalizeDestination(destination);
-        if (enumDestination is NullableTypeSymbol nullable)
-            enumDestination = nullable.UnderlyingType;
-        var isEnumConstantCandidate = enumDestination.TypeKind == TypeKind.Enum &&
-            sourceKind is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
-                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
-                SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
-        if (sourceKind != SpecialType.System_Int32 && !isEnumConstantCandidate)
-            return conversion;
+        // Only non-int integer constants need an enum destination to qualify.
+        if (sourceKind != SpecialType.System_Int32)
+        {
+            if (sourceKind is not (SpecialType.System_SByte or SpecialType.System_Byte or
+                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or
+                SpecialType.System_Int64 or SpecialType.System_UInt64 or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr))
+                return conversion;
+
+            var enumDestination = services.NormalizeDestination(destination);
+            if (enumDestination is NullableTypeSymbol nullable)
+                enumDestination = nullable.UnderlyingType;
+            if (enumDestination.TypeKind != TypeKind.Enum)
+                return conversion;
+        }
 
         // Constant conversions depend on the expression's value, not just its type.
         // Keep the public semantic type of an ordinary integer literal as int.

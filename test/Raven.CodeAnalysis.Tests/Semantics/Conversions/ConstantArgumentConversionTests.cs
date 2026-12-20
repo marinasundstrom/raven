@@ -33,6 +33,37 @@ public sealed class ConstantArgumentConversionTests
     public void NeoClr_ByteArgumentsRequireInRangeConstants(string argument, bool rejected)
         => Verify(TargetPlatform.NeoCLR, argument, rejected);
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(42L, true)]
+    [InlineData(4294967296L, false)]
+    public void DotNet_GlobalBinderUsesCheckedConstantDefault(long value, bool expected)
+        => VerifyGlobalConversion(TargetPlatform.DotNet, value, expected);
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(42L, true)]
+    [InlineData(4294967296L, false)]
+    public void NeoClr_GlobalBinderUsesCheckedConstantDefault(long value, bool expected)
+        => VerifyGlobalConversion(TargetPlatform.NeoCLR, value, expected);
+
+    private static void VerifyGlobalConversion(TargetPlatform target, long value, bool expected)
+    {
+        var compilation = Compilation.Create("ConstantDefault", [SyntaxTree.ParseText("")], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var binder = new GlobalBinder(compilation);
+        Assert.Null(binder.SemanticModel);
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value,
+            compilation.GetSpecialType(SpecialType.System_Int64));
+        var expression = new BoundConversionExpression(literal, compilation.GetSpecialType(SpecialType.System_Int32),
+            new Conversion(isNumeric: true));
+        var destination = compilation.GetSpecialType(SpecialType.System_Byte);
+        ParamsInferenceServices inference = compilation;
+        Assert.Equal(expected, inference.ClassifyExpressionConversion(expression, destination).IsImplicit);
+        Assert.Equal(expected, BoundExpressionConversions.Classify(compilation, expression, destination).IsImplicit);
+        Assert.Equal(expected, BoundExpressionConversions.Classify(compilation, expression, destination, binder).IsImplicit);
+    }
+
     private static void Verify(TargetPlatform target, string argument, bool rejected)
     {
         var tree = SyntaxTree.ParseText($$"""

@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Constant conversion without a semantic model (2026-12-20)
+
+A global binder can resolve symbols without an associated syntax tree.
+When a numeric conversion needed the overflow context, the compilation
+adapter checked for an absent binder but dereferenced its missing semantic
+model. Both compilers now pass absent syntax to the shared checked-context
+lookup. This uses the language’s checked default for constants. A binder
+with syntax still honors the nearest explicit overflow context.
+
+`ConstantArgumentConversionTests` checks both target configurations with
+and without a global binder. Converting a long constant to int and then
+byte succeeds for 42. The value 4294967296 would become zero if the
+first conversion wrapped. The checked default rejects that conversion.
+`ExpressionConversionContractTests` also verifies that destination
+normalization is reserved for integer sources other than int that can
+qualify for an enum conversion.
+
 ## Recover malformed parameter lists without losing source (2026-12-20)
 
 After accepting a separator, the parser could discard a token and resume

@@ -25,8 +25,8 @@ public sealed class ExpressionConversionContractTests
 
         Assert.Equal(expectsConstant ? services.Constant : services.Ordinary, result);
         Assert.Equal(expectsConstant ? 1 : 0, services.ConstantCalls);
-        if (implicitOrdinary)
-            Assert.Equal(0, services.Normalizations);
+        var needsEnumCheck = !implicitOrdinary && kind is SpecialType.System_Int64 or SpecialType.System_Byte;
+        Assert.Equal(needsEnumCheck ? 1 : 0, services.Normalizations);
         Assert.False(services.IncludeUserDefined);
         Assert.Same(destination, services.Destination);
         if (expectsConstant)
