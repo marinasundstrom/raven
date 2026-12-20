@@ -319,6 +319,11 @@ second parameter of `(name: string, age: int = 20 + 1) => age` reports
 uses the same constant evaluator as binding. Conversion diagnostics remain
 the responsibility of the binder.
 
+For an enum parameter initialized with `default`, the parameter symbol’s
+`ExplicitDefaultValue` is zero boxed as the underlying integral type.
+For example, a byte-backed enum produces a boxed `byte` for both `default`
+and a named member whose value is zero. The parameter type remains the enum.
+
 Generic invocation queries infer a synchronous lambda's result from its body
 when the delegate result is a still-unfixed method type parameter. The binder
 preserves parameter hints without converting `match` arms prematurely to that

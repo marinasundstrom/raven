@@ -78,9 +78,9 @@ public open partial class SemanticModel {
             } else {
                 GetBinderForIncrementalSemanticQuery(functionExpression)
             }
-            let evaluated = TypeMemberBinder.EvaluateParameterDefaultValue(clause, parameterType, context)
-            hasExplicitDefaultValue = evaluated.Success
-            explicitDefaultValue = evaluated.Value
+            let evaluated = ParameterDefaults.Evaluate(clause, parameterType, context)
+            hasExplicitDefaultValue = evaluated.HasExplicitDefaultValue
+            explicitDefaultValue = evaluated.ExplicitDefaultValue
         }
 
         let containingSymbol = TryGetAvailableContainingSymbol(functionExpression) ?? Compilation.GlobalNamespace

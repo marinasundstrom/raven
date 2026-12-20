@@ -1244,7 +1244,7 @@ internal partial class TypeMemberBinder : Binder
                 paramName,
                 _diagnostics,
                 out var isVarParams);
-            var defaultResult = ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 syntax,
                 effectiveParamType,
                 paramName,
@@ -1433,7 +1433,7 @@ internal partial class TypeMemberBinder : Binder
                 refKind);
 
             if (skeletonParameter.RefKind != refKind ||
-                skeletonParameter.IsVarParams != IsVarParamsSyntax(parameterSyntax) ||
+                skeletonParameter.IsVarParams != ParameterDefaults.IsVarParamsSyntax(parameterSyntax) ||
                 !SignatureTypesMatch(skeletonParameter.Type, parameterType))
             {
                 return false;
@@ -1688,7 +1688,7 @@ internal partial class TypeMemberBinder : Binder
                 paramName,
                 _diagnostics,
                 out var isVarParams);
-            var defaultResult = ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 syntax,
                 effectiveParamType,
                 paramName,
@@ -1843,7 +1843,7 @@ internal partial class TypeMemberBinder : Binder
                 paramName,
                 _diagnostics,
                 out var isVarParams);
-            var defaultResult = ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 syntax,
                 effectiveParamType,
                 paramName,
@@ -2402,7 +2402,7 @@ internal partial class TypeMemberBinder : Binder
                 paramName,
                 _diagnostics,
                 out var isVarParams);
-            var defaultResult = ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 syntax,
                 effectiveParamType,
                 paramName,
@@ -3688,7 +3688,7 @@ internal partial class TypeMemberBinder : Binder
                 _diagnostics,
                 out var isVarParams);
 
-            var defaultResult = ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 p,
                 type,
                 p.Identifier.ValueText,
@@ -4543,147 +4543,6 @@ internal partial class TypeMemberBinder : Binder
         return identifier;
     }
 
-    internal readonly struct ParameterDefaultEvaluationResult
-    {
-        public ParameterDefaultEvaluationResult(
-            bool hasDefaultSyntax,
-            bool success,
-            object? value,
-            ParameterDefaultEvaluationFailure failure)
-        {
-            HasDefaultSyntax = hasDefaultSyntax;
-            Success = success;
-            Value = value;
-            Failure = failure;
-        }
-
-        public bool HasDefaultSyntax { get; }
-
-        public bool Success { get; }
-
-        public object? Value { get; }
-
-        public ParameterDefaultEvaluationFailure Failure { get; }
-    }
-
-    internal enum ParameterDefaultEvaluationFailure
-    {
-        None,
-        NotConstant,
-        NotConvertible,
-    }
-
-    internal readonly struct ParameterDefaultProcessingResult
-    {
-        public static readonly ParameterDefaultProcessingResult None = new(false, null);
-
-        public ParameterDefaultProcessingResult(bool hasExplicitDefaultValue, object? explicitDefaultValue)
-        {
-            HasExplicitDefaultValue = hasExplicitDefaultValue;
-            ExplicitDefaultValue = explicitDefaultValue;
-        }
-
-        public bool HasExplicitDefaultValue { get; }
-
-        public object? ExplicitDefaultValue { get; }
-    }
-
-    internal static ParameterDefaultProcessingResult ProcessParameterDefault(
-        ParameterSyntax parameterSyntax,
-        TypeSymbol parameterType,
-        string parameterName,
-        DiagnosticBag diagnostics,
-        ref bool seenOptionalParameter, Binder? context = null)
-    {
-        var evaluation = EvaluateParameterDefaultValue(parameterSyntax.DefaultValue, parameterType, context, diagnostics);
-
-        if (!evaluation.HasDefaultSyntax)
-        {
-            if (seenOptionalParameter && !IsVarParamsSyntax(parameterSyntax))
-            {
-                diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterSyntax.Identifier.GetLocation());
-            }
-
-            return ParameterDefaultProcessingResult.None;
-        }
-
-        seenOptionalParameter = true;
-
-        if (!evaluation.Success)
-        {
-            var defaultLocation = parameterSyntax.DefaultValue!.Value.GetLocation();
-
-            switch (evaluation.Failure)
-            {
-                case ParameterDefaultEvaluationFailure.NotConstant:
-                    diagnostics.ReportParameterDefaultValueMustBeConstant(parameterName, defaultLocation);
-                    break;
-                case ParameterDefaultEvaluationFailure.NotConvertible:
-                    if (parameterType.TypeKind != TypeKind.Error)
-                    {
-                        var parameterTypeDisplay = parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                        diagnostics.ReportParameterDefaultValueCannotConvert(parameterName, parameterTypeDisplay, defaultLocation);
-                    }
-                    break;
-            }
-
-            return ParameterDefaultProcessingResult.None;
-        }
-
-        return new ParameterDefaultProcessingResult(true, evaluation.Value);
-    }
-
-    internal static ParameterDefaultProcessingResult ProcessParameterDefault(
-        EqualsValueClauseSyntax? defaultValue,
-        TypeSymbol parameterType,
-        string parameterName,
-        Location parameterLocation,
-        DiagnosticBag diagnostics,
-        ref bool seenOptionalParameter,
-        bool requireTrailingOptional = true, Binder? context = null)
-    {
-        var evaluation = EvaluateParameterDefaultValue(defaultValue, parameterType, context, diagnostics);
-
-        if (!evaluation.HasDefaultSyntax)
-        {
-            if (requireTrailingOptional && seenOptionalParameter)
-            {
-                diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterLocation);
-            }
-
-            return ParameterDefaultProcessingResult.None;
-        }
-
-        seenOptionalParameter = true;
-
-        if (!evaluation.Success)
-        {
-            var defaultLocation = defaultValue!.Value.GetLocation();
-
-            switch (evaluation.Failure)
-            {
-                case ParameterDefaultEvaluationFailure.NotConstant:
-                    diagnostics.ReportParameterDefaultValueMustBeConstant(parameterName, defaultLocation);
-                    break;
-                case ParameterDefaultEvaluationFailure.NotConvertible:
-                    if (parameterType.TypeKind != TypeKind.Error)
-                    {
-                        var parameterTypeDisplay = parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                        diagnostics.ReportParameterDefaultValueCannotConvert(parameterName, parameterTypeDisplay, defaultLocation);
-                    }
-                    break;
-            }
-
-            return ParameterDefaultProcessingResult.None;
-        }
-
-        return new ParameterDefaultProcessingResult(true, evaluation.Value);
-    }
-
-    internal static bool IsVarParamsSyntax(ParameterSyntax parameterSyntax)
-        => parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken ||
-           parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword;
-
     internal static TypeSymbol NormalizeVarParamsParameterType(
         Compilation compilation,
         ParameterSyntax parameterSyntax,
@@ -4856,181 +4715,6 @@ internal partial class TypeMemberBinder : Binder
             typeRole,
             _diagnostics,
             location);
-
-    internal static ParameterDefaultEvaluationResult EvaluateParameterDefaultValue(
-        ParameterSyntax parameterSyntax,
-        TypeSymbol parameterType)
-        => EvaluateParameterDefaultValue(parameterSyntax.DefaultValue, parameterType);
-
-    internal static ParameterDefaultEvaluationResult EvaluateParameterDefaultValue(
-        EqualsValueClauseSyntax? defaultClause,
-        TypeSymbol parameterType, Binder? context = null, DiagnosticBag? diagnostics = null)
-    {
-        if (defaultClause is null)
-            return new ParameterDefaultEvaluationResult(false, success: false, value: null, ParameterDefaultEvaluationFailure.None);
-
-        if (defaultClause.Value is DefaultExpressionSyntax)
-            return new ParameterDefaultEvaluationResult(
-                true,
-                success: true,
-                value: CreateParameterTypeDefaultValue(parameterType),
-                ParameterDefaultEvaluationFailure.None);
-
-        var defaultExpression = defaultClause.Value;
-        if (TryEvaluateOptionNoneDefault(defaultExpression, parameterType, out var optionNoneDefault))
-            return new ParameterDefaultEvaluationResult(
-                true,
-                success: true,
-                optionNoneDefault,
-                ParameterDefaultEvaluationFailure.None);
-
-        if (TryEvaluateTargetTypedEnumDefault(defaultExpression, parameterType, out var enumDefaultValue))
-            return new ParameterDefaultEvaluationResult(
-                true,
-                success: true,
-                enumDefaultValue,
-                ParameterDefaultEvaluationFailure.None);
-
-        object? rawValue;
-        if (context is not null)
-        {
-            var binder = new BlockBinder(context.ContainingSymbol ?? parameterType, context);
-            var bound = binder.BindExpression(defaultExpression);
-            var arithmeticError = false;
-            foreach (var diagnostic in binder.Diagnostics.AsEnumerable())
-                if (diagnostic.Id is "RAV0374" or "RAV0375")
-                {
-                    diagnostics?.Report(diagnostic);
-                    arithmeticError = true;
-                }
-            if (bound is BoundErrorExpression)
-                return new ParameterDefaultEvaluationResult(true, success: false, value: null,
-                    arithmeticError ? ParameterDefaultEvaluationFailure.None : ParameterDefaultEvaluationFailure.NotConstant);
-            if (!binder.TryEvaluateConstant(bound, defaultExpression, out rawValue))
-                return new ParameterDefaultEvaluationResult(true, success: false, value: null, ParameterDefaultEvaluationFailure.NotConstant);
-        }
-        else if (!ConstantValueEvaluator.TryEvaluate(defaultExpression, out rawValue))
-            return new ParameterDefaultEvaluationResult(true, success: false, value: null, ParameterDefaultEvaluationFailure.NotConstant);
-
-        if (!ConstantValueEvaluator.TryConvert(parameterType, rawValue, out var defaultValue))
-            return new ParameterDefaultEvaluationResult(true, success: false, value: null, ParameterDefaultEvaluationFailure.NotConvertible);
-
-        return new ParameterDefaultEvaluationResult(true, success: true, defaultValue, ParameterDefaultEvaluationFailure.None);
-    }
-
-    private static bool TryEvaluateOptionNoneDefault(
-        ExpressionSyntax expression,
-        TypeSymbol parameterType,
-        out object? value)
-    {
-        value = null;
-
-        parameterType = UnwrapParameterDefaultType(parameterType);
-        if (parameterType is not NamedTypeSymbol { Name: OptionalFacts.TypeName, Arity: 1 } optionType ||
-            optionType.ContainingNamespace?.ToMetadataName() != "System" ||
-            optionType.TryGetUnion() is null ||
-            expression is not MemberBindingExpressionSyntax { Name.Identifier.ValueText: OptionalFacts.NoneCaseName })
-        {
-            return false;
-        }
-
-        value = OptionNoneParameterDefaultValue.Instance;
-        return true;
-    }
-
-    private static bool TryEvaluateTargetTypedEnumDefault(
-        ExpressionSyntax expression,
-        TypeSymbol parameterType,
-        out object? value)
-    {
-        value = null;
-
-        var enumType = GetParameterDefaultEnumType(parameterType);
-        if (enumType is null)
-            return false;
-
-        if (expression is not MemberBindingExpressionSyntax memberBinding)
-            return false;
-
-        var memberName = memberBinding.Name.Identifier.ValueText;
-        if (string.IsNullOrEmpty(memberName))
-            return false;
-
-        var field = enumType.GetMembers(memberName)
-            .OfType<FieldSymbol>()
-            .FirstOrDefault(static field => field.IsConst && field.ContainingType?.TypeKind == TypeKind.Enum);
-        if (field is null)
-            return false;
-
-        return ConstantValueEvaluator.TryConvert(parameterType, field.GetConstantValue(), out value);
-    }
-
-    private static NamedTypeSymbol? GetParameterDefaultEnumType(TypeSymbol parameterType)
-    {
-        parameterType = UnwrapParameterDefaultType(parameterType);
-
-        if (parameterType is NullableTypeSymbol nullableType)
-            parameterType = UnwrapParameterDefaultType(nullableType.UnderlyingType);
-
-        return parameterType is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType
-            ? enumType
-            : null;
-    }
-
-    private static TypeSymbol UnwrapParameterDefaultType(TypeSymbol type)
-    {
-        while (true)
-        {
-            if (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
-            {
-                type = alias;
-                continue;
-            }
-
-            if (type is LiteralTypeSymbol literal)
-            {
-                type = literal.UnderlyingType;
-                continue;
-            }
-
-            return type;
-        }
-    }
-
-    private static object? CreateParameterTypeDefaultValue(TypeSymbol parameterType)
-    {
-        if (parameterType.TypeKind == TypeKind.Error)
-            return null;
-
-        if (parameterType is LiteralTypeSymbol literalType)
-            parameterType = literalType.UnderlyingType;
-
-        if (parameterType is NullableTypeSymbol)
-            return null;
-
-        if (!parameterType.IsValueType)
-            return null;
-
-        return parameterType.SpecialType switch
-        {
-            SpecialType.System_Boolean => false,
-            SpecialType.System_Char => '\0',
-            SpecialType.System_SByte => (sbyte)0,
-            SpecialType.System_Byte => (byte)0,
-            SpecialType.System_Int16 => (short)0,
-            SpecialType.System_UInt16 => (ushort)0,
-            SpecialType.System_Int32 => 0,
-            SpecialType.System_UInt32 => 0u,
-            SpecialType.System_Int64 => 0L,
-            SpecialType.System_UInt64 => 0UL,
-            SpecialType.System_Single => 0f,
-            SpecialType.System_Double => 0d,
-            SpecialType.System_Decimal => 0m,
-            SpecialType.System_DateTime => default(DateTime),
-            _ when parameterType.TypeKind == TypeKind.Enum => 0,
-            _ => null
-        };
-    }
 
     private static VarianceKind GetDeclaredVariance(TypeParameterSyntax parameter)
     {

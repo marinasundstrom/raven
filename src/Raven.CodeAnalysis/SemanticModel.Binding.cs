@@ -4925,7 +4925,7 @@ public partial class SemanticModel
                             _declarationDiagnostics,
                             typeSyntax?.GetLocation() ?? parameterLocation);
 
-                        var defaultResult = TypeMemberBinder.ProcessParameterDefault(
+                        var defaultResult = ParameterDefaults.Process(
                             parameterSyntax,
                             parameterType,
                             parameterName,
@@ -4962,7 +4962,7 @@ public partial class SemanticModel
                             $"field '{fieldSyntax.Identifier.ValueText}'",
                             _declarationDiagnostics,
                             fieldSyntax.TypeAnnotation.Type.GetLocation());
-                        var defaultResult = TypeMemberBinder.ProcessParameterDefault(
+                        var defaultResult = ParameterDefaults.Process(
                             fieldSyntax.Initializer,
                             parameterType,
                             fieldSyntax.Identifier.ValueText,
@@ -6612,7 +6612,7 @@ public partial class SemanticModel
                 classBinder.Diagnostics,
                 parameterTypeLocation);
 
-            var defaultResult = TypeMemberBinder.ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 parameterSyntax,
                 parameterType,
                 parameterSyntax.Identifier.ValueText,

@@ -1,0 +1,181 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ParameterDefaults {
+    internal readonly record struct Evaluation(HasExplicitDefaultValue: bool, ExplicitDefaultValue: object?)
+
+    internal static func IsVarParamsSyntax(parameterSyntax: ParameterSyntax) -> bool =>
+        parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken ||
+            parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword
+
+    internal static func Process(parameterSyntax: ParameterSyntax, parameterType: TypeSymbol,
+        parameterName: string, diagnostics: DiagnosticBag, ref seenOptionalParameter: bool, context: Binder? = null) -> Evaluation {
+        let clause: EqualsValueClauseSyntax = parameterSyntax.DefaultValue else {
+            if seenOptionalParameter && !IsVarParamsSyntax(parameterSyntax) {
+                diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterSyntax.Identifier.GetLocation())
+            }
+            return default
+        }
+
+        seenOptionalParameter = true
+        return Evaluate(clause, parameterType, context, diagnostics, parameterName)
+    }
+
+    internal static func Process(defaultValue: EqualsValueClauseSyntax?, parameterType: TypeSymbol,
+        parameterName: string, parameterLocation: Location, diagnostics: DiagnosticBag,
+        ref seenOptionalParameter: bool, requireTrailingOptional: bool = true, context: Binder? = null) -> Evaluation {
+        if defaultValue is null {
+            if requireTrailingOptional && seenOptionalParameter {
+                diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterLocation)
+            }
+            return default
+        }
+
+        seenOptionalParameter = true
+        return Evaluate(defaultValue, parameterType, context, diagnostics, parameterName)
+    }
+
+    internal static func Evaluate(clause: EqualsValueClauseSyntax?, parameterType: TypeSymbol, context: Binder? = null,
+        diagnostics: DiagnosticBag? = null, parameterName: string? = null) -> Evaluation {
+        let expression: ExpressionSyntax = clause?.Value else {
+            return default
+        }
+        if expression is DefaultExpressionSyntax {
+            return Evaluation(true, CreateParameterTypeDefaultValue(parameterType))
+        }
+
+        if TryEvaluateOptionNoneDefault(expression, parameterType, out let none) {
+            return Evaluation(true, none)
+        }
+        if TryEvaluateTargetTypedEnumDefault(expression, parameterType, out let member) {
+            return Evaluation(true, member)
+        }
+
+        var rawValue: object? = null
+        let constant = if let parent: Binder = context {
+            let binder = BlockBinder(parent.ContainingSymbol ?? parameterType, parent)
+            let bound = binder.BindExpression(expression)
+            var arithmeticError = false
+            for diagnostic in binder.Diagnostics.AsEnumerable() {
+                if diagnostic.Id is "RAV0374" or "RAV0375" {
+                    diagnostics?.Report(diagnostic)
+                    arithmeticError = true
+                }
+            }
+
+            if bound is BoundErrorExpression && arithmeticError {
+                return default
+            }
+            bound is not BoundErrorExpression && binder.TryEvaluateConstant(bound, expression, out rawValue)
+        } else {
+            ConstantValueEvaluator.TryEvaluate(expression, out rawValue)
+        }
+
+        if !constant {
+            diagnostics?.ReportParameterDefaultValueMustBeConstant(parameterName, expression.GetLocation())
+            return default
+        }
+        if ConstantValueEvaluator.TryConvert(parameterType, rawValue, out let converted) {
+            return Evaluation(true, converted)
+        }
+        if parameterType.TypeKind != TypeKind.Error {
+            diagnostics?.ReportParameterDefaultValueCannotConvert(parameterName,
+                parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), expression.GetLocation())
+        }
+        return default
+    }
+
+    private static func TryEvaluateOptionNoneDefault(expression: ExpressionSyntax, parameterType: TypeSymbol,
+        out value: object?) -> bool {
+        value = null
+        if expression is not MemberBindingExpressionSyntax { Name.Identifier.ValueText: OptionalFacts.NoneCaseName } {
+            return false
+        }
+        let optionType: NamedTypeSymbol = UnwrapParameterDefaultType(parameterType) else {
+            return false
+        }
+        if optionType.Name != OptionalFacts.TypeName || optionType.Arity != 1 ||
+            optionType.ContainingNamespace?.ToMetadataName() != "System" || optionType.TryGetUnion() is null {
+            return false
+        }
+        value = OptionNoneParameterDefaultValue.Instance
+        return true
+    }
+
+    private static func TryEvaluateTargetTypedEnumDefault(expression: ExpressionSyntax, parameterType: TypeSymbol,
+        out value: object?) -> bool {
+        value = null
+        let memberBinding: MemberBindingExpressionSyntax = expression else {
+            return false
+        }
+        let enumType: NamedTypeSymbol = GetParameterDefaultEnumType(parameterType) else {
+            return false
+        }
+        let memberName = memberBinding.Name.Identifier.ValueText
+        if string.IsNullOrEmpty(memberName) {
+            return false
+        }
+        for member in enumType.GetMembers(memberName) {
+            if member is FieldSymbol candidate && candidate.IsConst && candidate.ContainingType?.TypeKind == TypeKind.Enum {
+                return ConstantValueEvaluator.TryConvert(parameterType, candidate.GetConstantValue(), out value)
+            }
+        }
+        return false
+    }
+
+    private static func GetParameterDefaultEnumType(parameterType: TypeSymbol) -> NamedTypeSymbol? {
+        var current = UnwrapParameterDefaultType(parameterType)
+        if let nullable: NullableTypeSymbol = current {
+            current = UnwrapParameterDefaultType(nullable.UnderlyingType)
+        }
+        return if current is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType then enumType else null
+    }
+
+    private static func UnwrapParameterDefaultType(parameterType: TypeSymbol) -> TypeSymbol {
+        var current = parameterType
+        loop {
+            if current.IsAlias && current.UnderlyingSymbol is TypeSymbol alias {
+                current = alias
+                continue
+            }
+            if let literal: LiteralTypeSymbol = current {
+                current = literal.UnderlyingType
+                continue
+            }
+            return current
+        }
+    }
+
+    private static func CreateParameterTypeDefaultValue(parameterType: TypeSymbol) -> object? {
+        if parameterType.TypeKind == TypeKind.Error {
+            return null
+        }
+        let underlying = UnwrapParameterDefaultType(parameterType)
+        if underlying is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType {
+            return if ConstantValueEvaluator.TryConvert(enumType, 0, out let zero) then zero else null
+        }
+        if underlying is NullableTypeSymbol || !underlying.IsValueType {
+            return null
+        }
+        return match underlying.SpecialType {
+            SpecialType.System_Boolean => false
+            SpecialType.System_Char => '\0'
+            SpecialType.System_SByte => (sbyte)0
+            SpecialType.System_Byte => (byte)0
+            SpecialType.System_Int16 => (short)0
+            SpecialType.System_UInt16 => (ushort)0
+            SpecialType.System_Int32 => 0
+            SpecialType.System_UInt32 => (uint)0
+            SpecialType.System_Int64 => 0L
+            SpecialType.System_UInt64 => (ulong)0
+            SpecialType.System_Single => 0f
+            SpecialType.System_Double => 0d
+            SpecialType.System_Decimal => 0m
+            SpecialType.System_DateTime => DateTime()
+            _ => null
+        }
+    }
+}

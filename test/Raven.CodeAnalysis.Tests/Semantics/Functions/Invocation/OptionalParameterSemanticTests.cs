@@ -215,6 +215,32 @@ class Calculator {
         Assert.Equal(0, parameter.ExplicitDefaultValue);
     }
 
+    [Theory]
+    [InlineData("byte", (byte)0)]
+    [InlineData("long", 0L)]
+    public void EnumDefaultLiteralUsesUnderlyingStorage(string storage, object zero)
+    {
+        var source = $$"""
+            enum State : {{storage}} { Ready = 0 }
+
+            class Container {
+                static func Read(first: State = default, second: State = .Ready) -> State {
+                    return first
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var model = compilation.GetSemanticModel(tree);
+        var parameters = tree.GetRoot().DescendantNodes().OfType<ParameterSyntax>().ToArray();
+        Assert.Equal(2, parameters.Length);
+        foreach (var syntax in parameters)
+        {
+            var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(syntax));
+            Assert.True(parameter.HasExplicitDefaultValue);
+            Assert.Equal(zero, parameter.ExplicitDefaultValue);
+        }
+    }
+
     [Fact]
     public void Invocation_OmitsOptionalArgument_UsesTargetTypedEnumDefault()
     {

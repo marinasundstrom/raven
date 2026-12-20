@@ -179,7 +179,7 @@ class FunctionBinder : Binder
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
 
-            var defaultResult = TypeMemberBinder.ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 p,
                 type,
                 p.Identifier.ValueText,

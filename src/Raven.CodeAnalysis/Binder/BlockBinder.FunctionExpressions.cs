@@ -243,10 +243,10 @@ partial class BlockBinder : LambdaReturnServices
 
             var isMutable = refKind is RefKind.Ref or RefKind.Out;
 
-            var defaults = TypeMemberBinder.ParameterDefaultProcessingResult.None;
+            var defaults = default(ParameterDefaults.Evaluation);
             if (parameterSyntax.DefaultValue is not null)
             {
-                defaults = TypeMemberBinder.ProcessParameterDefault(parameterSyntax, parameterType,
+                defaults = ParameterDefaults.Process(parameterSyntax, parameterType,
                     GetLambdaParameterNameForDiagnostics(parameterSyntax, index), _diagnostics, ref seenOptionalParameter, lambdaBinder);
             }
             else if (seenOptionalParameter)

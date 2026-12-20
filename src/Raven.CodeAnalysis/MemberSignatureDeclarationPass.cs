@@ -821,8 +821,8 @@ internal static class MemberSignatureDeclarationPass
         var parameterType = parameterTypeOverride ?? (typeSyntax is null
             ? compilation.ErrorTypeSymbol
             : ResolveSkeletonType(semanticModel, typeSyntax, compilation.ErrorTypeSymbol, containingType, typeParameters));
-        var defaultEvaluation = TypeMemberBinder.EvaluateParameterDefaultValue(parameter, parameterType);
-        var hasExplicitDefaultValue = defaultEvaluation is { HasDefaultSyntax: true, Success: true };
+        var defaultEvaluation = ParameterDefaults.Evaluate(parameter.DefaultValue, parameterType);
+        var hasExplicitDefaultValue = defaultEvaluation.HasExplicitDefaultValue;
         var refKind = ParameterSyntaxUtilities.GetRefKind(parameter);
         var scopedKind = ParameterSyntaxUtilities.GetScopedKind(parameter);
         if (scopedKind == ScopedKind.ScopedValue &&
@@ -843,9 +843,9 @@ internal static class MemberSignatureDeclarationPass
             [parameter.GetReference()],
             refKind,
             hasExplicitDefaultValue,
-            hasExplicitDefaultValue ? defaultEvaluation.Value : null,
+            defaultEvaluation.ExplicitDefaultValue,
             isMutable: refKind is RefKind.Ref or RefKind.Out,
-            isVarParams: TypeMemberBinder.IsVarParamsSyntax(parameter),
+            isVarParams: ParameterDefaults.IsVarParamsSyntax(parameter),
             scopedKind: scopedKind,
             macroRole: macroRole);
     }

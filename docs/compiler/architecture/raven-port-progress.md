@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port parameter defaults and preserve enum storage types (2026-12-20)
+
+Extracted ParameterDefaults from TypeMemberBinder for shared use by member
+signatures, local functions, lambdas, primary constructors and union fields.
+Both implementations use a readonly record struct to distinguish a missing
+default from an explicit null. They share the diagnostic and conversion
+path while preserving optional ordering and the variadic exception.
+
+Before the fix, default for byte- and long-backed enum parameters returned
+a boxed Int32. Both new tests now get the same underlying type for default
+and a named zero-valued member. The 239 focused cases matched by name and
+passed on both C# and the .NET hybrid. The hybrid ran all four parameter
+default entry points in IL-verified Raven code, adapting the two result
+fields back to the host record. All 7,426 C# parity cases passed. The
+neoCLR coverage used host references for semantic queries.
+
 ## Port fast lambda parameter queries and preserve constant defaults (2026-12-20)
 
 Ported early parameter lookup, callable signature projection and available

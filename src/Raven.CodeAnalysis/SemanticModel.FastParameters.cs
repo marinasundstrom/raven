@@ -78,9 +78,9 @@ public partial class SemanticModel
         if (parameterSyntax.DefaultValue is { } clause)
         {
             var context = clause.Value is LiteralExpressionSyntax ? null : GetBinderForIncrementalSemanticQuery(functionExpression);
-            var evaluated = TypeMemberBinder.EvaluateParameterDefaultValue(clause, parameterType, context);
-            hasExplicitDefaultValue = evaluated.Success;
-            explicitDefaultValue = evaluated.Value;
+            var evaluated = ParameterDefaults.Evaluate(clause, parameterType, context);
+            hasExplicitDefaultValue = evaluated.HasExplicitDefaultValue;
+            explicitDefaultValue = evaluated.ExplicitDefaultValue;
         }
 
         var containingSymbol = TryGetAvailableContainingSymbol(functionExpression) ?? Compilation.GlobalNamespace;
