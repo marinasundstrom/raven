@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable frame value reads (2026-12-20)
+
+Moved local, parameter, self and implicit base reads into LinearBodyFrame
+in C# and Raven. Captures take precedence over local and argument slots.
+The driver retains explicit base receiver evaluation and the virtual slot
+capability check. Argument lookup first scans for the parameter object,
+avoiding repeated ordinal searches during structural comparison. Equivalent
+symbols still use the symbol comparer when identity lookup misses.
+
+On .NET 11, 204 focused C# cases and 7,368 C# parity cases passed.
+All ten new C# tests also passed against the isolated Raven frame.
+The hybrid compiler passed the 194 baseline cases with 154 references
+redirected. Both Raven component builds passed IL verification.
+These runs did not execute native neoCLR or rebuild Raven with itself.
+
 ## Portable scalar literals and constant fields (2026-12-20)
 
 Ported scalar literal and constant field lowering to LinearConstants.

@@ -143,24 +143,12 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 var nestedParameter = unsupportedCreation.Constructor.Parameters.Select(p => p.Type).OfType<NamedTypeSymbol>().FirstOrDefault(t => t.ContainingType is not null);
                 return Reject("constructor " + unsupportedCreation.Constructor.ContainingType?.ToDisplayString() + "." + unsupportedCreation.Constructor.ToDisplayString() +
                     (nestedParameter is null ? "" : " with nested parameter type " + nestedParameter.ContainingType!.ToDisplayString() + "." + nestedParameter.MetadataName), Syntax(expression));
-            case BoundSelfExpression capturedSelf when frame.ReceiverIndex(capturedSelf.Type) is var selfIndex && selfIndex >= 0:
-                Add(LinearInstructionKind.LoadCapture, Syntax(expression), selfIndex);
+            case BoundSelfExpression { Type: { } selfType } when frame.TryLoadSelf(selfType, instructions, Syntax(expression)):
                 return true;
             case BoundBaseExpression { Receiver: { } receiver } when capabilities?.AllowsClassVirtualSlots == true:
                 return LowerValue(receiver);
-            case BoundBaseExpression capturedBase when capabilities?.AllowsClassVirtualSlots == true &&
-                frame.BaseReceiverIndex(capturedBase.Type) is var baseCapture && baseCapture >= 0:
-                Add(LinearInstructionKind.LoadCapture, Syntax(expression), baseCapture);
-                return true;
-            case BoundBaseExpression baseReceiver when !frame.IsStatic && capabilities?.AllowsClassVirtualSlots == true &&
-                SymbolEqualityComparer.Default.Equals(baseReceiver.Type, source.ContainingType?.BaseType):
-                Add(LinearInstructionKind.Receiver, Syntax(expression)); return true;
-            case BoundSelfExpression self when !frame.IsStatic &&
-                (SymbolEqualityComparer.Default.Equals(self.Type, source.ContainingType) ||
-                 self.Type is NamedTypeSymbol selfType && source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol owner &&
-                 SymbolEqualityComparer.Default.Equals(selfType.OriginalDefinition, owner)):
-                Add(LinearInstructionKind.Receiver, Syntax(expression));
-                if (self.Type.IsValueType) instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: self.Type));
+            case BoundBaseExpression { Type: { } baseType } when capabilities?.AllowsClassVirtualSlots == true &&
+                frame.TryLoadBase(baseType, instructions, Syntax(expression)):
                 return true;
             case BoundFieldAccess field:
                 return LowerFieldValue(field, field.Field, field.Receiver);
@@ -228,14 +216,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 LinearConstants.TryScalar(literal.Value, literal.Type, capabilities, instructions, Syntax(expression)):
                 return true;
             case BoundLocalAccess local:
-                var captureIndex = frame.CaptureIndex(local.Local);
-                if (captureIndex >= 0)
-                {
-                    Add(LinearInstructionKind.LoadCapture, Syntax(expression), captureIndex);
-                    return true;
-                }
-                if (!locals.TryGetSlot(local.Local, out var slot)) return Reject("undeclared local", Syntax(expression));
-                Add(LinearInstructionKind.LoadLocal, Syntax(expression), slot); return true;
+                var localSyntax = Syntax(local);
+                return frame.TryLoadLocal(local.Local, locals, instructions, localSyntax) ||
+                    Reject("undeclared local", localSyntax);
             case BoundAddressOfExpression address:
                 return LowerReference(address);
             case BoundDereferenceExpression dereference:
@@ -243,18 +226,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: dereference.ElementType));
                 return true;
             case BoundParameterAccess parameter:
-                var parameterCaptureIndex = frame.CaptureIndex(parameter.Parameter);
-                if (parameterCaptureIndex >= 0)
-                {
-                    Add(LinearInstructionKind.LoadCapture, Syntax(expression), parameterCaptureIndex);
-                    return true;
-                }
-                var index = frame.ArgumentIndex(parameter.Parameter);
-                if (index < 0) return Reject("captured parameter", Syntax(expression));
-                Add(LinearInstructionKind.Argument, Syntax(expression), index);
-                if (parameter.Parameter.RefKind is RefKind.Ref or RefKind.Out)
-                    instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: parameter.Parameter.Type));
-                return true;
+                var parameterSyntax = Syntax(parameter);
+                return frame.TryLoadParameter(parameter.Parameter, instructions, parameterSyntax) ||
+                    Reject("captured parameter", parameterSyntax);
             case BoundUnaryExpression { Operator.OperatorKind: BoundUnaryOperatorKind.LogicalNot } unary:
                 if (!LowerValue(unary.Operand)) return false;
                 Add(LinearInstructionKind.Not, Syntax(expression)); return true;

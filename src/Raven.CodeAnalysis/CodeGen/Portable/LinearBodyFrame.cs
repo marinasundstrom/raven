@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
@@ -20,7 +21,12 @@ internal readonly struct LinearBodyFrame
 
     internal int ArgumentIndex(ParameterSymbol parameter)
     {
-        var ordinal = _source.Parameters.IndexOf(parameter, SymbolEqualityComparer.Default);
+        var parameters = _source.Parameters;
+        // Structural comparison can itself scan both parameter lists for ordinals.
+        for (var i = 0; i < parameters.Length; i++)
+            if (ReferenceEquals(parameters[i], parameter))
+                return IsStatic ? i : i + 1;
+        var ordinal = parameters.IndexOf(parameter, SymbolEqualityComparer.Default);
         return ordinal < 0 || IsStatic ? ordinal : ordinal + 1;
     }
 
@@ -42,6 +48,64 @@ internal readonly struct LinearBodyFrame
                 SymbolEqualityComparer.Default.Equals(owner.BaseType, baseType))
                 return i;
         return -1;
+    }
+
+    private static bool TryLoadCapture(int index, LinearBodyBuilder builder, SyntaxNode syntax)
+    {
+        if (index < 0)
+            return false;
+        builder.Emit(LinearInstructionKind.LoadCapture, syntax, index);
+        return true;
+    }
+
+    internal bool TryLoadLocal(LocalSymbol local, LinearBodyLocals locals, LinearBodyBuilder builder, SyntaxNode syntax)
+    {
+        if (TryLoadCapture(CaptureIndex(local), builder, syntax))
+            return true;
+        if (!locals.TryGetSlot(local, out var slot))
+            return false;
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot);
+        return true;
+    }
+
+    internal bool TryLoadParameter(ParameterSymbol parameter, LinearBodyBuilder builder, SyntaxNode syntax)
+    {
+        if (TryLoadCapture(CaptureIndex(parameter), builder, syntax))
+            return true;
+        var index = ArgumentIndex(parameter);
+        if (index < 0)
+            return false;
+        builder.Emit(LinearInstructionKind.Argument, syntax, index);
+        if (parameter.RefKind is RefKind.Ref or RefKind.Out)
+            builder.Add(new(LinearInstructionKind.LoadIndirect, syntax, Type: parameter.Type));
+        return true;
+    }
+
+    internal bool TryLoadSelf(TypeSymbol type, LinearBodyBuilder builder, SyntaxNode syntax)
+    {
+        if (TryLoadCapture(ReceiverIndex(type), builder, syntax))
+            return true;
+        if (IsStatic)
+            return false;
+        var owner = _source.ContainingType;
+        if (!SymbolEqualityComparer.Default.Equals(type, owner) &&
+            (owner is not SynthesizedAsyncStateMachineTypeSymbol || type is not NamedTypeSymbol named ||
+                !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, owner)))
+            return false;
+        builder.Emit(LinearInstructionKind.Receiver, syntax);
+        if (type.IsValueType)
+            builder.Add(new(LinearInstructionKind.LoadIndirect, syntax, Type: type));
+        return true;
+    }
+
+    internal bool TryLoadBase(TypeSymbol type, LinearBodyBuilder builder, SyntaxNode syntax)
+    {
+        if (TryLoadCapture(BaseReceiverIndex(type), builder, syntax))
+            return true;
+        if (IsStatic || !SymbolEqualityComparer.Default.Equals(type, _source.ContainingType?.BaseType))
+            return false;
+        builder.Emit(LinearInstructionKind.Receiver, syntax);
+        return true;
     }
 
     internal static BoundBlockStatement FunctionBlock(BoundFunctionExpression function)
