@@ -95,10 +95,12 @@ public sealed class NeoClrProfileTests
         Assert.Equal(SpecialType.System_Char, dotnet.ResolvePredefinedType(type).SpecialType);
     }
 
-    [Theory]
-    [InlineData("SourceTasks", "SourceTasks", true)]
-    [InlineData("SourceTasks", "OtherTasks", false)]
-    public void ExplicitAsyncProviderCanOwnSourceDeclarations(string assemblyName, string provider, bool selected)
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("SourceTasks", true, true)]
+    [InlineData("SourceTasks", true, false)]
+    [InlineData("OtherTasks", false, true)]
+    [InlineData("OtherTasks", false, false)]
+    public void ExplicitAsyncProviderCanOwnSourceDeclarations(string provider, bool selected, bool metadataFirst)
     {
         var syntax = SyntaxTree.ParseText("""
             namespace System.Concurrency.Tasks {
@@ -111,21 +113,30 @@ public sealed class NeoClrProfileTests
             """);
         var options = CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
             .WithMetadataImportOptions(new MetadataImportOptions("System.Runtime").WithAsyncAssemblyName(provider));
-        var compilation = Compilation.Create(assemblyName, [syntax], TestMetadataReferences.Default, options);
-        foreach (var special in new[] {
-            SpecialType.System_Threading_Tasks_Task_T,
-            SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T,
-            SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine })
+        var compilation = Compilation.Create("SourceTasks", [syntax], TestMetadataReferences.Default, options);
+        var contracts = new[]
         {
+            (SpecialType.System_Threading_Tasks_Task_T, "System.Concurrency.Tasks.Task`1"),
+            (SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1"),
+            (SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine, "System.Runtime.CompilerServices.AsyncStateMachine")
+        };
+        foreach (var (special, name) in contracts)
+        {
+            var byName = metadataFirst ? compilation.GetTypeByMetadataName(name) : null;
             var type = compilation.GetSpecialType(special);
+            if (!metadataFirst)
+                byName = compilation.GetTypeByMetadataName(name);
+
             if (selected)
             {
                 Assert.Equal(special, type.SpecialType);
                 Assert.Same(compilation.Assembly, type.ContainingAssembly);
+                Assert.Same(type, byName);
             }
             else
             {
                 Assert.Equal(TypeKind.Error, type.TypeKind);
+                Assert.Null(byName);
             }
         }
     }

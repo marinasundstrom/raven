@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- With an explicit neoCLR async provider, metadata-name lookup now
+  agrees with special-type lookup for the generic task, its builder and
+  the state-machine interface. A same-named source declaration can no
+  longer substitute for a missing provider.
+
 - Constant argument conversion now uses checked arithmetic when a binder
   has no semantic model. Both .NET and neoCLR can classify these arguments
   without a null reference exception.

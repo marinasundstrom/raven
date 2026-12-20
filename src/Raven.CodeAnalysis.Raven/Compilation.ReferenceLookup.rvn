@@ -14,6 +14,16 @@ public open partial class Compilation {
     private readonly field _preferredMetadataTypeCache: ConcurrentDictionary<PreferredTypeKey, NamedTypeSymbol?> =
         ConcurrentDictionary<PreferredTypeKey, NamedTypeSymbol?>()
 
+    internal func TryGetMetadataReferenceTypeByMetadataName(currentNamespace: NamespaceSymbol, metadataName: string) -> NamedTypeSymbol? {
+        EnsureSetup()
+        return LookupReferenceType(currentNamespace, metadataName)
+    }
+
+    internal func TryGetMetadataReferenceTypeByMetadataName(metadataName: string) -> NamedTypeSymbol? {
+        EnsureSetup()
+        return LookupReferenceType(metadataName)
+    }
+
     internal func LookupReferenceType(currentNamespace: NamespaceSymbol, metadataName: string) -> NamedTypeSymbol? {
         let qualified = NamespaceSymbolExtensions.QualifyName(currentNamespace, metadataName)
         return if qualified == metadataName {

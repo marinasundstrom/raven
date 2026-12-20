@@ -5949,6 +5949,12 @@ assembly. Missing ownership never selects a provider. The recognized names are
 `System.Concurrency.Tasks.Task<T>`, `System.Runtime.CompilerServices.AsyncStateMachine`
 and `System.Runtime.CompilerServices.AsyncTaskMethodBuilder<T>`.
 
+After setup, ordinary metadata-name lookup honors this selection for all
+three runtime names. If a selected type is missing, the compiler returns
+no metadata match even when an unrelated assembly defines that name.
+The special-type API retains its error symbol. Source-core precedence
+and explicit reference-only searches retain their existing rules.
+
 The neoCLR source Array provider projects a rank-one array onto the configured
 iteration shape only when the shape resolves to a one-parameter class in the
 selected assembly. Ordinary .NET source types bypass both projections. This

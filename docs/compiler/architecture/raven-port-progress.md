@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect special-type and metadata lookup to the Raven compilation (2026-12-20)
+
+Ported the public and scoped metadata queries, reference-only entry points,
+primitive member provider and special-type lookup. Local macro initialization
+and metadata lookup now share signature compilation setup. Both compiler
+sources respect the selected neoCLR async provider when resolving runtime
+types by metadata name.
+
+The .NET 11 baseline passed 194 focused cases. Five new cases failed before
+the repair, including both query orders with a different async owner.
+The C# and IL-verified hybrid runs passed the same 267 focused and 7,455
+parity cases. The hybrid executed Raven lookup and policy code alongside
+the conversion adapters. It used the Raven signature compilation helper
+with C# macro initialization, compilation construction, declaration phases,
+setup and target services. These checks cover .NET and neoCLR configuration
+on a .NET host. Native execution and a standalone self-build remain open.
+
 ## Connect compilation conversion policy to the Raven classifier (2026-12-20)
 
 The Raven compilation now owns its classifier and supplies conversion

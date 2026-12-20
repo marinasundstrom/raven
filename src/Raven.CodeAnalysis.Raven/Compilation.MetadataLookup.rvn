@@ -18,7 +18,7 @@ internal interface MetadataTypeLookupServices : SourceTypeLookupServices {
     func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
 }
 
-public open partial class Compilation {
+public open partial class Compilation : MetadataTypeLookupServices {
     private readonly record struct ScopedTypeKey(NamespaceName: string, MetadataName: string)
 
     private readonly field _metadataTypeCache: ConcurrentDictionary<string, NamedTypeSymbol?> =
@@ -26,6 +26,43 @@ public open partial class Compilation {
 
     private readonly field _scopedMetadataTypeCache: ConcurrentDictionary<ScopedTypeKey, NamedTypeSymbol?> =
         ConcurrentDictionary<ScopedTypeKey, NamedTypeSymbol?>()
+
+    val SourceTypeLookupServices.Runtime: CliRuntimeContract => _target.RuntimeContract
+
+    val MetadataTypeLookupServices.IsDeclaringSourceTypes: bool => _isDeclaringSourceTypes
+
+    func SourceTypeLookupServices.LookupSourceType(name: string, typesOnly: bool) -> NamedTypeSymbol? {
+        if typesOnly {
+            EnsureSourceTypeDeclarationsDeclared()
+        } else {
+            EnsureSourceTypesInitialized()
+        }
+        return Assembly.GetTypeByMetadataName(name)
+    }
+
+    func MetadataTypeLookupServices.LookupMacroType(name: string) -> NamedTypeSymbol? {
+        EnsureMacroSignatureCompilation()
+        return _macroSignatureCompilation?.GetTypeByMetadataName(name)
+    }
+
+    private func EnsureSourceTypesInitialized() {
+        EnsureSourceDeclarationsDeclared()
+    }
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol? {
+        EnsureSetup()
+        return LookupMetadataType(self, metadataName)
+    }
+
+    internal func GetTypeByMetadataName(currentNamespace: NamespaceSymbol, metadataName: string) -> NamedTypeSymbol? {
+        EnsureSetup()
+        return LookupMetadataType(self, currentNamespace, metadataName)
+    }
+
+    internal func GetTypeByMetadataName(metadataName: string, preferredAssembly: string) -> NamedTypeSymbol? {
+        EnsureSetup()
+        return LookupMetadataType(self, metadataName, preferredAssembly)
+    }
 
     internal func LookupMetadataType(services: MetadataTypeLookupServices, metadataName: string) -> NamedTypeSymbol? {
         // A provider can query its dependencies before there is a source module.

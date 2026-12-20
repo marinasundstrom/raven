@@ -1,3 +1,12 @@
+> **Async provider lookup, 2026-12-20.** When neoCLR selects an async
+> library, the compiler resolves metadata names for the generic task,
+> builder and state-machine interface through the same provider as the
+> special-type API. The target contract supplies the names. A missing
+> owner leaves the type unresolved. This happens before emission and
+> changes neither CLI encoding nor native metadata. MetadataTypeLookupTests
+> and NeoClrProfileTests cover missing and selected providers on the .NET
+> host, including both query orders.
+
 > **Conditional builder chains, 2026-12-20.** The portable emitter uses
 > the bound case test and payload getter when the receiver, successful
 > member and overall expression share one Result or Optional type. It

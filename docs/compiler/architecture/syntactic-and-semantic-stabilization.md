@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## neoCLR async provider identity (2026-12-20)
+
+With `SourceTasks` defining the runtime names and `OtherTasks` selected
+as the async library, `GetSpecialType` returned an error while ordinary
+metadata lookup found the local task. Both query orders reproduced the
+mismatch. The C# and Raven metadata policies now recognize the runtime
+names of all three async contracts when an owner is configured. The
+existing special-type resolver decides which declarations qualify.
+
+`MetadataTypeLookupTests` checks each selected symbol and missing-provider
+result. `NeoClrProfileTests` compares the two public APIs against source
+declarations, including the case where the source is the selected owner.
+
 ## Constant conversion without a semantic model (2026-12-20)
 
 A global binder can resolve symbols without an associated syntax tree.

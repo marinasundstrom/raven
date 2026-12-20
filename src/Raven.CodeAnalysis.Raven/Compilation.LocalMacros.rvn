@@ -21,16 +21,24 @@ public open partial class Compilation {
 
     internal val MacroPartitionDiagnostics: ImmutableArray<Diagnostic> { get; private set; } = ImmutableArray<Diagnostic>.Empty
 
+    private func EnsureMacroSignatureCompilation(references: MetadataReference[]? = null) {
+        if _macroSignatureCompilation is not null || MacroSyntaxTrees.Length == 0 {
+            return
+        }
+
+        _macroSignatureCompilation = Compilation(
+            "${AssemblyName}.MacroSignatures", MacroSyntaxTrees, [], references ?? EnsureMacroContractsReference(_references),
+            _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
+    }
+
     internal func InitializeLocalMacros(services: LocalMacroCompilationServices) -> MacroReference? {
         if MacroSyntaxTrees.Length == 0 {
             return null
         }
 
         let references = EnsureMacroContractsReference(_references)
-        let signatures = _macroSignatureCompilation ?? Compilation(
-            "${AssemblyName}.MacroSignatures", MacroSyntaxTrees, [], references,
-            _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
-        _macroSignatureCompilation = signatures
+        EnsureMacroSignatureCompilation(references)
+        let signatures = _macroSignatureCompilation!
         if !RequiresLocalMacroActivation() {
             MacroPartitionDiagnostics = RewriteLocalMacroDependencyCycles(
                 services, services.GetDiagnostics(signatures, null))

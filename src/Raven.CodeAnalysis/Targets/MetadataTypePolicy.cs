@@ -29,6 +29,17 @@ internal static class MetadataTypePolicy
                 if (runtime.GetSpecialTypeMetadataName(special) == name)
                     return special;
 
+        // An explicitly selected async owner also controls lookup by metadata name.
+        if (imports?.AsyncAssemblyName is not null)
+        {
+            if (runtime.GetSpecialTypeMetadataName(SpecialType.System_Threading_Tasks_Task_T) == name)
+                return SpecialType.System_Threading_Tasks_Task_T;
+            if (runtime.GetSpecialTypeMetadataName(SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T) == name)
+                return SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T;
+            if (runtime.GetSpecialTypeMetadataName(SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine) == name)
+                return SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine;
+        }
+
         return SpecialType.None;
     }
 }

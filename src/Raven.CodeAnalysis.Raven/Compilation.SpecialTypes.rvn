@@ -13,9 +13,28 @@ internal interface SpecialTypeLookupServices : SourceTypeLookupServices {
     func EnsureObjectRootDeclared() -> bool
 }
 
-public open partial class Compilation {
+public open partial class Compilation : SpecialTypeLookupServices {
     private readonly field _specialTypeCache: ConcurrentDictionary<SpecialType, NamedTypeSymbol> =
         ConcurrentDictionary<SpecialType, NamedTypeSymbol>()
+
+    val SpecialTypeLookupServices.MissingSpecialType: NamedTypeSymbol => (NamedTypeSymbol)ErrorTypeSymbol
+
+    func SpecialTypeLookupServices.EnsureObjectRootDeclared() -> bool {
+        if IsSetupComplete {
+            EnsureSourceTypeDeclarationsDeclared()
+        }
+        return _sourceTypeDeclarationsDeclared
+    }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol {
+        EnsureSetup()
+        return LookupSpecialType(self, specialType)
+    }
+
+    internal func GetPrimitiveMemberProvider(specialType: SpecialType) -> NamedTypeSymbol {
+        EnsureSetup()
+        return LookupPrimitiveMemberProvider(self, specialType)
+    }
 
     internal func LookupSpecialType(services: SpecialTypeLookupServices, specialType: SpecialType) -> NamedTypeSymbol {
         if specialType == SpecialType.System_Unit {

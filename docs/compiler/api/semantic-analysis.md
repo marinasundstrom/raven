@@ -254,6 +254,12 @@ may query types before the source module exists. Such a query searches
 only already loaded references. The compiler repeats the lookup once
 setup completes, so early results cannot hide a later declaration.
 
+**neoCLR only.** When `AsyncAssemblyName` selects a provider, metadata-name
+and special-type queries resolve the same task, builder and state-machine
+symbols. If the selected declaration is unavailable, `GetTypeByMetadataName`
+returns null and `GetSpecialType` returns an error type. Query order does
+not change which assembly owns a declaration.
+
 ## Accessing semantic models
 
 `GetSemanticModel` materializes a `SemanticModel` for a specific tree. The

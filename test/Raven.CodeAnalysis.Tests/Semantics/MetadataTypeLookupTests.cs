@@ -83,12 +83,15 @@ public sealed class MetadataTypeLookupTests
     [Theory, Trait("Target", "NeoCLR")]
     [InlineData(SpecialType.System_Object, "System.Object")]
     [InlineData(SpecialType.System_Int32, "System.Int32")]
+    [InlineData(SpecialType.System_Threading_Tasks_Task_T, "System.Concurrency.Tasks.Task`1")]
+    [InlineData(SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1")]
+    [InlineData(SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine, "System.Runtime.CompilerServices.AsyncStateMachine")]
     public void NeoClrSelectedOwnersOverrideOrdinaryLookupAndDoNotLeakErrorTypes(SpecialType kind, string name)
     {
         var imports = new MetadataImportOptions("Core", new Dictionary<SpecialType, string>
         {
             [SpecialType.System_Int32] = "Numbers"
-        }).WithObjectAssemblyName("Root");
+        }).WithObjectAssemblyName("Root").WithAsyncAssemblyName("Tasks");
         var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(imports);
         var compilation = Compilation.Create("Test", options);
         compilation.EnsureSetup(new CompilationSetupTests.Services());
