@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable vector access and literal classification (2026-12-20)
+
+Ported array storage checks, single-index selection, System.Index offset
+resolution and receiver preservation, and literal classification. Reuse
+indexed storage and resolve the receiver storage once. A lazy literal is
+materialized once and a second index ends enumeration immediately.
+
+On .NET 11, 343 focused tests and 7,215 C# parity cases passed. The isolated
+Raven component passed 104 tests. A temporary compiler copy with 251 calls
+redirected to Raven helpers passed 263 tests including Index and range
+execution. Both Raven assemblies passed ILVerify. No native neoCLR run.
+
 ## Preserve widening casts that affect the expression type (2026-12-20)
 
 The range port exposed an unsafe RAV1508 code fix. Removing the cast from

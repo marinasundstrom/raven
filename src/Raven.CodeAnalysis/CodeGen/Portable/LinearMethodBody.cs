@@ -1060,44 +1060,38 @@ internal sealed class LinearMethodBody(
             foreach (var argument in arguments) if (!LowerValue(argument)) return false;
             return true;
         }
-        bool SupportedArray(TypeSymbol type) => type is ArrayTypeSymbol && TryType(type, false, out var array) &&
-            (capabilities is null || capabilities.Allows(array));
+        bool SupportedArray(TypeSymbol type) => LinearArrays.TryStorage(bodyTypes, type, out _);
+
         bool ArrayReceiverAndIndex(BoundArrayAccessExpression access)
         {
-            var indices = access.Indices.ToArray();
-            if (!SupportedArray(access.Receiver.Type) || indices.Length != 1)
+            if (!LinearArrays.TryStorage(bodyTypes, access.Receiver.Type, out var storage) ||
+                LinearArrays.SingleIndex(access.Indices) is not { } index)
                 return Reject("only supported vectors with one index", Syntax(access));
-            var index = indices[0];
             if (index.Type.SpecialType == SpecialType.System_Int32)
                 return LowerValue(access.Receiver) && LowerValue(index);
+
+            var syntax = Syntax(access);
             if (index is BoundIndexExpression direct)
             {
                 if (!LowerValue(access.Receiver)) return false;
                 if (direct.IsFromEnd)
                 {
-                    Add(LinearInstructionKind.Duplicate, Syntax(access));
-                    Add(LinearInstructionKind.ArrayLength, Syntax(access));
+                    Add(LinearInstructionKind.Duplicate, syntax);
+                    Add(LinearInstructionKind.ArrayLength, syntax);
                 }
                 if (!LowerValue(direct.Value)) return false;
-                if (direct.IsFromEnd) Add(LinearInstructionKind.Subtract, Syntax(access));
+                if (direct.IsFromEnd) Add(LinearInstructionKind.Subtract, syntax);
                 return true;
             }
-            if (index.Type is not NamedTypeSymbol indexType || indexType.ToFullyQualifiedMetadataName() != "System.Index" ||
-                indexType.GetMembers("GetOffset").OfType<MethodSymbol>().FirstOrDefault(m => !m.IsStatic &&
-                    m.Parameters is [{ Type.SpecialType: SpecialType.System_Int32 }] &&
-                    m.ReturnType.SpecialType == SpecialType.System_Int32) is not { } getOffset || !memberAccess.SupportsInstanceCall(getOffset) ||
-                !TryType(access.Receiver.Type, false, out var arrayType))
-                return Reject("only Int32 or System.Index vector indexes", Syntax(access));
+            if (LinearArrays.OffsetMethod(index.Type) is not { } getOffset || !memberAccess.SupportsInstanceCall(getOffset))
+                return Reject("only Int32 or System.Index vector indexes", syntax);
             if (!LowerValue(access.Receiver)) return false;
-            var arraySlot = locals.Reserve(arrayType);
-            Add(LinearInstructionKind.Duplicate, Syntax(access));
-            Add(LinearInstructionKind.StoreLocal, Syntax(access), arraySlot);
-            if (!TemporaryReceiver(index, Syntax(access))) return false;
-            Add(LinearInstructionKind.LoadLocal, Syntax(access), arraySlot);
-            Add(LinearInstructionKind.ArrayLength, Syntax(access));
-            Add(LinearBodyMembers.InstanceCallKind(getOffset), Syntax(access), method: getOffset);
+            var slot = LinearArrays.SaveReceiver(instructions, locals, storage, syntax);
+            if (!TemporaryReceiver(index, syntax)) return false;
+            LinearArrays.EmitOffset(instructions, slot, getOffset, syntax);
             return true;
         }
+
         bool ArrayElementAddress(BoundArrayAccessExpression access)
         {
             if (capabilities?.AllowsManagedReferences != true ||
@@ -1110,16 +1104,14 @@ internal sealed class LinearMethodBody(
 
         bool ArrayLiteral(ArrayTypeSymbol type, IEnumerable<BoundExpression> values, SyntaxNode syntax)
         {
-            var elements = values.ToArray();
-            if (elements is [BoundCollectionComprehensionExpression comprehension])
+            var elements = LinearArrays.LiteralElements(values, out var comprehension);
+            if (comprehension is not null)
                 return ConstantRangeArray(type, comprehension, syntax);
-            if (elements is [BoundSpreadElement { Expression: BoundCollectionComprehensionExpression spreadComprehension }])
-                return ConstantRangeArray(type, spreadComprehension, syntax);
-            if (elements.Any(e => e is BoundSpreadElement or BoundCollectionComprehensionExpression))
+            if (elements is null)
                 return Reject("array spreads/mixed comprehensions", syntax);
-            Add(LinearInstructionKind.Constant, syntax, elements.Length);
+            Add(LinearInstructionKind.Constant, syntax, elements.Count);
             instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: type.ElementType));
-            for (int i = 0; i < elements.Length; i++)
+            for (int i = 0; i < elements.Count; i++)
             {
                 Add(LinearInstructionKind.Duplicate, syntax);
                 Add(LinearInstructionKind.Constant, syntax, i);

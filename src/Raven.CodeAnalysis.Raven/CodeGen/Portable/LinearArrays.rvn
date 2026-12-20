@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LinearArrays {
+    internal static func TryStorage(types: LinearBodyTypes, type: TypeSymbol, out storage: EmissionType) -> bool {
+        storage = default
+        return type is ArrayTypeSymbol && types.TryType(type, false, out storage) &&
+            types.Capabilities?.Allows(storage) != false
+    }
+
+    internal static func SingleIndex(indices: IEnumerable<BoundExpression>) -> BoundExpression? {
+        if let list: IReadOnlyList<BoundExpression> = indices {
+            return if list.Count == 1 { list[0] } else { null }
+        }
+
+        var index: BoundExpression? = null
+        for item in indices {
+            if index is not null {
+                return null
+            }
+            index = item
+        }
+        return index
+    }
+
+    internal static func OffsetMethod(type: TypeSymbol) -> MethodSymbol? {
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        if named.ToFullyQualifiedMetadataName() != "System.Index" {
+            return null
+        }
+
+        for member in named.GetMembers("GetOffset") {
+            if member is MethodSymbol { IsStatic: false } method &&
+                method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
+                method.ReturnType.SpecialType == SpecialType.System_Int32 {
+                return method
+            }
+        }
+        return null
+    }
+
+    // Keep the receiver for element access and save a copy for GetOffset(length).
+    internal static func SaveReceiver(builder: LinearBodyBuilder, locals: LinearBodyLocals, storage: EmissionType, syntax: SyntaxNode) -> int {
+        let slot = locals.Reserve(storage)
+        builder.Emit(LinearInstructionKind.Duplicate, syntax)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, slot)
+        return slot
+    }
+
+    internal static func EmitOffset(builder: LinearBodyBuilder, slot: int, method: MethodSymbol, syntax: SyntaxNode) -> unit {
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot)
+        builder.Emit(LinearInstructionKind.ArrayLength, syntax)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(method), syntax, method: method)
+    }
+
+    // Only a standalone comprehension (possibly spread) has its own range plan.
+    internal static func LiteralElements(values: IEnumerable<BoundExpression>,
+        out comprehension: BoundCollectionComprehensionExpression?) -> IReadOnlyList<BoundExpression>? {
+        comprehension = null
+        let elements: IReadOnlyList<BoundExpression> = values as IReadOnlyList<BoundExpression> ?? values.ToArray()
+        for i in 0..elements.Count {
+            let item = elements[i]
+            if item is not (BoundSpreadElement or BoundCollectionComprehensionExpression) {
+                continue
+            }
+            if elements.Count == 1 {
+                let value = if let spread: BoundSpreadElement = item { spread.Expression } else { item }
+                comprehension = value as BoundCollectionComprehensionExpression
+            }
+            return null
+        }
+        return elements
+    }
+}
