@@ -7806,8 +7806,8 @@ public partial class SemanticModel
     internal SourceNamedTypeSymbol GetClassSymbol(TypeDeclarationSyntax node)
         => Compilation.GetClassSymbol(node);
 
-    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, out SourceNamedTypeSymbol symbol)
-        => Compilation.TryGetClassSymbol(node, out symbol!);
+    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, [NotNullWhen(true)] out SourceNamedTypeSymbol? symbol)
+        => Compilation.TryGetClassSymbol(node, out symbol);
 
     internal void RegisterUnionSymbol(UnionDeclarationSyntax node, SourceUnionSymbol symbol)
         => Compilation.RegisterUnionSymbol(node, symbol);
@@ -7815,8 +7815,8 @@ public partial class SemanticModel
     internal SourceUnionSymbol GetUnionSymbol(UnionDeclarationSyntax node)
         => Compilation.GetUnionSymbol(node);
 
-    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, out SourceUnionSymbol symbol)
-        => Compilation.TryGetUnionSymbol(node, out symbol!);
+    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionSymbol? symbol)
+        => Compilation.TryGetUnionSymbol(node, out symbol);
 
     internal void RegisterUnionCaseSymbol(CaseDeclarationSyntax node, SourceUnionCaseTypeSymbol symbol)
         => Compilation.RegisterUnionCaseSymbol(node, symbol);
@@ -7824,6 +7824,6 @@ public partial class SemanticModel
     internal SourceUnionCaseTypeSymbol GetUnionCaseSymbol(CaseDeclarationSyntax node)
         => Compilation.GetUnionCaseSymbol(node);
 
-    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, out SourceUnionCaseTypeSymbol symbol)
-        => Compilation.TryGetUnionCaseSymbol(node, out symbol!);
+    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionCaseTypeSymbol? symbol)
+        => Compilation.TryGetUnionCaseSymbol(node, out symbol);
 }

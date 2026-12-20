@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func GetDeclaredSymbol(node: SyntaxNode) -> Symbol? {
+        ValidateSyntaxNode(node, nameof(node))
+
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        if node is TypeParameterSyntax typeParameter &&
+            typeParameter.Parent is TypeParameterListSyntax list && list.Parent is SyntaxNode declaration {
+            let syntaxParameters = list.Parameters
+            var ordinal = 0
+            while ordinal < syntaxParameters.Count && syntaxParameters[ordinal] != typeParameter {
+                ordinal += 1
+            }
+
+            let parameters = GetDeclaredSymbol(declaration) match {
+                NamedTypeSymbol type => type.TypeParameters
+                MethodSymbol method => method.TypeParameters
+                _ => ImmutableArray<TypeParameterSymbol>.Empty
+            }
+            if ordinal < syntaxParameters.Count && ordinal < parameters.Length {
+                StoreSymbolInfo(node, parameters[ordinal])
+                return parameters[ordinal]
+            }
+        }
+
+        if node is FunctionStatementSyntax function &&
+            TryResolveAvailableFunctionStatementSymbol(function, out let available) && available is MethodSymbol method {
+            StoreSymbolInfo(node, method)
+            return method
+        }
+
+        if RequiresCompleteSourceDeclarationSymbol(node) {
+            Compilation.EnsureSourceDeclarationsComplete()
+        }
+
+        let symbol: Symbol? = node match {
+            SyntaxNode declared when TryResolveAvailableDeclaredSymbol(declared, out let known) => known
+            ParameterSyntax parameter when TryResolveFunctionExpressionParameterSymbolFast(parameter, out let lambdaParameter) => lambdaParameter
+            ParameterSyntax parameter when TryResolveParameterSymbolFast(parameter, out let fast) => fast
+            ParameterSyntax parameter when TryResolveAvailableParameterSymbol(parameter, out let resolved) => resolved
+            VariableDeclaratorSyntax variable when TryGetAvailableLocalDeclarationSymbol(variable, out let local, allowErrorType: true) => local
+            SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation, out let pattern, allowErrorType: true) => pattern
+            _ => _declaredSymbolLookup.Lookup(node)
+        }
+        if let result: Symbol = symbol {
+            StoreSymbolInfo(node, result)
+        }
+        return symbol
+    }
+
+    private static func RequiresCompleteSourceDeclarationSymbol(node: SyntaxNode) -> bool =>
+        node is TypeDeclarationSyntax or UnionDeclarationSyntax or CaseDeclarationSyntax or
+            MethodDeclarationSyntax or ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or
+            FunctionStatementSyntax or MacroDeclarationSyntax or PropertyDeclarationSyntax or
+            IndexerDeclarationSyntax or EventDeclarationSyntax or AccessorDeclarationSyntax or
+            OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or
+            ParameterSyntax { Parent: { Parent: not LocalDeclarationStatementSyntax } }
+
+    private func TryResolveAvailableDeclaredSymbol(node: SyntaxNode, [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = node match {
+            TypeDeclarationSyntax type when TryGetClassSymbol(type, out let typeSymbol) => typeSymbol
+            UnionDeclarationSyntax decl when TryGetUnionSymbol(decl, out let unionSymbol) => unionSymbol
+            CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out let caseSymbol) => caseSymbol
+            MethodDeclarationSyntax method when TryGetMethodSymbol(method, out let methodSymbol) => methodSymbol
+            MacroDeclarationSyntax macroDecl when TryGetMacroSymbol(macroDecl, out let macroSymbol) => macroSymbol
+            ConstructorDeclarationSyntax ctor when TryGetMethodSymbol(ctor, out let ctorSymbol) => ctorSymbol
+            ParameterlessConstructorDeclarationSyntax initDecl when TryGetMethodSymbol(initDecl, out let initSymbol) => initSymbol
+            PropertyDeclarationSyntax prop when TryGetPropertySymbol(prop, out let propertySymbol) => propertySymbol
+            IndexerDeclarationSyntax indexer when TryResolveShallowPropertySymbol(indexer, out let indexerSymbol) => indexerSymbol
+            EventDeclarationSyntax evt when TryGetEventSymbol(evt, out let eventSymbol) => eventSymbol
+            AccessorDeclarationSyntax accessor when TryResolveAvailableAccessorSymbol(accessor, out let accessorSymbol) => accessorSymbol
+            _ => null
+        }
+        return symbol is not null
+    }
+
+    private func TryResolveAvailableFunctionStatementSymbol(function: FunctionStatementSyntax,
+        [NotNullWhen(true)] out methodSymbol: MethodSymbol?) -> bool {
+        if _declaredSymbolLookup.Lookup(function) is MethodSymbol declared &&
+            declared is not SourceMethodSymbol { IsSignatureSkeleton: true } {
+            methodSymbol = declared
+            return true
+        }
+
+        if let binder: FunctionBinder = GetBinderForIncrementalSemanticQuery(function) {
+            methodSymbol = binder.GetMethodSymbol()
+            return true
+        }
+
+        methodSymbol = null
+        return false
+    }
+
+    private func TryResolveAvailableAccessorSymbol(accessor: AccessorDeclarationSyntax, out accessorSymbol: MethodSymbol?) -> bool {
+        // Overloaded indexers share a metadata name. Resolve the owning declaration first.
+        if accessor.Parent?.Parent is IndexerDeclarationSyntax {
+            return TryResolveShallowAccessorSymbol(accessor, out accessorSymbol)
+        }
+
+        if accessor.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is PropertyDeclarationSyntax prop &&
+            TryGetPropertySymbol(prop, out let propertySymbol) && propertySymbol is PropertySymbol owner {
+            accessorSymbol = if accessor.Kind == SyntaxKind.GetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.GetKeyword {
+                owner.GetMethod
+            } else {
+                owner.SetMethod
+            }
+            return accessorSymbol is not null
+        }
+
+        if accessor.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is EventDeclarationSyntax evt &&
+            TryGetEventSymbol(evt, out let eventSymbol) && eventSymbol is EventSymbol eventOwner {
+            accessorSymbol = if accessor.Kind == SyntaxKind.AddAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.AddKeyword {
+                eventOwner.AddMethod
+            } else {
+                eventOwner.RemoveMethod
+            }
+            return accessorSymbol is not null
+        }
+
+        accessorSymbol = null
+        return false
+    }
+
+    private func StoreSymbolInfo(node: SyntaxNode, symbol: Symbol) {
+        StoreSymbolMapping(node, SymbolInfo(symbol))
+        StoreNodeInterestSymbolDescriptor(node, symbol)
+    }
+
+    private func StoreNodeInterestSymbolDescriptor(queryNode: SyntaxNode, symbol: Symbol) {
+        if NodeInterestSymbolDescriptor.TryCreate(SyntaxTree, symbol, out let descriptor) {
+            Compilation.StoreNodeInterestSymbolDescriptor(queryNode, descriptor)
+        }
+    }
+}

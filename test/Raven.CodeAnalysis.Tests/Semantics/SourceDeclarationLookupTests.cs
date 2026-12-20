@@ -148,6 +148,31 @@ public sealed class SourceDeclarationLookupTests
         Assert.Same(type, model.GetDeclaredSymbol(node));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeParametersFollowTheirDeclaration(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("class Pair<A, B> { func Map<X, Y>() {} }");
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var parameters = tree.GetRoot().DescendantNodes().OfType<TypeParameterSyntax>().ToArray();
+        Assert.Equal(4, parameters.Length);
+        if (diagnosticsFirst)
+            model.GetDiagnostics();
+
+        foreach (var syntax in parameters.Reverse())
+        {
+            var symbol = Assert.IsAssignableFrom<TypeParameterSymbol>(model.GetDeclaredSymbol(syntax));
+            Assert.Equal(syntax.Identifier.ValueText, symbol.Name);
+            var owner = model.GetDeclaredSymbol(syntax.Parent!.Parent!);
+            var declared = owner is NamedTypeSymbol type
+                ? type.TypeParameters
+                : Assert.IsAssignableFrom<MethodSymbol>(owner).TypeParameters;
+            Assert.Same(declared[symbol.Ordinal], symbol);
+        }
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

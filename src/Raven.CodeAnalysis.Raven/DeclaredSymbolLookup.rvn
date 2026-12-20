@@ -79,7 +79,8 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
             UnionDeclarationSyntax unionDecl when semanticModel.TryGetUnionSymbol(unionDecl, out let unionSymbol) => {
                 return unionSymbol
             }
-            MethodDeclarationSyntax methodDecl when semanticModel.TryGetMethodSymbol(methodDecl, out let declaredMethod) => {
+            MethodDeclarationSyntax methodDecl when semanticModel.TryGetMethodSymbol(methodDecl, out let candidate) &&
+                candidate is MethodSymbol declaredMethod => {
                 semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDecl, declaredMethod)
                 return declaredMethod
             }

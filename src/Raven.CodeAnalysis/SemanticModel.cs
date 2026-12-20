@@ -9001,14 +9001,18 @@ public partial class SemanticModel : MacroLoweringServices
         if (node is TypeParameterSyntax typeParameter &&
             typeParameter.Parent is TypeParameterListSyntax list && list.Parent is { } declaration)
         {
-            var ordinal = list.Parameters.TakeWhile(parameter => parameter != typeParameter).Count();
+            var syntaxParameters = list.Parameters;
+            var ordinal = 0;
+            while (ordinal < syntaxParameters.Count && syntaxParameters[ordinal] != typeParameter)
+                ordinal++;
+
             var parameters = GetDeclaredSymbol(declaration) switch
             {
                 NamedTypeSymbol type => type.TypeParameters,
                 MethodSymbol method => method.TypeParameters,
                 _ => ImmutableArray<TypeParameterSymbol>.Empty
             };
-            if (ordinal >= 0 && ordinal < parameters.Length)
+            if (ordinal < syntaxParameters.Count && ordinal < parameters.Length)
             {
                 StoreSymbolInfo(node, parameters[ordinal]);
                 return parameters[ordinal];
@@ -9025,39 +9029,22 @@ public partial class SemanticModel : MacroLoweringServices
         if (RequiresCompleteSourceDeclarationSymbol(node))
             Compilation.EnsureSourceDeclarationsComplete();
 
-        switch (node)
+        Symbol? symbol = node switch
         {
-            case SyntaxNode declaredNode when TryResolveAvailableDeclaredSymbol(declaredNode, out var declaredSymbol):
-                StoreSymbolInfo(node, declaredSymbol);
-                return declaredSymbol;
-
-            case ParameterSyntax parameter
-                when TryResolveFunctionExpressionParameterSymbolFast(parameter, out var functionParameterSymbol):
-                StoreSymbolInfo(node, functionParameterSymbol);
-                return functionParameterSymbol;
-
-            case ParameterSyntax parameter
-                when TryResolveParameterSymbolFast(parameter, out var parameterSymbol):
-                StoreSymbolInfo(node, parameterSymbol);
-                return parameterSymbol;
-
-            case ParameterSyntax parameter
-                when TryResolveAvailableParameterSymbol(parameter, out var availableParameterSymbol):
-                StoreSymbolInfo(node, availableParameterSymbol);
-                return availableParameterSymbol;
-
-            case VariableDeclaratorSyntax variableDeclarator
-                when TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var localSymbol, allowErrorType: true):
-                StoreSymbolInfo(node, localSymbol);
-                return localSymbol;
-
-            case SingleVariableDesignationSyntax designation
-                when TryResolveAvailablePatternDesignationSymbol(designation, out var designationSymbol, allowErrorType: true):
-                StoreSymbolInfo(node, designationSymbol);
-                return designationSymbol;
-        }
-
-        var symbol = _declaredSymbolLookup.Lookup(node);
+            SyntaxNode declaredNode
+                when TryResolveAvailableDeclaredSymbol(declaredNode, out var declaredSymbol) => declaredSymbol,
+            ParameterSyntax parameter
+                when TryResolveFunctionExpressionParameterSymbolFast(parameter, out var functionParameterSymbol) => functionParameterSymbol,
+            ParameterSyntax parameter
+                when TryResolveParameterSymbolFast(parameter, out var parameterSymbol) => parameterSymbol,
+            ParameterSyntax parameter
+                when TryResolveAvailableParameterSymbol(parameter, out var availableParameterSymbol) => availableParameterSymbol,
+            VariableDeclaratorSyntax variableDeclarator
+                when TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var localSymbol, allowErrorType: true) => localSymbol,
+            SingleVariableDesignationSyntax designation
+                when TryResolveAvailablePatternDesignationSymbol(designation, out var designationSymbol, allowErrorType: true) => designationSymbol,
+            _ => _declaredSymbolLookup.Lookup(node)
+        };
         if (symbol is not null)
             StoreSymbolInfo(node, symbol);
 
@@ -9085,59 +9072,35 @@ public partial class SemanticModel : MacroLoweringServices
         => functionStatement.Parent is GlobalStatementSyntax globalStatement &&
            Compilation.IsTopLevelFunctionMember(globalStatement);
 
-    private bool TryResolveAvailableDeclaredSymbol(SyntaxNode node, out Symbol? symbol)
+    private bool TryResolveAvailableDeclaredSymbol(SyntaxNode node, [NotNullWhen(true)] out Symbol? symbol)
     {
-        switch (node)
+        symbol = node switch
         {
-            case TypeDeclarationSyntax typeDeclaration when TryGetClassSymbol(typeDeclaration, out var typeSymbol):
-                symbol = typeSymbol;
-                return true;
-
-            case UnionDeclarationSyntax unionDeclaration when TryGetUnionSymbol(unionDeclaration, out var unionSymbol):
-                symbol = unionSymbol;
-                return true;
-
-            case CaseDeclarationSyntax caseDeclaration when TryGetUnionCaseSymbol(caseDeclaration, out var caseSymbol):
-                symbol = caseSymbol;
-                return true;
-
-            case MethodDeclarationSyntax methodDeclaration when TryGetMethodSymbol(methodDeclaration, out var methodSymbol):
-                symbol = methodSymbol;
-                return true;
-
-            case MacroDeclarationSyntax macroDeclaration
-                when TryGetMacroSymbol(macroDeclaration, out var macroSymbol):
-                symbol = macroSymbol;
-                return true;
-
-            case ConstructorDeclarationSyntax constructorDeclaration when TryGetMethodSymbol(constructorDeclaration, out var constructorSymbol):
-                symbol = constructorSymbol;
-                return true;
-
-            case ParameterlessConstructorDeclarationSyntax constructorDeclaration when TryGetMethodSymbol(constructorDeclaration, out var constructorSymbol):
-                symbol = constructorSymbol;
-                return true;
-
-            case PropertyDeclarationSyntax propertyDeclaration when TryGetPropertySymbol(propertyDeclaration, out var propertySymbol):
-                symbol = propertySymbol;
-                return true;
-
-            case IndexerDeclarationSyntax indexer when TryResolveShallowPropertySymbol(indexer, out var indexerSymbol):
-                symbol = indexerSymbol;
-                return true;
-
-            case EventDeclarationSyntax eventDeclaration when TryGetEventSymbol(eventDeclaration, out var eventSymbol):
-                symbol = eventSymbol;
-                return true;
-
-            case AccessorDeclarationSyntax accessorDeclaration when TryResolveAvailableAccessorSymbol(accessorDeclaration, out var accessorSymbol):
-                symbol = accessorSymbol;
-                return true;
-
-            default:
-                symbol = null;
-                return false;
-        }
+            TypeDeclarationSyntax typeDeclaration
+                when TryGetClassSymbol(typeDeclaration, out var typeSymbol) => typeSymbol,
+            UnionDeclarationSyntax unionDeclaration
+                when TryGetUnionSymbol(unionDeclaration, out var unionSymbol) => unionSymbol,
+            CaseDeclarationSyntax caseDeclaration
+                when TryGetUnionCaseSymbol(caseDeclaration, out var caseSymbol) => caseSymbol,
+            MethodDeclarationSyntax methodDeclaration
+                when TryGetMethodSymbol(methodDeclaration, out var methodSymbol) => methodSymbol,
+            MacroDeclarationSyntax macroDeclaration
+                when TryGetMacroSymbol(macroDeclaration, out var macroSymbol) => macroSymbol,
+            ConstructorDeclarationSyntax constructorDeclaration
+                when TryGetMethodSymbol(constructorDeclaration, out var constructorSymbol) => constructorSymbol,
+            ParameterlessConstructorDeclarationSyntax constructorDeclaration
+                when TryGetMethodSymbol(constructorDeclaration, out var constructorSymbol) => constructorSymbol,
+            PropertyDeclarationSyntax propertyDeclaration
+                when TryGetPropertySymbol(propertyDeclaration, out var propertySymbol) => propertySymbol,
+            IndexerDeclarationSyntax indexer
+                when TryResolveShallowPropertySymbol(indexer, out var indexerSymbol) => indexerSymbol,
+            EventDeclarationSyntax eventDeclaration
+                when TryGetEventSymbol(eventDeclaration, out var eventSymbol) => eventSymbol,
+            AccessorDeclarationSyntax accessorDeclaration
+                when TryResolveAvailableAccessorSymbol(accessorDeclaration, out var accessorSymbol) => accessorSymbol,
+            _ => null
+        };
+        return symbol is not null;
     }
 
     private bool TryResolveAvailableFunctionStatementSymbol(

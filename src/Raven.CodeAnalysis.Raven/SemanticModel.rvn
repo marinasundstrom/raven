@@ -10,6 +10,12 @@ public open partial class SemanticModel(compilation: Compilation, syntaxTree: Sy
 
     val SyntaxTree: SyntaxTree { get; } = syntaxTree
 
+    private readonly field _declaredSymbolLookup: DeclaredSymbolLookup
+
+    init {
+        _declaredSymbolLookup = DeclaredSymbolLookup(self)
+    }
+
     private func ValidateSyntaxNode(node: SyntaxNode, parameterName: string) {
         ArgumentNullException.ThrowIfNull(node, parameterName)
         if !object.ReferenceEquals(node.SyntaxTree, SyntaxTree) {

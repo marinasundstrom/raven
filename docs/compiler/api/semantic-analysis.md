@@ -420,6 +420,12 @@ syntax tree and span. Both `set` and `init` resolve to the property's
 `SetMethod`, with `MethodKind.InitOnly` distinguishing an initializer.
 Method lookup prefers a completed signature over a matching provisional one.
 
+For a generic type or method, `GetDeclaredSymbol` on a type parameter
+returns the symbol at that position in the owner's `TypeParameters`.
+A query can start with the last parameter before requesting the owner or
+running diagnostics. The semantic model records the same symbol for
+subsequent queries.
+
 When a query declares a source type or namespace function on demand, each
 enclosing namespace contributes its identifier value. For example, a class
 inside `namespace Outer { namespace @match { ... } }` belongs to `Outer.match`

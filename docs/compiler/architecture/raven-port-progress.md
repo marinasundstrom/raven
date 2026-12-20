@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port GetDeclaredSymbol and member symbol state (2026-12-20)
+
+The semantic model registers and retrieves source members, resolves functions
+and accessors, and records symbol mappings. Both implementations use an
+indexed scan for generic parameter ordinals and a single mapping step after
+dispatch. Member lookup outputs now reflect the compilation’s nullable
+contracts. Raven checks the method explicitly before async lowering because
+NotNullWhen does not narrow its nullable output.
+
+The .NET 11 baseline passed 516 cases plus two new generic parameter tests.
+C# and the IL-verified hybrid passed identical sets of 518 focused tests and
+7,466 parity cases. The harness routed all 32 new methods to Raven, retained
+the C# model’s lookup field and compiled the Raven initializer separately
+with a substitute owner. This did not exercise a standalone compiler or
+native neoCLR execution.
+
 ## Port on-demand type and namespace function declarations (2026-12-20)
 
 The semantic model now uses the declaration index’s name helper for each
