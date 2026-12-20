@@ -8,6 +8,45 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class PartialMethodTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PartialMethodParametersBelongToMergedSignature(bool generic, bool implementationFirst)
+    {
+        var definition = SyntaxTree.ParseText(generic
+            ? "partial class C { partial func Echo<U>(item: U) -> U; }"
+            : "partial class C { partial func Echo(item: int) -> int; }");
+        var implementation = SyntaxTree.ParseText(generic
+            ? "partial class C { partial func Echo<T>(item: T) -> T { let result: T = item; return result } }"
+            : "partial class C { partial func Echo(item: int) -> int { return item } }");
+        SyntaxTree[] trees = implementationFirst ? [implementation, definition] : [definition, implementation];
+        var compilation = Compilation.Create("PartialOwnership", trees, Raven.CodeAnalysis.Tests.TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        MethodSymbol? merged = null;
+        foreach (var tree in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+            var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(syntax));
+            merged ??= method;
+            Assert.Same(merged, method);
+            var parameter = Assert.Single(method.Parameters);
+            Assert.Same(method, parameter.ContainingSymbol);
+            Assert.Same(parameter, model.GetDeclaredSymbol(syntax.ParameterList.Parameters.Single()));
+            if (generic)
+            {
+                var type = Assert.Single(method.TypeParameters);
+                Assert.Same(method, type.ContainingSymbol);
+                Assert.Same(type, parameter.Type);
+                Assert.Same(type, method.ReturnType);
+            }
+        }
+    }
+
     [Fact]
     public void PartialMethodDefinitionAndImplementation_MergeIntoSingleSymbol()
     {

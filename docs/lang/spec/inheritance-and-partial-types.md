@@ -303,6 +303,11 @@ partial class Logger {
 }
 ```
 
+Generic partial methods match type parameters by position. For example,
+a declaration of `Echo<U>(item: U) -> U` can pair with an implementation
+of `Echo<T>(item: T) -> T`. Each signature uses its own type parameter
+names. The body uses the implementation’s names.
+
 A partial property must likewise have a declaration part and an implementation part. The declaration part uses accessor
 signatures without bodies, while the implementation part must provide at least one accessor body.
 

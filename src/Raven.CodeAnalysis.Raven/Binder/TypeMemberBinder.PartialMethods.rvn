@@ -1,0 +1,87 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func MergePartialMethodDeclaration(declaration: MethodDeclarationSyntax, method: SourceMethodSymbol,
+        parameters: (type: TypeSymbol, refKind: RefKind)[], hasBody: bool) -> SourceMethodSymbol? {
+        if hasBody {
+            method.MarkAsPartialImplementation()
+        } else {
+            method.MarkAsPartialDefinition()
+        }
+
+        // Completing a preliminary implementation may have replaced its parameters.
+        if method.HasPartialDefinition && method.HasPartialImplementation {
+            LinkPartialParameters(method)
+            return method
+        }
+
+        for member in _containingType.GetMembers(method.Name) {
+            let candidate: SourceMethodSymbol = member else {
+                continue
+            }
+            if ReferenceEquals(candidate, method) || !candidate.IsPartialMember || candidate.TypeParameters.Length != method.TypeParameters.Length ||
+                (if hasBody then candidate.HasPartialImplementation else
+                    candidate.HasPartialDefinition && !OwnsMethodDeclaration(candidate, declaration)) {
+                continue
+            }
+
+            let signature: MethodSymbol = if method.TypeParameters.Length == 0 then candidate else ConstructedMethodSymbol(candidate, method.TypeArguments)
+            if !SignaturesMatch(signature, parameters) ||
+                !TypesMatchForExplicitImplementation(signature.ReturnType, method.ReturnType) {
+                continue
+            }
+
+            RefSafetyContractAnalyzer.ReportMismatchedPartialParameters(
+                candidate.Parameters.Select(static func(parameter) => parameter.ScopedKind).ToImmutableArray(),
+                method, declaration.ParameterList.Parameters, _diagnostics)
+
+            // Keep the implementation and its own parameter symbols for binding the body.
+            let implementation = if hasBody then method else candidate
+            let definition = if hasBody then candidate else method
+            if let owner: SourceNamedTypeSymbol = _containingType {
+                owner.RemoveMember(definition)
+            }
+
+            for reference in definition.DeclaringSyntaxReferences {
+                let part: MethodDeclarationSyntax = reference.GetSyntax() else {
+                    continue
+                }
+
+                if !OwnsMethodDeclaration(implementation, part) {
+                    implementation.AddDeclaration(part.GetLocation(), reference)
+                }
+                SemanticModel.RegisterMethodSymbol(part, implementation)
+            }
+
+            implementation.MarkAsPartialDefinition()
+            LinkPartialParameters(implementation)
+            return implementation
+        }
+
+        return null
+    }
+
+    private static func LinkPartialParameters(implementation: SourceMethodSymbol) -> () {
+        for reference in implementation.DeclaringSyntaxReferences {
+            let definition: MethodDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if definition.Body is not null || definition.ExpressionBody is not null {
+                continue
+            }
+
+            let parameters = implementation.Parameters
+            let syntax = definition.ParameterList.Parameters
+            for i in 0..System.Math.Min(parameters.Length, syntax.Count) {
+                if parameters[i] is SourceParameterSymbol parameter && !SymbolDeclarationUtilities.HasDeclaringSpan(parameter, syntax[i]) {
+                    parameter.AddDeclaration(syntax[i].Identifier.GetLocation(), syntax[i].GetReference())
+                }
+            }
+        }
+    }
+}

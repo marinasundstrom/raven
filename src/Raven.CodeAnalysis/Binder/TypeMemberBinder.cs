@@ -237,27 +237,33 @@ internal partial class TypeMemberBinder : Binder
             ? Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
             : Compilation.GetSpecialType(SpecialType.System_Unit);
 
+        SourceMethodSymbol CreateMethod() => new SourceMethodSymbol(
+            metadataName,
+            defaultReturnType,
+            ImmutableArray<SourceParameterSymbol>.Empty,
+            _containingType,
+            _containingType,
+            CurrentNamespace!.AsSourceNamespace(),
+            [methodDecl.GetLocation()],
+            [methodDecl.GetReference()],
+            isStatic: isStatic,
+            methodKind: methodKind,
+            isAsync: isAsync,
+            isVirtual: isVirtual,
+            isOverride: isOverride,
+            isSealed: isSealed,
+            isAbstract: isAbstract,
+            isExtern: isExtern,
+            declaredAccessibility: methodAccessibility);
+
         var methodSymbol = SemanticModel.GetOrCreateMethodSymbolForBinding(
-            methodDecl,
-            () => FindReusableMethodSignatureSkeleton(metadataName, methodDecl)
-                ?? new SourceMethodSymbol(
-                    metadataName,
-                    defaultReturnType,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    _containingType,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [methodDecl.GetLocation()],
-                    [methodDecl.GetReference()],
-                    isStatic: isStatic,
-                    methodKind: methodKind,
-                    isAsync: isAsync,
-                    isVirtual: isVirtual,
-                    isOverride: isOverride,
-                    isSealed: isSealed,
-                    isAbstract: isAbstract,
-                    isExtern: isExtern,
-                    declaredAccessibility: methodAccessibility));
+            methodDecl, () => FindReusableMethodSignatureSkeleton(metadataName, methodDecl) ?? CreateMethod());
+        var hasImplementationBody = methodDecl.Body is not null || methodDecl.ExpressionBody is not null;
+        // A definition can be revisited after merging. Bind its local names and diagnostics
+        // independently without replacing the implementation signature used by the body.
+        if (isPartial && !hasImplementationBody && methodSymbol.HasPartialImplementation)
+            methodSymbol = CreateMethod();
+
         var hadPriorPartialSignature = methodSymbol.IsPartialMember;
         var priorPartialScopedKinds = hadPriorPartialSignature
             ? methodSymbol.Parameters.Select(static parameter => parameter.ScopedKind).ToImmutableArray()
@@ -348,8 +354,6 @@ internal partial class TypeMemberBinder : Binder
         if (receiverType is not null)
             signatureParameters.Insert(0, (receiverType, RefKind.None));
         var signatureArray = signatureParameters.ToArray();
-
-        var hasImplementationBody = methodDecl.Body is not null || methodDecl.ExpressionBody is not null;
 
         ValidateTypeAccessibility(
             returnType,
@@ -520,23 +524,15 @@ internal partial class TypeMemberBinder : Binder
                     _diagnostics);
             }
 
-            if (TryMergePartialMethodDeclaration(
-                    metadataName,
-                    name,
-                    methodDecl,
-                    methodSymbol,
-                    methodBinder,
-                    signatureArray,
-                    hasImplementationBody,
-                    out var mergedMethodBinder))
+            if (MergePartialMethodDeclaration(methodDecl, methodSymbol, signatureArray, hasImplementationBody) is { } merged)
             {
-                return mergedMethodBinder;
-            }
+                if (ReferenceEquals(merged, methodSymbol))
+                    return methodBinder;
 
-            if (hasImplementationBody)
-                methodSymbol.MarkAsPartialImplementation();
-            else
-                methodSymbol.MarkAsPartialDefinition();
+                var mergedBinder = new MethodBinder(merged, this);
+                mergedBinder.EnsureTypeParameterConstraintTypesResolved(merged.TypeParameters);
+                return mergedBinder;
+            }
         }
 
         CheckForDuplicateSignature(metadataName, displayName, signatureArray, identifierToken.GetLocation(), methodDecl, methodSymbol.TypeArguments);
@@ -900,77 +896,6 @@ internal partial class TypeMemberBinder : Binder
                 property.IsStatic == isStatic &&
                 !property.IsIndexer &&
                 IsSameEffectiveDeclaration(property, propertyDeclaration));
-
-    private bool TryMergePartialMethodDeclaration(
-        string searchName,
-        string methodName,
-        MethodDeclarationSyntax methodDecl,
-        SourceMethodSymbol methodSymbol,
-        MethodBinder methodBinder,
-        (TypeSymbol type, RefKind refKind)[] signatureArray,
-        bool hasImplementationBody,
-        out MethodBinder mergedMethodBinder)
-    {
-        mergedMethodBinder = methodBinder;
-
-        var existingPartial = _containingType.GetMembers(searchName)
-            .OfType<SourceMethodSymbol>()
-            .FirstOrDefault(candidate =>
-                !ReferenceEquals(candidate, methodSymbol) &&
-                candidate.IsPartialMember &&
-                candidate.TypeParameters.Length == methodSymbol.TypeParameters.Length &&
-                SignaturesMatch(candidate, signatureArray) &&
-                TypesMatchForExplicitImplementation(candidate.ReturnType, methodSymbol.ReturnType));
-
-        if (existingPartial is null)
-            return false;
-
-        if (hasImplementationBody ? existingPartial.HasPartialImplementation : existingPartial.HasPartialDefinition)
-            return false;
-
-        if (!ReferenceEquals(existingPartial, methodSymbol))
-        {
-            RefSafetyContractAnalyzer.ReportMismatchedPartialParameters(
-                existingPartial.Parameters.Select(static parameter => parameter.ScopedKind).ToImmutableArray(),
-                methodSymbol,
-                methodDecl.ParameterList?.Parameters ?? default,
-                _diagnostics);
-        }
-
-        if (_containingType is SourceNamedTypeSymbol containingSourceType)
-            containingSourceType.RemoveMember(methodSymbol);
-
-        existingPartial.AddDeclaration(
-            methodDecl.GetLocation(),
-            methodDecl.GetReference(),
-            preferAsPrimary: hasImplementationBody && !existingPartial.HasPartialImplementation);
-
-        if (hasImplementationBody)
-        {
-            existingPartial.SetReturnType(methodSymbol.ReturnType);
-            existingPartial.SetParameters(methodSymbol.Parameters.OfType<SourceParameterSymbol>());
-            existingPartial.UpdateModifiers(methodSymbol.IsVirtual, methodSymbol.IsOverride, methodSymbol.IsFinal, methodSymbol.IsAbstract);
-            existingPartial.SetContainsAwait(methodSymbol.ContainsAwait);
-
-            if (methodSymbol.OverriddenMethod is not null)
-                existingPartial.SetOverriddenMethod(methodSymbol.OverriddenMethod);
-
-            if (!methodSymbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
-                existingPartial.SetExplicitInterfaceImplementations(methodSymbol.ExplicitInterfaceImplementations);
-
-            existingPartial.MarkAsPartialImplementation();
-        }
-        else
-        {
-            existingPartial.MarkAsPartialDefinition();
-        }
-
-        existingPartial.MarkSignatureBindingComplete();
-
-        mergedMethodBinder = new MethodBinder(existingPartial, this);
-        mergedMethodBinder.EnsureTypeParameterConstraintTypesResolved(existingPartial.TypeParameters);
-        return true;
-    }
 
     public Dictionary<AccessorDeclarationSyntax, Binder> BindEventDeclaration(EventDeclarationSyntax eventDecl)
     {

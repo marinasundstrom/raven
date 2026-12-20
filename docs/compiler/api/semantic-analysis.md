@@ -351,6 +351,12 @@ when the identifiers have identical offsets. Matching signatures alone do
 not establish identity. Duplicate diagnostics and merging a partial method
 definition with its implementation are separate steps.
 
+For a matched partial method, `GetDeclaredSymbol` on either method
+declaration returns the implementation symbol. Corresponding value
+parameters also share one symbol, owned by that method. Generic signatures
+are compared in the same type parameter context so renaming a type
+parameter preserves the pairing.
+
 Before a method body is bound, the preliminary member signature resolves
 function types through the target’s function type factory. It also exposes
 the same collector type and `IsVarParams` flag as the bound declaration.

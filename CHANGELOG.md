@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed generic partial methods reporting missing parts when type parameter
+  names differed. Both parts now expose the same method and value parameters.
+
 - Fixed method binding in partial types reusing or removing a different
   file’s preliminary method symbol when offsets or parameter types matched.
 

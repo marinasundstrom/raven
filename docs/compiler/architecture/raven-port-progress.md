@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port partial method merging and preserve implementation parameter ownership (2026-12-20)
+
+The C# and Raven merge helpers compare generic signatures in one type
+parameter context, retain the implementation symbol and link corresponding
+value parameter declarations to it. Four new semantic cases failed before
+the fix. The C# method declaration driver binds a revisited definition in
+its own scope so that its local type parameter names cannot overwrite the
+implementation signature. Preserve this distinction when porting the driver.
+Review the temporary definition allocation if repeat binding becomes hot.
+
+Both .NET 11 hosts passed identical sets of 183 focused and 7,444 parity
+tests. Two execution cases compiled and invoked a generic partial method
+in both file orders. The hybrid used IL-verified Raven merge and parameter
+linking code in the C# host. Native neoCLR execution and self-hosting remain
+unverified.
+
 ## Port preliminary method reuse and cleanup by declaration (2026-12-20)
 
 Both implementations check the declaration tree and span or the effective
