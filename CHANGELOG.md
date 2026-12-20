@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate static constructors in static classes with field
+  initializers, including partial declarations and explicit static initialization.
+
 - Read-only property and indexer overrides can narrow their reference
   return type on targets supporting covariant returns.
 

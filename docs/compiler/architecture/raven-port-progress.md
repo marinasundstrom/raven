@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port class declaration binding and prevent duplicate static constructors (2026-12-20)
+
+ClassDeclarationBinder and initial declaration discovery now share the
+constructor syntax check in both languages. The binder scans members once
+for a static constructor and initialized static fields, checks unbound
+partial declarations before synthesis and no longer materializes a syntax
+array for instance constructor discovery. The port includes implicit base
+constructor validation and the record copy constructor exception.
+
+All 162 baseline cases passed. Six new .NET cases failed before the fix.
+They now verify a single constructor and repeated runtime reads in both
+file orders, with implicit initialization, static init() and static init
+blocks. The .NET 11 build and IL verification passed. A temporary hybrid
+ran Raven class and nominal declaration binding, constructor discovery,
+property lookup and accessibility checks inside the C# host. Both runs
+passed the same 203 focused and 7,444 parity cases by name. Native neoCLR
+execution and whole-compiler self-hosting remain unverified.
+
 ## Port nominal type declaration binding and five declaration subclasses (2026-12-20)
 
 The Raven declaration binder now resolves bases, checks generic constraints,

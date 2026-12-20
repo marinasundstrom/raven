@@ -6,73 +6,61 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class ClassDeclarationBinder : TypeDeclarationBinder
+internal sealed class ClassDeclarationBinder(Binder parent, NamedTypeSymbol containingType, TypeDeclarationSyntax syntax)
+    : TypeDeclarationBinder(parent, containingType, syntax)
 {
-    public ClassDeclarationBinder(Binder parent, NamedTypeSymbol containingType, TypeDeclarationSyntax syntax)
-        : base(parent, containingType, syntax)
-    {
-    }
-
     public void EnsureDefaultConstructor()
     {
-        if (ContainingSymbol is NamedTypeSymbol named)
+        var type = ContainingSymbol;
+        if (!type.IsStatic && !HasParameterlessConstructor(type))
         {
-            var typeSyntax = (TypeDeclarationSyntax)Syntax;
-
-            if (named.IsStatic)
-            {
-                EnsureStaticConstructorIfNeeded(named, typeSyntax);
-                return;
-            }
-
-            var declarations = named.DeclaringSyntaxReferences
-                .Select(static reference => reference.GetSyntax())
-                .OfType<TypeDeclarationSyntax>()
-                .ToArray();
-            var hasPrimaryConstructor = declarations.Any(static declaration => declaration is
-                ClassDeclarationSyntax { ParameterList: not null }
-                or RecordDeclarationSyntax { ParameterList: not null }
-                or StructDeclarationSyntax { ParameterList: not null });
-            var hasExplicitInstanceConstructor = declarations.SelectMany(static declaration => declaration.Members)
-                .OfType<ConstructorDeclarationSyntax>()
-                .Any(static ctor => !ctor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword));
-
-            var hasParameterlessCtor = named.Constructors
-                .Any(ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
-
-            if (named.TypeKind == TypeKind.Struct && !hasParameterlessCtor &&
-                (hasPrimaryConstructor || hasExplicitInstanceConstructor))
-            {
-                _ = new SynthesizedDefaultValueTypeConstructorSymbol(named, Compilation);
-            }
-
-            if (!hasPrimaryConstructor &&
-                !hasExplicitInstanceConstructor &&
-                !hasParameterlessCtor)
-            {
-                _ = new SourceMethodSymbol(
-                    ".ctor",
-                    Compilation.GetSpecialType(SpecialType.System_Unit),
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    ContainingSymbol,
-                    ContainingSymbol,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [typeSyntax.GetLocation()],
-                    [typeSyntax.GetReference()],
-                    isStatic: false,
-                    methodKind: MethodKind.Constructor,
-                    declaredAccessibility: Accessibility.Public);
-            }
-
-            bool hasStaticCtor = named.GetMembers()
-                .OfType<MethodSymbol>()
-                .Any(m => m.MethodKind == MethodKind.StaticConstructor);
-
-            if (!hasStaticCtor)
-            {
-                EnsureStaticConstructorIfNeeded(named, typeSyntax);
-            }
+            if (!DeclaresConstructor(type, isStatic: false))
+                SynthesizeConstructor(isStatic: false);
+            else if (type.TypeKind == TypeKind.Struct)
+                _ = new SynthesizedDefaultValueTypeConstructorSymbol(type, Compilation);
         }
+
+        // A later partial declaration may own the initializer before its members are bound.
+        var needsStaticConstructor = false;
+        foreach (var member in type.GetMembers())
+        {
+            if (member is MethodSymbol { MethodKind: MethodKind.StaticConstructor })
+                return;
+            if (member is SourceFieldSymbol { IsStatic: true, Initializer: not null })
+                needsStaticConstructor = true;
+        }
+
+        if (needsStaticConstructor && !DeclaresConstructor(type, isStatic: true))
+            SynthesizeConstructor(isStatic: true);
+    }
+
+    private static bool HasParameterlessConstructor(NamedTypeSymbol type)
+        => type.Constructors.Any(static constructor => !constructor.IsStatic && constructor.Parameters.Length == 0);
+
+    private static bool DeclaresConstructor(NamedTypeSymbol type, bool isStatic)
+    {
+        foreach (var reference in type.DeclaringSyntaxReferences)
+            if (reference.GetSyntax() is TypeDeclarationSyntax declaration &&
+                ConstructorDeclarationFacts.Declares(declaration, isStatic))
+                return true;
+
+        return false;
+    }
+
+    private void SynthesizeConstructor(bool isStatic)
+    {
+        _ = new SourceMethodSymbol(
+            isStatic ? ".cctor" : ".ctor",
+            BindingRuntime.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty,
+            ContainingSymbol,
+            ContainingSymbol,
+            CurrentNamespace.AsSourceNamespace(),
+            [Syntax.GetLocation()],
+            [Syntax.GetReference()],
+            isStatic: isStatic,
+            methodKind: isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor,
+            declaredAccessibility: isStatic ? Accessibility.Private : Accessibility.Public);
     }
 
     public void ValidateImplicitBaseConstructors()
@@ -81,11 +69,14 @@ internal sealed class ClassDeclarationBinder : TypeDeclarationBinder
         if (type.IsStatic || type.IsValueType || type.BaseType is not { IsStatic: false, TypeKind: not TypeKind.Error } baseType)
             return;
 
-        if (baseType.Constructors.Any(static constructor => !constructor.IsStatic && constructor.Parameters.Length == 0))
+        if (HasParameterlessConstructor(baseType))
             return;
 
-        foreach (var constructor in type.Constructors.OfType<SourceMethodSymbol>())
+        foreach (var member in type.Constructors)
         {
+            if (member is not SourceMethodSymbol constructor)
+                continue;
+
             if (constructor.IsStatic || constructor.HasConstructorInitializerSyntax || constructor.ConstructorInitializer is not null)
                 continue;
 
@@ -103,28 +94,5 @@ internal sealed class ClassDeclarationBinder : TypeDeclarationBinder
             _diagnostics.ReportNoOverloadForMethod(
                 "constructor for type", baseType.Name, 0, constructor.Locations[0]);
         }
-    }
-
-    private void EnsureStaticConstructorIfNeeded(NamedTypeSymbol named, TypeDeclarationSyntax typeSyntax)
-    {
-        bool needsStaticCtor = named.GetMembers()
-            .OfType<SourceFieldSymbol>()
-            .Any(f => f.IsStatic && f.Initializer is not null);
-
-        if (!needsStaticCtor)
-            return;
-
-        _ = new SourceMethodSymbol(
-            ".cctor",
-            Compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            ContainingSymbol,
-            ContainingSymbol,
-            CurrentNamespace!.AsSourceNamespace(),
-            [typeSyntax.GetLocation()],
-            [typeSyntax.GetReference()],
-            isStatic: true,
-            methodKind: MethodKind.StaticConstructor,
-            declaredAccessibility: Accessibility.Private);
     }
 }

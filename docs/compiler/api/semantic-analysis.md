@@ -824,6 +824,15 @@ Imported setters carrying the CLI `IsExternalInit` required return modifier expo
 retain this distinction so assignment, compound updates, increments and pipeline
 writes use the same construction/receiver checks as source init properties.
 
+### Static constructor synthesis
+
+A type with initialized static fields exposes one static constructor
+through `GetMembers()`. The class declaration binder checks existing
+constructor symbols and all source parts before synthesizing one. This
+preserves the declared constructor even when its part is bound after
+a field initializer. Static constructors do not suppress a default
+instance constructor.
+
 ### Implicit metadata value construction
 
 Parameterless metadata value construction binds to a canonical synthesized

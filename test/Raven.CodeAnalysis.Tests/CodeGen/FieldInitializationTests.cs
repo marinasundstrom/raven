@@ -8,6 +8,43 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class FieldInitializationTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("", false, 42)]
+    [InlineData("", true, 42)]
+    [InlineData("static init() { Extra += 1 }", false, 43)]
+    [InlineData("static init() { Extra += 1 }", true, 43)]
+    [InlineData("static init { Extra += 1 }", false, 43)]
+    [InlineData("static init { Extra += 1 }", true, 43)]
+    public void PartialStaticClassInitializesAllFieldsOnce(string initializer, bool reverseTrees, int expected)
+    {
+        var fields = SyntaxTree.ParseText("""
+            partial static class Counter {
+                static field Seed: int = 40
+                static func Read() -> int => Seed + Extra
+            }
+            """);
+        var other = SyntaxTree.ParseText($$"""
+            partial static class Counter {
+                static field Extra: int = 2
+                {{initializer}}
+            }
+            """);
+        SyntaxTree[] trees = reverseTrees ? [other, fields] : [fields, other];
+        var compilation = Compilation.Create("PartialStaticInitialization", trees, TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var type = compilation.GetTypeByMetadataName("Counter")!;
+        Assert.Single(type.GetMembers().OfType<MethodSymbol>().Where(m => m.MethodKind == MethodKind.StaticConstructor));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var read = loaded.Assembly.GetType("Counter")!.GetMethod("Read")!;
+        Assert.Equal(expected, read.Invoke(null, null));
+        Assert.Equal(expected, read.Invoke(null, null));
+    }
+
     [Theory]
     [InlineData("static val", "Holder.Value.Number")]
     [InlineData("static field", "Holder.Value.Number")]

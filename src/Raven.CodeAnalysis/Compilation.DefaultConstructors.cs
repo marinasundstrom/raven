@@ -38,7 +38,7 @@ public partial class Compilation
                     hasInstanceConstructor.TryGetValue(type, out var declared) && declared)
                     continue;
 
-                hasInstanceConstructor[type] = DeclaresInstanceConstructor(declaration);
+                hasInstanceConstructor[type] = ConstructorDeclarationFacts.Declares(declaration, isStatic: false);
             }
         }
 
@@ -68,19 +68,22 @@ public partial class Compilation
                 methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public);
         }
     }
+}
 
-    private static bool DeclaresInstanceConstructor(TypeDeclarationSyntax declaration)
+internal static class ConstructorDeclarationFacts
+{
+    internal static bool Declares(TypeDeclarationSyntax declaration, bool isStatic)
     {
-        if (declaration.ParameterList is not null)
+        if (!isStatic && declaration.ParameterList is not null)
             return true;
 
         foreach (var member in declaration.Members)
         {
             if (member is ConstructorDeclarationSyntax constructor &&
-                !constructor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword))
+                constructor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword) == isStatic)
                 return true;
             if (member is ParameterlessConstructorDeclarationSyntax initializer &&
-                !initializer.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword))
+                initializer.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword) == isStatic)
                 return true;
         }
 

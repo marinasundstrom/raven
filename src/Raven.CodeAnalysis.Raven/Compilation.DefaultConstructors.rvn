@@ -42,7 +42,7 @@ public open partial class Compilation {
                     continue
                 }
 
-                hasInstanceConstructor[type] = DeclaresInstanceConstructor(declaration)
+                hasInstanceConstructor[type] = ConstructorDeclarationFacts.Declares(declaration, isStatic: false)
             }
         }
 
@@ -79,18 +79,20 @@ public open partial class Compilation {
                 declaredAccessibility: Accessibility.Public)
         }
     }
+}
 
-    private static func DeclaresInstanceConstructor(declaration: TypeDeclarationSyntax) -> bool {
-        if declaration.ParameterList is not null {
+internal static class ConstructorDeclarationFacts {
+    internal static func Declares(declaration: TypeDeclarationSyntax, isStatic: bool) -> bool {
+        if !isStatic && declaration.ParameterList is not null {
             return true
         }
 
         for member in declaration.Members {
             member match {
-                ConstructorDeclarationSyntax constructor when !constructor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                ConstructorDeclarationSyntax constructor when constructor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) == isStatic => {
                     return true
                 }
-                ParameterlessConstructorDeclarationSyntax initializer when !initializer.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                ParameterlessConstructorDeclarationSyntax initializer when initializer.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) == isStatic => {
                     return true
                 }
                 _ => {}

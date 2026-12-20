@@ -302,6 +302,11 @@ initialization model:
 `static init { ... }` provides type initialization, and `finally { ... }`
 provides finalization logic.
 
+Static field initializers share one type initializer with the static
+constructor or `static init` block. This holds across all parts of a
+partial class. A field initializer in another part does not create a
+second static constructor.
+
 ```raven
 class Widget(name: string) {
     static init {

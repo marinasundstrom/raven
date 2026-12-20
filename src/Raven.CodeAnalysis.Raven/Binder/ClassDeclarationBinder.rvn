@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ClassDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: TypeDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) {
+    func EnsureDefaultConstructor() -> () {
+        let type = ContainingSymbol
+        if !type.IsStatic && !HasParameterlessConstructor(type) {
+            if !DeclaresConstructor(type, isStatic: false) {
+                SynthesizeConstructor(isStatic: false)
+            } else if type.TypeKind == TypeKind.Struct {
+                SynthesizedDefaultValueTypeConstructorSymbol(type, Compilation!)
+            }
+        }
+
+        // A later partial declaration may own the initializer before its members are bound.
+        var needsStaticConstructor = false
+        for member in type.GetMembers() {
+            member match {
+                MethodSymbol { MethodKind: MethodKind.StaticConstructor } => {
+                    return
+                }
+                SourceFieldSymbol { IsStatic: true, Initializer: not null } => {
+                    needsStaticConstructor = true
+                }
+                _ => {}
+            }
+        }
+
+        if needsStaticConstructor && !DeclaresConstructor(type, isStatic: true) {
+            SynthesizeConstructor(isStatic: true)
+        }
+    }
+
+    private static func HasParameterlessConstructor(type: NamedTypeSymbol) -> bool =>
+        type.Constructors.Any(static func(constructor) => !constructor.IsStatic && constructor.Parameters.Length == 0)
+
+    private static func DeclaresConstructor(type: NamedTypeSymbol, isStatic: bool) -> bool {
+        for reference in type.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is TypeDeclarationSyntax declaration &&
+                ConstructorDeclarationFacts.Declares(declaration, isStatic) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func SynthesizeConstructor(isStatic: bool) -> () {
+        SourceMethodSymbol(
+            if isStatic then ".cctor" else ".ctor",
+            BindingRuntime.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty,
+            ContainingSymbol,
+            ContainingSymbol,
+            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+            [Syntax.GetLocation()],
+            [Syntax.GetReference()],
+            isStatic: isStatic,
+            methodKind: if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor,
+            declaredAccessibility: if isStatic then Accessibility.Private else Accessibility.Public)
+    }
+
+    func ValidateImplicitBaseConstructors() -> () {
+        let type = ContainingSymbol
+        if type.IsStatic || type.IsValueType || type.BaseType is not { IsStatic: false, TypeKind: not TypeKind.Error } baseType {
+            return
+        }
+
+        if HasParameterlessConstructor(baseType) {
+            return
+        }
+
+        for member in type.Constructors {
+            let constructor: SourceMethodSymbol = member else {
+                continue
+            }
+
+            if constructor.IsStatic || constructor.HasConstructorInitializerSyntax || constructor.ConstructorInitializer is not null {
+                continue
+            }
+
+            // Synthesized record copy constructors call the base copy constructor.
+            if type is SourceNamedTypeSymbol { IsRecord: true } && constructor.Parameters.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type) {
+                continue
+            }
+
+            let declaration: TypeDeclarationSyntax = constructor.GetDeclaringTypeSyntax() else {
+                continue
+            }
+
+            if declaration.SyntaxTree != Syntax.SyntaxTree || declaration.Span != Syntax.Span {
+                continue
+            }
+
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(
+                _diagnostics, "constructor for type", baseType.Name, 0, constructor.Locations[0])
+        }
+    }
+}
