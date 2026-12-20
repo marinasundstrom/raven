@@ -17,6 +17,8 @@ public sealed class PortableEnumerationCleanupTests
     [InlineData("outer: for x in Items() { for y in Items() { break outer } }", 22)]
     [InlineData("outer: for x in Items() { for y in Items() { continue outer } }", 222)]
     [InlineData("for x in Items() { goto done }\ndone: return 7", 2)]
+    [InlineData("let missing: Items? = null\nlet items = missing ?? (if true { if true { return 7 }; Items() } else { Items() })\nfor x in items { break }", 0)]
+    [InlineData("let present: Items? = Items()\nlet items = present ?? (if true { if true { return 7 }; Items() } else { Items() })\nfor x in items { break }", 2)]
     [InlineData("let missing: Items? = null\nlet items = missing ?? return 7\nfor x in items { break }", 0)]
     [InlineData("for x in Items() { match x { _ => return 7 } }", 2)]
     public void ScopedProtocolDisposesInLifetimeOrder(string body, int expectedLog)

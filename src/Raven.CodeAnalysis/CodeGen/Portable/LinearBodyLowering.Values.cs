@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -7,8 +5,20 @@ using OperatorKind = Raven.CodeAnalysis.BinaryOperatorKind;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering
+internal partial struct LinearBodyLowering : LinearConditionalEmitter
 {
+    bool LinearConditionalEmitter.ConditionalValue(BoundExpression expression, TypeSymbol? expected, bool boundary) =>
+        LowerValue(expression, expected, boundary);
+
+    bool LinearConditionalEmitter.ConditionalStatement(BoundStatement statement, bool boundary) =>
+        LowerStatements(statement, boundary);
+
+    bool LinearConditionalEmitter.ConditionalBranch(BoundExpression condition, int target, SyntaxNode syntax, bool boundary) =>
+        LowerBranch(condition, target, false, syntax, boundary);
+
+    bool LinearConditionalEmitter.RejectConditional(string detail, BoundNode node) =>
+        Reject(detail, Syntax(node));
+
     private bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
     {
         if (capabilities?.AllowsDecimalValueContracts == true &&
@@ -19,62 +29,10 @@ internal partial struct LinearBodyLowering
             return Reject("target does not support value type " + valueType, Syntax(expression));
         switch (expression)
         {
-            case BoundCarrierConditionalAccessExpression access
-                when capabilities?.AllowsCasePatterns == true &&
-                    access.CarrierKind is BoundCarrierKind.Result or BoundCarrierKind.Optional &&
-                    SymbolEqualityComparer.Default.Equals(access.Receiver.Type, access.ResultType) &&
-                    SymbolEqualityComparer.Default.Equals(access.WhenPresent.Type, access.ResultType):
-                // A chain that preserves its carrier can return the original failure
-                // or absence unchanged. Evaluate the member and its arguments only
-                // after the bound case test succeeds.
-                var tryPresent = access.ResultTryGetValueForOkCaseMethod ?? access.OptionTryGetValueMethod;
-                var getPayload = access.ReceiverResultOkValueGetter ?? access.OptionSomeValueGetter;
-                if (tryPresent is not { Parameters: [{ RefKind: RefKind.Out } present] } ||
-                    getPayload is null || !memberAccess.SupportsInstanceCall(tryPresent) || !memberAccess.SupportsInstanceCall(getPayload) ||
-                    !TryType(access.ResultType, false, out var carrierType) || !capabilities.Allows(carrierType) ||
-                    !TryType(present.Type, false, out var presentType) || !capabilities.Allows(presentType) ||
-                    !TryType(access.PayloadType, false, out var payloadType) || !capabilities.Allows(payloadType))
-                    return Reject("unsupported conditional carrier access", Syntax(access));
-                if (!LowerValue(access.Receiver)) return false;
-                var carrierSlot = locals.Reserve(carrierType);
-                var presentSlot = locals.Reserve(presentType);
-                var payloadSlot = locals.Reserve(payloadType);
-                var carrierJoin = instructions.DefineLabel();
-                Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
-                Add(access.ResultType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
-                Add(LinearInstructionKind.LocalAddress, Syntax(access), presentSlot);
-                Add(LinearBodyMembers.InstanceCallKind(tryPresent), Syntax(access), method: tryPresent);
-                Add(LinearInstructionKind.BranchFalse, Syntax(access), carrierJoin);
-                Add(present.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), presentSlot);
-                Add(LinearBodyMembers.InstanceCallKind(getPayload), Syntax(access), method: getPayload);
-                Add(LinearInstructionKind.StoreLocal, Syntax(access), payloadSlot);
-                locals.Bind(access.PayloadLocal, payloadSlot);
-                if (!LowerValue(access.WhenPresent)) return false;
-                locals.Unbind(access.PayloadLocal);
-                Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
-                Add(LinearInstructionKind.Label, Syntax(access), carrierJoin);
-                Add(LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
-                return true;
-            case BoundNullCoalesceExpression coalesce when coalesce.Left.Type.IsReferenceType &&
-                capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
-                TryType(coalesce.Type, false, out var coalesceType) && capabilities.Allows(coalesceType):
-                // Keep the original operand on the non-null path; evaluate it once.
-                // A return fallback is admitted only with no enclosing operands on the stack.
-                if (coalesce.Right is BoundReturnExpression && !atStatementBoundary)
-                    return Reject("coalescing return requires a statement boundary", Syntax(expression));
-                var coalesceJoin = instructions.DefineLabel();
-                if (!LowerValue(coalesce.Left)) return false;
-                Add(LinearInstructionKind.Duplicate, Syntax(expression));
-                Add(LinearInstructionKind.ReferenceIsNull, Syntax(expression));
-                Add(LinearInstructionKind.BranchFalse, Syntax(expression), coalesceJoin);
-                Add(LinearInstructionKind.Pop, Syntax(expression));
-                if (coalesce.Right is BoundReturnExpression fallbackReturn)
-                {
-                    if (!LowerStatements(new BoundReturnStatement(fallbackReturn.Expression))) return false;
-                }
-                else if (!LowerValue(coalesce.Right, coalesce.Type)) return false;
-                Add(LinearInstructionKind.Label, Syntax(expression), coalesceJoin);
-                return true;
+            case BoundCarrierConditionalAccessExpression access:
+                return conditionalValues.Carrier(ref this, access, Syntax(access), atStatementBoundary);
+            case BoundNullCoalesceExpression coalesce:
+                return conditionalValues.Coalesce(ref this, coalesce, Syntax(coalesce), atStatementBoundary);
             case BoundUnitExpression { Type: UnitTypeSymbol { RuntimeRepresentation: { } representation } } when TryType(representation, false, out var unitType) &&
                 unitType.Nominal is not null && capabilities?.Allows(unitType) == true &&
                 capabilities.Allows(LinearInstructionKind.DefaultValue):
@@ -196,35 +154,9 @@ internal partial struct LinearBodyLowering
                 if (!LowerValue(length.Receiver)) return false;
                 Add(LinearInstructionKind.ArrayLength, Syntax(expression)); return true;
             case BoundBlockExpression block:
-                if (!block.LocalsToDispose.IsEmpty) return Reject("value block scope disposal", Syntax(block));
-                var statements = block.Statements.ToImmutableArray();
-                if (statements.IsEmpty || statements[^1] is not BoundExpressionStatement { Expression: var result } ||
-                    !TryType(result.Type, false, out var blockType) ||
-                    capabilities is not null && !capabilities.Allows(blockType))
-                    return Reject("value block requires a supported trailing value expression", Syntax(block));
-                // A value block may be evaluated with earlier operands still on the
-                // stack. Only an empty-stack statement boundary admits a method return
-                // or an async-lowered branch to the enclosing method's completion label.
-                if (!atStatementBoundary && LinearBodyStatements.FirstExit(statements) is { } exit)
-                    return Reject("value block cannot exit its enclosing expression", Syntax(exit));
-                foreach (var prefix in statements.AsSpan()[..^1])
-                    if (!LowerStatements(prefix, atStatementBoundary)) return false;
-                return LowerValue(result, atStatementBoundary: atStatementBoundary);
-            case BoundIfExpression conditional when conditional.ElseBranch is not null &&
-                conditional.Condition.Type.SpecialType == SpecialType.System_Boolean &&
-                TryType(conditional.Type, false, out var conditionalType) &&
-                (capabilities is null || capabilities.Allows(conditionalType)) &&
-                SymbolEqualityComparer.Default.Equals(conditional.ThenBranch.Type, conditional.Type) &&
-                SymbolEqualityComparer.Default.Equals(conditional.ElseBranch.Type, conditional.Type):
-                var alternative = instructions.DefineLabel();
-                var joined = instructions.DefineLabel();
-                if (!LowerBranch(conditional.Condition, alternative, false, Syntax(expression), atStatementBoundary)) return false;
-                if (!LowerValue(conditional.ThenBranch, conditional.Type, atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Branch, Syntax(expression), joined);
-                Add(LinearInstructionKind.Label, Syntax(expression), alternative);
-                if (!LowerValue(conditional.ElseBranch, conditional.Type, atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Label, Syntax(expression), joined);
-                return true;
+                return conditionalValues.Block(ref this, block, atStatementBoundary);
+            case BoundIfExpression conditional:
+                return conditionalValues.Choose(ref this, conditional, Syntax(conditional), atStatementBoundary);
             case BoundTupleExpression tuple when capabilities?.Allows(LinearInstructionKind.NewTuple) == true &&
                 TryType(tuple.Type, false, out var tupleType) && capabilities.Allows(tupleType):
                 foreach (var element in tuple.Elements)

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable conditional values (2026-12-20)
+
+Ported value blocks, conditional expressions, reference coalescing and
+carrier-preserving conditional access to parallel `LinearConditionalValues`
+helpers. Two new runtime cases reproduced the rejection of a return inside
+a fallback block. Both implementations now propagate the enclosing boundary
+to each operand and release the payload binding even if lowering fails.
+
+On .NET 11 the existing test binary passed 242 baseline cases. The rebuilt
+suite passed 254 focused C# cases and 7,342 C# parity cases. All nine shared
+cases passed against the isolated Raven helper. A temporary hybrid host
+redirected 170 references and passed 245 cases, including neoCLR planning
+for Optional and Result chains. Both component assemblies passed IL
+verification. Native neoCLR execution and self-hosting remain unverified.
+
 ## Portable statement traversal (2026-12-20)
 
 Moved the statement loop, branch and return handling, assignment dispatch,

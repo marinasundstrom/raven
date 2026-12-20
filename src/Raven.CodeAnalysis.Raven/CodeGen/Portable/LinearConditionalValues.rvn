@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearConditionalValues(private val types: LinearBodyTypes, private val members: LinearBodyMembers,
+    private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder) {
+    internal func Block<T>(ref emitter: T, block: BoundBlockExpression, boundary: bool) -> bool where T: LinearConditionalEmitter {
+        if !block.LocalsToDispose.IsEmpty {
+            return emitter.RejectConditional("value block scope disposal", block)
+        }
+        let statements = block.Statements.ToImmutableArray()
+        if statements.IsEmpty || statements[statements.Length - 1] is not BoundExpressionStatement trailing ||
+            trailing.Expression.Type is not {} input || !types.TryType(input, false, out let storage) ||
+            types.Capabilities?.Allows(storage) == false {
+            return emitter.RejectConditional("value block requires a supported trailing value expression", block)
+        }
+        // Earlier operands on the stack prevent an exit from the enclosing method.
+        if !boundary && LinearBodyStatements.FirstExit(statements) is {} exit {
+            return emitter.RejectConditional("value block cannot exit its enclosing expression", exit)
+        }
+        for i in 0..(statements.Length - 1) {
+            if !emitter.ConditionalStatement(statements[i], boundary) {
+                return false
+            }
+        }
+        return emitter.ConditionalValue(trailing.Expression, null, boundary)
+    }
+
+    internal func Choose<T>(ref emitter: T, conditional: BoundIfExpression, syntax: SyntaxNode, boundary: bool) -> bool where T: LinearConditionalEmitter {
+        let condition = conditional.Condition
+        let first = conditional.ThenBranch
+        if conditional.ElseBranch is not {} second || condition.Type?.SpecialType != SpecialType.System_Boolean ||
+            conditional.Type is not {} result || !types.TryType(result, false, out let storage) ||
+            types.Capabilities?.Allows(storage) == false ||
+            !SymbolEqualityComparer.Default.Equals(first.Type, result) || !SymbolEqualityComparer.Default.Equals(second.Type, result) {
+            return emitter.RejectConditional("lowered expression BoundIfExpression", conditional)
+        }
+        let alternative = builder.DefineLabel()
+        let joined = builder.DefineLabel()
+        if !emitter.ConditionalBranch(condition, alternative, syntax, boundary) ||
+            !emitter.ConditionalValue(first, result, boundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.Branch, syntax, joined)
+        builder.Emit(LinearInstructionKind.Label, syntax, alternative)
+        if !emitter.ConditionalValue(second, result, boundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.Label, syntax, joined)
+        return true
+    }
+
+    internal func Coalesce<T>(ref emitter: T, expression: BoundNullCoalesceExpression, syntax: SyntaxNode, boundary: bool) -> bool where T: LinearConditionalEmitter {
+        let target = types.Capabilities
+        if expression.Left.Type?.IsReferenceType != true || target?.Allows(LinearInstructionKind.ReferenceIsNull) != true ||
+            expression.Type is not {} result || !types.TryType(result, false, out let storage) || target?.Allows(storage) != true {
+            return emitter.RejectConditional("lowered expression BoundNullCoalesceExpression", expression)
+        }
+        let fallback = expression.Right
+        if fallback is BoundReturnExpression && !boundary {
+            return emitter.RejectConditional("coalescing return requires a statement boundary", expression)
+        }
+        let joined = builder.DefineLabel()
+        if !emitter.ConditionalValue(expression.Left, null, boundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.Duplicate, syntax)
+        builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, joined)
+        // The original null is gone before evaluating the fallback.
+        builder.Emit(LinearInstructionKind.Pop, syntax)
+        if let returned: BoundReturnExpression = fallback {
+            if !emitter.ConditionalStatement(BoundReturnStatement(returned.Expression), boundary) {
+                return false
+            }
+        } else if !emitter.ConditionalValue(fallback, result, boundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.Label, syntax, joined)
+        return true
+    }
+
+    internal func Carrier<T>(ref emitter: T, access: BoundCarrierConditionalAccessExpression, syntax: SyntaxNode, boundary: bool) -> bool where T: LinearConditionalEmitter {
+        let result = access.ResultType
+        if types.Capabilities is not EmissionCapabilities { AllowsCasePatterns: true } target ||
+            access.CarrierKind is not (BoundCarrierKind.Result or BoundCarrierKind.Optional) ||
+            !SymbolEqualityComparer.Default.Equals(access.Receiver.Type, result) ||
+            !SymbolEqualityComparer.Default.Equals(access.WhenPresent.Type, result) {
+            return emitter.RejectConditional("lowered expression BoundCarrierConditionalAccessExpression", access)
+        }
+        let probe = access.ResultTryGetValueForOkCaseMethod ?? access.OptionTryGetValueMethod
+        let getter = access.ReceiverResultOkValueGetter ?? access.OptionSomeValueGetter
+        if probe is not MethodSymbol tryPresent || tryPresent.Parameters.Length != 1 ||
+            tryPresent.Parameters[0].RefKind != RefKind.Out || getter is not MethodSymbol getPayload ||
+            !members.SupportsInstanceCall(tryPresent) || !members.SupportsInstanceCall(getPayload) {
+            return emitter.RejectConditional("unsupported conditional carrier access", access)
+        }
+        let present = tryPresent.Parameters[0].Type
+        if !types.TryType(result, false, out let carrierType) || !target.Allows(carrierType) ||
+            !types.TryType(present, false, out let presentType) || !target.Allows(presentType) ||
+            !types.TryType(access.PayloadType, false, out let payloadType) || !target.Allows(payloadType) {
+            return emitter.RejectConditional("unsupported conditional carrier access", access)
+        }
+        if !emitter.ConditionalValue(access.Receiver, null, boundary) {
+            return false
+        }
+        // Keep the original failure or absence unless the case test succeeds.
+        let carrierSlot = LinearOperands.Store(builder, locals, carrierType, syntax)
+        let presentSlot = locals.Reserve(presentType)
+        let payloadSlot = locals.Reserve(payloadType)
+        let joined = builder.DefineLabel()
+        builder.Emit(if result.IsValueType { LinearInstructionKind.LocalAddress } else { LinearInstructionKind.LoadLocal }, syntax, carrierSlot)
+        builder.Emit(LinearInstructionKind.LocalAddress, syntax, presentSlot)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(tryPresent), syntax, method: tryPresent)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, joined)
+        builder.Emit(if present.IsValueType { LinearInstructionKind.LocalAddress } else { LinearInstructionKind.LoadLocal }, syntax, presentSlot)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(getPayload), syntax, method: getPayload)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, payloadSlot)
+        locals.Bind(access.PayloadLocal, payloadSlot)
+        let success = emitter.ConditionalValue(access.WhenPresent, null, boundary)
+        locals.Unbind(access.PayloadLocal)
+        if !success {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, carrierSlot)
+        builder.Emit(LinearInstructionKind.Label, syntax, joined)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, carrierSlot)
+        return true
+    }
+}

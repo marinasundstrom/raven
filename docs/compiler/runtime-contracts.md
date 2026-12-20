@@ -1,3 +1,12 @@
+> **Portable conditional values, 2026-12-20.** The operands of `??`
+> inherit the enclosing evaluation boundary. The left operand runs once.
+> Only the null path removes the original value and evaluates the fallback.
+> An early return in a fallback block is valid at an empty-stack statement
+> boundary. Pending operands still prevent an exit. For a carrier-preserving
+> `Optional` or `Result` chain, the absent or failed carrier passes through
+> unchanged. The payload binding exists only while lowering the present
+> branch and is released on both success and failure.
+
 > **Portable statement traversal, 2026-12-20.** Conditional branches,
 > local initializers and assignment operands inherit the enclosing
 > evaluation boundary. Ordinary statement calls preserve side effects

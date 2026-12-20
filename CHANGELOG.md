@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed portable lowering of early returns inside the operands of `??`
+  and conditional access on `Optional` and `Result`. A failed member
+  evaluation also releases its temporary payload binding.
+
 - Portable statement lowering reports an untyped expression at its
   statement and preserves diagnostic details when a type is missing.
 
