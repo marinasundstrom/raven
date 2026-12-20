@@ -144,8 +144,8 @@ let value: (id: int, name: string) = (1, "Raven")
         Assert.Same(tuple, tuple.Construct());
     }
 
-    [Fact]
-    public void TupleElements_AreCompleteProjectedFieldSymbols()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_TupleElements_AreCompleteProjectedFieldSymbols()
     {
         var source = "let t: (id: int, name: string) = (1, \"Raven\")";
         var tree = SyntaxTree.ParseText(source);
@@ -169,7 +169,7 @@ let value: (id: int, name: string) = (1, "Raven")
         Assert.False(id.IsReadOnly);
         Assert.False(id.IsStatic);
         Assert.Null(id.GetConstantValue());
-        Assert.Empty(id.GetAttributes());
+        Assert.Equal<AttributeData>(id.UnderlyingField.GetAttributes(), id.GetAttributes());
     }
 
     [Fact]
