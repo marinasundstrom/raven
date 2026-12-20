@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix classic .NET async emission when a catch filter reads a method
+  parameter after `await`. Suspended `try` expressions now retain the
+  operand block’s scope and disposal locals.
+
 - Classic .NET async state machines now release the saved awaiter before
   calling `GetResult`, including when the call throws.
 

@@ -411,7 +411,7 @@ internal static class AsyncLowerer
 
         var tryStatements = new List<BoundStatement>();
         rewrittenBody = AsyncStateDispatch.Rewrite(context.Compilation, stateMachine.MoveNextMethod,
-            stateMachine.StateField, rewrittenBody, entryLabel, awaitRewriter.Dispatches, tryStatements);
+            stateMachine.StateField, rewrittenBody, entryLabel, awaitRewriter.GetDispatches(), tryStatements);
 
         if (closureRewriter is not null)
             rewrittenBody = closureRewriter.Rewrite(rewrittenBody);
@@ -630,22 +630,19 @@ internal static class AsyncLowerer
     private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
         AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
 
-    private sealed class AwaitLoweringRewriter : AsyncExpressionRewriter
+    private sealed class AwaitLoweringRewriter : AsyncAwaitRewriter
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
-        private readonly AsyncSuspensionLowering _suspensions;
-        private readonly Stack<BoundBlockStatement> _tryBlocks = new();
-        private readonly Dictionary<BoundBlockStatement, BoundBlockStatement> _blockMap = new(ReferenceEqualityComparer.Instance);
-
         public AwaitLoweringRewriter(
             SynthesizedAsyncStateMachineTypeSymbol stateMachine,
             SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-            bool deferCompletion) : base(stateMachine ?? throw new ArgumentNullException(nameof(stateMachine)))
+            bool deferCompletion)
+            : base(stateMachine ?? throw new ArgumentNullException(nameof(stateMachine)), builderMembers,
+                stateMachine.Compilation.Options.PropagateAsyncCancellation, stateMachine.Compilation)
         {
             _stateMachine = stateMachine;
             _builderMembers = builderMembers;
-            _suspensions = new AsyncSuspensionLowering(stateMachine, builderMembers, stateMachine.Compilation.Options.PropagateAsyncCancellation);
             if (deferCompletion)
             {
                 CompletionLabel = new AsyncProtectedRegionExitLabelSymbol(
@@ -659,7 +656,7 @@ internal static class AsyncLowerer
                 {
                     CompletionResult = new SourceLocalSymbol(
                         "$asyncCompletionResult",
-                        SubstituteStateMachineTypeParameters(setResult.Parameters[0].Type),
+                        Substituter.VisitType(setResult.Parameters[0].Type),
                         isMutable: true,
                         stateMachine.MoveNextMethod,
                         stateMachine,
@@ -672,19 +669,13 @@ internal static class AsyncLowerer
 
         public LabelSymbolImplementation? CompletionLabel { get; }
         public SourceLocalSymbol? CompletionResult { get; }
-        public LabelSymbolImplementation? CancellationLabel => _suspensions.CancellationLabel;
-
-        public ImmutableArray<AsyncResumePoint> Dispatches => _suspensions.Points.ToImmutableArray();
-
         public BoundBlockStatement Rewrite(BoundBlockStatement body)
         {
             if (body is null)
                 throw new ArgumentNullException(nameof(body));
 
             Storage.Capture(body);
-            var rewritten = RewriteBlockStatement(body, appendDisposeStatements: false);
-            AsyncStateDispatch.RemapGuards(_suspensions.Points, _blockMap);
-            return rewritten;
+            return RewriteBlockStatement(body, appendDisposeStatements: false);
         }
 
         public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
@@ -722,9 +713,7 @@ internal static class AsyncLowerer
 
             Storage.Scopes.Exit(node.LocalsToDispose);
             var localsToDispose = Storage.FilterLocalsToDispose(node.LocalsToDispose);
-            var rewrittenBlock = new BoundBlockStatement(statements, localsToDispose);
-            _blockMap[node] = rewrittenBlock;
-            return rewrittenBlock;
+            return new BoundBlockStatement(statements, localsToDispose, node.IntroduceILScope);
         }
 
         // Hoisted resources no longer have an IL local scope. Dispose those whose
@@ -767,16 +756,6 @@ internal static class AsyncLowerer
             return node.JumpIfTrue
                 ? new BoundIfStatement(condition, transfer)
                 : new BoundIfStatement(condition, new BoundBlockStatement([]), transfer);
-        }
-
-        private ImmutableArray<BoundBlockStatement> GetCurrentGuardPath()
-        {
-            if (_tryBlocks.Count == 0)
-                return ImmutableArray<BoundBlockStatement>.Empty;
-
-            var guards = _tryBlocks.ToArray();
-            Array.Reverse(guards);
-            return ImmutableArray.Create(guards);
         }
 
         public override BoundNode? VisitExpressionStatement(BoundExpressionStatement node)
@@ -875,67 +854,6 @@ internal static class AsyncLowerer
             return node;
         }
 
-        public override BoundNode? VisitTryStatement(BoundTryStatement node)
-        {
-            if (node is null)
-                return null;
-
-            _tryBlocks.Push(node.TryBlock);
-            var tryBlock = (BoundBlockStatement)VisitBlockStatement(node.TryBlock)!;
-            _tryBlocks.Pop();
-            var changed = !ReferenceEquals(tryBlock, node.TryBlock);
-
-            var catchClauses = node.CatchClauses;
-            ImmutableArray<BoundCatchClause> rewrittenCatchClauses = catchClauses;
-
-            if (!catchClauses.IsDefaultOrEmpty && catchClauses.Length > 0)
-            {
-                var builder = ImmutableArray.CreateBuilder<BoundCatchClause>(catchClauses.Length);
-
-                foreach (var clause in catchClauses)
-                {
-                    var rewrittenClause = RewriteCatchClause(clause);
-                    builder.Add(rewrittenClause);
-
-                    if (!ReferenceEquals(rewrittenClause, clause))
-                        changed = true;
-                }
-
-                rewrittenCatchClauses = builder.MoveToImmutable();
-            }
-
-            BoundBlockStatement? finallyBlock = null;
-            if (node.FinallyBlock is not null)
-            {
-                finallyBlock = (BoundBlockStatement)VisitBlockStatement(node.FinallyBlock)!;
-                // Returning from MoveNext to suspend is not a source-scope exit.
-                // Resume resets the state to -1 before normal completion/throw.
-                var state = new BoundFieldAccess(_stateMachine.StateField);
-                var zero = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, state.Type);
-                BoundBinaryOperator.TryLookup(_stateMachine.Compilation, SyntaxKind.LessThanToken, state.Type, zero.Type, out var less);
-                finallyBlock = new BoundBlockStatement([new BoundIfStatement(
-                    new BoundBinaryExpression(state, less!, zero), finallyBlock)]);
-                changed = true;
-            }
-
-            if (changed)
-                return new BoundTryStatement(tryBlock, rewrittenCatchClauses, finallyBlock, node.Kind);
-
-            return node;
-        }
-
-        private BoundCatchClause RewriteCatchClause(BoundCatchClause clause)
-        {
-            if (clause is null)
-                throw new ArgumentNullException(nameof(clause));
-
-            var block = (BoundBlockStatement)VisitBlockStatement(clause.Block)!;
-            if (!ReferenceEquals(block, clause.Block))
-                return new BoundCatchClause(clause.ExceptionType, clause.Local, clause.Pattern, clause.Guard, block);
-
-            return clause;
-        }
-
         public override BoundNode? VisitReturnExpression(BoundReturnExpression node)
         {
             // Expression-position returns must complete the async operation too;
@@ -984,7 +902,7 @@ internal static class AsyncLowerer
                 var resultType = matchExpression.Type ?? _stateMachine.Compilation.ErrorTypeSymbol;
                 var resultLocal = new SourceLocalSymbol(
                     "$matchReturnResult",
-                    SubstituteStateMachineTypeParameters(resultType),
+                    Substituter.VisitType(resultType),
                     isMutable: true,
                     _stateMachine.MoveNextMethod,
                     _stateMachine,
@@ -1006,7 +924,7 @@ internal static class AsyncLowerer
                 var resultType = resultExpression.Type ?? _stateMachine.Compilation.ErrorTypeSymbol;
                 var resultLocal = new SourceLocalSymbol(
                     "$asyncReturnResult",
-                    SubstituteStateMachineTypeParameters(resultType),
+                    Substituter.VisitType(resultType),
                     isMutable: true,
                     _stateMachine.MoveNextMethod,
                     _stateMachine,
@@ -1050,249 +968,6 @@ internal static class AsyncLowerer
 
             return new BoundBlockStatement(statements);
         }
-
-        public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var expression = VisitExpression(node.Expression) ?? node.Expression;
-            expression = Substituter.Substitute(expression);
-
-            var resultType = SubstituteStateMachineTypeParameters(node.ResultType);
-            var awaiterType = SubstituteStateMachineTypeParameters(node.AwaiterType);
-            var getAwaiter = SubstituteStateMachineTypeParameters(node.GetAwaiterMethod);
-            var getResult = SubstituteStateMachineTypeParameters(node.GetResultMethod);
-            var isCompleted = SubstituteStateMachineTypeParameters(node.IsCompletedProperty);
-
-            if (!ReferenceEquals(expression, node.Expression) ||
-                !SymbolEqualityComparer.Default.Equals(resultType, node.ResultType) ||
-                !SymbolEqualityComparer.Default.Equals(awaiterType, node.AwaiterType) ||
-                !SymbolEqualityComparer.Default.Equals(getAwaiter, node.GetAwaiterMethod) ||
-                !SymbolEqualityComparer.Default.Equals(getResult, node.GetResultMethod) ||
-                !SymbolEqualityComparer.Default.Equals(isCompleted, node.IsCompletedProperty))
-            {
-                node = new BoundAwaitExpression(
-                    expression,
-                    resultType,
-                    awaiterType,
-                    getAwaiter,
-                    getResult,
-                    isCompleted);
-            }
-
-            return _suspensions.Lower(node, GetCurrentGuardPath());
-        }
-
-        public override BoundNode? VisitTryExpression(BoundTryExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var dispatchCount = _suspensions.Points.Count;
-            var guardPlaceholder = new BoundBlockStatement(Array.Empty<BoundStatement>());
-            _tryBlocks.Push(guardPlaceholder);
-
-            var expression = VisitExpression(node.Expression) ?? node.Expression;
-
-            _tryBlocks.Pop();
-
-            // Match and other expression lowering can hide an await from a
-            // shape-based pre-scan. The authoritative signal is whether visiting
-            // this try operand actually introduced a suspension state.
-            var containsAwait = _suspensions.Points.Count > dispatchCount;
-
-            if (containsAwait)
-            {
-                var compilation = _stateMachine.Compilation;
-                var resultType = SubstituteStateMachineTypeParameters(node.Type ?? compilation.ErrorTypeSymbol);
-                var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-                var okConstructor = SubstituteStateMachineTypeParameters(node.OkConstructor);
-                var errorConstructor = SubstituteStateMachineTypeParameters(node.ErrorConstructor);
-
-                var tryStatements = new List<BoundStatement>();
-
-                // Await lowering can produce a block-expression that contains resume labels.
-                // Keep those labels in statement flow inside this guarded try region so
-                // state dispatch never needs to jump into expression-only control flow.
-                if (expression is BoundBlockExpression blockExpression)
-                {
-                    var spilledStatements = blockExpression.Statements.ToList();
-                    BoundExpression blockValueExpression;
-
-                    if (spilledStatements.Count > 0 && spilledStatements[^1] is BoundExpressionStatement tailExpression)
-                    {
-                        blockValueExpression = tailExpression.Expression;
-                        spilledStatements.RemoveAt(spilledStatements.Count - 1);
-                    }
-                    else
-                    {
-                        blockValueExpression = new BoundUnitExpression(unitType);
-                    }
-
-                    if (spilledStatements.Count > 0)
-                        tryStatements.AddRange(spilledStatements);
-
-                    expression = blockValueExpression;
-                }
-
-                // Preserve a lowered expression that already has the target Result type.
-                // The try/catch still converts thrown exceptions into the Error case.
-                var expressionType = expression.Type ?? compilation.ErrorTypeSymbol;
-
-                BoundExpression convertedExpression;
-
-                if (SymbolEqualityComparer.Default.Equals(expressionType, resultType))
-                {
-                    convertedExpression = ApplyConversionIfNeeded(expression, resultType, compilation);
-                }
-                else
-                {
-                    BoundExpression okCreation;
-                    if (okConstructor.Parameters.Length == 0)
-                    {
-                        tryStatements.Add(new BoundExpressionStatement(expression));
-                        okCreation = new BoundObjectCreationExpression(okConstructor, ImmutableArray<BoundExpression>.Empty);
-                    }
-                    else
-                    {
-                        var okArgument = ApplyConversionIfNeeded(expression, okConstructor.Parameters[0].Type, compilation);
-                        okCreation = new BoundObjectCreationExpression(okConstructor, ImmutableArray.Create(okArgument));
-                    }
-
-                    convertedExpression = ApplyConversionIfNeeded(okCreation, resultType, compilation);
-                }
-
-                var resultLocal = new SourceLocalSymbol(
-                    "$tryExprResult",
-                    SubstituteStateMachineTypeParameters(resultType),
-                    isMutable: true,
-                    _stateMachine.MoveNextMethod,
-                    _stateMachine,
-                    _stateMachine.ContainingNamespace,
-                    new[] { Location.None },
-                    Array.Empty<SyntaxReference>());
-
-                var resultDeclarator = new BoundVariableDeclarator(resultLocal, initializer: null);
-                var resultDeclaration = new BoundLocalDeclarationStatement(new[] { resultDeclarator });
-
-                var localAccess = new BoundLocalAccess(resultLocal);
-
-                var assignment = new BoundLocalAssignmentExpression(resultLocal, localAccess, convertedExpression, unitType);
-                tryStatements.Add(new BoundExpressionStatement(assignment));
-                var tryBlock = new BoundBlockStatement(tryStatements);
-
-                _blockMap[guardPlaceholder] = tryBlock;
-
-                var exceptionLocal = new SourceLocalSymbol(
-                    "$tryExprException",
-                    SubstituteStateMachineTypeParameters(node.ExceptionType),
-                    isMutable: true,
-                    _stateMachine.MoveNextMethod,
-                    _stateMachine,
-                    _stateMachine.ContainingNamespace,
-                    new[] { Location.None },
-                    Array.Empty<SyntaxReference>());
-
-                BoundExpression errorCreation;
-                if (errorConstructor.Parameters.Length == 0)
-                {
-                    errorCreation = new BoundObjectCreationExpression(errorConstructor, ImmutableArray<BoundExpression>.Empty);
-                }
-                else
-                {
-                    var errorArgument = ApplyConversionIfNeeded(new BoundLocalAccess(exceptionLocal), errorConstructor.Parameters[0].Type, compilation);
-                    errorCreation = new BoundObjectCreationExpression(errorConstructor, ImmutableArray.Create(errorArgument));
-                }
-
-                var catchExpression = ApplyConversionIfNeeded(
-                    errorCreation,
-                    resultType,
-                    compilation);
-
-                var resultLocalAccess = new BoundLocalAccess(resultLocal);
-
-                var catchAssignment = new BoundLocalAssignmentExpression(
-                    resultLocal,
-                    resultLocalAccess,
-                    catchExpression,
-                    unitType);
-
-                var catchBlock = new BoundBlockStatement(new BoundStatement[]
-                {
-                    new BoundExpressionStatement(catchAssignment)
-                });
-
-                var catchClause = new BoundCatchClause(node.ExceptionType, exceptionLocal, pattern: null, guard: null, catchBlock);
-                var tryStatement = new BoundTryStatement(
-                    tryBlock,
-                    ImmutableArray.Create(catchClause),
-                    finallyBlock: null,
-                    BoundTryStatementKind.ExceptionProjection);
-
-                var blockStatements = new BoundStatement[]
-                {
-                    resultDeclaration,
-                    tryStatement,
-                    new BoundExpressionStatement(new BoundLocalAccess(resultLocal))
-                };
-
-                return new BoundBlockExpression(blockStatements, resultType);
-            }
-
-            if (!ReferenceEquals(expression, node.Expression))
-            {
-                var type = node.Type ?? _stateMachine.Compilation.ErrorTypeSymbol;
-                return new BoundTryExpression(expression, node.ExceptionType, type, node.OkConstructor, node.ErrorConstructor);
-            }
-
-            return node;
-        }
-
-        private TypeSymbol SubstituteStateMachineTypeParameters(TypeSymbol type)
-        {
-            if (type is null)
-                return _stateMachine.Compilation.ErrorTypeSymbol;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(type);
-        }
-
-        private MethodSymbol SubstituteStateMachineTypeParameters(MethodSymbol method)
-        {
-            if (method is null)
-                throw new ArgumentNullException(nameof(method));
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(method);
-        }
-
-        private PropertySymbol SubstituteStateMachineTypeParameters(PropertySymbol property)
-        {
-            if (property is null)
-                throw new ArgumentNullException(nameof(property));
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(property);
-        }
-
-        private static BoundExpression ApplyConversionIfNeeded(
-            BoundExpression expression,
-            TypeSymbol targetType,
-            Compilation compilation)
-        {
-            if (targetType is null)
-                return expression;
-
-            var sourceType = expression.Type ?? compilation.ErrorTypeSymbol;
-
-            if (SymbolEqualityComparer.Default.Equals(sourceType, targetType))
-                return expression;
-
-            var conversion = compilation.ClassifyConversion(sourceType, targetType);
-            if (!conversion.Exists || conversion.IsIdentity)
-                return expression;
-
-            return new BoundConversionExpression(expression, targetType, conversion);
-        }
-
     }
 
     internal readonly struct AsyncRewriteResult

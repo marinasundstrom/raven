@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Await rewriting and protected try expressions (2026-12-20)
+
+Port AsyncAwaitRewriter and move await substitution, protected-region tracking
+and exception projection out of the C# statement visitor. Snapshot active
+guards in outer-to-inner order. Remap only protected blocks and keep the
+scope and disposal locals of a suspended try operand. Reuse the generated
+catch visitor so filters and patterns receive the same storage rewrite as
+handler bodies.
+
+Before the fix, a catch filter reading a parameter after await failed to emit
+MoveNext. The .NET 11 regression now executes both branches and passes IL
+verification. All 7,058 C# parity tests and 196 focused tests passed, with
+20 focused checks repeated on the final build. The isolated Raven component
+passed IL verification and 263 shared tests using the earlier dictionary
+visitor adapter. This does not add native neoCLR catch support. Full Raven
+integration and native neoCLR execution remain unverified.
+
 ## Classic await suspension and resumption (2026-12-20)
 
 Extract AsyncSuspensionLowering in C# and port it to Raven. Record resume
