@@ -22,6 +22,10 @@ class Probe {
 
     static func Index(value: string[]) -> string? => value?[0]
 
+    func Items<T>() -> T[] => []
+
+    static func Generic(value: Probe) -> string[]? => value?.Items<string>()
+
     static func Literal() -> string? => "abc"?.Trim()
 }
 """);
@@ -45,7 +49,7 @@ class Probe {
             Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var model = compilation.GetSemanticModel(tree);
         var accesses = tree.GetRoot().DescendantNodes().OfType<ConditionalAccessExpressionSyntax>().ToArray();
-        Assert.Equal(4, accesses.Length);
+        Assert.Equal(5, accesses.Length);
         foreach (var access in accesses)
         {
             Assert.True(model.GetTypeInfo(access.Expression).Type!.IsReferenceType);

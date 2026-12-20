@@ -344,6 +344,11 @@ and the parameter symbol has `IsVarParams` set to false. With a trailing
 `...`, that type instead becomes the element of the collector. The runtime
 contract supplies the list interface through special-type lookup.
 
+Conditional member calls such as `value?.Items<string>()` supply the same
+explicit type arguments to overload resolution as `value.Items<string>()`.
+This includes methods with no value arguments from which to infer the type.
+The conditional result still follows the receiver's lifting rules.
+
 Generic invocation queries infer a synchronous lambda's result from its body
 when the delegate result is a still-unfixed method type parameter. The binder
 preserves parameter hints without converting `match` arms prematurely to that

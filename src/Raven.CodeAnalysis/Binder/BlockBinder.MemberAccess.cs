@@ -423,6 +423,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
     {
         GenericNameSyntax? genericName = syntax.Expression switch
         {
+            MemberBindingExpressionSyntax { Name: GenericNameSyntax conditionalGeneric } => conditionalGeneric,
             MemberAccessExpressionSyntax { Name: GenericNameSyntax memberGeneric } => memberGeneric,
             GenericNameSyntax invocationGeneric => invocationGeneric,
             _ => null
@@ -438,7 +439,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             builder.Add(boundType.Type ?? Compilation.ErrorTypeSymbol);
         }
 
-        return builder.ToImmutable();
+        return builder.MoveToImmutable();
     }
 
     private ImmutableArray<MethodSymbol> FilterInvocationCandidatesForArgumentBinding(

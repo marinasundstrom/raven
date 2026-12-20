@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve explicit type arguments after conditional access (2026-12-20)
+
+Porting constraint validation exposed RAV1501 on a conditional call to
+`FirstAncestorOrSelf<T>()`. The unported C# invocation binder now extracts
+type arguments from member bindings as well as ordinary member accesses.
+The fixed-size argument builder transfers its buffer directly.
+
+All four reduced cases failed before the change and passed afterwards,
+covering early semantic queries and diagnostics-first binding on .NET and
+the neoCLR CLI test contract. The 60 conditional access tests and 7,429
+C# parity cases passed on .NET 11. No native neoCLR execution was involved.
+
 ## Recover missing indexer parameter types (2026-12-20)
 
 Four ordinary and generic extension indexer cases crashed in full binding
