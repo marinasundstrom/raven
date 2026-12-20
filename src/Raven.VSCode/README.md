@@ -10,6 +10,20 @@ The extension also includes Raven's TextMate syntax grammar. See
 [GitHub Linguist integration](syntaxes/README.md) for the shared registration
 path for Raven and neoCLR repositories and the current upstream requirements.
 
+## Refreshing references and documentation
+
+When file events are unreliable, set `"raven.metadataPolling": true` in VS Code
+workspace settings. Changing the setting restarts the Raven language server.
+Every two seconds after the last scan, the extension checks local workspace
+projects, props, targets, DLLs, neoCLR images, XML and Markdown documentation
+bundles for additions, changes and deletions. Editing a member's Markdown
+refreshes hover text. Deleting it restores the XML fallback when available.
+
+Polling is off by default because scanning large reference trees adds disk
+activity. It supplements ordinary file events. It excludes `.git`,
+`node_modules`, `bin`, `obj` and files outside the workspace. Changes that
+preserve the file identity, size and modification time may go undetected.
+
 ## Syntax tree visualizer
 
 The Explorer includes an opt-in **Raven Syntax Tree** view modeled after the

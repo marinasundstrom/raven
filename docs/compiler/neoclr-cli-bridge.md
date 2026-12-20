@@ -44,6 +44,9 @@
 > Ordinary .NET array ranges still use GetSubArray and copy. The port
 > mirrors the result check in Raven and C# and exercises helper selection
 > in RuntimeTargetContractTests.
+> Main commit `e4b5a17a9` recorded 23 passing array range, span semantic
+> and code generation tests and a successful neoCLR compiler build of
+> System.Runtime with the new declarations.
 
 > 2026-11-14: [Opt-in extended CLI persistence](neoclr-extended-cli.md) now selects
 > the authoritative table/signature/body writer for bounded global forwarding

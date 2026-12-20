@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile main through 45a30f5dc (2026-12-20)
+
+The port already carried all six incoming compiler changes. The merge
+keeps the extracted binder and portable lowering files, the renamed symbol
+interfaces and the corresponding Raven implementations. It also brings in
+the VS Code packaging and metadata polling updates.
+
+| Change | Main | Port |
+| --- | --- | --- |
+| Borrowed span identities | e4b5a17a9 | d86391323 |
+| Span literal lowering | 9f98a5dcc | 893b1356f |
+| Native pointer imports | 9adf033df | 27db7e88a |
+| Conditional member chains | 6e3b6fd28 | 3a9794f7f |
+| Portable same-carrier lowering | afe025c10 | b79e22856 |
+| Early exits in array initializers | 45a30f5dc | faf4317db |
+
+On .NET 11 the C# host passed 154 focused tests and 7,447 parity cases.
+The C# and IL-verified Raven lowerers passed the same 234 focused cases,
+including two additional harness cases for early exits in array initializers.
+The extension passed type checking and production bundling. This check did
+not run native neoCLR or build a standalone Raven compiler.
+
 ## Port indexer declaration binding and unify getter contracts (2026-12-20)
 
 Expression-bodied indexers and accessor lists share one path for binding
