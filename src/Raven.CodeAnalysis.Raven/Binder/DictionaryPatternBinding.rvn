@@ -10,7 +10,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal interface DictionaryPatternServices {
     val ErrorType: TypeSymbol { get; }
 
-    func ResolveReceiver(type: TypeSymbol) -> NamedTypeSymbol?
+    func ResolveReceiver(type: TypeSymbol, matching: bool) -> NamedTypeSymbol?
 
     func BindKey(syntax: ExpressionSyntax, keyType: TypeSymbol) -> BoundExpression
 
@@ -31,7 +31,7 @@ internal static class DictionaryPatternBinding {
             input.GetNonNullableType()
         } else {
             input
-        })
+        }, keyword is null)
         if receiver is null {
             if keyword is not null {
                 services.ReportInvalidDeconstruction(input, syntax.GetLocation())

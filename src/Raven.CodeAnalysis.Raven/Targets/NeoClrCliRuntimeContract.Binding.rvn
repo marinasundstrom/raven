@@ -6,6 +6,21 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class NeoClrCliRuntimeContract {
+    internal override func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? {
+        let name = if keyed {
+            "System.Collections.Map`2"
+        } else {
+            "System.Collections.Sequence`1"
+        }
+        for candidate in input.AllInterfaces.Prepend(input) {
+            if candidate.ContainingAssembly?.Name == Options.RuntimeIterationContract?.AssemblyName &&
+                candidate.OriginalDefinition is NamedTypeSymbol definition && definition.ToFullyQualifiedMetadataName() == name {
+                return candidate
+            }
+        }
+        return null
+    }
+
     internal override val DefaultItemCollectionTypes: (Exposed: string, Implementation: string) =>
         ("System.Collections.List`1", "System.Collections.ArrayList`1")
 

@@ -34,8 +34,8 @@ internal partial class MatchExhaustivenessEvaluator {
                 return IsCatchAllPattern(scrutineeType, either.Left) || IsCatchAllPattern(scrutineeType, either.Right)
             }
             BoundPositionalPattern tuplePattern => {
-                if IsTotalRestOnlySequencePattern(scrutineeType, tuplePattern) {
-                    return true
+                if tuplePattern.IsSequence {
+                    return IsTotalRestOnlySequencePattern(scrutineeType, tuplePattern)
                 }
                 let elementTypes = GetTupleElementTypes(scrutineeType)
                 if elementTypes.Length == 0 && tuplePattern.Elements.Length == 0 {
@@ -123,8 +123,8 @@ internal partial class MatchExhaustivenessEvaluator {
                 return IsAssignable(declaredType, inputType)
             }
             BoundPositionalPattern tuplePattern => {
-                if IsTotalRestOnlySequencePattern(inputType, tuplePattern) {
-                    return true
+                if tuplePattern.IsSequence {
+                    return IsTotalRestOnlySequencePattern(inputType, tuplePattern)
                 }
                 let elementTypes = GetTupleElementTypes(inputType)
                 if elementTypes.Length == 0 {

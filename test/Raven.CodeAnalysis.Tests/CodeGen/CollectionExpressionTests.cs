@@ -1290,6 +1290,99 @@ class Foo {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void NarrowedMapAndSequencePatternsExtractNestedValues()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            class Contacts {
+                static func ReadTyped(input: List<Dictionary<string, string>>) -> string {
+                    return match input {
+                        [] => "empty"
+                        [["number": let number], ...] when number.Length > 0 => number
+                        _ => "no match"
+                    }
+                }
+
+                static func Read(input: object) -> string {
+                    return match input {
+                        Dictionary<string, object> and ["phones": List<object> and [
+                            Dictionary<string, string> and ["number": let number], ...
+                        ]] => number
+                        _ => "no match"
+                    }
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("NestedContacts", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree).AddReferences(references);
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var read = loaded.Assembly.GetType("Contacts", true)!.GetMethod("Read")!;
+        string? Read(object input) => (string?)read.Invoke(null, [input]);
+        var phone = new Dictionary<string, string> { ["number"] = "206-555-0144" };
+        var readTyped = loaded.Assembly.GetType("Contacts", true)!.GetMethod("ReadTyped")!;
+        string? ReadTyped(params Dictionary<string, string>[] phones) =>
+            (string?)readTyped.Invoke(null, [phones.ToList()]);
+        Assert.Equal("empty", ReadTyped());
+        Assert.Equal("206-555-0144", ReadTyped(phone, new()));
+        Assert.Equal("no match", ReadTyped(new Dictionary<string, string>()));
+        Assert.Equal("no match", ReadTyped(new Dictionary<string, string> { ["number"] = "" }));
+        Assert.Equal("206-555-0144", Read(new Dictionary<string, object> { ["phones"] = new List<object> { phone, 0 } }));
+        Assert.Equal("no match", Read(new object()));
+        Assert.Equal("no match", Read(new Dictionary<string, object>()));
+        Assert.Equal("no match", Read(new Dictionary<string, object> { ["phones"] = new List<object>() }));
+        Assert.Equal("no match", Read(new Dictionary<string, object> { ["phones"] = new List<object> { "wrong kind" } }));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void NestedJsonNodePatternsMatchShapesAndGuardExtractedValues()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Text.Json.Nodes.*
+
+            class Contacts {
+                static func Read(input: JsonNode?) -> string {
+                    return match input {
+                        JsonObject and ["phones": JsonArray and []] => "empty"
+                        JsonObject and ["phones": JsonArray and [
+                            JsonObject and ["kind": JsonValue kind, "number": JsonValue first],
+                            ...,
+                            JsonObject and ["number": JsonValue last]
+                        ]] when kind.ToString() == "home" && first.ToString() != last.ToString() => first.ToString() + "/" + last.ToString()
+                        JsonObject and ["phones": JsonArray and [JsonObject and ["number": JsonValue only]]] => only.ToString()
+                        _ => "no match"
+                    }
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("JsonContacts", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree).AddReferences(references);
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var read = loaded.Assembly.GetType("Contacts", true)!.GetMethod("Read")!;
+        (string Json, string Expected)[] cases = [
+            ("null", "no match"), ("[]", "no match"), ("{}", "no match"),
+            ("""{"phones":null}""", "no match"), ("""{"phones":{}}""", "no match"),
+            ("""{"phones":[]}""", "empty"), ("""{"phones":[null]}""", "no match"),
+            ("""{"phones":[{}]}""", "no match"), ("""{"phones":[{"number":"a"}]}""", "a"),
+            ("""{"phones":[{"number":"a","kind":"home"},{"number":"b"}]}""", "a/b"),
+            ("""{"extra":true,"phones":[{"kind":"home","number":"a"},null,false,{"number":"c"}]}""", "a/c"),
+            ("""{"phones":[{"kind":"work","number":"a"},{"number":"b"}]}""", "no match"),
+            ("""{"phones":[{"kind":"home","number":"a"},{}]}""", "no match"),
+            ("""{"phones":[{"kind":"home","number":"a"},{"number":"a"}]}""", "no match")
+        ];
+        foreach (var (json, expected) in cases)
+            Assert.Equal(expected, read.Invoke(null, [System.Text.Json.Nodes.JsonNode.Parse(json)]));
+    }
+
+    [Fact]
     public void TuplePattern_WithNestedDictionaryAndSequencePatterns_Matches()
     {
         var code = """

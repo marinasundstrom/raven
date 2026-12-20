@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile nested collection patterns with main (2026-12-20)
+
+Integrated main through 561406c54 and the published port at ed70bea43.
+The right side of a type-and-collection pattern receives the narrowed type.
+Sequence lookup includes inherited count and indexer members. Empty sequence
+patterns no longer cover every input. Native map lookup applies to matching
+and leaves dictionary assignment unchanged. Both portable emitters use
+SequenceCollectionMembers to find inherited getters and LinearOperands to
+store the evaluated receiver.
+
+The focused baseline passed 80 tests. The merged test build exposed a stale
+deconstruction fixture signature. Both parity runs then exposed seven fixtures
+that omitted BaseType. The test doubles now specify their base type, and three
+new cases exercise split inherited members and direct member precedence.
+
+On .NET 11 the C# and hybrid runs passed identical sets of 280 focused tests
+and 7,452 parity tests. All nine changed Raven files parsed. The IL-verified
+hybrid routed dictionary and operator binding, sequence lookup, match
+diagnostics and portable body lowering through Raven. The host retained its
+C# runtime contracts. This check did not run native neoCLR or a self-build.
+
 ## Port out parameter assignment analysis (2026-12-20)
 
 The C# and Raven analyzers share the same flow rules. MethodBodyBinder

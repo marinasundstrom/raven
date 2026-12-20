@@ -498,7 +498,7 @@ public sealed class DeconstructPatternBindingTests
         public BoundPattern BindElement(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword) => BindArgument(syntax, type);
         public void ReportInvalidDeconstruction(TypeSymbol type, Location location) => throw new InvalidOperationException();
 
-        public NamedTypeSymbol ResolveReceiver(TypeSymbol type)
+        public NamedTypeSymbol ResolveReceiver(TypeSymbol type, bool matching)
         {
             var receiver = Named("A", "Example.Dictionary");
             Set(receiver, "get_TypeArguments", ImmutableArray.Create(Input, Narrowed));

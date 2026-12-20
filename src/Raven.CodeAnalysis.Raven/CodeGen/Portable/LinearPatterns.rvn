@@ -23,9 +23,169 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
         return Lower<T>(ref emitter, input, pattern, fail, syntax)
     }
 
+    private func StorePatternLocal(type: TypeSymbol, syntax: SyntaxNode) -> int {
+        if !types.TryType(type, false, out let storage) || types.Capabilities?.Allows(storage) != true {
+            return -1
+        }
+        return LinearOperands.Store(builder, locals, storage, syntax)
+    }
+
+    private func CollectionPattern<T>(ref emitter: T, input: TypeSymbol, pattern: BoundPattern, contract: NamedTypeSymbol,
+        fail: int, syntax: SyntaxNode) -> bool where T: LinearPatternEmitter {
+        let receiver = StorePatternLocal(input, syntax)
+        if receiver < 0 || !Receiver.UsesReferenceStorage(input) {
+            return emitter.RejectPattern("unsupported collection pattern receiver", syntax)
+        }
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
+        builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+        builder.Emit(LinearInstructionKind.BranchTrue, syntax, fail)
+        var designation: BoundDesignator? = null
+        if pattern is BoundDictionaryPattern map {
+            let findCandidate = contract.GetMembers("Find").OfType<MethodSymbol>().SingleOrDefault(m => m.Parameters.Length == 1)
+            if findCandidate is not {} find {
+                return emitter.RejectPattern("unsupported map lookup contract", syntax)
+            }
+            let extractCandidate = find.ReturnType.GetMembers("TryGetOutput").OfType<MethodSymbol>().SingleOrDefault(m =>
+                m.Parameters.Length == 1 && m.Parameters[0].RefKind == RefKind.Out &&
+                CallableSignature.SameStorageType(m.Parameters[0].Type, map.ValueType) && m.ReturnType.SpecialType == SpecialType.System_Boolean)
+            if extractCandidate is not {} extract || !members.SupportsInstanceCall(find) || !members.SupportsInstanceCall(extract) ||
+                !types.TryType(map.ValueType, false, out let storage) || types.Capabilities?.Allows(storage) != true {
+                return emitter.RejectPattern("unsupported map lookup contract", syntax)
+            }
+            for entry in map.Entries {
+                if !emitter.EmitCandidate(entry.Key) {
+                    return false
+                }
+                let key = StorePatternLocal(map.KeyType, syntax)
+                if key < 0 {
+                    return emitter.RejectPattern("unsupported map key storage", syntax)
+                }
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, key)
+                builder.Emit(LinearBodyMembers.InstanceCallKind(find), syntax, method: find)
+                let optional = StorePatternLocal(find.ReturnType, syntax)
+                if optional < 0 {
+                    return emitter.RejectPattern("unsupported optional storage", syntax)
+                }
+                let value = locals.Reserve(storage)
+                builder.Emit(LinearInstructionKind.LocalAddress, syntax, optional)
+                builder.Emit(LinearInstructionKind.LocalAddress, syntax, value)
+                builder.Emit(LinearBodyMembers.InstanceCallKind(extract), syntax, method: extract)
+                builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, value)
+                if !Payload<T>(ref emitter, map.ValueType, entry.Pattern, fail, syntax) {
+                    return false
+                }
+            }
+            designation = map.Designator
+        } else if pattern is BoundPositionalPattern sequence {
+            let countCandidate = SequenceCollectionMembers.GetProperties(contract, "Count").FirstOrDefault(p => p.Parameters.Length == 0)?.GetMethod
+            let itemCandidate = SequenceCollectionMembers.GetProperties(contract, "Item").FirstOrDefault(p => p.Parameters.Length == 1)?.GetMethod
+            if countCandidate is not {} count || itemCandidate is not {} item || !members.SupportsInstanceCall(count) || !members.SupportsInstanceCall(item) {
+                return emitter.RejectPattern("unsupported sequence pattern contract", syntax)
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
+            builder.Emit(LinearBodyMembers.InstanceCallKind(count), syntax, method: count)
+            let length = StorePatternLocal(count.ReturnType, syntax)
+            if length < 0 {
+                return emitter.RejectPattern("unsupported sequence length", syntax)
+            }
+            var minimum: long = 0
+            for width in sequence.ElementWidths {
+                if width > 0 {
+                    minimum += width
+                }
+            }
+            if minimum > int.MaxValue {
+                builder.Emit(LinearInstructionKind.Branch, syntax, fail)
+                return true
+            }
+            let required = (int)minimum
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, length)
+            builder.Emit(LinearInstructionKind.Constant, syntax, required)
+            if sequence.RestIndex < 0 {
+                builder.Emit(LinearInstructionKind.Equal, syntax)
+                builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+            } else {
+                builder.Emit(LinearInstructionKind.Less, syntax)
+                builder.Emit(LinearInstructionKind.BranchTrue, syntax, fail)
+            }
+            var offset = 0
+            for i in 0..sequence.Elements.Length {
+                let element = sequence.Elements[i]
+                if sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single {
+                    builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
+                    if sequence.RestIndex >= 0 && i > sequence.RestIndex {
+                        builder.Emit(LinearInstructionKind.LoadLocal, syntax, length)
+                        builder.Emit(LinearInstructionKind.Constant, syntax, required - offset)
+                        builder.Emit(LinearInstructionKind.Subtract, syntax)
+                    } else {
+                        builder.Emit(LinearInstructionKind.Constant, syntax, offset)
+                    }
+                    builder.Emit(LinearBodyMembers.InstanceCallKind(item), syntax, method: item)
+                    if !Payload<T>(ref emitter, item.ReturnType, element, fail, syntax) {
+                        return false
+                    }
+                } else if element is not BoundDiscardPattern {
+                    return emitter.RejectPattern("captured sequence segments require slice materialization", syntax)
+                }
+                if sequence.ElementWidths[i] > 0 {
+                    offset += sequence.ElementWidths[i]
+                }
+            }
+            designation = sequence.Designator
+        }
+        if designation is not {} resultDesignation {
+            return true
+        }
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
+        return emitter.BindPattern(resultDesignation, input, syntax)
+    }
+
     internal func Lower<T>(ref emitter: T, input: TypeSymbol, pattern: BoundPattern, fail: int, syntax: SyntaxNode) -> bool where T: LinearPatternEmitter {
         if pattern is BoundDiscardPattern {
             builder.Emit(LinearInstructionKind.Pop, syntax)
+            return true
+        }
+
+        if pattern is BoundAndPattern narrowed && narrowed.Left is BoundDeclarationPattern narrowing &&
+            narrowed.Right is (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) &&
+            Receiver.UsesReferenceStorage(input) && narrowing.DeclaredType.IsReferenceType {
+            let original = StorePatternLocal(input, syntax)
+            if original < 0 {
+                return emitter.RejectPattern("unsupported narrowed pattern receiver", syntax)
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, original)
+            if !Lower<T>(ref emitter, input, narrowing, fail, syntax) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, original)
+            builder.Add(LinearInstruction(LinearInstructionKind.ReferenceConvert, syntax, Type: narrowing.DeclaredType))
+            return Lower<T>(ref emitter, narrowing.DeclaredType, narrowed.Right, fail, syntax)
+        }
+        if input.GetNonNullableType() is NamedTypeSymbol collectionType &&
+            pattern is (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) &&
+            emitter.PatternCollection(collectionType, pattern is BoundDictionaryPattern) is {} contract {
+            return CollectionPattern<T>(ref emitter, input, pattern, contract, fail, syntax)
+        }
+        if pattern is BoundOrPattern alternatives && !alternatives.GetDesignators().Any() {
+            let subject = StorePatternLocal(input, syntax)
+            if subject < 0 {
+                return emitter.RejectPattern("unsupported alternative pattern input", syntax)
+            }
+            let tryRight = builder.DefineLabel()
+            let matched = builder.DefineLabel()
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject)
+            if !Lower<T>(ref emitter, input, alternatives.Left, tryRight, syntax) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.Branch, syntax, matched)
+            builder.Emit(LinearInstructionKind.Label, syntax, tryRight)
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject)
+            if !Lower<T>(ref emitter, input, alternatives.Right, fail, syntax) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.Label, syntax, matched)
             return true
         }
 

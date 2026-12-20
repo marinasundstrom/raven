@@ -4,6 +4,8 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 
 internal interface LinearPatternEmitter
 {
+    NamedTypeSymbol? PatternCollection(NamedTypeSymbol type, bool keyed);
+
     bool UseGraphemeChar { get; }
 
     NamedTypeSymbol PatternType(SpecialType specialType);

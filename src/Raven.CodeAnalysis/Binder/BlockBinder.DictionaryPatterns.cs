@@ -6,8 +6,11 @@ partial class BlockBinder : DictionaryPatternServices
 {
     TypeSymbol DictionaryPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
-    NamedTypeSymbol? DictionaryPatternServices.ResolveReceiver(TypeSymbol type)
-        => type is NamedTypeSymbol named ? DictionaryExpressionBinding.Receiver(named) : null;
+    NamedTypeSymbol? DictionaryPatternServices.ResolveReceiver(TypeSymbol type, bool matching)
+    {
+        if (type is not NamedTypeSymbol named) return null;
+        return (matching ? Compilation.PatternCollection(named, keyed: true) : null) ?? DictionaryExpressionBinding.Receiver(named);
+    }
 
     BoundExpression DictionaryPatternServices.BindKey(ExpressionSyntax syntax, TypeSymbol keyType)
     {

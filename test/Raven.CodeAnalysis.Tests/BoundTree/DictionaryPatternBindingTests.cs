@@ -104,7 +104,7 @@ public sealed class DictionaryPatternBindingTests
             Set(Receiver, "get_TypeArguments", ImmutableArray.Create(Key, Value));
         }
 
-        public NamedTypeSymbol? ResolveReceiver(TypeSymbol type) => Missing ? null : Receiver;
+        public NamedTypeSymbol? ResolveReceiver(TypeSymbol type, bool matching) => Missing ? null : Receiver;
 
         public BoundExpression BindKey(ExpressionSyntax syntax, TypeSymbol keyType)
         {

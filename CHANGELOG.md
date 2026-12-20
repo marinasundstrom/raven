@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Nested dictionary and sequence patterns use the receiver narrowed
+  by a type test. Sequence patterns can use inherited count and indexer members.
+  Empty sequences match only empty inputs. The neoCLR target supports nested
+  map lookups, indexed elements, ignored gaps, extraction and guards.
+
 - Fixed false `RAV0269` diagnostics when a successful match guard, a `for`
   collection expression or a guaranteed Boolean operand assigns an `out`
   parameter before a normal exit.

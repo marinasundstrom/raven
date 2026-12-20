@@ -56,6 +56,13 @@ internal static class SequenceCollectionMembers {
             yield property
         }
         if type.TypeKind != TypeKind.Interface {
+            var owner = type.BaseType
+            while let baseType: NamedTypeSymbol = owner {
+                for property in baseType.GetMembers(name).OfType<PropertySymbol>() {
+                    yield property
+                }
+                owner = baseType.BaseType
+            }
             return
         }
         for inherited in type.AllInterfaces {

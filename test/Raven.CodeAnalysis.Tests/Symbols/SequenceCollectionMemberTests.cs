@@ -19,12 +19,47 @@ public sealed class SequenceCollectionMemberTests
         var parent = Make<NamedTypeSymbol>(SymbolKind.Type, "Parent", TypeKind.Interface);
         Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(direct));
         Set(parent, "GetMembers", ImmutableArray.Create<Symbol>(inherited));
+        Set(owner, "get_BaseType", null);
         Set(owner, "get_AllInterfaces", ImmutableArray.Create(parent));
         var result = SequenceCollectionMembers.GetProperties(owner, "Count").ToArray();
         Assert.Equal(inherits ? 2 : 1, result.Length);
         Assert.Same(direct, result[0]);
         if (inherits)
             Assert.Same(inherited, result[1]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DerivedSequenceCombinesDirectAndInheritedMembers(bool directCount)
+    {
+        var count = Property("Count");
+        var item = Property("Item");
+        var ancestor = Collection(TypeKind.Class, directCount ? item : count);
+        var parent = Collection(TypeKind.Class);
+        Set(parent, "get_BaseType", ancestor);
+        var owner = Collection(TypeKind.Class, directCount ? count : item);
+        Set(owner, "get_BaseType", parent);
+
+        var access = SequenceCollectionMembers.Resolve(owner);
+        Assert.True(access.HasValue);
+        Assert.Same(owner, access.Value.ReceiverType);
+        Assert.Same(count.GetMethod, access.Value.LengthGetter);
+        Assert.Same(item.GetMethod, access.Value.IndexerGetter);
+    }
+
+    [Fact]
+    public void DirectSequenceMembersTakePrecedenceOverBaseMembers()
+    {
+        var count = Property("Count");
+        var item = Property("Item");
+        var owner = Collection(TypeKind.Class, count, item);
+        Set(owner, "get_BaseType", Collection(TypeKind.Class, Property("Count"), Property("Item")));
+
+        var access = SequenceCollectionMembers.Resolve(owner);
+        Assert.True(access.HasValue);
+        Assert.Same(count.GetMethod, access.Value.LengthGetter);
+        Assert.Same(item.GetMethod, access.Value.IndexerGetter);
     }
 
     [Theory]
@@ -79,6 +114,7 @@ public sealed class SequenceCollectionMemberTests
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, "Values", kind);
         Set(type, "GetMembers", new Func<object?[]?, object?>(args =>
             properties.Where(p => p.Name == (string)args![0]!).Cast<Symbol>().ToImmutableArray()));
+        Set(type, "get_BaseType", null);
         Set(type, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
         return type;
     }

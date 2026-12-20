@@ -32,7 +32,9 @@ internal static class PatternOperatorBinding
                 return new BoundNotPattern(services.BindArgument(unary.Pattern, input));
             case BinaryPatternSyntax binary:
                 var left = services.BindArgument(binary.Left, input);
-                var right = services.BindArgument(binary.Right, input);
+                var expected = binary.Kind == SyntaxKind.AndPattern && left is BoundDeclarationPattern declaration &&
+                    binary.Right is DictionaryPatternSyntax or SequencePatternSyntax ? declaration.DeclaredType : input;
+                var right = services.BindArgument(binary.Right, expected);
                 return binary.Kind switch
                 {
                     SyntaxKind.AndPattern => new BoundAndPattern(left, right),

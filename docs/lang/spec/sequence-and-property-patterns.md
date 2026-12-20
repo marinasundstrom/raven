@@ -172,3 +172,5 @@ Rules:
   * Writing `var p` produces a mutable binding.
   * The form is invalid in an `is` expression; use `if let { ... } name = expr`
     or another dedicated pattern-binding construct to bind the receiver.
+
+A sequence pattern uses the element type for nested patterns. Given a `List<Dictionary<string, string>>`, `[["number": let number], ...]` binds a string from the first item. The arm fails on an empty list or a missing key.

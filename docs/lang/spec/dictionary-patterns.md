@@ -51,3 +51,5 @@ General dictionary matching supports the same nested pattern vocabulary as
 other matching contexts. Deconstruction uses the narrower extraction forms
 described under [Matching and
 deconstruction](pattern-matching.md#matching-and-deconstruction).
+
+A nested value pattern receives the dictionary value type. When a value is typed as a base class, a type test such as `JsonObject and ["number": let value]` selects the dictionary before lookup.
