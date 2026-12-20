@@ -1,0 +1,95 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func CheckForDuplicateSignature(searchName: string, displayName: string,
+        parameters: (type: TypeSymbol, refKind: RefKind)[], location: Location, currentDeclaration: SyntaxNode,
+        typeArguments: ImmutableArray<TypeSymbol> = default, conversionReturnType: TypeSymbol? = null) -> () {
+        let arity = if typeArguments.IsDefaultOrEmpty then 0 else typeArguments.Length
+        let partialDeclaration: MethodDeclarationSyntax? = currentDeclaration match {
+            MethodDeclarationSyntax declaration when declaration.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.PartialKeyword) => declaration
+            _ => null
+        }
+
+        for member in _containingType.GetMembers(searchName) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+
+            if method.Arity != arity || method is SourceMethodSymbol { IsSignatureSkeleton: true } ||
+                method.Parameters.Length != parameters.Length || IsSameEffectiveDeclaration(method, currentDeclaration) {
+                continue
+            }
+
+            if let declaration: MethodDeclarationSyntax = partialDeclaration {
+                if IsPartialMethodCounterpart(method, declaration) {
+                    continue
+                }
+            }
+
+            // Compare both signatures in the current method’s type parameter context.
+            let signature: MethodSymbol = if arity == 0 then method else ConstructedMethodSymbol(method, typeArguments)
+            if SignaturesMatch(signature, parameters) &&
+                (conversionReturnType is null || SymbolEqualityComparer.Default.Equals(signature.ReturnType, conversionReturnType)) {
+                if currentDeclaration is MethodDeclarationSyntax current && IsLaterMethod(method, current) {
+                    continue
+                }
+
+                DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(_diagnostics, _containingType.Name, displayName, location)
+                return
+            }
+        }
+    }
+
+    private func IsLaterMethod(method: MethodSymbol, current: MethodDeclarationSyntax) -> bool {
+        // Binding order can differ from declaration order after a semantic query.
+        let references = method.DeclaringSyntaxReferences
+        if references.Length != 1 {
+            return false
+        }
+
+        let other: MethodDeclarationSyntax = references[0].GetSyntax() else {
+            return false
+        }
+
+        if other.SyntaxTree == current.SyntaxTree {
+            return other.Span.Start > current.Span.Start
+        }
+
+        for tree in Compilation.SyntaxTrees {
+            if tree == other.SyntaxTree {
+                return false
+            }
+            if tree == current.SyntaxTree {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func IsPartialMethodCounterpart(method: MethodSymbol, currentMethod: MethodDeclarationSyntax) -> bool {
+        let currentHasBody = currentMethod.Body is not null || currentMethod.ExpressionBody is not null
+
+        for reference in method.DeclaringSyntaxReferences {
+            let candidate: MethodDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+
+            if !candidate.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.PartialKeyword) {
+                continue
+            }
+
+            let candidateHasBody = candidate.Body is not null || candidate.ExpressionBody is not null
+            if candidateHasBody != currentHasBody {
+                return true
+            }
+        }
+
+        return false
+    }
+}

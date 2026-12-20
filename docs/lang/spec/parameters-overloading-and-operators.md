@@ -97,8 +97,10 @@ of arguments.
 
 Functions and methods may share a name as long as their parameter counts or
 types differ. Member methods may also differ in generic arity: `Read(string)`,
-`Read<T>(string)` and `Read<T, U>(string)` are distinct declarations. Return types
-alone do not distinguish declarations. Overload resolution selects the best match based on argument
+`Read<T>(string)` and `Read<T, U>(string)` are distinct declarations. Generic method parameters
+are compared by position. For example, `Read<T>(value: T[])` and
+`Read<U>(value: U[])` have the same signature. Return types alone do not
+distinguish declarations. Overload resolution selects the best match based on argument
 types, `out`/by-ref modifiers, and nullability. Ambiguous calls produce a
 diagnostic.
 

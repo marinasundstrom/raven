@@ -222,6 +222,64 @@ let typed = reader.Read<int>("value")
         Assert.Equal(new[] { 0, 1 }, methods.Select(method => method.Arity));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("T", "A", true)]
+    [InlineData("U[]", "B[]", true)]
+    [InlineData("System.Collections.Generic.List<T>", "System.Collections.Generic.List<A>", true)]
+    [InlineData("T", "B", false)]
+    [InlineData("T[]", "B[]", false)]
+    [InlineData("System.Collections.Generic.List<U>", "System.Collections.Generic.List<A>", false)]
+    public void GenericMemberSignaturesCompareParameterPositions(string first, string second, bool duplicate)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            class Reader {
+                static func Read<T, U>(value: {{first}}) -> int => 1
+                static func Read<A, B>(value: {{second}}) -> int => 2
+            }
+            """);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (duplicate)
+            Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, Assert.Single(errors).Id);
+        else
+            Assert.Empty(errors);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DuplicateMethodDiagnosticFollowsCompilationOrder(bool querySecondFirst)
+    {
+        var first = SyntaxTree.ParseText("partial class Reader { func Read<T>(value: T) {} }", path: "z.rvn");
+        var second = SyntaxTree.ParseText("partial class Reader { func Read<U>(value: U) {} }", path: "a.rvn");
+        var compilation = Compilation.Create("Duplicates", [first, second], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var declaration = second.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        if (querySecondFirst)
+            Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(second).GetDeclaredSymbol(declaration));
+
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, error.Id);
+        Assert.Same(second, error.Location.SourceTree);
+        Assert.Equal(declaration.Identifier.Span, error.Location.SourceSpan);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DuplicateMethodsReportOnlyLaterDeclarations()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Reader {
+                func Read(value: int) {}
+                func Read(value: int) {}
+                func Read(value: int) {}
+            }
+            """);
+        var declarations = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, d => Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, d.Id));
+        Assert.Equal(declarations.Skip(1).Select(d => d.Identifier.Span.Start),
+            errors.Select(d => d.Location.SourceSpan.Start).Order());
+    }
+
     [Fact]
     public void SameGenericArity_StillRejectsDuplicateMemberDeclarations()
     {

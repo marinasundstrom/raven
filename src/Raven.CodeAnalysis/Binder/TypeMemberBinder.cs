@@ -956,7 +956,7 @@ internal partial class TypeMemberBinder : Binder
                 methodSymbol.MarkAsPartialDefinition();
         }
 
-        CheckForDuplicateSignature(metadataName, displayName, signatureArray, identifierToken.GetLocation(), methodDecl, methodSymbol.TypeParameters.Length);
+        CheckForDuplicateSignature(metadataName, displayName, signatureArray, identifierToken.GetLocation(), methodDecl, methodSymbol.TypeArguments);
 
         if (hasInvalidAsyncReturnType)
             methodSymbol.MarkAsyncReturnTypeError();
@@ -2069,53 +2069,6 @@ internal partial class TypeMemberBinder : Binder
 
         invoke.SetParameters(invokeParams.ToImmutable());
         RegisterMember(delegateSymbol, invoke);
-    }
-
-    private void CheckForDuplicateSignature(string searchName, string displayName, (TypeSymbol type, RefKind refKind)[] parameters, Location location, SyntaxNode? currentDeclaration, int arity = 0, TypeSymbol? conversionReturnType = null)
-    {
-        foreach (var method in _containingType.GetMembers(searchName).OfType<MethodSymbol>())
-        {
-            if (method.Arity != arity || method is SourceMethodSymbol { IsSignatureSkeleton: true })
-                continue;
-
-            if (currentDeclaration is not null &&
-                IsSameEffectiveDeclaration(method, currentDeclaration))
-                continue;
-
-            if (currentDeclaration is MethodDeclarationSyntax currentMethod &&
-                currentMethod.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword) &&
-                IsPartialMethodCounterpart(method, currentMethod))
-            {
-                continue;
-            }
-
-            if (SignaturesMatch(method, parameters) &&
-                (conversionReturnType is null || SymbolEqualityComparer.Default.Equals(method.ReturnType, conversionReturnType)))
-            {
-                _diagnostics.ReportTypeAlreadyDefinesMember(_containingType.Name, displayName, location);
-                break;
-            }
-        }
-    }
-
-    private static bool IsPartialMethodCounterpart(MethodSymbol method, MethodDeclarationSyntax currentMethod)
-    {
-        var currentHasBody = currentMethod.Body is not null || currentMethod.ExpressionBody is not null;
-
-        foreach (var reference in method.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is not MethodDeclarationSyntax candidate)
-                continue;
-
-            if (!candidate.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword))
-                continue;
-
-            var candidateHasBody = candidate.Body is not null || candidate.ExpressionBody is not null;
-            if (candidateHasBody != currentHasBody)
-                return true;
-        }
-
-        return false;
     }
 
     private bool IsSameEffectiveDeclaration(Symbol symbol, SyntaxNode currentDeclaration)

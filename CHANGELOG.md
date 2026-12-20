@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missed duplicate method diagnostics (`RAV0111`) when declarations
+  rename generic parameters used directly, in arrays or in generic types.
+  Duplicate source methods now report the diagnostic on later declarations
+  in compilation order.
+
 - Fixed operator pairing across partial declarations. Checked operators,
   explicit conversions and truth operators now resolve each signature
   using its own imports and aliases.

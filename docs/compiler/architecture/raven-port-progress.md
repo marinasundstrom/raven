@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port duplicate signature checks and compare generic parameter positions (2026-12-20)
+
+Three regressions showed that renaming method parameters hid duplicate
+signatures involving direct, array and constructed types. Project candidates
+into the current method’s existing type argument array after checking arity,
+parameter count and declaration identity. Check the partial modifier once.
+The first fix exposed RAV0111 on both declarations. Both binders now use
+source position and compilation tree order for competing source methods.
+
+The baseline passed 196 cases. The C# and Raven type member binders passed
+the same 205 focused and 7,444 parity cases on the .NET 11 host, including
+the nine new duplicate and distinct overload cases. IL verification passed.
+Tests using neoCLR host references do not establish native execution.
+
 ## Port operator pairing and respect each partial declaration’s scope (2026-12-20)
 
 Checked operators, explicit conversions and truth pairs used the current

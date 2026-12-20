@@ -1043,6 +1043,19 @@ extension indexers with expression bodies or explicit accessors.
 `SemanticModel.GetDiagnostics()` reports the missing type once at the parameter
 name and independently flags a disallowed binding keyword at its own span.
 
+### Duplicate generic methods
+
+Duplicate detection compares methods of the same generic arity using the
+current declaration’s type parameters in both signatures. Renaming a type
+parameter preserves its position, including inside arrays and constructed
+types. Using a different position can distinguish overloads. For example,
+`Read<T, U>(value: T)` and `Read<A, B>(value: B)` remain distinct.
+
+For conflicting source methods, `RAV0111` identifies the later declaration.
+Within one file this follows source position. Across partial declarations
+it follows the compilation’s syntax tree order, independent of file names
+and which declaration was queried first.
+
 ### Operator pairs across partial declarations
 
 The binder checks an operator’s counterpart in the scope of the part that
