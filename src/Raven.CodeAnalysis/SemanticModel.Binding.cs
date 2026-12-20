@@ -48,6 +48,10 @@ public partial class SemanticModel
         DiagnosticSeverity.Error,
         true);
 
+    // Use the declaring part’s imports without completing sibling declarations.
+    internal Binder GetOperatorSignatureBinder(SyntaxNode owner)
+        => Compilation.GetSemanticModel(owner.SyntaxTree!).GetBinderForIncrementalSemanticQuery(owner);
+
     internal AttributeData? BindAttribute(AttributeSyntax attribute)
     {
         if (attribute is null)

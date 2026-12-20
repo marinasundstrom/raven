@@ -321,6 +321,9 @@ conversion; and instance `++`, `--`, `+=`, `-=`, `*=`, `/=`. Other forms are rej
 Each checked declaration requires an ordinary declaration in the same type with
 matching parameter passing modes, parameter types, static/instance status and
 return type. It can appear later or in another partial declaration.
+Each signature uses the imports and aliases in scope at its own declaration.
+The same rule applies to `true` and `false` pairs. Different aliases can
+name the same type, and identical alias names can denote different types.
 
 Checked declarations emit distinct standard .NET method names and preserve them in
 symbol import/display. A checked declaration does not implicitly make arithmetic

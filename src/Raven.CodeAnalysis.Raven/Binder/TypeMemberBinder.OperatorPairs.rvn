@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func HasTruthOperatorPartner(declaration: OperatorDeclarationSyntax, partner: SyntaxKind,
+        operand: TypeSymbol, binder: MethodBinder) -> bool {
+        for reference in _containingType.DeclaringSyntaxReferences {
+            let owner = reference.GetSyntax()
+            for member in owner.ChildNodes() {
+                let op: OperatorDeclarationSyntax = member else {
+                    continue
+                }
+
+                if op.OperatorToken.Kind != partner || op.ParameterList.Parameters.Count != 1 {
+                    continue
+                }
+
+                let annotation: TypeAnnotationClauseSyntax = op.ParameterList.Parameters[0].TypeAnnotation else {
+                    continue
+                }
+
+                let scope: Binder = if owner == declaration.Parent then binder else SemanticModel.GetOperatorSignatureBinder(owner)
+                if SymbolEqualityComparer.Default.Equals(ResolveTypeSyntaxForSignature(scope, annotation.Type, RefKind.None), operand) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private func ValidateCheckedOperatorPair(declaration: BaseMethodDeclarationSyntax, ordinaryName: string,
+        operatorText: string, returnType: TypeSymbol, parameters: (type: TypeSymbol, refKind: RefKind)[],
+        binder: MethodBinder, isStatic: bool) -> () {
+        if OperatorFacts.GetCheckedMetadataName(ordinaryName) is null {
+            DiagnosticBagExtensions.ReportCheckedOperatorNotSupported(_diagnostics, operatorText, declaration.GetLocation())
+            return
+        }
+
+        // Inspect syntax to avoid recursively binding sibling methods.
+        for reference in _containingType.DeclaringSyntaxReferences {
+            let owner = reference.GetSyntax()
+            for member in owner.ChildNodes() {
+                let candidate: BaseMethodDeclarationSyntax = member else {
+                    continue
+                }
+
+                if !IsOrdinaryPartner(candidate, declaration, ordinaryName) {
+                    continue
+                }
+
+                let syntax = candidate.ParameterList.Parameters
+                if syntax.Count != parameters.Length || candidate.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword) != isStatic {
+                    continue
+                }
+
+                let scope: Binder = if owner == declaration.Parent then binder else SemanticModel.GetOperatorSignatureBinder(owner)
+                let result = if let op: OperatorDeclarationSyntax = candidate {
+                    op.ReturnType
+                } else {
+                    ((ConversionOperatorDeclarationSyntax)candidate).ReturnType
+                }
+                let type = if let clause: ArrowTypeClauseSyntax = result {
+                    ResolveTypeSyntaxForSignature(scope, clause.Type, RefKind.None)
+                } else {
+                    BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+                }
+                if SymbolEqualityComparer.Default.Equals(returnType, type) && OperatorParametersMatch(scope, syntax, parameters) {
+                    return
+                }
+            }
+        }
+
+        DiagnosticBagExtensions.ReportCheckedOperatorPairRequired(_diagnostics, operatorText, declaration.GetLocation())
+    }
+
+    private static func IsOrdinaryPartner(candidate: BaseMethodDeclarationSyntax, declaration: BaseMethodDeclarationSyntax,
+        ordinaryName: string) -> bool =>
+        candidate match {
+            OperatorDeclarationSyntax op when declaration is OperatorDeclarationSyntax =>
+                op.CheckedKeyword.Kind != SyntaxKind.CheckedKeyword &&
+                OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) && info.MetadataName == ordinaryName
+            ConversionOperatorDeclarationSyntax conversion when declaration is ConversionOperatorDeclarationSyntax =>
+                conversion.CheckedKeyword.Kind != SyntaxKind.CheckedKeyword &&
+                OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) && name == ordinaryName
+            _ => false
+        }
+
+    private func OperatorParametersMatch(scope: Binder, syntax: SeparatedSyntaxList<ParameterSyntax>,
+        parameters: (type: TypeSymbol, refKind: RefKind)[]) -> bool {
+        for i in 0..parameters.Length {
+            let parameter = syntax[i]
+            let annotation: TypeAnnotationClauseSyntax = parameter.TypeAnnotation else {
+                return false
+            }
+
+            let (type, refKind) = parameters[i]
+            if ParameterSyntaxUtilities.GetRefKind(parameter) != refKind ||
+                !SymbolEqualityComparer.Default.Equals(type, ResolveParameterTypeSyntaxForSignature(scope, annotation.Type, refKind)) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

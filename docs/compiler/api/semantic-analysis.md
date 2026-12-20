@@ -1043,6 +1043,15 @@ extension indexers with expression bodies or explicit accessors.
 `SemanticModel.GetDiagnostics()` reports the missing type once at the parameter
 name and independently flags a disallowed binding keyword at its own span.
 
+### Operator pairs across partial declarations
+
+The binder checks an operator’s counterpart in the scope of the part that
+declares it. It resolves the parameter and return types from syntax without
+binding the sibling method body. A matching ordinary operator or conversion
+satisfies a checked declaration even when the files use different aliases.
+An alias resolving to a different type cannot satisfy the pair. Truth
+operators use the same scope rule for the partner’s operand.
+
 ### Indexer declaration identity
 
 For overloaded indexers, `GetDeclaredSymbol` distinguishes declarations by

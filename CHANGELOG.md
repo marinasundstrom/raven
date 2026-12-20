@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed operator pairing across partial declarations. Checked operators,
+  explicit conversions and truth operators now resolve each signature
+  using its own imports and aliases.
+
 - Fixed declared-symbol lookup for static constructors and overloaded indexers.
   Querying an accessor now returns the same method symbol as the owning
   indexer, including when queried before diagnostics.

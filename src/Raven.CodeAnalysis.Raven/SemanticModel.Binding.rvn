@@ -8,6 +8,10 @@ import Raven.CodeAnalysis.Syntax.*
 public open partial class SemanticModel {
     private readonly field _gotoTargets = ConcurrentDictionary<SyntaxReferenceKey, (Jump: GotoStatementSyntax, Target: LabeledStatementSyntax)>()
 
+    // Use the declaring part’s imports without completing sibling declarations.
+    internal func GetOperatorSignatureBinder(owner: SyntaxNode) -> Binder =>
+        Compilation.GetSemanticModel(owner.SyntaxTree!).GetBinderForIncrementalSemanticQuery(owner)
+
     internal func RegisterGoto(syntax: GotoStatementSyntax, target: LabeledStatementSyntax) {
         if SyntaxReferenceKey.TryCreate(syntax, out let key) {
             _gotoTargets[key] = (syntax, target)

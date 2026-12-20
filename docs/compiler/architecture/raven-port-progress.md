@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port operator pairing and respect each partial declaration’s scope (2026-12-20)
+
+Checked operators, explicit conversions and truth pairs used the current
+file’s aliases for sibling signatures. Resolve a candidate in its own
+declaring part without forcing sibling method binding. Both sources use
+the same scope rule and scan candidates without the outer LINQ pipeline.
+
+All five cross-file regressions failed before the fix. On .NET 11 the C#
+host and the host with the Raven type member binder passed the same 286
+focused and 7,444 parity cases. The Raven binder passed IL verification.
+Both runs use the C# semantic model. Native neoCLR was not exercised.
+
 ## Port member signature binding and reuse receiver type parameters (2026-12-20)
 
 Both implementations now build a single signature substitution dictionary.
