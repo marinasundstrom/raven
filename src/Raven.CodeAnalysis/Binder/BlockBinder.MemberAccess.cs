@@ -2623,9 +2623,17 @@ partial class BlockBinder
         whenPresent = IsErrorExpression(whenPresent) ? AsErrorExpression(whenPresent) : whenPresent;
 
         var accessType = whenPresent.Type ?? Compilation.ErrorTypeSymbol;
-        var u = (accessType.UnwrapLiteralType() ?? accessType).GetNonNullableType();
+        var memberOperation = syntax.WhenNotNull is MemberBindingExpressionSyntax
+            or InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax };
+        var u = accessType.UnwrapLiteralType() ?? accessType;
+        if (!memberOperation)
+            u = u.GetNonNullableType();
 
-        ITypeSymbol resultType =
+        var compose = memberOperation && u is INamedTypeSymbol returned &&
+            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrierGeneric.OriginalDefinition ?? carrierGeneric) &&
+            (kind == BoundCarrierKind.Optional || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], errorType));
+
+        ITypeSymbol resultType = compose ? u :
             kind == BoundCarrierKind.Optional ? carrierGeneric.Construct(u) :
             kind == BoundCarrierKind.Result ? carrierGeneric.Construct(u, errorType!) :
             throw new InvalidOperationException();
@@ -2701,11 +2709,13 @@ partial class BlockBinder
                 var receiverNamed = (INamedTypeSymbol)carrierReceiver.Type!;
                 optSome = FindUnionCase(carrierTypeSymbol, OptionalFacts.SomeCaseName);
                 optNone = FindUnionCase(carrierTypeSymbol, OptionalFacts.NoneCaseName);
-                optTrySome = FindTryGetValueMethod(receiverNamed, optSome);
+                var inputSome = FindUnionCase(receiverNamed, OptionalFacts.SomeCaseName);
+                optTrySome = FindTryGetValueMethod(receiverNamed, inputSome);
+                if (inputSome is not null)
+                    optSomeValue = FindPropertyGetter(inputSome, "Value") ?? FindPropertyGetter(inputSome, "Item") ?? FindPropertyGetter(inputSome, "Payload");
 
                 if (optSome is not null)
                 {
-                    optSomeValue = FindPropertyGetter(optSome, "Value") ?? FindPropertyGetter(optSome, "Item") ?? FindPropertyGetter(optSome, "Payload");
                     optSomeCtor = FindSingleArgCtor(optSome);
                     optImplSome = FindImplicitConversion(carrierTypeSymbol, optSome);
                 }

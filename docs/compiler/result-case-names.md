@@ -35,3 +35,9 @@ Validation: 188 focused .NET 11 tests pass for propagation, try, conditional
 access, entry points, top-level binding and diagnostics. Raven main also passes
 all 84 Raven.Core tests on .NET 10. Legacy custom Result case fixtures remain in
 the focused suite. This does not qualify older .NET targets.
+
+For conditional member access the binder compares the complete operation type
+with the receiver's carrier definition and Result error type. The semantic model
+exposes the composed type for a compatible operation. Emission uses the original
+receiver's case to extract its payload and the expression's carrier type for the
+failure branch. The success branch returns a compatible carrier directly.

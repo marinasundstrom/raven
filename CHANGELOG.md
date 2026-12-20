@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- Conditional member access across a line break (`?` followed by a dot) composes
+  compatible Result and Optional members once per link. Inner failures and
+  absence now flow through the chain. Use explicit `Map` to preserve nesting.
+
 - 2026-12-20: Pass and return System.Ptr<T> directly in neoCLR native
   imports. Raven emits a managed adapter around a raw pointer import.
   This is qualified for the development interpreter.

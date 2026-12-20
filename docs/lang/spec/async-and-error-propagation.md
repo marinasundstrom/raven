@@ -255,8 +255,13 @@ when failure is expected. Nullable suppression is not part of this analyzer.
 
 ### Conditional member access (`?.`)
 
-Carrier conditional access maps a member access over the success case of a
-carrier without unwrapping the carrier itself.
+Carrier conditional access evaluates a field, property or method on the success
+payload. A dot on the following line has the same meaning as inline `?.`:
+
+```raven
+let account = getUser()?
+    .GetAccount()
+```
 
 #### Examples
 
@@ -290,10 +295,31 @@ func selectedItemName() -> Result<string, LookupError> {
 
 #### Detailed rules
 
-* For `Result<T, E>`, `expr?.Member` evaluates `Member` only when `expr` is
-  `Ok(payload)` and returns `Result<U, E>`.
-* For `Optional<T>`, `expr?.Member` evaluates `Member` only when `expr` is
-  `Some(payload)` and returns `Optional<U>`.
+Evaluate the receiver once. On success, evaluate the complete member operation
+once, including its arguments in ordinary order. Let `V` be the field or
+property type, or the return type of the selected instance or extension method
+after overload resolution and generic substitution.
+
+| Receiver | Member type `V` | Expression type | Success behavior |
+| --- | --- | --- | --- |
+| `Result<T, E>` | `Result<U, E>` | `Result<U, E>` | Return the member result |
+| `Result<T, E>` | Other `V` | `Result<V, E>` | Construct `Ok(value)` |
+| `Optional<T>` | `Optional<U>` | `Optional<U>` | Return the member optional |
+| `Optional<T>` | Other `V` | `Optional<V>` | Construct `Some(value)` |
+
+Each link composes one layer. Result error types must be identical.
+Different error types keep the inner result nested. Use explicit `Map` to
+preserve nesting even for compatible carriers.
+
+On `Failure(e)` or `None`, skip the member and all arguments and produce the
+same failure or absence at the expression's result type. Execution continues
+after the chain. A final standalone `?` propagates one layer to the enclosing
+function. Parenthesize `(getUser()?).GetAccount()` to propagate before lookup.
+
+The multiline spelling permits indentation and comments between the question
+mark and dot. A semicolon ends the statement. A line break before `(` or `[`
+does not form a conditional invocation or index.
+
 * The member-access form is the only lifted carrier conditional-access form.
 * `expr?[index]` and `expr?(args)` are not lifted for `Result` or `Optional`.
 * If indexing or invocation is required, unwrap first with `?`, pattern

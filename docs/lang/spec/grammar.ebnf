@@ -702,7 +702,10 @@ SuppressNullableWarningTrailer
    `try await Foo()?` = `(try await Foo())?`. Parentheses and arguments
    start independent expressions. ConditionalAccessTrailer is not deferred. *)
 PropagateTrailer          ::= '?' ;
-ConditionalAccessTrailer ::= '?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList) ;
+ConditionalAccessTrailer ::= '?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList)
+                           | MultilineConditionalAccessTrailer ;
+MultilineConditionalAccessTrailer ::= '?' LineBreak MemberAccessTrailer ;
+(* LineBreak is a physical line break in intervening trivia, including comments. *)
 
 (* ---------- Object initializers and with expressions ---------- *)
 

@@ -2226,13 +2226,6 @@ internal partial class ExpressionGenerator : Generator
         if (SubmissionCodeGenerator.TryEmitVariableLoad(this, localAccess.Local, out var submissionEmitInfo))
             return submissionEmitInfo;
 
-        if (_carrierPayloadSymbol is not null &&
-            _carrierPayloadLocal is not null &&
-            SymbolEqualityComparer.Default.Equals(localAccess.Local, _carrierPayloadSymbol))
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, _carrierPayloadLocal);
-            return EmitInfo.ForValue(local: _carrierPayloadLocal);
-        }
 
         if (TryEmitCapturedVariableLoad(localAccess.Local))
             return EmitInfo.ForValue(localAccess.Local, wasCaptured: true);
