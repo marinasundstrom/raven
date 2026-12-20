@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile neoCLR string map binding through bf1b51bb3 (2026-12-20)
+
+Published port 8134619bd carries main's target-typed string map behavior
+through the extracted collection binder in both languages. Preserve the
+port's service boundary, symbol names and ordinary .NET defaults. When
+porting BlockBinder.Collections, translate the concrete BindRuntimeMap
+adapter as well. The Runtime Contract owns provider selection.
+
+The 62 baseline cases passed. The merged .NET 11 C# host passed 81
+collection, provider selection and property tests. The Raven binder passed
+IL verification and the same 21 CollectionExpressionBindingTests as C#.
+The focused harness used the earlier Raven library snapshot and excluded
+unrelated loop lowering, whose newer state-machine base is absent from the
+snapshot. This run did not execute native neoCLR or qualify a self-build.
+
 ## Port property storage, implicit accessors and override validation (2026-12-20)
 
 Both implementations preserve completed shorthand accessors on rebind
