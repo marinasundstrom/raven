@@ -8,6 +8,7 @@ namespace Raven.CodeAnalysis;
 
 internal interface CollectionExpressionServices : DictionaryExpressionServices
 {
+    BoundExpression? BindRuntimeMap(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, NamedTypeSymbol target);
     TypeSymbol? SpanItem(TypeSymbol? target);
     bool HasBuilder(NamedTypeSymbol target);
     bool AcceptsArray(NamedTypeSymbol target);
@@ -104,6 +105,10 @@ internal static class CollectionExpressionBinding
     private static BoundExpression BindCore(CollectionExpressionServices services, DiagnosticBag diagnostics,
         SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array, bool dictionary)
     {
+        if (!array && (dictionary || elements.Count == 0) && target is NamedTypeSymbol mapTarget &&
+            services.BindRuntimeMap(syntax, elements, mapTarget) is { } map)
+            return map;
+
         if (elements.Count == 0)
         {
             if (target is not null)

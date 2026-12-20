@@ -79,15 +79,16 @@ The neoCLR target selects the readonly `System.Collections.List<T>` and
 `HashMap<K,V>` construction providers. Readonly access does not imply immutable
 backing storage; existing mutable implementations may provide storage.
 
-This policy is not yet a claim of complete native literal support. The current
-runtime's `List<T>` still exposes mutation and needs reconciliation. Its
-`HashMap` requires a comparer and lacks the default construction/insertion
-contract used here. The compiler reports an error at the literal if the
-provider is missing or cannot supply an accessible parameterless constructor
-and an accessible instance `Add`. It never substitutes a .NET collection.
-Native comparer selection, duplicate-key handling and runtime
-execution remain integration work. Explicit supported collection types continue
-to follow their existing construction contracts.
+For literals without an expected type, the default construction path requires
+an accessible parameterless constructor and an accessible instance `Add`.
+The current neoCLR `HashMap` requires a comparer, so this path can fail for
+inferred maps. Raven reports a diagnostic at the literal if the provider or
+its construction contract is missing. It never substitutes a .NET collection.
+
+With an explicit [string map target](#target-typing), Raven uses the checked
+`HashMap` constructor with ordinal string comparison. This path supports empty
+literals and individual entries. Whole-map spreads and comprehensions remain
+unsupported on this path.
 
 ## Collection-builder factories
 
@@ -239,6 +240,13 @@ let lookup: IReadOnlyDictionary<string, int> = ["a": 1, "b": 2]
 let span: System.Span<int> = [1, 2, 3]
 let readOnly: System.ReadOnlySpan<int> = [1, 2, 3]
 ```
+
+On neoCLR a target of `System.Collections.Map<string, V>` or
+`MutableMap<string, V>` accepts `["name": value]` entries and `[]`.
+Entries use ordinal string equality. Keys and values evaluate in source
+order before the map checks for duplicate keys. To use a different comparer,
+construct the map explicitly. Supplying a comparer in a collection expression
+is a possible future extension.
 
 ### Array targets
 

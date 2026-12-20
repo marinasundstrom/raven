@@ -8,6 +8,42 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class NeoClrProfileTests
 {
     [Theory]
+    [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
+    [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]
+    [InlineData(TargetPlatform.DotNet, "MapFixture", false)]
+    public void StringMapLiteralRequiresSelectedCollectionOwner(TargetPlatform platform, string owner, bool expected)
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace System.Collections {
+                public interface Map<K, V> {}
+                public interface Iterable<T> {}
+                public interface EqualityComparer<T> {}
+                public class KeyValuePair<K, V>(key: K, value: V) {}
+                public class ArrayList<T> : Iterable<T> {
+                    func Add(value: T) {}
+                }
+                public class HashMap<K, V>(pairs: Iterable<KeyValuePair<K, V>>, comparer: EqualityComparer<K>) : Map<K, V> {}
+            }
+            namespace System {
+                public class StringComparer : Collections.EqualityComparer<string> {
+                    static val Ordinal: StringComparer => StringComparer()
+                }
+            }
+            """);
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            runtimeIterationContract: new RuntimeIterationContract(owner, "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
+            .WithTargetPlatform(platform);
+        var compilation = Compilation.Create("MapFixture", [tree], TestMetadataReferences.Default, options);
+        var map = compilation.GetTypeByMetadataName("System.Collections.Map`2")!;
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+        var binding = compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(text, number));
+        Assert.Equal(expected, binding is not null);
+        if (binding is not null) Assert.Equal("Ordinal", binding.Comparer.Name);
+        Assert.Null(compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(number, text)));
+    }
+
+    [Theory]
     [InlineData(TargetPlatform.DotNet)]
     [InlineData(TargetPlatform.NeoCLR)]
     [Trait("Target", "Shared")]

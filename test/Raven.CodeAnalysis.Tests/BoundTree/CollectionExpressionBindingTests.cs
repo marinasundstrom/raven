@@ -10,6 +10,17 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class CollectionExpressionBindingTests
 {
     [Theory]
+    [InlineData("")]
+    [InlineData("key: value")]
+    public void RuntimeMapCanBindEmptyAndNamedEntries(string entries)
+    {
+        var services = new Services { UseMap = true };
+        Set(services.Provider, "get_IsUnion", false);
+        Assert.Same(services.Provider, Bind(services, entries, services.Provider).Type);
+        Assert.True(services.MapBound);
+    }
+
+    [Theory]
     [InlineData(0, false)]
     [InlineData(1, false)]
     [InlineData(2, false)]
@@ -281,6 +292,15 @@ public sealed class CollectionExpressionBindingTests
         public BoundExpression? BuilderResult { get; private set; }
 
         public DiagnosticBag Diagnostics { get; } = new();
+
+        public bool UseMap { get; init; }
+        public bool MapBound { get; private set; }
+        public BoundExpression? BindRuntimeMap(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements,
+            NamedTypeSymbol target)
+        {
+            MapBound = UseMap;
+            return UseMap ? new BoundTypeExpression(target) : null;
+        }
 
         public TypeSymbol? SpanItem(TypeSymbol? target) => ReferenceEquals(target, Span) ? Item : null;
         public bool HasBuilder(NamedTypeSymbol target) => ReferenceEquals(target, Provider);

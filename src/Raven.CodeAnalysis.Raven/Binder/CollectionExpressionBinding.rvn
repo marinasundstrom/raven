@@ -7,6 +7,8 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface CollectionExpressionServices : DictionaryExpressionServices {
+    func BindRuntimeMap(syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: NamedTypeSymbol) -> BoundExpression?
+
     func SpanItem(target: TypeSymbol?) -> TypeSymbol?
 
     func HasBuilder(target: NamedTypeSymbol) -> bool
@@ -117,6 +119,14 @@ internal static class CollectionExpressionBinding {
 
     private static func BindCore(services: CollectionExpressionServices, diagnostics: DiagnosticBag,
         syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool, dictionary: bool) -> BoundExpression {
+        if !array && (dictionary || elements.Count == 0) {
+            if let mapTarget: NamedTypeSymbol = target {
+                if let map: BoundExpression = services.BindRuntimeMap(syntax, elements, mapTarget) {
+                    return map
+                }
+            }
+        }
+
         if elements.Count == 0 {
             if let expected: TypeSymbol = target {
                 return services.Build(syntax, expected, Array.Empty<BoundExpression>(), Array.Empty<SyntaxNode>()) ?? BoundEmptyCollectionExpression(expected)

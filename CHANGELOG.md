@@ -15,6 +15,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   orders now share the custom accessors. Event declarations no longer report
   hiding for inaccessible base events or alongside a failed override.
 
+- 2026-12-20: On neoCLR, dictionary entries can target `Map<string, V>` and
+  `MutableMap<string, V>` with ordinal string keys. Empty target-typed maps
+  and nested propagated values are supported.
+
 - Array literals can propagate failures and unwrap values while building
   nested call arguments. Elements execute once in source order. A failure skips
   the remaining items and the enclosing call.

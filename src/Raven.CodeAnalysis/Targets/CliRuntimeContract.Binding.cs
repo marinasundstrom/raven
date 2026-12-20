@@ -1,5 +1,8 @@
 namespace Raven.CodeAnalysis.Targets;
 
+internal sealed record MapLiteralBinding(MethodSymbol PairConstructor, MethodSymbol ListConstructor,
+    MethodSymbol AddPair, MethodSymbol MapConstructor, PropertySymbol Comparer);
+
 internal abstract partial class CliRuntimeContract
 {
     internal virtual LockMethods? ResolveLockMethods(RuntimeContractServices compilation)
@@ -24,6 +27,7 @@ internal abstract partial class CliRuntimeContract
 
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;
+    internal virtual MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target) => null;
     internal virtual bool SupportsCharKeyword => true;
     protected virtual string CharacterMetadataName => "System.Char";
 

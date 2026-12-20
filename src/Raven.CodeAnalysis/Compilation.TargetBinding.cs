@@ -9,6 +9,8 @@ public partial class Compilation : BinderRuntime
     bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
 
+    internal Targets.MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target) => _target.RuntimeContract.ResolveMapLiteral(target);
+
     private Targets.LockMethods? _lockMethods;
 
     internal Targets.LockMethods? GetLockMethods()
