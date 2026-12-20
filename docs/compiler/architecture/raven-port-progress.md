@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method and constructor signatures and share generic parameter creation (2026-12-20)
+
+Ported preliminary method and constructor registration, including extension
+receivers, partial declarations and containing-type lookup. Both sources
+read method modifiers once and size the parameter builder for its result.
+Named types, macros, lambdas and methods now combine inline and where
+constraints in one initializer. Extension receiver parameters precede
+method parameters, avoiding a second pass cloning the method parameters.
+
+Two shared tests verify parameter ownership, ordinal, receiver and return
+type identity and merged constraints before and after binding. The .NET 11
+build and 7,426 C# parity cases passed. The same 601 focused and adjacent
+cases passed on C# and a temporary .NET host routing signature and generic
+initialization through verified Raven IL. The host still provides constraint
+analysis and the full member binder. No native neoCLR execution was tested.
+
+A nested inline conditional in a block exposed RAV1019 before else.
+The port uses an else-if chain. Parser coverage and repair follow separately.
+
 ## Port preliminary type lookup and resolve open source imports (2026-12-20)
 
 Ported member signature lookup for type parameters, nested types,

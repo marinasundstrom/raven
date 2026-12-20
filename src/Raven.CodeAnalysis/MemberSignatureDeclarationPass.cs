@@ -11,335 +11,6 @@ namespace Raven.CodeAnalysis;
 
 internal static partial class MemberSignatureDeclarationPass
 {
-    public static void DeclareMethodSignature(
-        SemanticModel semanticModel,
-        MethodDeclarationSyntax methodDeclaration)
-    {
-        var compilation = semanticModel.Compilation;
-
-        if (compilation.TryGetMethodSymbol(methodDeclaration, out _))
-            return;
-
-        if (!TryGetContainingDeclaredType(compilation, methodDeclaration, out var containingType))
-            return;
-
-        // Explicit implementations need the fully resolved interface metadata
-        // name, so leave them to the full member binder for now.
-        if (methodDeclaration.ExplicitInterfaceSpecifier is not null)
-            return;
-
-        var isAsync = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword);
-        var isStatic = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var isExtern = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.ExternKeyword);
-        var isVirtual = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.VirtualKeyword);
-        var isOverride = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.OverrideKeyword);
-        var isSealed = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind is SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword);
-        var isAbstract = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AbstractKeyword);
-        var methodAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            methodDeclaration.Modifiers,
-            Accessibility.Public);
-        var methodKind = methodDeclaration.ExplicitInterfaceSpecifier is not null
-            ? MethodKind.ExplicitInterfaceImplementation
-            : MethodKind.Ordinary;
-
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } &&
-            !methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword))
-        {
-            isStatic = true;
-            isVirtual = false;
-            isOverride = false;
-            isSealed = false;
-            isAbstract = false;
-            methodAccessibility = methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.InternalKeyword)
-                ? Accessibility.Internal
-                : Accessibility.Public;
-        }
-
-        if (methodKind == MethodKind.ExplicitInterfaceImplementation)
-        {
-            isStatic = false;
-            isVirtual = false;
-            isOverride = false;
-            isSealed = false;
-            isAbstract = false;
-            methodAccessibility = Accessibility.Private;
-        }
-
-        var defaultReturnType = isAsync
-            ? compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
-            : compilation.GetSpecialType(SpecialType.System_Unit);
-
-        var methodName = methodDeclaration.Identifier.Kind == SyntaxKind.SelfKeyword
-            ? "Invoke"
-            : methodDeclaration.Identifier.ValueText;
-
-        var methodSymbol = new SourceMethodSymbol(
-            methodName,
-            defaultReturnType,
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            containingType,
-            containingType,
-            containingType.ContainingNamespace,
-            [methodDeclaration.GetLocation()],
-            [methodDeclaration.GetReference()],
-            isStatic: isStatic,
-            methodKind: methodKind,
-            isAsync: isAsync,
-            isVirtual: isVirtual,
-            isOverride: isOverride,
-            isSealed: isSealed,
-            isAbstract: isAbstract,
-            isExtern: isExtern,
-            declaredAccessibility: methodAccessibility);
-
-        var isExtensionMember = containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } &&
-                                !methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-
-        if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
-            InitializeExtensionMethodTypeParameters(methodSymbol, containingType, methodDeclaration);
-        else
-            TypeParameterInitializer.InitializeMethodTypeParameters(
-                methodSymbol,
-                containingType,
-                methodDeclaration.TypeParameterList,
-                methodDeclaration.ConstraintClauses,
-                methodDeclaration.SyntaxTree);
-
-        if (methodDeclaration.ReturnType is { } returnTypeSyntax)
-        {
-            methodSymbol.SetReturnType(ResolveSkeletonType(
-                semanticModel,
-                returnTypeSyntax.Type,
-                defaultReturnType,
-                containingType,
-                methodSymbol.TypeParameters));
-        }
-
-        if (isExtensionMember)
-            methodSymbol.MarkDeclaredInExtension();
-
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-
-        if (isExtensionMember &&
-            methodDeclaration.Parent is ExtensionDeclarationSyntax extensionDeclaration)
-        {
-            var receiverType = ResolveSkeletonType(
-                semanticModel,
-                extensionDeclaration.ReceiverType,
-                compilation.ErrorTypeSymbol,
-                containingType,
-                methodSymbol.TypeParameters);
-
-            parameters.Add(new SourceParameterSymbol(
-                "self",
-                receiverType,
-                methodSymbol,
-                containingType,
-                containingType.ContainingNamespace,
-                [extensionDeclaration.ReceiverType.GetLocation()],
-                [extensionDeclaration.ReceiverType.GetReference()]));
-        }
-
-        if (methodDeclaration.ParameterList is not null)
-        {
-            foreach (var parameter in methodDeclaration.ParameterList.Parameters)
-                parameters.Add(CreateSkeletonParameterSymbol(semanticModel, parameter, methodSymbol, containingType));
-        }
-
-        methodSymbol.SetParameters(parameters.ToImmutable());
-        if (methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PartialKeyword))
-        {
-            if (methodDeclaration.Body is not null || methodDeclaration.ExpressionBody is not null)
-                methodSymbol.MarkAsPartialImplementation();
-            else
-                methodSymbol.MarkAsPartialDefinition();
-        }
-
-        methodSymbol.MarkSignatureSkeleton();
-        compilation.RegisterMethodSymbol(methodDeclaration, methodSymbol);
-    }
-
-    public static void DeclareConstructorSignature(
-        SemanticModel semanticModel,
-        ConstructorDeclarationSyntax constructorDeclaration)
-    {
-        var compilation = semanticModel.Compilation;
-
-        if (compilation.TryGetMethodSymbol(constructorDeclaration, out _))
-            return;
-
-        if (!TryGetContainingDeclaredType(compilation, constructorDeclaration, out var containingType))
-            return;
-
-        var isStatic = constructorDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var constructorAccessibility = isStatic
-            ? Accessibility.Private
-            : AccessibilityUtilities.DetermineAccessibility(constructorDeclaration.Modifiers, Accessibility.Public);
-        var constructorMetadataName = isStatic ? ".cctor" : ".ctor";
-        var constructorKind = isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor;
-
-        var constructorSymbol = new SourceMethodSymbol(
-            constructorMetadataName,
-            compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            containingType,
-            containingType,
-            containingType.ContainingNamespace,
-            [constructorDeclaration.GetLocation()],
-            [constructorDeclaration.GetReference()],
-            isStatic: isStatic,
-            methodKind: constructorKind,
-            declaredAccessibility: constructorAccessibility);
-
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-        foreach (var parameter in constructorDeclaration.ParameterList.Parameters)
-            parameters.Add(CreateSkeletonParameterSymbol(semanticModel, parameter, constructorSymbol, containingType));
-
-        constructorSymbol.SetParameters(parameters.ToImmutable());
-        constructorSymbol.MarkSignatureSkeleton();
-        compilation.RegisterMethodSymbol(constructorDeclaration, constructorSymbol);
-    }
-
-    public static void DeclareParameterlessConstructorSignature(
-        SemanticModel semanticModel,
-        ParameterlessConstructorDeclarationSyntax constructorDeclaration)
-    {
-        var compilation = semanticModel.Compilation;
-
-        if (compilation.TryGetMethodSymbol(constructorDeclaration, out _))
-            return;
-
-        if (!TryGetContainingDeclaredType(compilation, constructorDeclaration, out var containingType))
-            return;
-
-        var isStatic = constructorDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-        var constructorAccessibility = isStatic
-            ? Accessibility.Private
-            : AccessibilityUtilities.DetermineAccessibility(constructorDeclaration.Modifiers, Accessibility.Public);
-        var constructorKind = isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor;
-
-        var constructorSymbol = new SourceMethodSymbol(
-            isStatic ? ".cctor" : ".ctor",
-            compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            containingType,
-            containingType,
-            containingType.ContainingNamespace,
-            [constructorDeclaration.GetLocation()],
-            [constructorDeclaration.GetReference()],
-            isStatic: isStatic,
-            methodKind: constructorKind,
-            declaredAccessibility: constructorAccessibility);
-
-        constructorSymbol.MarkSignatureSkeleton();
-        compilation.RegisterMethodSymbol(constructorDeclaration, constructorSymbol);
-    }
-
-    private static void InitializeExtensionMethodTypeParameters(
-        SourceMethodSymbol methodSymbol,
-        SourceNamedTypeSymbol containingType,
-        MethodDeclarationSyntax methodDeclaration)
-    {
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>();
-        var ordinal = 0;
-
-        foreach (var typeParameter in containingType.TypeParameters.OfType<SourceTypeParameterSymbol>())
-        {
-            builder.Add(new SourceTypeParameterSymbol(
-                typeParameter.Name,
-                methodSymbol,
-                containingType,
-                methodSymbol.ContainingNamespace,
-                typeParameter.Locations.ToArray(),
-                typeParameter.DeclaringSyntaxReferences.ToArray(),
-                ordinal++,
-                typeParameter.ConstraintKind,
-                typeParameter.ConstraintTypeReferences,
-                typeParameter.Variance));
-        }
-
-        foreach (var typeParameter in CreateMethodTypeParameters(
-                     methodSymbol,
-                     containingType,
-                     methodDeclaration.TypeParameterList,
-                     methodDeclaration.ConstraintClauses,
-                     methodDeclaration.SyntaxTree,
-                     ordinal))
-        {
-            builder.Add(typeParameter);
-        }
-
-        methodSymbol.SetTypeParameters(builder);
-    }
-
-    private static IEnumerable<TypeParameterSymbol> CreateMethodTypeParameters(
-        SourceMethodSymbol methodSymbol,
-        NamedTypeSymbol containingType,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree,
-        int ordinal)
-    {
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
-            yield break;
-
-        Dictionary<string, List<TypeParameterConstraintClauseSyntax>>? clausesByName = null;
-        if (constraintClauses.Count > 0)
-        {
-            clausesByName = new(StringComparer.Ordinal);
-
-            foreach (var clause in constraintClauses)
-            {
-                var name = clause.TypeParameter.Identifier.ValueText;
-                if (!clausesByName.TryGetValue(name, out var list))
-                    clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-
-                list.Add(clause);
-            }
-        }
-
-        foreach (var parameter in typeParameterList.Parameters)
-        {
-            var identifier = parameter.Identifier;
-            var location = syntaxTree.GetLocation(identifier.Span);
-            var reference = parameter.GetReference();
-
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-            var clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName is not null &&
-                clausesByName.TryGetValue(identifier.ValueText, out var matchingClauses))
-            {
-                foreach (var clause in matchingClauses)
-                {
-                    var (kind, refs) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= kind;
-                    clauseRefsBuilder.AddRange(refs);
-                }
-            }
-
-            var variance = parameter.VarianceKeyword.Kind switch
-            {
-                SyntaxKind.OutKeyword => VarianceKind.Out,
-                SyntaxKind.InKeyword => VarianceKind.In,
-                _ => VarianceKind.None,
-            };
-
-            yield return new SourceTypeParameterSymbol(
-                identifier.ValueText,
-                methodSymbol,
-                containingType,
-                methodSymbol.ContainingNamespace,
-                [location],
-                [reference],
-                ordinal++,
-                inlineKind | clauseKind,
-                inlineRefs.AddRange(clauseRefsBuilder.ToImmutable()),
-                variance);
-        }
-    }
-
     public static void DeclarePropertySignature(
         SemanticModel semanticModel,
         PropertyDeclarationSyntax propertyDeclaration)
@@ -364,7 +35,7 @@ internal static partial class MemberSignatureDeclarationPass
             return;
         }
 
-        if (!TryGetContainingDeclaredType(compilation, propertyDeclaration, out var containingType))
+        if (GetContainingDeclaredType(compilation, propertyDeclaration) is not { } containingType)
             return;
 
         // Extension and explicit-interface properties need accessor/receiver/interface
@@ -455,7 +126,7 @@ internal static partial class MemberSignatureDeclarationPass
     {
         var compilation = semanticModel.Compilation;
 
-        if (!TryGetContainingDeclaredType(compilation, indexerDeclaration, out var containingType))
+        if (GetContainingDeclaredType(compilation, indexerDeclaration) is not { } containingType)
             return;
 
         // Extension and explicit-interface indexers need receiver/interface state
@@ -511,7 +182,7 @@ internal static partial class MemberSignatureDeclarationPass
     {
         var compilation = semanticModel.Compilation;
 
-        if (!TryGetContainingDeclaredType(compilation, fieldDeclaration, out var containingType))
+        if (GetContainingDeclaredType(compilation, fieldDeclaration) is not { } containingType)
             return;
 
         if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
@@ -606,7 +277,7 @@ internal static partial class MemberSignatureDeclarationPass
         if (compilation.TryGetEventSymbol(eventDeclaration, out _))
             return;
 
-        if (!TryGetContainingDeclaredType(compilation, eventDeclaration, out var containingType))
+        if (GetContainingDeclaredType(compilation, eventDeclaration) is not { } containingType)
             return;
 
         if (containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true } ||
@@ -751,24 +422,6 @@ internal static partial class MemberSignatureDeclarationPass
         ]);
 
         return methodSymbol;
-    }
-
-    private static bool TryGetContainingDeclaredType(
-        Compilation compilation,
-        SyntaxNode declaration,
-        out SourceNamedTypeSymbol containingType)
-    {
-        for (var current = declaration.Parent; current is not null; current = current.Parent)
-        {
-            if (current is TypeDeclarationSyntax or InterfaceDeclarationSyntax or ExtensionDeclarationSyntax or UnionDeclarationSyntax)
-            {
-                if (compilation.TryGetDeclaredTypeSymbol(current, out containingType!))
-                    return true;
-            }
-        }
-
-        containingType = null!;
-        return false;
     }
 
     private static bool HasExplicitPropertyTypeAnnotation(PropertyDeclarationSyntax propertyDeclaration)

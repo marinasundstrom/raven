@@ -1,0 +1,183 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class MemberSignatureDeclarationPass {
+    static func DeclareMethodSignature(semanticModel: SemanticModel, methodDeclaration: MethodDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        // Explicit implementations need the full binder's resolved interface metadata name.
+        if methodDeclaration.ExplicitInterfaceSpecifier is not null || compilation.TryGetMethodSymbol(methodDeclaration, out _) {
+            return
+        }
+
+        let containingType: SourceNamedTypeSymbol = GetContainingDeclaredType(compilation, methodDeclaration) else {
+            return
+        }
+
+        var isAsync = false
+        var isStatic = false
+        var isExtern = false
+        var isVirtual = false
+        var isOverride = false
+        var isSealed = false
+        var isAbstract = false
+        var isInternal = false
+        var isPartial = false
+        let modifiers = methodDeclaration.Modifiers
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.AsyncKeyword => {
+                    isAsync = true
+                }
+                SyntaxKind.StaticKeyword => {
+                    isStatic = true
+                }
+                SyntaxKind.ExternKeyword => {
+                    isExtern = true
+                }
+                SyntaxKind.VirtualKeyword => {
+                    isVirtual = true
+                }
+                SyntaxKind.OverrideKeyword => {
+                    isOverride = true
+                }
+                SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => {
+                    isSealed = true
+                }
+                SyntaxKind.AbstractKeyword => {
+                    isAbstract = true
+                }
+                SyntaxKind.InternalKeyword => {
+                    isInternal = true
+                }
+                SyntaxKind.PartialKeyword => {
+                    isPartial = true
+                }
+                _ => ()
+            }
+        }
+
+        let isExtension = containingType.IsExtensionDeclaration && !isStatic
+        let accessibility = if !isExtension {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+        } else if isInternal {
+            Accessibility.Internal
+        } else {
+            Accessibility.Public
+        }
+        let defaultReturnType = compilation.GetSpecialType(if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
+        let identifier = methodDeclaration.Identifier
+        let method = SourceMethodSymbol(if identifier.Kind == SyntaxKind.SelfKeyword then "Invoke" else identifier.ValueText,
+            defaultReturnType, ImmutableArray<SourceParameterSymbol>.Empty, containingType, containingType,
+            containingType.ContainingNamespace, [methodDeclaration.GetLocation()], [methodDeclaration.GetReference()],
+            isStatic: isStatic || isExtension, methodKind: MethodKind.Ordinary, isAsync: isAsync,
+            isVirtual: !isExtension && isVirtual, isOverride: !isExtension && isOverride,
+            isSealed: !isExtension && isSealed, isAbstract: !isExtension && isAbstract,
+            isExtern: isExtern, declaredAccessibility: accessibility)
+
+        TypeParameterInitializer.InitializeMethodTypeParameters(method, containingType, methodDeclaration.TypeParameterList,
+            methodDeclaration.ConstraintClauses, methodDeclaration.SyntaxTree!,
+            receiverParameters: if containingType.IsExtensionDeclaration then containingType.TypeParameters else default)
+        if let result: ArrowTypeClauseSyntax = methodDeclaration.ReturnType {
+            method.SetReturnType(ResolveSkeletonType(semanticModel, result.Type, defaultReturnType, containingType, method.TypeParameters))
+        }
+
+        if isExtension {
+            method.MarkDeclaredInExtension()
+        }
+
+        let receiver = if isExtension then (methodDeclaration.Parent as ExtensionDeclarationSyntax)?.ReceiverType else null
+        SetParameters(semanticModel, method, containingType, methodDeclaration.ParameterList, receiver)
+        if isPartial {
+            if methodDeclaration.Body is not null || methodDeclaration.ExpressionBody is not null {
+                method.MarkAsPartialImplementation()
+            } else {
+                method.MarkAsPartialDefinition()
+            }
+        }
+
+        method.MarkSignatureSkeleton()
+        compilation.RegisterMethodSymbol(methodDeclaration, method)
+    }
+
+    private static func SetParameters(model: SemanticModel, method: SourceMethodSymbol, owner: SourceNamedTypeSymbol,
+        list: ParameterListSyntax?, receiver: TypeSyntax?) -> () {
+        let parameters: SeparatedSyntaxList<ParameterSyntax> = list?.Parameters ?? default
+        let count = parameters.Count + (if receiver is null then 0 else 1)
+        if count == 0 {
+            return
+        }
+
+        let builder = ImmutableArray.CreateBuilder<SourceParameterSymbol>(count)
+        if let syntax: TypeSyntax = receiver {
+            let type = ResolveSkeletonType(model, syntax, model.Compilation.ErrorTypeSymbol, owner, method.TypeParameters)
+            builder.Add(SourceParameterSymbol("self", type, method, owner, owner.ContainingNamespace,
+                [syntax.GetLocation()], [syntax.GetReference()]))
+        }
+
+        for parameter in parameters {
+            builder.Add(CreateSkeletonParameterSymbol(model, parameter, method, owner))
+        }
+
+        method.SetParameters(builder.MoveToImmutable())
+    }
+
+    static func DeclareConstructorSignature(semanticModel: SemanticModel, constructorDeclaration: ConstructorDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        if compilation.TryGetMethodSymbol(constructorDeclaration, out _) {
+            return
+        }
+
+        let owner: SourceNamedTypeSymbol = GetContainingDeclaredType(compilation, constructorDeclaration) else {
+            return
+        }
+
+        let constructor = CreateConstructor(compilation, owner, constructorDeclaration)
+        SetParameters(semanticModel, constructor, owner, constructorDeclaration.ParameterList, null)
+        constructor.MarkSignatureSkeleton()
+        compilation.RegisterMethodSymbol(constructorDeclaration, constructor)
+    }
+
+    static func DeclareParameterlessConstructorSignature(semanticModel: SemanticModel,
+        constructorDeclaration: ParameterlessConstructorDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        if compilation.TryGetMethodSymbol(constructorDeclaration, out _) {
+            return
+        }
+
+        let owner: SourceNamedTypeSymbol = GetContainingDeclaredType(compilation, constructorDeclaration) else {
+            return
+        }
+
+        let constructor = CreateConstructor(compilation, owner, constructorDeclaration)
+        constructor.MarkSignatureSkeleton()
+        compilation.RegisterMethodSymbol(constructorDeclaration, constructor)
+    }
+
+    private static func CreateConstructor(compilation: Compilation, owner: SourceNamedTypeSymbol, declaration: MemberDeclarationSyntax) -> SourceMethodSymbol {
+        let modifiers = declaration.Modifiers
+        let isStatic = modifiers.Any(func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword)
+        let accessibility = if isStatic then Accessibility.Private else AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+        return SourceMethodSymbol(if isStatic then ".cctor" else ".ctor", compilation.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, owner, owner, owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()], isStatic: isStatic,
+            methodKind: if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor, declaredAccessibility: accessibility)
+    }
+
+    private static func GetContainingDeclaredType(compilation: Compilation, declaration: SyntaxNode) -> SourceNamedTypeSymbol? {
+        var parent = declaration.Parent
+        while let current: SyntaxNode = parent {
+            if current is TypeDeclarationSyntax or InterfaceDeclarationSyntax or ExtensionDeclarationSyntax or UnionDeclarationSyntax &&
+                compilation.TryGetDeclaredTypeSymbol(current, out let owner) {
+                return owner
+            }
+
+            parent = current.Parent
+        }
+
+        return null
+    }
+}

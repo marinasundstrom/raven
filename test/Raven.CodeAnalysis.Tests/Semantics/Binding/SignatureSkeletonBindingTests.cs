@@ -76,6 +76,45 @@ public sealed class SignatureSkeletonBindingTests : CompilationTestBase
             second => Assert.Equal(SpecialType.System_String, second.SpecialType));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Container { func Echo<U: class>(value: U) -> U where U: Marker => value }", false)]
+    [InlineData("extension Items<T> for T[] where T: struct { func Echo<U: class>(value: U) -> U where U: Marker => value }", true)]
+    public void PreliminaryMethod_PreservesParameterOwnersAndConstraints(string source, bool extension)
+    {
+        var tree = SyntaxTree.ParseText("interface Marker {}\n" + source);
+        var compilation = Compilation.Create("GenericSignatures", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareMethodSignature(model, declaration);
+        Assert.True(compilation.TryGetMethodSymbol(declaration, out var method));
+        CheckSignature(method);
+
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        CheckSignature(Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration)));
+
+        void CheckSignature(MethodSymbol symbol)
+        {
+            Assert.Equal(extension ? 2 : 1, symbol.TypeParameters.Length);
+            if (extension)
+            {
+                var receiver = symbol.TypeParameters[0];
+                Assert.Equal(0, receiver.Ordinal);
+                Assert.Same(symbol, receiver.ContainingSymbol);
+                Assert.Equal(TypeParameterConstraintKind.ValueType, receiver.ConstraintKind);
+                Assert.Same(receiver, Assert.IsAssignableFrom<ArrayTypeSymbol>(symbol.Parameters[0].Type).ElementType);
+            }
+
+            var parameter = symbol.TypeParameters[^1];
+            Assert.Equal(extension ? 1 : 0, parameter.Ordinal);
+            Assert.Same(symbol, parameter.ContainingSymbol);
+            Assert.Equal(TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.TypeConstraint, parameter.ConstraintKind);
+            Assert.Same(parameter, symbol.Parameters[^1].Type);
+            Assert.Same(parameter, symbol.ReturnType);
+        }
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData("callback: (int, string) -> bool")]
     [InlineData("callback: int -> string")]

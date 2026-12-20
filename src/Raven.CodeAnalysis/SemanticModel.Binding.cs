@@ -1114,7 +1114,7 @@ public partial class SemanticModel
         }
 
         if (isNewSymbol)
-            InitializeTypeParameters(classSymbol, GetTypeParameterList(classDecl), GetConstraintClauses(classDecl));
+            TypeParameterInitializer.InitializeTypeParameters(classSymbol, GetTypeParameterList(classDecl), GetConstraintClauses(classDecl));
 
         RegisterDeclaredTypeSymbol(classDecl, classSymbol);
 
@@ -1553,7 +1553,7 @@ public partial class SemanticModel
                         }
 
                         if (isNewNestedSymbol)
-                            InitializeTypeParameters(nestedSymbol, GetTypeParameterList(nestedClass), GetConstraintClauses(nestedClass));
+                            TypeParameterInitializer.InitializeTypeParameters(nestedSymbol, GetTypeParameterList(nestedClass), GetConstraintClauses(nestedClass));
 
                         RegisterDeclaredTypeSymbol(nestedClass, nestedSymbol);
                         DeclareClassMemberTypes(nestedClass, nestedSymbol);
@@ -1650,7 +1650,7 @@ public partial class SemanticModel
                                 nestedInterfaceSymbol.MarkFileScoped(nestedInterface.SyntaxTree.FilePath);
                             if (nestedHasSealedModifier)
                                 nestedInterfaceSymbol.MarkAsSealedHierarchy(nestedInterface.SyntaxTree.FilePath, nestedHasPermitsClause);
-                            InitializeTypeParameters(nestedInterfaceSymbol, nestedInterface.TypeParameterList, nestedInterface.ConstraintClauses);
+                            TypeParameterInitializer.InitializeTypeParameters(nestedInterfaceSymbol, nestedInterface.TypeParameterList, nestedInterface.ConstraintClauses);
                         }
 
                         RegisterDeclaredTypeSymbol(nestedInterface, nestedInterfaceSymbol);
@@ -1732,7 +1732,7 @@ public partial class SemanticModel
                         if (HasFileScopeModifier(nestedUnion.Modifiers))
                             unionSymbol.MarkFileScoped(nestedUnion.SyntaxTree.FilePath);
 
-                        InitializeTypeParameters(unionSymbol, nestedUnion.TypeParameterList, nestedUnion.ConstraintClauses);
+                        TypeParameterInitializer.InitializeTypeParameters(unionSymbol, nestedUnion.TypeParameterList, nestedUnion.ConstraintClauses);
                         RegisterDeclaredTypeSymbol(nestedUnion, unionSymbol);
                         break;
                     }
@@ -1775,7 +1775,7 @@ public partial class SemanticModel
                         if (HasFileScopeModifier(delegateDecl.Modifiers))
                             delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
 
-                        InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
+                        TypeParameterInitializer.InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
                         RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
                         break;
                     }
@@ -1828,7 +1828,7 @@ public partial class SemanticModel
         if (HasFileScopeModifier(delegateDecl.Modifiers))
             delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
 
-        InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
+        TypeParameterInitializer.InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
         RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
     }
 
@@ -1926,7 +1926,7 @@ public partial class SemanticModel
             interfaceSymbol.MarkFileScoped(interfaceDecl.SyntaxTree.FilePath);
         if (hasSealedModifier)
             interfaceSymbol.MarkAsSealedHierarchy(interfaceDecl.SyntaxTree.FilePath, hasPermitsClause);
-        InitializeTypeParameters(interfaceSymbol, interfaceDecl.TypeParameterList, interfaceDecl.ConstraintClauses);
+        TypeParameterInitializer.InitializeTypeParameters(interfaceSymbol, interfaceDecl.TypeParameterList, interfaceDecl.ConstraintClauses);
         RegisterDeclaredTypeSymbol(interfaceDecl, interfaceSymbol);
         DeclareClassMemberTypes(interfaceDecl, interfaceSymbol);
     }
@@ -1990,7 +1990,7 @@ public partial class SemanticModel
 
         if (isFileScoped)
             extensionSymbol.MarkFileScoped(extensionDecl.SyntaxTree.FilePath);
-        InitializeTypeParameters(extensionSymbol, extensionDecl.TypeParameterList, extensionDecl.ConstraintClauses);
+        TypeParameterInitializer.InitializeTypeParameters(extensionSymbol, extensionDecl.TypeParameterList, extensionDecl.ConstraintClauses);
         RegisterDeclaredTypeSymbol(extensionDecl, extensionSymbol);
     }
 
@@ -2126,7 +2126,7 @@ public partial class SemanticModel
         }
 
         if (isNewSymbol)
-            InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
+            TypeParameterInitializer.InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
 
         RegisterDeclaredTypeSymbol(unionDecl, unionSymbol);
     }
@@ -3001,7 +3001,7 @@ public partial class SemanticModel
 
                     typeSymbol.RegisterPartialModifier(typeDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword));
                     typeSymbol.RegisterRecordModifier(typeDeclaration is RecordDeclarationSyntax || typeDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword));
-                    InitializeTypeParameters(typeSymbol, GetTypeParameterList(typeDeclaration), GetConstraintClauses(typeDeclaration));
+                    TypeParameterInitializer.InitializeTypeParameters(typeSymbol, GetTypeParameterList(typeDeclaration), GetConstraintClauses(typeDeclaration));
                     RegisterDeclaredTypeSymbol(typeDeclaration, typeSymbol);
 
                     var classBinder = new ClassDeclarationBinder(parentBinder, typeSymbol, typeDeclaration);
@@ -5358,7 +5358,7 @@ public partial class SemanticModel
             unionSymbol.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
 
         if (unionSymbol.TypeParameters.IsDefaultOrEmpty)
-            InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
+            TypeParameterInitializer.InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
 
         var unionBinder = new UnionDeclarationBinder(parentBinder, unionSymbol, unionDecl);
         unionBinder.EnsureTypeParameterConstraintTypesResolved(unionSymbol.TypeParameters);
@@ -6379,87 +6379,6 @@ public partial class SemanticModel
                     }
             }
         }
-    }
-
-    private static void InitializeTypeParameters(
-        SourceNamedTypeSymbol typeSymbol,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses)
-    {
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
-            return;
-
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(typeParameterList.Parameters.Count);
-        var ordinal = 0;
-
-        // Optional: pre-index clauses by name for fast lookup and duplicate detection
-        var clausesByName = new Dictionary<string, List<TypeParameterConstraintClauseSyntax>>(StringComparer.Ordinal);
-        foreach (var clause in constraintClauses)
-        {
-            var name = clause.TypeParameter.Identifier.ValueText;
-            if (!clausesByName.TryGetValue(name, out var list))
-                clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-            list.Add(clause);
-        }
-
-        foreach (var parameter in typeParameterList.Parameters)
-        {
-            var name = parameter.Identifier.ValueText;
-
-            // 1) inline
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-
-            // 2) where clauses for this parameter
-            TypeParameterConstraintKind clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName.TryGetValue(name, out var matchingClauses))
-            {
-                // If you want “at most one where per type parameter”, enforce here.
-                // Otherwise, allow multiple and merge.
-                foreach (var clause in matchingClauses)
-                {
-                    var (k, refs) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= k;
-                    clauseRefsBuilder.AddRange(refs);
-                }
-            }
-
-            var mergedKind = inlineKind | clauseKind;
-            var mergedRefs = inlineRefs.AddRange(clauseRefsBuilder.ToImmutable());
-
-            var variance = GetDeclaredVariance(parameter);
-
-            var typeParameter = new SourceTypeParameterSymbol(
-                name,
-                typeSymbol,
-                typeSymbol,
-                typeSymbol.ContainingNamespace,
-                [parameter.GetLocation()],
-                [parameter.GetReference()],
-                ordinal++,
-                mergedKind,
-                mergedRefs,
-                variance);
-
-            builder.Add(typeParameter);
-        }
-
-        // Optional: report where-clauses that reference unknown type parameters
-        // (you likely want diagnostics for this — but that needs a DiagnosticBag)
-        // You can do it in the binder or in the place where you call this helper.
-
-        typeSymbol.SetTypeParameters(builder.MoveToImmutable());
-    }
-
-    private static VarianceKind GetDeclaredVariance(TypeParameterSyntax parameter)
-    {
-        return parameter.VarianceKeyword.Kind switch
-        {
-            SyntaxKind.OutKeyword => VarianceKind.Out,
-            SyntaxKind.InKeyword => VarianceKind.In,
-            _ => VarianceKind.None,
-        };
     }
 
     private void RegisterPrimaryConstructor(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)

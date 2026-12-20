@@ -4768,22 +4768,6 @@ internal partial class TypeMemberBinder : Binder
         }
     }
 
-    private int AddExtensionContainerTypeParameters(
-        SourceMethodSymbol methodSymbol,
-        ImmutableArray<TypeParameterSymbol>.Builder builder)
-    {
-        if (!IsExtensionContainer || _containingType.TypeParameters.IsDefaultOrEmpty)
-            return 0;
-
-        var receiverNamespace = CurrentNamespace!.AsSourceNamespace();
-        var ordinal = 0;
-
-        foreach (var tp in _containingType.TypeParameters.OfType<SourceTypeParameterSymbol>())
-            builder.Add(CloneTypeParameter(tp, methodSymbol, receiverNamespace, ordinal++));
-
-        return ordinal;
-    }
-
     private void InitializeMethodTypeParameters(
         SourceMethodSymbol methodSymbol,
         TypeParameterListSyntax? typeParameterList,
@@ -4805,38 +4789,9 @@ internal partial class TypeMemberBinder : Binder
         if (AreMethodTypeParametersInitialized(methodSymbol.TypeParameters, declaredCount, hasExtension))
             return;
 
-        if (hasDeclared)
-        {
-            TypeParameterInitializer.InitializeMethodTypeParameters(
-                methodSymbol,
-                _containingType,
-                typeParameterList,
-                constraintClauses,
-                syntaxTree);
-        }
-
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(
-            (hasExtension ? _containingType.TypeParameters.Length : 0) +
-            methodSymbol.TypeParameters.Length);
-
-        var ordinal = AddExtensionContainerTypeParameters(methodSymbol, builder);
-
-        if (!methodSymbol.TypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var typeParameter in methodSymbol.TypeParameters)
-            {
-                if (typeParameter is SourceTypeParameterSymbol sourceTypeParameter)
-                {
-                    builder.Add(CloneTypeParameter(
-                        sourceTypeParameter,
-                        methodSymbol,
-                        CurrentNamespace!.AsSourceNamespace(),
-                        ordinal++));
-                }
-            }
-        }
-
-        methodSymbol.SetTypeParameters(builder);
+        TypeParameterInitializer.InitializeMethodTypeParameters(methodSymbol, _containingType,
+            typeParameterList, constraintClauses, syntaxTree,
+            receiverParameters: hasExtension ? _containingType.TypeParameters : default);
     }
 
     private bool AreMethodTypeParametersInitialized(
