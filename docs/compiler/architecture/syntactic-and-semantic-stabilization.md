@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Recover malformed parameter lists without losing source (2026-12-20)
+
+After accepting a separator, the parser could discard a token and resume
+with another separator in the parameter slot. Indexed lookup then returned
+null and method signature binding crashed in `GetParameterName`. A semantic
+query inside a callback exposed this when the enclosing declaration used
+`handler: func (Request) -> unit` instead of `handler: (Request) -> unit`.
+
+Both statement and type declaration parsers keep the missing parameter
+and attach the unexpected token as skipped trivia to its missing name.
+The same recovery applies to bracketed indexer parameters. This preserves
+the source, advances the parser and keeps indexed and enumerated parameter
+positions aligned. The malformed input still receives syntax diagnostics.
+
 ## Lambda parameter shadowing and captures (2026-12-20)
 
 A lambda that declared an integer local named after a string parameter

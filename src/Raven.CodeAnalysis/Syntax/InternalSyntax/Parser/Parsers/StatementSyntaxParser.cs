@@ -1051,8 +1051,9 @@ internal class StatementSyntaxParser : SyntaxParser
                     if (token.IsKind(SyntaxKind.CloseParenToken) || token.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, onKeyword, Token(SyntaxKind.None), scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, pattern, typeAnnotation, dotDotDotToken, defaultValue));

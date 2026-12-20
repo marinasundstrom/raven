@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve malformed parameter slots during syntax recovery (2026-12-20)
+
+The C# and Raven statement and type declaration parsers preserve the
+missing parameter and skipped text in ordinary and bracketed lists. This
+fixes the node-interest crash exposed by the lambda binder comparison.
+
+The .NET 11 baseline passed 51 of 52 cases and all five new recovery tests
+failed before the repair. The two emitted Raven parsers passed IL verification
+and the same 55 direct parser tests as C#. The C# compiler and the hybrid
+with Raven lambda binding and visible-value lookup passed identical sets of
+354 focused tests and 7,452 parity tests. Both broader runs used the C#
+parser. Native neoCLR execution and self-rebuild were outside this check.
+
 ## Port lambda binding and capture analysis (2026-12-20)
 
 The Raven function expression binder handles parameter, function and type

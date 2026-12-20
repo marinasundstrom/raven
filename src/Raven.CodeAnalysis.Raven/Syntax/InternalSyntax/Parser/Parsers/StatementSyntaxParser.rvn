@@ -901,8 +901,9 @@ internal open class StatementSyntaxParser : SyntaxParser {
                         break
                     }
 
-                    ReadToken()
-                    continue
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    let skipped = SyntaxTrivia(SkippedTokensTrivia(SyntaxList([ReadToken()])))
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped))
                 }
 
                 parameterList.Add(Parameter(attributeLists, onKeyword, Token(SyntaxKind.None), scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, pattern, typeAnnotation, dotDotDotToken, defaultValue))

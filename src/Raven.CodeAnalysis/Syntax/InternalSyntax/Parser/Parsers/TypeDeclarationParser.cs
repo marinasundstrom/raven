@@ -1416,8 +1416,9 @@ internal class TypeDeclarationParser : SyntaxParser
                     if (current.IsKind(SyntaxKind.CloseParenToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, Token(SyntaxKind.None), accessibilityKeyword, scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, null, typeAnnotation, dotDotDotToken, defaultValue));
@@ -1684,8 +1685,9 @@ internal class TypeDeclarationParser : SyntaxParser
                     if (current.IsKind(SyntaxKind.CloseBracketToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, Token(SyntaxKind.None), Token(SyntaxKind.None), scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, null, typeAnnotation, dotDotDotToken, defaultValue));
