@@ -285,6 +285,16 @@ constructor candidates. Scope probing preserves suppression of unrelated source
 namespace declaration completion. This is shared compiler behavior for both
 targets and introduces no public cache API or metadata encoding.
 
+For a lambda expression, `GetTypeInfo` reports the callable type, a delegate
+on .NET or a structural function type on neoCLR. The return type describes
+the result of invoking that value. During a cold query a shallow
+`LambdaSymbol` may have a provisional return type and no callable
+type yet. In that case symbol lookup leaves the expression type unresolved
+so contextual binding can infer it. For example, in
+`f(value).ContinueWith(x => x.Result)`, querying `x` first must resolve the
+same callback parameter as querying `f(value)` first. Both targets share
+this rule.
+
 Generic invocation queries infer a synchronous lambda's result from its body
 when the delegate result is a still-unfixed method type parameter. The binder
 preserves parameter hints without converting `match` arms prematurely to that

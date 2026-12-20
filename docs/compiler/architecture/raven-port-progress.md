@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve callable types in cold lambda queries (2026-12-20)
+
+A node-interest baseline failed 1 of 167 tests. A first lookup of a
+lambda initializer returned Unit, the provisional return type of the shallow
+method symbol. Binding the call first masked the failure. Both sources now
+project LambdaSymbol.DelegateType before the general method case. If the
+callable type is unknown, contextual binding can supply it.
+
+All three focused .NET cases failed before the fix and passed afterward.
+All 260 expanded tests passed on C# and again with 39 semantic-model
+methods routed through an IL-verified Raven assembly. All 7,426 C# parity
+tests passed. The neoCLR semantic tests using host references verified the
+structural signature and callback parameter in both query orders. These
+are semantic checks only. The standalone host-reference probe reports
+RAVT003 for full compilation without neoCLR core configuration.
+
 ## Complete macro fragment position queries (2026-12-20)
 
 Ported nested token metadata and semantic lookups for expression, declaration

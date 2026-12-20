@@ -151,7 +151,9 @@ class C {
 
         var typeInfo = model.GetTypeInfo(functionExpression);
 
-        Assert.NotNull(typeInfo.Type ?? typeInfo.ConvertedType);
+        var callable = Assert.IsAssignableFrom<NamedTypeSymbol>(typeInfo.Type ?? typeInfo.ConvertedType);
+        Assert.Equal(TypeKind.Delegate, callable.TypeKind);
+        Assert.Equal(SpecialType.System_Int32, callable.GetDelegateInvokeMethod()?.ReturnType.SpecialType);
     }
 
     [Fact]
@@ -290,8 +292,19 @@ class C {
         symbol.Parameters[0].Type.TypeKind.ShouldNotBe(TypeKind.Error);
     }
 
-    [Fact]
-    public void GetSymbolInfo_FunctionExpressionParameterReference_PrefersContextualParameterOverOuterLocal()
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetSymbolInfo_FunctionExpressionParameterReference_PrefersContextualParameterOverOuterLocal(bool queryInitializerFirst)
+        => AssertContextualParameter(TargetPlatform.DotNet, queryInitializerFirst);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoClrSemanticQueryWithHostReferences_ResolvesContextualParameterOverOuterLocal(bool queryInitializerFirst)
+        => AssertContextualParameter(TargetPlatform.NeoCLR, queryInitializerFirst);
+
+    private static void AssertContextualParameter(TargetPlatform target, bool queryInitializerFirst)
     {
         const string source = """
 class Payload()
@@ -324,7 +337,7 @@ class C {
                 "node-interest-binding-tests",
                 [syntaxTree],
                 TestMetadataReferences.Default,
-                new CompilationOptions(OutputKind.ConsoleApplication));
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
         var model = compilation.GetSemanticModel(syntaxTree);
         var receiver = syntaxTree.GetRoot()
             .DescendantNodes()
@@ -333,6 +346,17 @@ class C {
             .Select(member => member.Expression)
             .OfType<IdentifierNameSyntax>()
             .Single(identifier => identifier.Identifier.ValueText == "x");
+
+        if (queryInitializerFirst)
+        {
+            var initializer = syntaxTree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>()
+                .Single(variable => variable.Identifier.ValueText == "f").Initializer!.Value;
+            var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(initializer).Type);
+            if (target == TargetPlatform.NeoCLR)
+                Assert.IsType<Symbols.StructuralFunctionTypeSymbol>(type);
+            Assert.Equal(TypeKind.Delegate, type.TypeKind);
+            Assert.Equal("Computation", type.GetDelegateInvokeMethod()?.ReturnType.Name);
+        }
 
         var symbol = model.GetSymbolInfo(receiver).Symbol;
         symbol.ShouldNotBeNull();

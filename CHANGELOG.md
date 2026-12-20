@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic queries reporting a lambda's provisional return type as
+  the type of the lambda itself. Looking up a callback parameter in a chained
+  call now works before querying the receiver or collecting diagnostics.
+
 - Fixed token-tree macro type and symbol queries missing caller locals
   inside compound expressions such as `count + 1` and `count.ToString()`.
 

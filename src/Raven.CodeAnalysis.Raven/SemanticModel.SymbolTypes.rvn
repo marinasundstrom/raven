@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis
+
+public open partial class SemanticModel {
+    private static func GetTypeFromSymbol(symbol: Symbol?) -> TypeSymbol? {
+        var current = symbol
+        while let value: Symbol = current {
+            match value {
+                LocalSymbol local => return local.Type
+                FieldSymbol fieldSymbol => return fieldSymbol.Type
+                PropertySymbol property => return property.Type
+                EventSymbol eventSymbol => return eventSymbol.Type
+                ParameterSymbol parameter => return parameter.Type
+                // Cold queries can see a provisional return type before
+                // the callable signature has been inferred.
+                LambdaSymbol lambda => return lambda.DelegateType
+                MethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: NamedTypeSymbol containingType } =>
+                    return containingType
+                MethodSymbol method => return method.ReturnType
+                TypeSymbol type => return type
+                _ => ()
+            }
+
+            let underlying = value.UnderlyingSymbol
+            if object.ReferenceEquals(underlying, value) {
+                break
+            }
+            current = underlying
+        }
+
+        return null
+    }
+}
