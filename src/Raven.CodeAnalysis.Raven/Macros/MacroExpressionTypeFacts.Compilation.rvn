@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+
+internal static partial class MacroExpressionTypeFacts {
+    static func ResolveConstraint(compilation: Compilation, runtimeType: Type) -> TypeSymbol? =>
+        if runtimeType.ContainsGenericParameters then null else ResolveClosedConstraint(compilation, runtimeType)
+
+    private static func ResolveClosedConstraint(compilation: Compilation, runtimeType: Type) -> TypeSymbol? {
+        if runtimeType.IsArray {
+            let elementType: Type = runtimeType.GetElementType() else {
+                return null
+            }
+            let element: TypeSymbol = ResolveClosedConstraint(compilation, elementType) else {
+                return null
+            }
+            return compilation.CreateArrayTypeSymbol(element, runtimeType.GetArrayRank())
+        }
+
+        if runtimeType.IsGenericType {
+            let definition = runtimeType.GetGenericTypeDefinition()
+            let namedDefinition: NamedTypeSymbol = compilation.GetTypeByMetadataName(GetMetadataName(definition)) else {
+                return null
+            }
+
+            let arguments = runtimeType.GetGenericArguments()
+            let resolved = TypeSymbol[](arguments.Length)
+            for index in 0..arguments.Length {
+                let argument: TypeSymbol = ResolveClosedConstraint(compilation, arguments[index]) else {
+                    return null
+                }
+                resolved[index] = argument
+            }
+            return namedDefinition.Construct(resolved)
+        }
+
+        return compilation.GetTypeByMetadataName(GetMetadataName(runtimeType))
+    }
+
+    private static func GetMetadataName(type: Type) -> string {
+        let declaringType: Type = type.DeclaringType else {
+            return type.FullName ?? type.Name
+        }
+        return "${GetMetadataName(declaringType)}+${type.Name}"
+    }
+}

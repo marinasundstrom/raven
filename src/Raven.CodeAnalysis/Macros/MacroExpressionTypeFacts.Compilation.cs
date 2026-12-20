@@ -5,14 +5,17 @@ namespace Raven.CodeAnalysis.Macros;
 internal static partial class MacroExpressionTypeFacts
 {
     public static TypeSymbol? ResolveConstraint(Compilation compilation, Type runtimeType)
-    {
-        if (runtimeType.IsGenericParameter)
-            return null;
+        => runtimeType.ContainsGenericParameters ? null : ResolveClosedConstraint(compilation, runtimeType);
 
+    private static TypeSymbol? ResolveClosedConstraint(Compilation compilation, Type runtimeType)
+    {
         if (runtimeType.IsArray)
         {
-            var element = ResolveConstraint(compilation, runtimeType.GetElementType()!);
-            return element is null ? null : compilation.CreateArrayTypeSymbol(element, runtimeType.GetArrayRank());
+            if (runtimeType.GetElementType() is not { } elementType ||
+                ResolveClosedConstraint(compilation, elementType) is not { } element)
+                return null;
+
+            return compilation.CreateArrayTypeSymbol(element, runtimeType.GetArrayRank());
         }
 
         if (runtimeType.IsGenericType)
@@ -25,7 +28,7 @@ internal static partial class MacroExpressionTypeFacts
             var resolved = new TypeSymbol[arguments.Length];
             for (var index = 0; index < arguments.Length; index++)
             {
-                if (ResolveConstraint(compilation, arguments[index]) is not { } argument)
+                if (ResolveClosedConstraint(compilation, arguments[index]) is not { } argument)
                     return null;
                 resolved[index] = argument;
             }
@@ -38,9 +41,9 @@ internal static partial class MacroExpressionTypeFacts
 
     private static string GetMetadataName(Type type)
     {
-        if (type.DeclaringType is null)
+        if (type.DeclaringType is not { } declaringType)
             return type.FullName ?? type.Name;
 
-        return $"{GetMetadataName(type.DeclaringType)}+{type.Name}";
+        return $"{GetMetadataName(declaringType)}+{type.Name}";
     }
 }

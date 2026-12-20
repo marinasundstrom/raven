@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro expression constraint resolution (2026-12-20)
+
+Resolve closed generic arguments, arrays and nested metadata names
+in both compilers. Reject unresolved generic parameters before allocating
+argument arrays or consulting metadata. The new .NET tests cover array
+rank inside a dictionary, nested types, open types and missing references.
+
+On .NET 11 the 34 focused tests passed on C# before and after the
+refactoring. The IL-verified Raven type facts passed all 24 applicable
+constraint and parameter tests against the bootstrap compilation API.
+The existing facade constructor still reports RAV0403.
+
 ## Connect attached macro queries and namespace expansion (2026-12-20)
 
 Use one expansion map per target declaration with a static factory and
