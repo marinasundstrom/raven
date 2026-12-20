@@ -1,0 +1,162 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _functionExpressionParameterLookupInProgress = ConcurrentDictionary<SyntaxNode, byte>()
+
+    func GetFunctionExpressionParameterSymbol(parameterSyntax: ParameterSyntax) -> ParameterSymbol? {
+        ValidateSyntaxNode(parameterSyntax, nameof(parameterSyntax))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+
+        EnsureContainingFreestandingMacroReplacementSyntax(parameterSyntax)
+        if TryGetMacroReplacementSyntax(parameterSyntax, out let replacement) &&
+            replacement is ParameterSyntax replacementParameter &&
+            !object.ReferenceEquals(replacementParameter, parameterSyntax) {
+            return GetFunctionExpressionParameterSymbolCore(replacementParameter, allowDeclaredSymbolFallback: true)
+        }
+
+        return GetFunctionExpressionParameterSymbolCore(parameterSyntax, allowDeclaredSymbolFallback: true)
+    }
+
+    internal func GetFunctionExpressionParameterSymbolForDeclaredLookup(parameterSyntax: ParameterSyntax) -> ParameterSymbol? =>
+        GetFunctionExpressionParameterSymbolCore(parameterSyntax, allowDeclaredSymbolFallback: false)
+
+    private func GetFunctionExpressionParameterSymbolCore(parameterSyntax: ParameterSyntax,
+        allowDeclaredSymbolFallback: bool) -> ParameterSymbol? {
+        let metrics = Compilation.PerformanceInstrumentation.FunctionExpressionParameters
+        let start = metrics.BeginQuery()
+        try {
+            if TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax, out let fastParameter) {
+                return fastParameter
+            }
+
+            let functionExpression = GetFunctionParameterOwner(parameterSyntax)
+            if let function: FunctionExpressionSyntax = functionExpression {
+                let parameter = GetFunctionExpressionParameterSymbol(function, parameterSyntax)
+                if IsUsableFunctionExpressionParameterSymbol(parameter) {
+                    return parameter
+                }
+            }
+
+            if !allowDeclaredSymbolFallback {
+                metrics.RecordMiss()
+                return null
+            }
+
+            if RequiresCompleteSourceDeclarationSymbol(parameterSyntax) {
+                Compilation.EnsureSourceDeclarationsComplete()
+            }
+            let declaredParameter = GetDeclaredSymbol(parameterSyntax) as ParameterSymbol
+            if IsUsableFunctionExpressionParameterSymbol(declaredParameter) {
+                return declaredParameter
+            }
+
+            EnsureBindingReadyForSemanticQuery()
+            if let readyFunction: FunctionExpressionSyntax = functionExpression {
+                let readyParameter = GetFunctionExpressionParameterSymbol(readyFunction, parameterSyntax)
+                if IsUsableFunctionExpressionParameterSymbol(readyParameter) {
+                    return readyParameter
+                }
+            }
+
+            let fallback = GetDeclaredSymbol(parameterSyntax) as ParameterSymbol
+            if fallback is null {
+                metrics.RecordMiss()
+            }
+            return fallback
+        } finally {
+            metrics.EndQuery(start)
+        }
+    }
+
+    private static func IsUsableFunctionExpressionParameterSymbol(parameter: ParameterSymbol?) -> bool =>
+        parameter?.Type is TypeSymbol parameterType && !ContainsErrorTypeShallow(parameterType)
+
+    private func GetFunctionExpressionParameterSymbol(functionExpression: FunctionExpressionSyntax,
+        parameterSyntax: ParameterSyntax) -> ParameterSymbol? {
+        if !_functionExpressionParameterLookupInProgress.TryAdd(functionExpression, 0) {
+            return null
+        }
+
+        try {
+            let metrics = Compilation.PerformanceInstrumentation.FunctionExpressionParameters
+            if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedLambda &&
+                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out let cachedParameter) {
+                metrics.RecordDirectBoundHit()
+                return cachedParameter
+            }
+
+            if TryGetContextualBoundFunctionExpression(functionExpression, out let contextual) &&
+                contextual is BoundFunctionExpression contextualLambda &&
+                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, contextualLambda.Parameters, out let contextualParameter) {
+                metrics.RecordContextualHit()
+                return contextualParameter
+            }
+
+            metrics.RecordMiss()
+            return null
+        } finally {
+            _functionExpressionParameterLookupInProgress.TryRemove(functionExpression, out _)
+        }
+    }
+
+    private static func GetFunctionParameterOwner(parameter: ParameterSyntax) -> FunctionExpressionSyntax? =>
+        parameter.Parent match {
+            SimpleFunctionExpressionSyntax simple => simple
+            ParameterListSyntax { Parent: ParenthesizedFunctionExpressionSyntax function } => function
+            _ => null
+        }
+
+    private static func TryGetFunctionParameterBySyntax(functionExpression: FunctionExpressionSyntax,
+        parameterSyntax: ParameterSyntax, parameters: IEnumerable<ParameterSymbol>,
+        [NotNullWhen(true)] out parameterSymbol: ParameterSymbol?) -> bool {
+        if TryGetFunctionParameterIndex(functionExpression, parameterSyntax, out let index) &&
+            parameters.ElementAtOrDefault(index) is ParameterSymbol indexed {
+            parameterSymbol = indexed
+            return true
+        }
+
+        for parameter in parameters {
+            for reference in parameter.DeclaringSyntaxReferences {
+                if reference.SyntaxTree == parameterSyntax.SyntaxTree && reference.Span == parameterSyntax.Span {
+                    parameterSymbol = parameter
+                    return true
+                }
+            }
+        }
+
+        parameterSymbol = null
+        return false
+    }
+
+    private static func TryGetFunctionParameterIndex(functionExpression: FunctionExpressionSyntax,
+        parameterSyntax: ParameterSyntax, out parameterIndex: int) -> bool {
+        match functionExpression {
+            ParenthesizedFunctionExpressionSyntax parenthesized => {
+                let parameters = parenthesized.ParameterList.Parameters
+                var i = 0
+                while i < parameters.Count {
+                    if IsSameSyntaxNode(parameters[i], parameterSyntax) {
+                        parameterIndex = i
+                        return true
+                    }
+                    i += 1
+                }
+            }
+            SimpleFunctionExpressionSyntax simple when IsSameSyntaxNode(simple.Parameter, parameterSyntax) => {
+                parameterIndex = 0
+                return true
+            }
+            _ => ()
+        }
+
+        parameterIndex = -1
+        return false
+    }
+}

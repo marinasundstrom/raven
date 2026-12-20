@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetDeclaredSymbol` returning the wrong owner for a local function
+  parameter inside a single-parameter lambda.
+
 - Fixed incremental semantic queries selecting an unrelated statement,
   enclosing block or parent binder after a method moved. Requesting the
   whole executable body also preserves later statement-only lookups.

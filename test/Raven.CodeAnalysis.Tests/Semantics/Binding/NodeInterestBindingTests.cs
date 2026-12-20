@@ -254,6 +254,39 @@ class C {
         Assert.Equal("Step", functionExpression.Identifier.ValueText);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetDeclaredSymbol_LocalFunctionParameterInsideSimpleLambdaKeepsItsOwnType(bool queryLambdaFirst)
+    {
+        const string source = """
+            class C {
+                func Run() -> unit {
+                    let project: (int) -> string = outer => {
+                        func Format(inner: string) -> string {
+                            return inner
+                        }
+                        return Format(outer.ToString())
+                    }
+                }
+            }
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("nested-parameter", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var lambda = tree.GetRoot().DescendantNodes().OfType<SimpleFunctionExpressionSyntax>().Single();
+        var inner = lambda.DescendantNodes().OfType<ParameterSyntax>().Single(p => p.Identifier.ValueText == "inner");
+
+        if (queryLambdaFirst)
+            Assert.Equal(SpecialType.System_Int32, model.GetFunctionExpressionParameterSymbol(lambda.Parameter)?.Type.SpecialType);
+
+        var symbol = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(inner));
+        Assert.Equal("inner", symbol.Name);
+        Assert.Equal(SpecialType.System_String, symbol.Type.SpecialType);
+        Assert.Equal("Format", symbol.ContainingSymbol?.Name);
+    }
+
     [Fact]
     public void TryGetFunctionExpressionSymbol_ReturnsContextualParameterType()
     {

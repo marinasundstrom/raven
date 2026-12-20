@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda parameter queries and preserve nested parameter ownership (2026-12-20)
+
+The fast and contextual paths now look up the direct lambda declaration
+through the parameter or its parameter list. A parameter in a nested local
+function used to match the first parameter of an enclosing simple lambda.
+Two tests reproduced this with and without a prior lambda query. Both
+reported the containing class instead of the local function.
+
+Reuse the syntax owner after binding becomes ready, avoid allocating
+capturing predicates in the syntax-reference fallback, and drop the
+unused parameter-context invalidation helper. Macro substitution, query
+instrumentation and the recursive lookup guard remain in place.
+
+The same 266 C# cases passed on the .NET C# compiler and the temporary
+hybrid host with 92 IL-verified Raven SemanticModel methods. Both new
+ownership tests passed on each host. All 7,426 C# parity checks passed.
+The neoCLR cases used host references for semantic queries only.
+
 ## Port contextual binding, lambda rebinding and cache invalidation (2026-12-20)
 
 Both sources walk the parent chain directly, share subtree invalidation and

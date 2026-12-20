@@ -11566,7 +11566,7 @@ public partial class SemanticModel : MacroLoweringServices
         Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordFastAttempt();
         parameterSymbol = null;
 
-        var functionExpression = parameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault();
+        var functionExpression = GetFunctionParameterOwner(parameterSyntax);
         if (functionExpression is null ||
             !TryGetFunctionParameterIndex(functionExpression, parameterSyntax, out var parameterIndex))
         {
@@ -12719,127 +12719,6 @@ public partial class SemanticModel : MacroLoweringServices
     internal BinderLifecycleSnapshot GetBinderLifecycleSnapshotForTesting(SyntaxNode node)
         => GetBinderLifecycleSnapshotForTesting(GetIncrementalSemanticQueryBinderForTesting(node));
 
-    public ParameterSymbol? GetFunctionExpressionParameterSymbol(ParameterSyntax parameterSyntax)
-    {
-        ValidateSyntaxNode(parameterSyntax, nameof(parameterSyntax));
-
-        using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
-
-        EnsureContainingFreestandingMacroReplacementSyntax(parameterSyntax);
-        if (TryGetMacroReplacementSyntax(parameterSyntax, out var macroReplacement) &&
-            macroReplacement is ParameterSyntax replacementParameter &&
-            !ReferenceEquals(replacementParameter, parameterSyntax))
-        {
-            return GetFunctionExpressionParameterSymbolCore(
-                replacementParameter,
-                allowDeclaredSymbolFallback: true);
-        }
-
-        return GetFunctionExpressionParameterSymbolCore(parameterSyntax, allowDeclaredSymbolFallback: true);
-    }
-
-    internal ParameterSymbol? GetFunctionExpressionParameterSymbolForDeclaredLookup(ParameterSyntax parameterSyntax)
-        => GetFunctionExpressionParameterSymbolCore(parameterSyntax, allowDeclaredSymbolFallback: false);
-
-    private ParameterSymbol? GetFunctionExpressionParameterSymbolCore(
-        ParameterSyntax parameterSyntax,
-        bool allowDeclaredSymbolFallback)
-    {
-        var instrumentationStart = Compilation.PerformanceInstrumentation.FunctionExpressionParameters.BeginQuery();
-        try
-        {
-            if (TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax, out var fastParameter))
-                return fastParameter;
-
-            var functionExpression = parameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault();
-            if (functionExpression is not null)
-            {
-                var parameter = GetFunctionExpressionParameterSymbol(functionExpression, parameterSyntax);
-                if (IsUsableFunctionExpressionParameterSymbol(parameter))
-                    return parameter;
-            }
-
-            if (!allowDeclaredSymbolFallback)
-            {
-                Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordMiss();
-                return null;
-            }
-
-            if (RequiresCompleteSourceDeclarationSymbol(parameterSyntax))
-                Compilation.EnsureSourceDeclarationsComplete();
-
-            var declaredParameter = GetDeclaredSymbol(parameterSyntax) as ParameterSymbol;
-            if (IsUsableFunctionExpressionParameterSymbol(declaredParameter))
-                return declaredParameter;
-
-            EnsureBindingReadyForSemanticQuery();
-
-            if (parameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault() is { } readyFunctionExpression)
-            {
-                var readyParameter = GetFunctionExpressionParameterSymbol(readyFunctionExpression, parameterSyntax);
-                if (IsUsableFunctionExpressionParameterSymbol(readyParameter))
-                    return readyParameter;
-            }
-
-            var fallbackDeclaredParameter = GetDeclaredSymbol(parameterSyntax) as ParameterSymbol;
-            if (fallbackDeclaredParameter is null)
-                Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordMiss();
-
-            return fallbackDeclaredParameter;
-        }
-        finally
-        {
-            Compilation.PerformanceInstrumentation.FunctionExpressionParameters.EndQuery(instrumentationStart);
-        }
-    }
-
-    private static bool IsUsableFunctionExpressionParameterSymbol(ParameterSymbol? parameter)
-        => parameter?.Type is { } type && !ContainsErrorTypeShallow(type);
-
-    private void ClearFunctionExpressionParameterContext(ParameterSyntax parameterSyntax)
-    {
-        if (parameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault() is { } functionExpression)
-        {
-            ClearCachedSemanticState(GetFunctionExpressionRebindRoot(functionExpression));
-            ClearCachedSemanticState(functionExpression);
-        }
-
-    }
-
-    private ParameterSymbol? GetFunctionExpressionParameterSymbol(
-        FunctionExpressionSyntax functionExpression,
-        ParameterSyntax parameterSyntax)
-    {
-        if (!_functionExpressionParameterLookupInProgress.TryAdd(functionExpression, 0))
-        {
-            return null;
-        }
-
-        try
-        {
-            if (TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedLambda &&
-                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out var cachedParameter))
-            {
-                Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordDirectBoundHit();
-                return cachedParameter;
-            }
-
-            if (TryGetContextualBoundFunctionExpression(functionExpression, out var contextualLambda) &&
-                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, contextualLambda.Parameters, out var contextualParameter))
-            {
-                Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordContextualHit();
-                return contextualParameter;
-            }
-
-            Compilation.PerformanceInstrumentation.FunctionExpressionParameters.RecordMiss();
-            return null;
-        }
-        finally
-        {
-            _functionExpressionParameterLookupInProgress.TryRemove(functionExpression, out _);
-        }
-    }
-
     private bool TryUpgradeFunctionExpressionSymbolFromBoundFunction(
         FunctionExpressionSyntax functionExpression,
         BoundFunctionExpression boundFunction,
@@ -12882,61 +12761,6 @@ public partial class SemanticModel : MacroLoweringServices
     internal BoundExpression GetBoundNode(ExpressionSyntax expression)
     {
         return (BoundExpression)GetBoundNode((SyntaxNode)expression);
-    }
-
-    private static bool TryGetFunctionParameterBySyntax(
-        FunctionExpressionSyntax functionExpression,
-        ParameterSyntax parameterSyntax,
-        IEnumerable<ParameterSymbol> parameters,
-        out ParameterSymbol parameterSymbol)
-    {
-        if (TryGetFunctionParameterIndex(functionExpression, parameterSyntax, out var parameterIndex))
-        {
-            parameterSymbol = parameters.ElementAtOrDefault(parameterIndex)!;
-            if (parameterSymbol is not null)
-                return true;
-        }
-
-        parameterSymbol = parameters.FirstOrDefault(parameter =>
-            parameter.DeclaringSyntaxReferences.Any(reference =>
-                reference.SyntaxTree == parameterSyntax.SyntaxTree &&
-                reference.Span == parameterSyntax.Span))!;
-
-        return parameterSymbol is not null;
-    }
-
-    private static bool TryGetFunctionParameterIndex(
-        FunctionExpressionSyntax functionExpression,
-        ParameterSyntax parameterSyntax,
-        out int parameterIndex)
-    {
-        switch (functionExpression)
-        {
-            case ParenthesizedFunctionExpressionSyntax parenthesized:
-                for (var i = 0; i < parenthesized.ParameterList.Parameters.Count; i++)
-                {
-                    if (IsSameSyntaxNode(parenthesized.ParameterList.Parameters[i], parameterSyntax))
-                    {
-                        parameterIndex = i;
-                        return true;
-                    }
-                }
-
-                break;
-
-            case SimpleFunctionExpressionSyntax simple:
-                if (IsSameSyntaxNode(simple.Parameter, parameterSyntax) ||
-                    parameterSyntax.Ancestors().Any(ancestor => IsSameSyntaxNode(ancestor, simple)))
-                {
-                    parameterIndex = 0;
-                    return true;
-                }
-
-                break;
-        }
-
-        parameterIndex = -1;
-        return false;
     }
 
     private bool TryFindBoundNodeBySyntax(BoundNode root, SyntaxNode targetSyntax, out BoundNode boundNode)
