@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Parenthesized partial union payloads (2026-12-20)
+
+The first declaration populated the payload fields and prevented all later
+parts from contributing alternatives. Simply appending on every visit
+duplicated members during subsequent binding passes. Both implementations
+now check the syntax tree and span of existing payload references before
+registering a member list. They retain nullability across parts and synthesize
+shared members after registering authored members.
+
+`UnionSemanticTests` covers both file orders, both first-query orders and
+two declarations in one tree. The tests check variant order, payloads,
+constructors, accessors and extraction overloads.
+
 ## Partial union identity and synthesis (2026-12-20)
 
 Nested unions previously acquired a new symbol for each part. Namespace

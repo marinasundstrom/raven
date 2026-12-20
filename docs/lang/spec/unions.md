@@ -203,7 +203,9 @@ let missing: LookupResult = Missing
 * Generic unions are allowed in both forms, for example
   `union Result<T, E> { case Ok(value: T) case Failure(error: E) }`.
 * `union` declarations may be `partial`. Cases and ordinary members may be
-  distributed across partial declarations of the same union. A union with no
+  distributed across partial declarations of the same union. In the parenthesized
+  form, alternatives from all parts combine in compilation source order. A
+  nullable alternative in any part allows null content. A union with no
   cases reports one cardinality diagnostic on its first declaration in
   compilation source order.
 * The carrier reserves the member names `Value` and `HasValue` for synthesized

@@ -2898,14 +2898,14 @@ public partial class SemanticModel
         if (!bindMemberSignatures)
             return;
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionCases(unionDecl, unionBinder, unionSymbol, synthesizeUnionSurface: false, introducedMembers);
+        foreach (var (unionDecl, unionBinder, unionSymbol, _) in unionBinders)
+            RegisterUnionCases(unionDecl, unionBinder, unionSymbol);
 
         foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
             RegisterUnionDeclaredMembers(unionDecl, unionBinder, unionSymbol, introducedMembers);
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionCases(unionDecl, unionBinder, unionSymbol, synthesizeUnionSurface: true, introducedMembers);
+        foreach (var (unionDecl, _, unionSymbol, introducedMembers) in unionBinders)
+            SynthesizeUnionMembers(unionDecl, unionSymbol, introducedMembers);
 
         foreach (var (interfaceDecl, interfaceBinder) in interfaceBinders)
             RegisterInterfaceMembers(interfaceDecl, interfaceBinder);
@@ -3666,27 +3666,134 @@ public partial class SemanticModel
             property.Identifier.GetLocation());
     }
 
-    private void RegisterUnionCases(
-        UnionDeclarationSyntax unionDecl,
-        UnionDeclarationBinder unionBinder,
-        SourceUnionSymbol unionSymbol,
-        bool synthesizeUnionSurface,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
+    private void SynthesizeUnionMembers(UnionDeclarationSyntax declaration, SourceUnionSymbol symbol,
+        ImmutableArray<MemberDeclarationSyntax> introducedMembers)
     {
-        static IEnumerable<CaseDeclarationSyntax> GetCaseDeclarations(UnionDeclarationSyntax declaration)
-            => declaration.Members.OfType<CaseDeclarationSyntax>();
+        var location = declaration.GetLocation();
+        var reference = declaration.GetReference();
+        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
+        EnsureUnionProperty(symbol, "Value", objectType.GetNullableType(), location, reference);
+        EnsureUnionProperty(symbol, "HasValue", Compilation.GetSpecialType(SpecialType.System_Boolean), location, reference);
 
-        var allCasesAlreadyRegistered = true;
-        foreach (var caseClause in GetCaseDeclarations(unionDecl))
+        if (!Compilation.Options.SynthesizeStructuralToString)
+            return;
+
+        if (!SynthesizedMemberSignatures.HasMethod(symbol, "ToString", MethodKind.Ordinary) &&
+            !HasDeclaredUnionToStringMethod(symbol, declaration, introducedMembers))
+            SynthesizeUnionToString(symbol, location);
+
+        if (!SynthesizedMemberSignatures.HasMethod(symbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType))
+            SynthesizeUnionFormatHelper(symbol, location);
+    }
+
+    private static void EnsureUnionProperty(SourceUnionSymbol symbol, string name, TypeSymbol type,
+        Location location, SyntaxReference reference)
+    {
+        foreach (var member in symbol.GetMembers(name))
         {
-            if (!TryGetUnionCaseSymbol(caseClause, out _))
+            if (member is PropertySymbol)
+                return;
+        }
+
+        var property = new SourcePropertySymbol(name, type, symbol, symbol, symbol.ContainingNamespace,
+            [location], [reference], declaredAccessibility: Accessibility.Public);
+        var getter = new SourceMethodSymbol("get_" + name, type, ImmutableArray<SourceParameterSymbol>.Empty,
+            property, symbol, symbol.ContainingNamespace, [location], [], isStatic: false,
+            methodKind: MethodKind.PropertyGet, declaredAccessibility: Accessibility.Public);
+        property.SetAccessors(getter, null);
+    }
+
+    private void SynthesizeUnionToString(SourceNamedTypeSymbol owner, Location location)
+    {
+        var method = new SourceMethodSymbol("ToString", Compilation.GetSpecialType(SpecialType.System_String),
+            ImmutableArray<SourceParameterSymbol>.Empty, owner, owner, owner.ContainingNamespace, [location], [],
+            isStatic: false, methodKind: MethodKind.Ordinary, isOverride: true, declaredAccessibility: Accessibility.Public);
+        method.SetOverriddenMethod(GetObjectToStringMethod());
+    }
+
+    private void SynthesizeUnionFormatHelper(SourceNamedTypeSymbol owner, Location location)
+    {
+        var helper = new SourceMethodSymbol(SynthesizedUnionMethodNames.FormatValueHelper,
+            Compilation.GetSpecialType(SpecialType.System_String), ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, owner.ContainingNamespace, [location], [], isStatic: true,
+            methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Private);
+        var parameter = new SourceParameterSymbol("value", Compilation.GetSpecialType(SpecialType.System_Object),
+            helper, owner, owner.ContainingNamespace, [location], []);
+        helper.SetParameters([parameter]);
+    }
+
+    private SourceFieldSymbol RegisterUnionPayload(SourceUnionSymbol symbol, TypeSymbol memberType, TypeSymbol storageType,
+        Location location, SyntaxReference reference)
+    {
+        var ns = symbol.ContainingNamespace;
+        var payload = new SourceFieldSymbol(UnionFieldUtilities.GetPayloadFieldName(memberType.Name), storageType,
+            isStatic: false, isMutable: false, isConst: false, constantValue: null, symbol, symbol, ns,
+            [location], [reference], declaredAccessibility: Accessibility.Private);
+        var constructor = new SourceMethodSymbol(".ctor", Compilation.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+            isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public);
+        constructor.SetParameters([new SourceParameterSymbol("value", storageType, constructor, symbol, ns, [location], [])]);
+
+        if (!UnionContentNullability.IsNullableContentType(storageType))
+        {
+            var tryGet = new SourceMethodSymbol("TryGetValue", Compilation.GetSpecialType(SpecialType.System_Boolean),
+                ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+                isStatic: false, methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public);
+            tryGet.SetParameters([new SourceParameterSymbol("value", storageType, tryGet, symbol, ns, [location], [], RefKind.Out)]);
+        }
+
+        return payload;
+    }
+
+    private void RegisterUnionMemberTypes(UnionMemberTypeListSyntax members, UnionDeclarationBinder binder, SourceUnionSymbol symbol)
+    {
+        // A later binding pass can revisit the same list. Other partial declarations
+        // may contribute more payloads, even in this syntax tree.
+        foreach (var payload in symbol.PayloadFields)
+        {
+            foreach (var reference in payload.DeclaringSyntaxReferences)
             {
-                allCasesAlreadyRegistered = false;
-                break;
+                if (reference.SyntaxTree == members.SyntaxTree && reference.Span.Start >= members.Span.Start &&
+                    reference.Span.End <= members.Span.End)
+                    return;
             }
         }
 
-        var shouldRegisterCaseDeclarations = !allCasesAlreadyRegistered;
+        var memberTypes = symbol.MemberTypes.ToList();
+        var payloads = symbol.PayloadFields.OfType<SourceFieldSymbol>().ToList();
+        var display = symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        foreach (var syntax in members.Types)
+        {
+            var location = syntax.GetLocation();
+            if (syntax is NullTypeSyntax)
+            {
+                _declarationDiagnostics.ReportTypeExpectedWithoutWildcard(location);
+                continue;
+            }
+
+            var storageType = binder.BindTypeSyntaxAndReport(syntax);
+            TypeMemberBinder.ValidateTypeAccessibility(storageType, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "union", display, "member", _declarationDiagnostics, location);
+            var memberType = UnionContentNullability.GetNonNullContentType(storageType, out var nullable);
+            if (nullable)
+                symbol.SetContentMayBeNull(true);
+
+            memberTypes.Add(memberType);
+            payloads.Add(RegisterUnionPayload(symbol, memberType, storageType, location, syntax.GetReference()));
+        }
+
+        symbol.SetMemberTypes(memberTypes);
+        symbol.SetVariants(symbol.MemberTypes);
+        symbol.SetPayloadFields(payloads);
+    }
+
+    private void RegisterUnionCases(UnionDeclarationSyntax unionDecl, UnionDeclarationBinder unionBinder, SourceUnionSymbol unionSymbol)
+    {
+        if (unionDecl.MemberTypes is { } memberTypeList)
+        {
+            RegisterUnionMemberTypes(memberTypeList, unionBinder, unionSymbol);
+            return;
+        }
 
         var namespaceSymbol = unionBinder.CurrentNamespace?.AsSourceNamespace()
             ?? unionSymbol.ContainingNamespace?.AsSourceNamespace();
@@ -3695,230 +3802,7 @@ public partial class SemanticModel
         var payloadFields = unionSymbol.PayloadFields.OfType<SourceFieldSymbol>().ToList();
         var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
         var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-        var systemType = Compilation.GetSpecialType(SpecialType.System_Type);
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var objectToString = GetObjectToStringMethod();
         var ordinal = caseSymbols.Count;
-
-        void RegisterMember(SourceNamedTypeSymbol owner, Symbol member)
-        {
-            if (!owner.GetMembers().Any(m => SymbolEqualityComparer.Default.Equals(m, member)))
-                owner.AddMember(member);
-        }
-
-        void RegisterCaseMember(Symbol member)
-            => RegisterMember((SourceNamedTypeSymbol)member.ContainingType!, member);
-
-        void EnsureUnionValueProperty(TypeSymbol valuePropertyType, Location location, SyntaxReference reference)
-        {
-            if (unionSymbol.GetMembers("Value").OfType<PropertySymbol>().Any())
-                return;
-
-            var valueProperty = new SourcePropertySymbol(
-                "Value",
-                valuePropertyType,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                declaredAccessibility: Accessibility.Public);
-
-            var getter = new SourceMethodSymbol(
-                "get_Value",
-                valuePropertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                valueProperty,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.PropertyGet,
-                declaredAccessibility: Accessibility.Public);
-
-            valueProperty.SetAccessors(getter, null);
-            RegisterMember(unionSymbol, valueProperty);
-            RegisterMember(unionSymbol, getter);
-        }
-
-        void EnsureUnionHasValueProperty(Location location, SyntaxReference reference)
-        {
-            if (unionSymbol.GetMembers("HasValue").OfType<PropertySymbol>().Any())
-                return;
-
-            var hasValueProperty = new SourcePropertySymbol(
-                "HasValue",
-                boolType!,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                declaredAccessibility: Accessibility.Public);
-
-            var getter = new SourceMethodSymbol(
-                "get_HasValue",
-                boolType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                hasValueProperty,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.PropertyGet,
-                declaredAccessibility: Accessibility.Public);
-
-            hasValueProperty.SetAccessors(getter, null);
-            RegisterMember(unionSymbol, hasValueProperty);
-            RegisterMember(unionSymbol, getter);
-        }
-
-        void EnsureUnionToStringMethod(Location location)
-        {
-            if (!Compilation.Options.SynthesizeStructuralToString)
-                return;
-
-            if (SynthesizedMemberSignatures.HasMethod(unionSymbol, "ToString", MethodKind.Ordinary) ||
-                HasDeclaredUnionToStringMethod(unionSymbol, unionDecl, introducedMembers))
-                return;
-
-            var unionToString = new SourceMethodSymbol(
-                "ToString",
-                stringType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [],
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                isOverride: true,
-                declaredAccessibility: Accessibility.Public);
-
-            unionToString.SetOverriddenMethod(objectToString);
-        }
-
-        void EnsureUnionHelperMethods(Location location)
-        {
-            if (!Compilation.Options.SynthesizeStructuralToString)
-                return;
-
-            if (!SynthesizedMemberSignatures.HasMethod(unionSymbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType!))
-            {
-                var formatValueHelper = new SourceMethodSymbol(
-                    SynthesizedUnionMethodNames.FormatValueHelper,
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [location],
-                    [],
-                    isStatic: true,
-                    methodKind: MethodKind.Ordinary,
-                    declaredAccessibility: Accessibility.Private);
-
-                var formatValueParameter = new SourceParameterSymbol(
-                    "value",
-                    objectType!,
-                    formatValueHelper,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [location],
-                    []);
-                formatValueHelper.SetParameters([formatValueParameter]);
-            }
-        }
-
-        static TypeSymbol GetUnionContentMemberType(TypeSymbol memberType)
-            => UnionContentNullability.GetNonNullContentType(memberType, out _);
-
-        void RegisterUnionMemberArtifacts(
-            TypeSymbol memberType,
-            TypeSymbol artifactType,
-            Location location,
-            SyntaxReference reference)
-        {
-            memberTypes.Add(memberType);
-
-            var payloadField = new SourceFieldSymbol(
-                UnionFieldUtilities.GetPayloadFieldName(GetUnionMemberMetadataName(memberType)),
-                artifactType,
-                isStatic: false,
-                isMutable: false,
-                isConst: false,
-                constantValue: null,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                null,
-                declaredAccessibility: Accessibility.Private);
-
-            payloadFields.Add(payloadField);
-
-            var unionConstructor = new SourceMethodSymbol(
-                ".ctor",
-                unitType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.Constructor,
-                declaredAccessibility: Accessibility.Public);
-
-            var unionConstructorParameter = new SourceParameterSymbol(
-                "value",
-                artifactType,
-                unionConstructor,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>());
-
-            unionConstructor.SetParameters([unionConstructorParameter]);
-            RegisterMember(unionSymbol, unionConstructor);
-
-            if (UnionContentNullability.IsNullableContentType(artifactType))
-                return;
-
-            var tryGetMethod = new SourceMethodSymbol(
-                "TryGetValue",
-                boolType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Public);
-
-            var tryGetParameter = new SourceParameterSymbol(
-                "value",
-                artifactType is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullableValueArtifact
-                    ? nullableValueArtifact.UnderlyingType
-                    : artifactType,
-                tryGetMethod,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                RefKind.Out);
-
-            tryGetMethod.SetParameters([tryGetParameter]);
-            RegisterMember(unionSymbol, tryGetMethod);
-        }
 
         static TypeSymbol SubstituteTypeParameters(
             TypeSymbol type,
@@ -4033,474 +3917,370 @@ public partial class SemanticModel
 
         var unionAccessibility = unionSymbol.DeclaredAccessibility;
         var knownUnionTypeParameters = new HashSet<TypeParameterSymbol>(unionSymbol.TypeParameters, SymbolEqualityComparer.Default);
-        var unionValuePropertyType = objectType!.GetNullableType();
-
-        if (unionDecl.MemberTypes is { } memberTypeList)
+        foreach (var member in unionDecl.Members)
         {
-            var boundMemberTypes = new List<(TypeSymbol MemberType, TypeSymbol ArtifactType, Location Location, SyntaxReference Reference)>();
+            if (member is not CaseDeclarationSyntax caseClause || TryGetUnionCaseSymbol(caseClause, out _))
+                continue;
 
-            foreach (var memberTypeSyntax in memberTypeList.Types)
+            var caseLocation = caseClause.GetLocation();
+            var caseReference = caseClause.GetReference();
+            var caseBaseType = unionSymbol.TypeKind == TypeKind.Struct
+                ? valueType!
+                : Compilation.GetSpecialType(SpecialType.System_Object);
+            var caseTypeKind = unionSymbol.TypeKind == TypeKind.Struct
+                ? TypeKind.Struct
+                : TypeKind.Class;
+
+            var caseSymbol = new SourceUnionCaseTypeSymbol(
+                caseClause.Identifier.ValueText,
+                ordinal++,
+                unionSymbol,
+                unionSymbol.GetMetadataCaseContainer(),
+                caseBaseType,
+                caseTypeKind,
+                unionSymbol,
+                unionSymbol,
+                namespaceSymbol,
+                [caseLocation],
+                [caseReference],
+                unionAccessibility);
+
+
+            var rawParameters = new List<(SyntaxNode Syntax, string Name, Location Location, TypeSymbol Type, RefKind RefKind, bool HasExplicitDefaultValue, object? ExplicitDefaultValue, bool IsMutable, bool IsVarParams, bool HasImplicitName)>();
+            var seenOptionalParameter = false;
+
+            if (caseClause.ParameterList is { } parameterList)
             {
-                if (memberTypeSyntax is NullTypeSyntax)
+                var caseParameters = parameterList.Parameters.ToArray();
+                var hasNamedPayloads = caseParameters.Any(static parameter => !parameter.Identifier.IsMissing);
+                var hasUnnamedPayloads = caseParameters.Any(static parameter => parameter.Identifier.IsMissing);
+                if (hasNamedPayloads && hasUnnamedPayloads)
                 {
-                    _declarationDiagnostics.ReportTypeExpectedWithoutWildcard(memberTypeSyntax.GetLocation());
-                    continue;
+                    _declarationDiagnostics.ReportUnionCasePayloadStyleMixed(
+                        caseClause.Identifier.ValueText,
+                        parameterList.GetLocation());
                 }
 
-                var memberType = unionBinder.BindTypeSyntaxAndReport(memberTypeSyntax);
-                TypeMemberBinder.ValidateTypeAccessibility(
-                    memberType,
-                    unionAccessibility,
-                    unionSymbol.ContainingType,
-                    "union",
-                    unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    "member",
-                    _declarationDiagnostics,
-                    memberTypeSyntax.GetLocation());
-                boundMemberTypes.Add((GetUnionContentMemberType(memberType), memberType, memberTypeSyntax.GetLocation(), memberTypeSyntax.GetReference()));
-            }
-
-            if (unionSymbol.PayloadFields.IsDefaultOrEmpty)
-            {
-                memberTypes.Clear();
-                payloadFields.Clear();
-
-                foreach (var (memberType, artifactType, location, reference) in boundMemberTypes)
-                    RegisterUnionMemberArtifacts(memberType, artifactType, location, reference);
-            }
-
-            unionSymbol.SetCases(caseSymbols);
-            unionSymbol.SetVariants(caseSymbols.Cast<TypeSymbol>().Concat(memberTypes));
-            unionSymbol.SetMemberTypes(memberTypes);
-            unionSymbol.SetContentMayBeNull(boundMemberTypes.Any(static member => UnionContentNullability.IsNullableContentType(member.ArtifactType)));
-            unionSymbol.SetPayloadFields(payloadFields);
-
-            if (synthesizeUnionSurface)
-            {
-                EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionToStringMethod(unionDecl.GetLocation());
-                EnsureUnionHelperMethods(unionDecl.GetLocation());
-            }
-
-            return;
-        }
-
-        if (synthesizeUnionSurface)
-        {
-            EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionToStringMethod(unionDecl.GetLocation());
-            EnsureUnionHelperMethods(unionDecl.GetLocation());
-        }
-
-        if (shouldRegisterCaseDeclarations)
-        {
-            foreach (var caseClause in GetCaseDeclarations(unionDecl))
-            {
-                var caseBaseType = unionSymbol.TypeKind == TypeKind.Struct
-                    ? valueType!
-                    : Compilation.GetSpecialType(SpecialType.System_Object);
-                var caseTypeKind = unionSymbol.TypeKind == TypeKind.Struct
-                    ? TypeKind.Struct
-                    : TypeKind.Class;
-
-                var caseSymbol = new SourceUnionCaseTypeSymbol(
-                    caseClause.Identifier.ValueText,
-                    ordinal++,
-                    unionSymbol,
-                    unionSymbol.GetMetadataCaseContainer(),
-                    caseBaseType,
-                    caseTypeKind,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [caseClause.GetLocation()],
-                    [caseClause.GetReference()],
-                    unionAccessibility);
-
-                RegisterMember(unionSymbol, caseSymbol);
-
-                var rawParameters = new List<(SyntaxNode Syntax, string Name, Location Location, TypeSymbol Type, RefKind RefKind, bool HasExplicitDefaultValue, object? ExplicitDefaultValue, bool IsMutable, bool IsVarParams, bool HasImplicitName)>();
-                var seenOptionalParameter = false;
-
-                if (caseClause.ParameterList is { } parameterList)
+                for (var parameterOrdinal = 0; parameterOrdinal < caseParameters.Length; parameterOrdinal++)
                 {
-                    var caseParameters = parameterList.Parameters.ToArray();
-                    var hasNamedPayloads = caseParameters.Any(static parameter => !parameter.Identifier.IsMissing);
-                    var hasUnnamedPayloads = caseParameters.Any(static parameter => parameter.Identifier.IsMissing);
-                    if (hasNamedPayloads && hasUnnamedPayloads)
+                    var parameterSyntax = caseParameters[parameterOrdinal];
+                    if (parameterSyntax.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
+                        _declarationDiagnostics.ReportParameterBindingKeywordNotAllowed(
+                            parameterSyntax.BindingKeyword.Text, parameterSyntax.Identifier.ValueText,
+                            parameterSyntax.BindingKeyword.GetLocation());
+                    var typeSyntax = parameterSyntax.TypeAnnotation?.Type;
+                    var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
+                    var parameterName = UnionFacts.GetCaseParameterName(
+                        parameterSyntax.Identifier.ValueText,
+                        parameterOrdinal,
+                        caseParameters.Length);
+                    var parameterLocation = parameterSyntax.Identifier.IsMissing
+                        ? typeSyntax?.GetLocation() ?? parameterSyntax.GetLocation()
+                        : parameterSyntax.Identifier.GetLocation();
+
+                    TypeSymbol parameterType;
+                    if (typeSyntax is null)
                     {
-                        _declarationDiagnostics.ReportUnionCasePayloadStyleMixed(
-                            caseClause.Identifier.ValueText,
-                            parameterList.GetLocation());
+                        parameterType = Compilation.ErrorTypeSymbol;
                     }
-
-                    for (var parameterOrdinal = 0; parameterOrdinal < caseParameters.Length; parameterOrdinal++)
+                    else
                     {
-                        var parameterSyntax = caseParameters[parameterOrdinal];
-                        if (parameterSyntax.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                            _declarationDiagnostics.ReportParameterBindingKeywordNotAllowed(
-                                parameterSyntax.BindingKeyword.Text, parameterSyntax.Identifier.ValueText,
-                                parameterSyntax.BindingKeyword.GetLocation());
-                        var typeSyntax = parameterSyntax.TypeAnnotation?.Type;
-                        var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
-                        var parameterName = UnionFacts.GetCaseParameterName(
-                            parameterSyntax.Identifier.ValueText,
-                            parameterOrdinal,
-                            caseParameters.Length);
-                        var parameterLocation = parameterSyntax.Identifier.IsMissing
-                            ? typeSyntax?.GetLocation() ?? parameterSyntax.GetLocation()
-                            : parameterSyntax.Identifier.GetLocation();
-
-                        TypeSymbol parameterType;
-                        if (typeSyntax is null)
-                        {
-                            parameterType = Compilation.ErrorTypeSymbol;
-                        }
-                        else
-                        {
-                            var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
-                                ? byRefType.ElementType
-                                : typeSyntax;
-                            parameterType = unionBinder.BindTypeSyntaxAndReport(
-                                boundTypeSyntax,
-                                additionalDiagnostics: _declarationDiagnostics);
-                        }
-
-                        parameterType = VariadicParameters.Normalize(
-                            Compilation,
-                            parameterSyntax,
-                            parameterType,
-                            parameterName,
-                            unionBinder.Diagnostics,
-                            out var isVarParams);
-
-                        TypeMemberBinder.ValidateTypeAccessibility(
-                            parameterType,
-                            unionAccessibility,
-                            unionSymbol.ContainingType,
-                            "union case",
-                            $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
-                            $"parameter '{parameterName}'",
-                            _declarationDiagnostics,
-                            typeSyntax?.GetLocation() ?? parameterLocation);
-
-                        var defaultResult = ParameterDefaults.Process(
-                            parameterSyntax,
-                            parameterType,
-                            parameterName,
-                            unionBinder.Diagnostics,
-                            ref seenOptionalParameter, context: unionBinder);
-
-                        var isMutable = refKind is RefKind.Ref or RefKind.Out;
-                        rawParameters.Add((
-                            Syntax: parameterSyntax,
-                            Name: parameterName,
-                            Location: parameterLocation,
-                            Type: parameterType,
-                            RefKind: refKind,
-                            HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
-                            ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
-                            IsMutable: isMutable,
-                            IsVarParams: isVarParams,
-                            HasImplicitName: parameterSyntax.Identifier.IsMissing));
-                    }
-                }
-                else if (caseClause.FieldClause is { } fieldClause)
-                {
-                    foreach (var fieldSyntax in fieldClause.Fields)
-                    {
-                        var parameterType = unionBinder.BindTypeSyntaxAndReport(
-                            fieldSyntax.TypeAnnotation.Type,
+                        var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
+                            ? byRefType.ElementType
+                            : typeSyntax;
+                        parameterType = unionBinder.BindTypeSyntaxAndReport(
+                            boundTypeSyntax,
                             additionalDiagnostics: _declarationDiagnostics);
-                        TypeMemberBinder.ValidateTypeAccessibility(
-                            parameterType,
-                            unionAccessibility,
-                            unionSymbol.ContainingType,
-                            "union case",
-                            $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
-                            $"field '{fieldSyntax.Identifier.ValueText}'",
-                            _declarationDiagnostics,
-                            fieldSyntax.TypeAnnotation.Type.GetLocation());
-                        var defaultResult = ParameterDefaults.Process(
-                            fieldSyntax.Initializer,
-                            parameterType,
-                            fieldSyntax.Identifier.ValueText,
-                            fieldSyntax.Identifier.GetLocation(),
-                            unionBinder.Diagnostics,
-                            ref seenOptionalParameter,
-                            requireTrailingOptional: false, context: unionBinder);
-
-                        rawParameters.Add((
-                            Syntax: fieldSyntax,
-                            Name: fieldSyntax.Identifier.ValueText,
-                            Location: fieldSyntax.Identifier.GetLocation(),
-                            Type: parameterType,
-                            RefKind: RefKind.None,
-                            HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
-                            ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
-                            IsMutable: false,
-                            IsVarParams: false,
-                            HasImplicitName: false));
-                    }
-                }
-
-                var usedUnionTypeParameters = new List<TypeParameterSymbol>();
-                var seenUnionTypeParameters = new HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default);
-                foreach (var rawParameter in rawParameters)
-                {
-                    CollectReferencedTypeParameters(
-                        rawParameter.Type,
-                        knownUnionTypeParameters,
-                        usedUnionTypeParameters,
-                        seenUnionTypeParameters);
-                }
-
-                var caseTypeParameterMap = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-                var projectedUnionTypeParameterMappings = new List<(TypeParameterSymbol CaseTypeParameter, TypeParameterSymbol UnionTypeParameter)>();
-                if (usedUnionTypeParameters.Count > 0)
-                {
-                    var caseTypeParameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(usedUnionTypeParameters.Count);
-
-                    for (var i = 0; i < usedUnionTypeParameters.Count; i++)
-                    {
-                        var unionTypeParameter = usedUnionTypeParameters[i];
-                        var sourceUnionTypeParameter = unionTypeParameter as SourceTypeParameterSymbol;
-
-                        var caseTypeParameter = new SourceTypeParameterSymbol(
-                            unionTypeParameter.Name,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            sourceUnionTypeParameter?.Locations.ToArray() ?? [caseClause.GetLocation()],
-                            sourceUnionTypeParameter?.DeclaringSyntaxReferences.ToArray() ?? [caseClause.GetReference()],
-                            i,
-                            sourceUnionTypeParameter?.ConstraintKind ?? TypeParameterConstraintKind.None,
-                            sourceUnionTypeParameter?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty,
-                            sourceUnionTypeParameter?.Variance ?? VarianceKind.None);
-
-                        if (sourceUnionTypeParameter is { HasResolvedConstraintTypes: true })
-                            caseTypeParameter.SetConstraintTypes(sourceUnionTypeParameter.ConstraintTypes);
-
-                        caseTypeParameters.Add(caseTypeParameter);
-                        caseTypeParameterMap[unionTypeParameter] = caseTypeParameter;
-                        projectedUnionTypeParameterMappings.Add((caseTypeParameter, unionTypeParameter));
                     }
 
-                    caseSymbol.SetTypeParameters(caseTypeParameters.MoveToImmutable());
-                    caseSymbol.SetProjectedUnionTypeParameters(projectedUnionTypeParameterMappings);
-                }
+                    parameterType = VariadicParameters.Normalize(
+                        Compilation,
+                        parameterSyntax,
+                        parameterType,
+                        parameterName,
+                        unionBinder.Diagnostics,
+                        out var isVarParams);
 
-                TypeSymbol caseTypeForUnionMembers = caseSymbol;
-                if (usedUnionTypeParameters.Count > 0)
+                    TypeMemberBinder.ValidateTypeAccessibility(
+                        parameterType,
+                        unionAccessibility,
+                        unionSymbol.ContainingType,
+                        "union case",
+                        $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
+                        $"parameter '{parameterName}'",
+                        _declarationDiagnostics,
+                        typeSyntax?.GetLocation() ?? parameterLocation);
+
+                    var defaultResult = ParameterDefaults.Process(
+                        parameterSyntax,
+                        parameterType,
+                        parameterName,
+                        unionBinder.Diagnostics,
+                        ref seenOptionalParameter, context: unionBinder);
+
+                    var isMutable = refKind is RefKind.Ref or RefKind.Out;
+                    rawParameters.Add((
+                        Syntax: parameterSyntax,
+                        Name: parameterName,
+                        Location: parameterLocation,
+                        Type: parameterType,
+                        RefKind: refKind,
+                        HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
+                        ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
+                        IsMutable: isMutable,
+                        IsVarParams: isVarParams,
+                        HasImplicitName: parameterSyntax.Identifier.IsMissing));
+                }
+            }
+            else if (caseClause.FieldClause is { } fieldClause)
+            {
+                foreach (var fieldSyntax in fieldClause.Fields)
                 {
-                    caseTypeForUnionMembers = caseSymbol.Construct(
-                        usedUnionTypeParameters.Cast<TypeSymbol>().ToArray());
+                    var parameterType = unionBinder.BindTypeSyntaxAndReport(
+                        fieldSyntax.TypeAnnotation.Type,
+                        additionalDiagnostics: _declarationDiagnostics);
+                    TypeMemberBinder.ValidateTypeAccessibility(
+                        parameterType,
+                        unionAccessibility,
+                        unionSymbol.ContainingType,
+                        "union case",
+                        $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
+                        $"field '{fieldSyntax.Identifier.ValueText}'",
+                        _declarationDiagnostics,
+                        fieldSyntax.TypeAnnotation.Type.GetLocation());
+                    var defaultResult = ParameterDefaults.Process(
+                        fieldSyntax.Initializer,
+                        parameterType,
+                        fieldSyntax.Identifier.ValueText,
+                        fieldSyntax.Identifier.GetLocation(),
+                        unionBinder.Diagnostics,
+                        ref seenOptionalParameter,
+                        requireTrailingOptional: false, context: unionBinder);
+
+                    rawParameters.Add((
+                        Syntax: fieldSyntax,
+                        Name: fieldSyntax.Identifier.ValueText,
+                        Location: fieldSyntax.Identifier.GetLocation(),
+                        Type: parameterType,
+                        RefKind: RefKind.None,
+                        HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
+                        ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
+                        IsMutable: false,
+                        IsVarParams: false,
+                        HasImplicitName: false));
+                }
+            }
+
+            var usedUnionTypeParameters = new List<TypeParameterSymbol>();
+            var seenUnionTypeParameters = new HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default);
+            foreach (var rawParameter in rawParameters)
+            {
+                CollectReferencedTypeParameters(
+                    rawParameter.Type,
+                    knownUnionTypeParameters,
+                    usedUnionTypeParameters,
+                    seenUnionTypeParameters);
+            }
+
+            var caseTypeParameterMap = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
+            var projectedUnionTypeParameterMappings = new List<(TypeParameterSymbol CaseTypeParameter, TypeParameterSymbol UnionTypeParameter)>();
+            if (usedUnionTypeParameters.Count > 0)
+            {
+                var caseTypeParameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(usedUnionTypeParameters.Count);
+
+                for (var i = 0; i < usedUnionTypeParameters.Count; i++)
+                {
+                    var unionTypeParameter = usedUnionTypeParameters[i];
+                    var sourceUnionTypeParameter = unionTypeParameter as SourceTypeParameterSymbol;
+
+                    var caseTypeParameter = new SourceTypeParameterSymbol(
+                        unionTypeParameter.Name,
+                        caseSymbol,
+                        caseSymbol,
+                        namespaceSymbol,
+                        sourceUnionTypeParameter?.Locations.ToArray() ?? [caseLocation],
+                        sourceUnionTypeParameter?.DeclaringSyntaxReferences.ToArray() ?? [caseReference],
+                        i,
+                        sourceUnionTypeParameter?.ConstraintKind ?? TypeParameterConstraintKind.None,
+                        sourceUnionTypeParameter?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty,
+                        sourceUnionTypeParameter?.Variance ?? VarianceKind.None);
+
+                    if (sourceUnionTypeParameter is { HasResolvedConstraintTypes: true })
+                        caseTypeParameter.SetConstraintTypes(sourceUnionTypeParameter.ConstraintTypes);
+
+                    caseTypeParameters.Add(caseTypeParameter);
+                    caseTypeParameterMap[unionTypeParameter] = caseTypeParameter;
+                    projectedUnionTypeParameterMappings.Add((caseTypeParameter, unionTypeParameter));
                 }
 
-                var constructor = new SourceMethodSymbol(
-                    ".ctor",
+                caseSymbol.SetTypeParameters(caseTypeParameters.MoveToImmutable());
+                caseSymbol.SetProjectedUnionTypeParameters(projectedUnionTypeParameterMappings);
+            }
+
+            TypeSymbol caseTypeForUnionMembers = caseSymbol;
+            if (usedUnionTypeParameters.Count > 0)
+            {
+                caseTypeForUnionMembers = caseSymbol.Construct(
+                    usedUnionTypeParameters.Cast<TypeSymbol>().ToArray());
+            }
+
+            var constructor = new SourceMethodSymbol(
+                ".ctor",
+                unitType,
+                ImmutableArray<SourceParameterSymbol>.Empty,
+                caseSymbol,
+                caseSymbol,
+                namespaceSymbol,
+                [caseLocation],
+                [caseReference],
+                isStatic: false,
+                methodKind: MethodKind.Constructor,
+                declaredAccessibility: Accessibility.Public);
+
+
+            var parameters = new List<SourceParameterSymbol>();
+            foreach (var rawParameter in rawParameters)
+            {
+                var parameterSyntax = rawParameter.Syntax;
+                var parameterName = rawParameter.Name;
+                var refKind = rawParameter.RefKind;
+                var parameterType = rawParameter.Type;
+                if (caseTypeParameterMap.Count > 0)
+                    parameterType = SubstituteTypeParameters(parameterType, caseTypeParameterMap);
+
+                var parameterSymbol = new SourceParameterSymbol(
+                    parameterName,
+                    parameterType,
+                    constructor,
+                    caseSymbol,
+                    namespaceSymbol,
+                    [rawParameter.Location],
+                    [parameterSyntax.GetReference()],
+                    refKind,
+                    rawParameter.HasExplicitDefaultValue,
+                    rawParameter.ExplicitDefaultValue,
+                    rawParameter.IsMutable,
+                    rawParameter.IsVarParams,
+                    hasImplicitName: rawParameter.HasImplicitName);
+
+                parameters.Add(parameterSymbol);
+
+                if (refKind == RefKind.None)
+                {
+                    var propertyName = UnionFacts.GetCasePropertyName(parameterName);
+
+                    var backingField = new SourceFieldSymbol(
+                        $"<{parameterName}>k__BackingField",
+                        parameterType,
+                        isStatic: false,
+                        isMutable: parameterSymbol.IsMutable,
+                        isConst: false,
+                        constantValue: null,
+                        caseSymbol,
+                        caseSymbol,
+                        namespaceSymbol,
+                        [parameterSyntax.GetLocation()],
+                        [parameterSyntax.GetReference()],
+                        new BoundParameterAccess(parameterSymbol),
+                        declaredAccessibility: Accessibility.Private);
+
+
+                    var propertySymbol = new SourcePropertySymbol(
+                        propertyName,
+                        parameterType,
+                        caseSymbol,
+                        caseSymbol,
+                        namespaceSymbol,
+                        [parameterSyntax.GetLocation()],
+                        [parameterSyntax.GetReference()],
+                        declaredAccessibility: Accessibility.Public);
+
+
+                    var getterSymbol = new SourceMethodSymbol(
+                        $"get_{propertyName}",
+                        parameterType,
+                        ImmutableArray<SourceParameterSymbol>.Empty,
+                        propertySymbol,
+                        caseSymbol,
+                        namespaceSymbol,
+                        [parameterSyntax.GetLocation()],
+                        [parameterSyntax.GetReference()],
+                        isStatic: false,
+                        methodKind: MethodKind.PropertyGet,
+                        declaredAccessibility: Accessibility.Public);
+
+
+                    propertySymbol.SetBackingField(backingField);
+                    propertySymbol.MarkSynthesizedBackingFieldAccessors();
+                    propertySymbol.SetAccessors(getterSymbol, null);
+                }
+            }
+
+            constructor.SetParameters(parameters);
+            caseSymbol.SetConstructorParameters(parameters);
+
+            if (parameters.Count > 0)
+            {
+                var deconstructMethod = new SourceMethodSymbol(
+                    "Deconstruct",
                     unitType,
                     ImmutableArray<SourceParameterSymbol>.Empty,
                     caseSymbol,
                     caseSymbol,
                     namespaceSymbol,
-                    [caseClause.GetLocation()],
-                    [caseClause.GetReference()],
-                    isStatic: false,
-                    methodKind: MethodKind.Constructor,
-                    declaredAccessibility: Accessibility.Public);
-
-                RegisterCaseMember(constructor);
-
-                var parameters = new List<SourceParameterSymbol>();
-                foreach (var rawParameter in rawParameters)
-                {
-                    var parameterSyntax = rawParameter.Syntax;
-                    var parameterName = rawParameter.Name;
-                    var refKind = rawParameter.RefKind;
-                    var parameterType = rawParameter.Type;
-                    if (caseTypeParameterMap.Count > 0)
-                        parameterType = SubstituteTypeParameters(parameterType, caseTypeParameterMap);
-
-                    var parameterSymbol = new SourceParameterSymbol(
-                        parameterName,
-                        parameterType,
-                        constructor,
-                        caseSymbol,
-                        namespaceSymbol,
-                        [rawParameter.Location],
-                        [parameterSyntax.GetReference()],
-                        refKind,
-                        rawParameter.HasExplicitDefaultValue,
-                        rawParameter.ExplicitDefaultValue,
-                        rawParameter.IsMutable,
-                        rawParameter.IsVarParams,
-                        hasImplicitName: rawParameter.HasImplicitName);
-
-                    parameters.Add(parameterSymbol);
-
-                    if (refKind == RefKind.None)
-                    {
-                        var propertyName = UnionFacts.GetCasePropertyName(parameterName);
-
-                        var backingField = new SourceFieldSymbol(
-                            $"<{parameterName}>k__BackingField",
-                            parameterType,
-                            isStatic: false,
-                            isMutable: parameterSymbol.IsMutable,
-                            isConst: false,
-                            constantValue: null,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            new BoundParameterAccess(parameterSymbol),
-                            declaredAccessibility: Accessibility.Private);
-
-                        RegisterCaseMember(backingField);
-
-                        var propertySymbol = new SourcePropertySymbol(
-                            propertyName,
-                            parameterType,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            declaredAccessibility: Accessibility.Public);
-
-                        RegisterCaseMember(propertySymbol);
-
-                        var getterSymbol = new SourceMethodSymbol(
-                            $"get_{propertyName}",
-                            parameterType,
-                            ImmutableArray<SourceParameterSymbol>.Empty,
-                            propertySymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            isStatic: false,
-                            methodKind: MethodKind.PropertyGet,
-                            declaredAccessibility: Accessibility.Public);
-
-                        RegisterCaseMember(getterSymbol);
-
-                        propertySymbol.SetBackingField(backingField);
-                        propertySymbol.MarkSynthesizedBackingFieldAccessors();
-                        propertySymbol.SetAccessors(getterSymbol, null);
-                    }
-                }
-
-                constructor.SetParameters(parameters);
-                caseSymbol.SetConstructorParameters(parameters);
-
-                if (parameters.Count > 0)
-                {
-                    var deconstructMethod = new SourceMethodSymbol(
-                        "Deconstruct",
-                        unitType,
-                        ImmutableArray<SourceParameterSymbol>.Empty,
-                        caseSymbol,
-                        caseSymbol,
-                        namespaceSymbol,
-                        [],
-                        [],
-                        isStatic: false,
-                        methodKind: MethodKind.Ordinary,
-                        declaredAccessibility: Accessibility.Public);
-
-                    var deconstructParameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-
-                    foreach (var parameter in parameters)
-                    {
-                        if (parameter.RefKind != RefKind.None)
-                            continue;
-
-                        var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
-                        if (caseSymbol.GetMembers(propertyName).OfType<PropertySymbol>().FirstOrDefault() is not { } property)
-                            continue;
-
-                        var deconstructParameter = new SourceParameterSymbol(
-                            property.Name,
-                            property.Type,
-                            deconstructMethod,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [caseClause.GetLocation()],
-                            [caseClause.GetReference()],
-                            refKind: RefKind.Out);
-
-                        deconstructParameters.Add(deconstructParameter);
-                    }
-
-                    if (deconstructParameters.Count > 0)
-                    {
-                        deconstructMethod.SetParameters(deconstructParameters.ToImmutable());
-                        RegisterCaseMember(deconstructMethod);
-                    }
-                }
-
-                if (Compilation.Options.SynthesizeStructuralToString)
-                {
-                    var caseToString = new SourceMethodSymbol(
-                    "ToString",
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    caseSymbol,
-                    caseSymbol,
-                    namespaceSymbol,
-                    new[] { caseClause.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
+                    [],
+                    [],
                     isStatic: false,
                     methodKind: MethodKind.Ordinary,
-                    isOverride: true,
                     declaredAccessibility: Accessibility.Public);
 
-                    RegisterCaseMember(caseToString);
+                var deconstructParameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
 
-                    var caseFormatValueHelper = new SourceMethodSymbol(
-                    SynthesizedUnionMethodNames.FormatValueHelper,
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    caseSymbol,
-                    caseSymbol,
-                    namespaceSymbol,
-                    new[] { caseClause.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
-                    isStatic: true,
-                    methodKind: MethodKind.Ordinary,
-                    declaredAccessibility: Accessibility.Private);
+                foreach (var parameter in parameters)
+                {
+                    if (parameter.RefKind != RefKind.None)
+                        continue;
 
-                    var caseFormatValueParameter = new SourceParameterSymbol(
-                        "value",
-                        Compilation.GetSpecialType(SpecialType.System_Object)!,
-                        caseFormatValueHelper,
+                    var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
+                    if (caseSymbol.GetMembers(propertyName).OfType<PropertySymbol>().FirstOrDefault() is not { } property)
+                        continue;
+
+                    var deconstructParameter = new SourceParameterSymbol(
+                        property.Name,
+                        property.Type,
+                        deconstructMethod,
                         caseSymbol,
                         namespaceSymbol,
-                        [caseClause.GetLocation()],
-                        Array.Empty<SyntaxReference>());
-                    caseFormatValueHelper.SetParameters([caseFormatValueParameter]);
+                        [caseLocation],
+                        [caseReference],
+                        refKind: RefKind.Out);
 
-                    RegisterCaseMember(caseFormatValueHelper);
-
-                    caseToString.SetOverriddenMethod(objectToString);
+                    deconstructParameters.Add(deconstructParameter);
                 }
 
-                RegisterUnionCaseSymbol(caseClause, caseSymbol);
-                caseSymbols.Add(caseSymbol);
-                RegisterUnionMemberArtifacts(caseTypeForUnionMembers, caseTypeForUnionMembers, caseClause.GetLocation(), caseClause.GetReference());
+                if (deconstructParameters.Count > 0)
+                {
+                    deconstructMethod.SetParameters(deconstructParameters.ToImmutable());
+                }
             }
+
+            if (Compilation.Options.SynthesizeStructuralToString)
+            {
+                SynthesizeUnionToString(caseSymbol, caseLocation);
+                SynthesizeUnionFormatHelper(caseSymbol, caseLocation);
+            }
+
+            RegisterUnionCaseSymbol(caseClause, caseSymbol);
+            caseSymbols.Add(caseSymbol);
+            memberTypes.Add(caseTypeForUnionMembers);
+            payloadFields.Add(RegisterUnionPayload(unionSymbol, caseTypeForUnionMembers, caseTypeForUnionMembers,
+                caseLocation, caseReference));
         }
 
         unionSymbol.SetCases(caseSymbols);
         unionSymbol.SetVariants(caseSymbols.Cast<TypeSymbol>());
         unionSymbol.SetMemberTypes(memberTypes);
         unionSymbol.SetPayloadFields(payloadFields);
-
     }
 
     private static void ValidateReservedUnionMemberName(
@@ -4649,15 +4429,6 @@ public partial class SemanticModel
 
     private NamedTypeSymbol GetUnionBaseType(TypeKind kind)
         => Compilation.GetSpecialType(kind == TypeKind.Struct ? SpecialType.System_ValueType : SpecialType.System_Object);
-
-    private static string GetUnionMemberMetadataName(TypeSymbol memberType)
-    {
-        return memberType switch
-        {
-            NamedTypeSymbol named => named.Name,
-            _ => memberType.Name
-        };
-    }
 
     private MethodSymbol GetObjectToStringMethod()
     {
@@ -4889,9 +4660,9 @@ public partial class SemanticModel
                         var expansion = GetEffectiveUnionDeclaration(nestedUnion);
                         var unionSymbol = (SourceUnionSymbol)GetDeclaredTypeSymbol(nestedUnion);
                         var unionBinder = RegisterUnionDeclaration(nestedUnion, classBinder, unionSymbol, expansion.Shape);
-                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol, synthesizeUnionSurface: false, expansion.IntroducedMembers);
+                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol);
                         RegisterUnionDeclaredMembers(nestedUnion, unionBinder, unionSymbol, expansion.IntroducedMembers);
-                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol, synthesizeUnionSurface: true, expansion.IntroducedMembers);
+                        SynthesizeUnionMembers(nestedUnion, unionSymbol, expansion.IntroducedMembers);
                         ReportMissingInterfaceMembers(unionSymbol, nestedUnion, unionBinder.Diagnostics);
                         break;
                     }

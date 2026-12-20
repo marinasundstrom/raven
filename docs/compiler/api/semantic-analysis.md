@@ -86,6 +86,12 @@ for each declaration, including unions nested in partial classes.
 `DeclaredCaseTypes` combines the parts in compilation order. Each case
 points back to that union, which owns one `DiscriminatorField`.
 
+For a parenthesized partial union, `MemberTypes` and `Variants` include
+alternatives from every part in compilation order, regardless of which
+declaration is queried first. They expose the non-null content types.
+`ContentMayBeNull` is true if any part allows null. Each payload field
+retains its declared storage type.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

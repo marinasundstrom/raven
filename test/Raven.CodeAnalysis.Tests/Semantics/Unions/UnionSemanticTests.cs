@@ -75,6 +75,52 @@ union Message(SubmitOrder | CancelOrder)
             static diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void PartialParenthesizedUnionDistinguishesPartsInOneTree()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            partial union Choice(int | string)
+            partial union Choice(bool | double)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().ToArray();
+        var symbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        Assert.Same(symbol, model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(4, symbol.Variants.Length);
+        Assert.Equal(4, symbol.GetMembers("TryGetValue").OfType<MethodSymbol>().Count());
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PartialParenthesizedUnionCombinesPayloads(bool reverseFiles, bool queryLastFirst)
+    {
+        var first = SyntaxTree.ParseText("partial union Choice(int | string?)", path: "First.rvn");
+        var second = SyntaxTree.ParseText("partial union Choice(bool | double)", path: "Second.rvn");
+        var trees = reverseFiles ? new[] { second, first } : [first, second];
+        var compilation = CreateCompilation(trees, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var tree = queryLastFirst ? trees[1] : trees[0];
+        var syntax = Assert.IsType<UnionDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
+        var union = Assert.IsType<SourceUnionSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var expected = new[] { SpecialType.System_Int32, SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Double };
+        Assert.Equal(reverseFiles ? expected[2..].Concat(expected[..2]) : expected, union.MemberTypes.Select(t => t.SpecialType));
+        Assert.Equal(union.MemberTypes, union.Variants.AsEnumerable());
+        Assert.True(union.ContentMayBeNull);
+        Assert.Equal(4, union.PayloadFields.Length);
+        Assert.Equal(4, union.GetMembers(".ctor").OfType<MethodSymbol>().Count(m => m.Parameters.Length == 1));
+        Assert.Equal(3, union.GetMembers("TryGetValue").OfType<MethodSymbol>().Count());
+        foreach (var name in new[] { "Value", "HasValue" })
+        {
+            var property = Assert.IsAssignableFrom<PropertySymbol>(Assert.Single(union.GetMembers(name)));
+            Assert.Same(property.GetMethod, Assert.Single(union.GetMembers("get_" + name)));
+        }
+    }
+
     [Theory, Trait("Target", "Shared")]
     [InlineData(false, false, false)]
     [InlineData(false, false, true)]

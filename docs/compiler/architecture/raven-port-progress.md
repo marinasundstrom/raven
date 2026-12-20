@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port union member synthesis and combine parenthesized partial unions (2026-12-20)
+
+Both implementations register alternatives before authored members and
+synthesize carrier properties and formatting afterward. They share payload
+construction between named cases and parenthesized alternatives. The Raven
+port still uses C# for named case construction and object method lookup.
+
+On .NET 11 the 40-test baseline passed. Four new tests reproduced missing
+alternatives across files. A fifth covers two parts in one syntax tree.
+The C# compiler and IL-verified Raven hybrid passed identical sets of 296
+focused tests, 87 emission and interop tests and 7,494 parity tests.
+No native neoCLR execution or standalone self-build was performed.
+
 ## Port union registration and merge nested partial unions (2026-12-20)
 
 Both compilers use one declaration path for nested and namespace unions.

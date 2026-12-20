@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed parenthesized partial unions losing alternatives after the first
+  declaration. Each part now contributes its payloads once, including when
+  several parts appear in one file.
 - Fixed partial unions nested in classes so their declarations share one
   union symbol. Partial unions now use one discriminator field, and a
   `ToString` override in another part suppresses the generated method.
