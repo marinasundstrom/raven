@@ -351,7 +351,6 @@ public partial class Compilation : DeclarationPhaseServices, DefaultConstructorS
     IEnumerable<SourceDeclarationModel> DeclarationPhaseServices.GetDeclarationModels()
     {
         EnsureSemanticModelsCreated();
-        // ConcurrentDictionary.Values already returns a stable snapshot.
         return _semanticModels.SourceModels;
     }
 

@@ -141,8 +141,11 @@ structs and record structs retain a zero-initializing value constructor unless
 an explicit parameterless one exists. The binder reuses this symbol.
 
 The host supplies a stable snapshot for each pass through
-`DeclarationPhaseServices.GetDeclarationModels`. The C# host uses the snapshot
-returned by `ConcurrentDictionary.Values` directly. A recursive query on the
+`DeclarationPhaseServices.GetDeclarationModels`. After bulk creation, the store
+publishes one read-only snapshot in compilation syntax tree order, with
+each tree represented once. Querying individual files before setup does
+not change that order. Failed setup leaves the snapshot unpublished and
+allows a later pass to retry missing models. A recursive query on the
 declaring thread must return without starting another pass. If hierarchy completion
 fails, the completed signatures remain available for the next attempt.
 

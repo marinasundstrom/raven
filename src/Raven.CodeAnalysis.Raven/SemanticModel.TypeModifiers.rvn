@@ -1,0 +1,157 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func ReportPartialTypeCompatibility(existingType: SourceNamedTypeSymbol,
+        declaration: BaseTypeDeclarationSyntax, declaredAccessibility: Accessibility, isFileScoped: bool,
+        diagnostics: DiagnosticBag) {
+        let identifier = declaration.Identifier
+        let name = identifier.ValueText
+        if existingType.DeclaredAccessibility != declaredAccessibility {
+            diagnostics.ReportPartialTypeDeclarationAccessibilityMismatch(name, identifier.GetLocation())
+        }
+
+        if existingType.IsFileScoped != isFileScoped {
+            diagnostics.ReportPartialTypeDeclarationFileScopeMismatch(name, identifier.GetLocation())
+        } else if isFileScoped && !existingType.IsAccessibleFromFile(declaration.SyntaxTree?.FilePath) {
+            diagnostics.ReportFileScopedPartialTypeMustRemainInSingleFile(name, identifier.GetLocation())
+        }
+
+        if !DoTypeParametersMatch(existingType, GetTypeParameterList(declaration)) {
+            diagnostics.ReportPartialTypeDeclarationTypeParametersMustMatch(name, identifier.GetLocation())
+        }
+
+        // Compare this part to the primary declaration. A conflict in another part
+        // must not produce a diagnostic on a later matching declaration.
+        if declaration is not TypeDeclarationSyntax {
+            return
+        }
+        let primary: TypeDeclarationSyntax = existingType.DeclaringSyntaxReferences[0].GetSyntax() else {
+            return
+        }
+
+        let (expectedRef, expectedReadOnly) = GetPartialModifiers(primary.Modifiers)
+        let (actualRef, actualReadOnly) = GetPartialModifiers(declaration.Modifiers)
+        if expectedRef != actualRef {
+            diagnostics.ReportPartialTypeDeclarationRefModifierMismatch(name, identifier.GetLocation())
+        }
+        if expectedReadOnly != actualReadOnly {
+            diagnostics.ReportPartialTypeDeclarationReadonlyModifierMismatch(name, identifier.GetLocation())
+        }
+    }
+
+    private static func GetPartialModifiers(modifiers: SyntaxTokenList) -> (bool, bool) {
+        var isRef = false
+        var isReadOnly = false
+        for modifier in modifiers {
+            if modifier.Kind == SyntaxKind.RefKeyword {
+                isRef = true
+            } else if modifier.Kind == SyntaxKind.ReadonlyKeyword {
+                isReadOnly = true
+            }
+        }
+
+        return (isRef, isReadOnly)
+    }
+
+    private static func DoTypeParametersMatch(existingType: SourceNamedTypeSymbol,
+        typeParameterList: TypeParameterListSyntax?) -> bool {
+        let existing = existingType.TypeParameters
+        let list: TypeParameterListSyntax = typeParameterList else {
+            return existing.IsEmpty
+        }
+
+        let parameters = list.Parameters
+        if existing.Length != parameters.Count {
+            return false
+        }
+
+        var i = 0
+        while i < existing.Length {
+            if !string.Equals(existing[i].Name, parameters[i].Identifier.ValueText, StringComparison.Ordinal) {
+                return false
+            }
+            i += 1
+        }
+
+        return true
+    }
+
+    private static func GetTypeParameterList(declaration: BaseTypeDeclarationSyntax) -> TypeParameterListSyntax? =>
+        declaration match {
+            ClassDeclarationSyntax type => type.TypeParameterList
+            RecordDeclarationSyntax type => type.TypeParameterList
+            StructDeclarationSyntax type => type.TypeParameterList
+            InterfaceDeclarationSyntax type => type.TypeParameterList
+            UnionDeclarationSyntax type => type.TypeParameterList
+            _ => null
+        }
+
+    private static func GetConstraintClauses(declaration: TypeDeclarationSyntax) -> SyntaxList<TypeParameterConstraintClauseSyntax> =>
+        declaration match {
+            ClassDeclarationSyntax type => type.ConstraintClauses
+            RecordDeclarationSyntax type => type.ConstraintClauses
+            StructDeclarationSyntax type => type.ConstraintClauses
+            _ => SyntaxList<TypeParameterConstraintClauseSyntax>.Empty
+        }
+
+    private static func ReportInvalidTypeModifiers(declaration: MemberDeclarationSyntax, isNestedType: bool, diagnostics: DiagnosticBag) {
+        let modifiers = declaration.Modifiers
+        if modifiers.Count == 0 {
+            return
+        }
+
+        let (typeName, typeKind) = declaration match {
+            ClassDeclarationSyntax type => (type.Identifier.ValueText, "class")
+            RecordDeclarationSyntax type => (type.Identifier.ValueText, "record")
+            StructDeclarationSyntax type => (type.Identifier.ValueText, "struct")
+            InterfaceDeclarationSyntax type => (type.Identifier.ValueText, "interface")
+            EnumDeclarationSyntax type => (type.Identifier.ValueText, "enum")
+            DelegateDeclarationSyntax type => (type.Identifier.ValueText, "delegate")
+            ExtensionDeclarationSyntax type => (type.Identifier.ValueText, "extension")
+            UnionDeclarationSyntax type => (type.Identifier.ValueText, "union")
+            _ => return
+        }
+
+        var refModifierSeen = false
+        var readonlyModifierSeen = false
+        for modifier in modifiers {
+            let kind = modifier.Kind
+            let text = modifier.Text
+            if kind == SyntaxKind.RefKeyword {
+                if refModifierSeen {
+                    diagnostics.ReportDuplicateModifier(text, modifier.GetLocation())
+                }
+                refModifierSeen = true
+            } else if kind == SyntaxKind.ReadonlyKeyword {
+                if readonlyModifierSeen {
+                    diagnostics.ReportDuplicateModifier(text, modifier.GetLocation())
+                }
+                readonlyModifierSeen = true
+            }
+
+            if !IsValidTypeModifier(declaration, kind, isNestedType) {
+                diagnostics.ReportModifierNotValidOnMember(text, typeKind, typeName, modifier.GetLocation())
+            }
+        }
+    }
+
+    private static func IsValidTypeModifier(declaration: MemberDeclarationSyntax, kind: SyntaxKind, isNestedType: bool) -> bool =>
+        kind match {
+            SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword => true
+            SyntaxKind.PrivateKeyword or SyntaxKind.ProtectedKeyword => isNestedType
+            SyntaxKind.PartialKeyword => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or
+                StructDeclarationSyntax or InterfaceDeclarationSyntax or UnionDeclarationSyntax
+            SyntaxKind.StaticKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.OpenKeyword =>
+                declaration is ClassDeclarationSyntax or RecordDeclarationSyntax
+            SyntaxKind.SealedKeyword => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or InterfaceDeclarationSyntax
+            SyntaxKind.RecordKeyword => declaration is RecordDeclarationSyntax
+            SyntaxKind.RefKeyword => declaration is StructDeclarationSyntax
+            SyntaxKind.ReadonlyKeyword => declaration is StructDeclarationSyntax or
+                RecordDeclarationSyntax { ClassOrStructKeyword: { Kind: SyntaxKind.StructKeyword } }
+            _ => false
+        }
+}

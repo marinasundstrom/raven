@@ -6,6 +6,19 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class SemanticModelStoreTests
 {
     [Fact]
+    public void DeclarationSnapshotFollowsCompilationOrderAfterReverseLookup()
+    {
+        var trees = Enumerable.Range(0, 12).Select(i => SyntaxTree.ParseText($"class C{i} {{}}")).ToArray();
+        var store = new SemanticModelStore<SyntaxTree>([.. trees, trees[0]], tree => tree);
+        foreach (var tree in trees.Reverse())
+            Assert.Same(tree, store.GetOrCreate(tree));
+
+        store.EnsureCreated(new PerformanceInstrumentation().Setup);
+        Assert.Equal(trees, store.SourceModels);
+        Assert.Same(store.SourceModels, store.SourceModels);
+    }
+
+    [Fact]
     public void SourceAndGeneratedModelsHaveSeparateOwnership()
     {
         var source = SyntaxTree.ParseText("class C {}");

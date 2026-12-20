@@ -1,5 +1,25 @@
 # Syntactic and semantic stabilization
 
+## Partial type compatibility (2026-12-20)
+
+The generic parameter lookup omitted interfaces, so matching parts reported
+RAV0603. Modifier validation rejected `partial` on unions despite the existing
+union merge logic. Both implementations now use the same checks for parameter
+names, accessibility and file scope across nominal types and unions.
+
+The struct check used to scan all declarations twice for each new part. Once
+a mismatch appeared it also flagged later matching parts. Comparing each part
+with the primary declaration limits the diagnostic to the conflicting part.
+The shared `PartialTypeTests.PartialCompatibility` cases cover matching and
+mismatched generic interfaces and unions, plus three-part structs with a
+single conflicting `ref` or `readonly` modifier.
+
+A parity run exposed different primary declarations across processes.
+The declaration pass enumerated a concurrent dictionary whose snapshot
+had no source order guarantee. The model store now publishes a snapshot
+in compilation order after bulk creation. `SemanticModelStoreTests` checks
+reverse lookup, duplicate trees, concurrent setup and retry after failure.
+
 ## First lookup inside a nested interface (2026-12-20)
 
 The first declaration pass registered a nested interface but skipped its

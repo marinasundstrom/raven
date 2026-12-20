@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port partial type compatibility and stabilize declaration order (2026-12-20)
+
+Both implementations check type modifiers without building a set per
+declaration. Generic interfaces and unions participate in the common
+parameter checks. Each nominal part compares its modifiers with the primary
+declaration. The model store publishes a single ordered snapshot at setup
+so dictionary traversal order cannot change the primary part between runs.
+
+The .NET 11 baselines passed 21 partial and struct cases, 21 adjacent
+modifier cases and 14 model store and declaration phase cases. Six new
+partial tests initially failed. An intermittent diagnostic location mismatch
+during parity prompted a seventh test for model order. All seven passed
+twice per implementation in fresh processes. C# and the IL-verified hybrid
+passed identical sets of 462 focused tests and 7,494 parity tests. The
+hybrid used Raven modifier and compatibility checks with the C# model store.
+All seven store tests also ran directly against the Raven store. Native
+neoCLR execution and standalone bootstrap remain unverified.
+
+Review nested union merging when porting union registration. Its current
+nested path constructs a fresh symbol for each separate declaration.
+
 ## Port interface declarations and register nested types on the first pass (2026-12-20)
 
 Namespace-level and nested interfaces now share symbol construction, partial

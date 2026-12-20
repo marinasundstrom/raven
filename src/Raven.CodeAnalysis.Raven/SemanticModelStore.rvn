@@ -15,11 +15,11 @@ internal class SemanticModelStore<TModel>(trees: SyntaxTree[], create: (SyntaxTr
 
     private readonly field _gate: object = object()
 
-    private field _initialized: bool
+    private field _orderedSourceModels: ICollection<TModel>? = null
 
     private field _initializing: bool
 
-    internal val SourceModels: ICollection<TModel> => _source.Values
+    internal val SourceModels: ICollection<TModel> => Volatile.Read(ref _orderedSourceModels) ?? _source.Values
 
     internal val GeneratedModels: ICollection<TModel> => _generated.Values
 
@@ -64,28 +64,37 @@ internal class SemanticModelStore<TModel>(trees: SyntaxTree[], create: (SyntaxTr
 
     internal func EnsureCreated(setup: CompilerSetupInstrumentation) {
         setup.RecordEnsureSemanticModelsCreatedCall()
-        if Volatile.Read(ref _initialized) {
+        if Volatile.Read(ref _orderedSourceModels) is not null {
             return
         }
 
         lock _gate {
             // Other threads wait on the lock. A recursive request must not restart the pass.
-            if _initialized || _initializing {
+            if _orderedSourceModels is not null || _initializing {
                 return
             }
 
             _initializing = true
             try {
+                // Declaration passes must see compilation order even after out-of-order queries.
+                let ordered = List<TModel>(trees.Length)
+                let seen = HashSet<SyntaxTree>()
                 for tree in trees {
-                    if _source.ContainsKey(tree) {
+                    if !seen.Add(tree) {
                         continue
                     }
 
-                    setup.RecordSemanticModelCreated()
-                    _source[tree] = create(tree)
+                    if _source.TryGetValue(tree, out let model) {
+                        ordered.Add(model)
+                    } else {
+                        setup.RecordSemanticModelCreated()
+                        let created = create(tree)
+                        _source[tree] = created
+                        ordered.Add(created)
+                    }
                 }
 
-                Volatile.Write(ref _initialized, true)
+                Volatile.Write(ref _orderedSourceModels, ordered.AsReadOnly())
             } finally {
                 _initializing = false
             }

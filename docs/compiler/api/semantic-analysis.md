@@ -72,6 +72,11 @@ remains available. During suppressed declaration completion, namespace
 lookup can declare an indexed source member by name before enumeration
 and consults metadata without completing unrelated declarations.
 
+Partial type compatibility uses the declared parameter names in source
+order, including generic interfaces and unions. Diagnostics for conflicting
+`ref` or `readonly` modifiers identify the part that differs from the primary
+declaration. A matching part does not inherit another part’s diagnostic.
+
 When source lookup declares an enclosing type, it also registers types
 inside nested interfaces. Completing source declarations preserves the
 original symbols, including their containing types and generic arity.

@@ -12,10 +12,10 @@ internal sealed class SemanticModelStore<TModel>(SyntaxTree[] trees, Func<Syntax
     private readonly ConcurrentDictionary<SyntaxTree, TModel> _source = new();
     private readonly ConcurrentDictionary<SyntaxTree, TModel> _generated = new();
     private readonly object _gate = new();
-    private bool _initialized;
+    private ICollection<TModel>? _orderedSourceModels;
     private bool _initializing;
 
-    internal ICollection<TModel> SourceModels => _source.Values;
+    internal ICollection<TModel> SourceModels => Volatile.Read(ref _orderedSourceModels) ?? _source.Values;
     internal ICollection<TModel> GeneratedModels => _generated.Values;
 
     internal TModel? GetSource(SyntaxTree tree) => _source.TryGetValue(tree, out var model) ? model : null;
@@ -51,28 +51,36 @@ internal sealed class SemanticModelStore<TModel>(SyntaxTree[] trees, Func<Syntax
     internal void EnsureCreated(CompilerSetupInstrumentation setup)
     {
         setup.RecordEnsureSemanticModelsCreatedCall();
-        if (Volatile.Read(ref _initialized))
+        if (Volatile.Read(ref _orderedSourceModels) is not null)
             return;
 
         lock (_gate)
         {
             // Other threads wait on the lock. A recursive request must not restart the pass.
-            if (_initialized || _initializing)
+            if (_orderedSourceModels is not null || _initializing)
                 return;
 
             _initializing = true;
             try
             {
+                // Declaration passes must see compilation order even after out-of-order queries.
+                var ordered = new List<TModel>(trees.Length);
+                var seen = new HashSet<SyntaxTree>();
                 foreach (var tree in trees)
                 {
-                    if (_source.ContainsKey(tree))
+                    if (!seen.Add(tree))
                         continue;
 
-                    setup.RecordSemanticModelCreated();
-                    _source[tree] = create(tree);
+                    if (!_source.TryGetValue(tree, out var model))
+                    {
+                        setup.RecordSemanticModelCreated();
+                        _source[tree] = model = create(tree);
+                    }
+
+                    ordered.Add(model);
                 }
 
-                Volatile.Write(ref _initialized, true);
+                Volatile.Write(ref _orderedSourceModels, ordered.AsReadOnly());
             }
             finally
             {

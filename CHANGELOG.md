@@ -4,6 +4,12 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed partial declarations so matching generic interfaces no longer
+  report RAV0603 and partial unions no longer report RAV0332 for `partial`.
+  A conflicting `ref` or `readonly` modifier no longer causes diagnostics
+  on later struct parts that agree with the primary declaration.
+  Declaration passes now visit source models in compilation order.
+
 - Fixed early type lookup inside nested interfaces. The first declaration
   pass now registers their nested types even before diagnostics run.
 

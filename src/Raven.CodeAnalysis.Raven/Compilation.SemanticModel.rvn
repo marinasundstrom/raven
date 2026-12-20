@@ -107,7 +107,6 @@ public open partial class Compilation : DeclarationPhaseServices, DefaultConstru
 
     func DeclarationPhaseServices.GetDeclarationModels() -> IEnumerable<SourceDeclarationModel> {
         EnsureSemanticModelsCreated()
-        // ConcurrentDictionary.Values already provides a stable snapshot for all passes.
         return _semanticModels.SourceModels
     }
 
