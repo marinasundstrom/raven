@@ -603,6 +603,15 @@ existing target/assembly selection rules. Regression coverage checks semantic an
 emitted identity in both file orders, using a source `SyntaxKind` alongside the
 retained compiler assembly, plus adjacent namespace and import cases.
 
+### Optional delegate parameters
+
+The delegate’s `Invoke` symbol exposes `IsOptional`, `HasExplicitDefaultValue`
+and `ExplicitDefaultValue` after both early discovery and full binding.
+An explicit null default has `HasExplicitDefaultValue` set. A required
+parameter after an optional parameter reports `RAV0317`, with the usual
+exception for variadic collectors. On .NET, methods and delegates share
+the same parameter flags, constant encoding and Raven option marker.
+
 ### Delegate collectors during declaration completion
 
 Top-level and nested delegate declarations retain their collector parameter flags

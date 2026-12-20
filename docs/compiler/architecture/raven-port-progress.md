@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve delegate defaults through binding and .NET emission (2026-12-20)
+
+Both binders now retain optional arguments on Invoke and replay missing
+diagnostics after early member discovery. The C# CLI emitter shares one
+default metadata writer between methods and delegate signatures. The
+reflection emitter has not yet been ported.
+
+Six new cases failed before the fix. On .NET 11 the C# host and the host
+using the Raven type member binder passed the same 129 focused, 11 variadic
+and 7,444 parity cases. The emitted delegate consumed an omitted argument
+and exposed integer and null defaults to reflection. The Raven binder
+passed IL verification. The neoCLR case used host references for source
+binding only. Native delegate metadata and execution remain unverified.
+
 ## Port delegate completion and unify nested and namespace signatures (2026-12-20)
 
 Both declaration scopes use one completion path. Source method construction

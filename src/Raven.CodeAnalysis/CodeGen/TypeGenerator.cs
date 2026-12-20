@@ -1217,7 +1217,7 @@ internal class TypeGenerator
                 var parameter = invokeSymbol.Parameters[i];
                 var parameterBuilder = invokeBuilder.DefineParameter(
                     i + 1,
-                    GetParameterAttributes(parameter),
+                    GetParameterAttributes(parameter) | ParameterDefaultMetadata.Attributes(parameter),
                     parameter.Name);
                 CodeGen.ApplyParamsAttribute(parameter, parameterBuilder.SetCustomAttribute);
                 var hasImplicitScopedDefault =
@@ -1234,6 +1234,7 @@ internal class TypeGenerator
                 CodeGen.ApplyCustomAttributes(
                     parameter.GetAttributes(),
                     attribute => parameterBuilder.SetCustomAttribute(attribute));
+                ParameterDefaultMetadata.Apply(CodeGen, parameterBuilder, parameter);
             }
 
             CodeGen.ApplyCustomAttributes(invokeSymbol.GetAttributes(), attribute => invokeBuilder.SetCustomAttribute(attribute));

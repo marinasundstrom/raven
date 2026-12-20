@@ -51,6 +51,20 @@ public sealed class DelegateSignatureTests
         Assert.Equal(declaration.ParameterList.Parameters[0].ScopedKeyword.Span, error.Location.SourceSpan);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RequiredAfterOptionalIsDiagnosedAfterDiscovery(bool nested)
+    {
+        var (compilation, declaration, model) = Create("value: int = 42, count: int", nested);
+        var invoke = GetInvoke(model, declaration);
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.OptionalParameterMustBeTrailing.Id, error.Id);
+        Assert.Equal(declaration.ParameterList.Parameters[1].Identifier.Span, error.Location.SourceSpan);
+        Assert.Equal(42, invoke.Parameters[0].ExplicitDefaultValue);
+        Assert.False(invoke.Parameters[1].IsOptional);
+    }
+
     private static MethodSymbol GetInvoke(SemanticModel model, DelegateDeclarationSyntax syntax)
     {
         var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(syntax));

@@ -35,6 +35,18 @@ retain their `ref`, `out`, `in`, and `scoped` modifiers. The usual
 [scoped parameter rules](ref-structs-and-ref-safety.md#scoped-parameters-and-locals)
 apply at both namespace and nested scope.
 
+A trailing parameter can specify a default. When calling through a delegate,
+the caller uses the default from the delegate signature, even if the target
+method declares a different default.
+
+```raven
+delegate Transform(value: int = 42) -> int
+
+func Apply(callback: Transform) -> int => callback()
+```
+
+On .NET, the delegate’s `Invoke` method carries optional parameter metadata.
+
 At namespace scope, delegates default to `internal`; use `public` to export one
 from the assembly. A delegate nested inside another type defaults to `public`.
 

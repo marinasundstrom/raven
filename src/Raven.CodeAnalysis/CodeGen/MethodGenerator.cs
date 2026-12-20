@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -318,12 +317,7 @@ internal class MethodGenerator
                 attrs |= ParameterAttributes.Out;
             else if (parameterSymbol.RefKind == RefKind.In)
                 attrs |= ParameterAttributes.In;
-            if (parameterSymbol.HasExplicitDefaultValue)
-            {
-                attrs |= ParameterAttributes.Optional;
-                if (parameterSymbol.ExplicitDefaultValue is not OptionNoneParameterDefaultValue)
-                    attrs |= ParameterAttributes.HasDefault;
-            }
+            attrs |= ParameterDefaultMetadata.Attributes(parameterSymbol);
 
             ParameterBuilder parameterBuilder;
             if (MethodBase is MethodBuilder mb)
@@ -361,7 +355,7 @@ internal class MethodGenerator
             }
 
             TypeGenerator.CodeGen.ApplyCustomAttributes(parameterSymbol.GetAttributes(), attribute => parameterBuilder.SetCustomAttribute(attribute));
-            ApplyParameterDefaultValueIfAny(parameterBuilder, parameterSymbol);
+            ParameterDefaultMetadata.Apply(TypeGenerator.CodeGen, parameterBuilder, parameterSymbol);
 
             _parameterBuilders.Add((parameterSymbol, parameterBuilder));
             i++;
@@ -949,52 +943,6 @@ internal class MethodGenerator
     }
 
     public override string ToString() => this.MethodSymbol.ToDisplayString();
-
-    private void ApplyParameterDefaultValueIfAny(ParameterBuilder parameterBuilder, ParameterSymbol parameterSymbol)
-    {
-        if (parameterBuilder is null)
-            throw new ArgumentNullException(nameof(parameterBuilder));
-        if (parameterSymbol is null)
-            throw new ArgumentNullException(nameof(parameterSymbol));
-
-        if (!parameterSymbol.HasExplicitDefaultValue)
-            return;
-
-        var defaultValue = parameterSymbol.ExplicitDefaultValue;
-
-        if (defaultValue is OptionNoneParameterDefaultValue)
-        {
-            TypeGenerator.CodeGen.ApplyRavenOptionNoneDefaultValueAttribute(
-                parameterBuilder.SetCustomAttribute);
-            return;
-        }
-
-        // Mark as optional and attach default constant.
-
-        // Reflection.Emit accepts null for reference/nullable defaults.
-        // If the symbol uses Type.Missing / Missing.Value to represent “no default”, don't set a constant.
-        if (ReferenceEquals(defaultValue, Type.Missing) || ReferenceEquals(defaultValue, System.Reflection.Missing.Value))
-            return;
-
-        parameterBuilder.SetConstant(defaultValue);
-
-        // Some reflection consumers rely on attributes rather than Constant/HasDefault.
-        // Emit both DefaultParameterValueAttribute and DefaultValueAttribute.
-        var dpvCtor = typeof(DefaultParameterValueAttribute).GetConstructor(new[] { typeof(object) });
-        if (dpvCtor is not null)
-        {
-            var dpvAttr = new CustomAttributeBuilder(dpvCtor, new object?[] { defaultValue });
-            try
-            {
-                parameterBuilder.SetCustomAttribute(dpvAttr);
-            }
-            catch (NotImplementedException)
-            {
-                // Reflection.Emit can write the parameter constant but cannot encode every
-                // primitive through DefaultParameterValueAttribute's object constructor.
-            }
-        }
-    }
 
     private static bool HasInterfaceMethodBody(MethodSymbol methodSymbol)
     {

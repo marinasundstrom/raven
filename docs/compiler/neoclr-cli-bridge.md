@@ -1061,6 +1061,18 @@ withdrawn before committing. Existing installed bundles and apps were untouched.
 No native metadata loader, native emitter or neoCLR-main feature qualification is
 established by this result.
 
+## Delegate parameter defaults during bootstrapping
+
+A default belongs to the declared delegate signature. Shared binding keeps
+it on the `Invoke` parameter for omitted arguments. The CLI emitter writes
+the same optional flags, constants and special default markers as for
+methods. `DelegateDefaultMetadataTests` checks reflection and invocation
+on .NET and checks neoCLR source binding with host references. A structural
+function signature alone does not carry nominal delegate parameter metadata.
+Native round trips require support for the delegate declaration and its
+parameter defaults in the native writer and reader, independently of CLI
+emission. This test does not qualify native delegate execution.
+
 ## Retain compiler groundwork without enabling deferred semantics
 
 Keep general compiler-side target plumbing and unrelated CLI compatibility on

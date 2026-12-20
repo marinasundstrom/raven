@@ -39,26 +39,39 @@ internal partial class TypeMemberBinder
             "delegate", owner.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat), diagnostics);
 
         // A discovery query can create the runtime members before diagnostics are enabled.
-        var invoke = GetOrCreateDelegateInvoke(owner, declaration, binder);
+        var invoke = GetOrCreateDelegateInvoke(owner, declaration, binder, out var reused);
         ValidateDelegateSignatureAccessibility(owner, declaration, invoke, diagnostics);
         var syntax = declaration.ParameterList.Parameters;
+        var seenOptional = false;
         for (var i = 0; i < syntax.Count; i++)
         {
             var parameter = syntax[i];
             if (parameter.TypeAnnotation is null)
                 diagnostics.ReportParameterTypeAnnotationRequired(parameter.Identifier.ValueText, parameter.Identifier.GetLocation());
-            if (invoke.Parameters[i].ScopedKind == ScopedKind.ScopedValue)
-                ParameterSyntaxUtilities.GetScopedKind(parameter, invoke.Parameters[i].Type, diagnostics);
+            var bound = invoke.Parameters[i];
+            if (bound.ScopedKind == ScopedKind.ScopedValue)
+                ParameterSyntaxUtilities.GetScopedKind(parameter, bound.Type, diagnostics);
+
+            // Replay diagnostics from discovery without reevaluating valid defaults.
+            if (reused)
+            {
+                if (bound.HasExplicitDefaultValue)
+                    seenOptional = true;
+                else if (seenOptional || parameter.DefaultValue is not null)
+                    ParameterDefaults.Process(parameter, bound.Type, bound.Name, diagnostics, ref seenOptional, binder);
+            }
         }
     }
 
     private static MethodSymbol GetOrCreateDelegateInvoke(SourceNamedTypeSymbol owner, DelegateDeclarationSyntax declaration,
-        DelegateDeclarationBinder binder)
+        DelegateDeclarationBinder binder, out bool reused)
     {
+        reused = true;
         foreach (var member in owner.GetDeclaredMembersWithoutEnsuring("Invoke"))
             if (member is MethodSymbol existing)
                 return existing;
 
+        reused = false;
         var compilation = binder.Compilation;
         var unit = compilation.GetSpecialType(SpecialType.System_Unit);
         var ns = owner.ContainingNamespace;
@@ -80,6 +93,7 @@ internal partial class TypeMemberBinder
             declaredAccessibility: Accessibility.Public);
         var syntax = declaration.ParameterList.Parameters;
         var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntax.Count);
+        var seenOptional = false;
         foreach (var parameter in syntax)
         {
             var name = parameter.Identifier.ValueText;
@@ -87,8 +101,10 @@ internal partial class TypeMemberBinder
             var declared = parameter.TypeAnnotation is { } annotation
                 ? ResolveParameterTypeSyntaxForSignature(binder, annotation.Type, refKind) : compilation.ErrorTypeSymbol;
             var type = VariadicParameters.Normalize(compilation, parameter, declared, name, binder.Diagnostics, out var isVarParams);
+            var value = ParameterDefaults.Process(parameter, type, name, binder.Diagnostics, ref seenOptional, binder);
             parameters.Add(new SourceParameterSymbol(name, type, invoke, owner, ns,
                 [parameter.GetLocation()], [parameter.GetReference()], refKind,
+                value.HasExplicitDefaultValue, value.ExplicitDefaultValue,
                 isMutable: refKind is RefKind.Ref or RefKind.Out, isVarParams: isVarParams,
                 scopedKind: ParameterSyntaxUtilities.GetScopedKind(parameter)));
         }

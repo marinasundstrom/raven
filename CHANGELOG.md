@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed lost default values on delegate parameters. Calls can omit trailing
+  optional arguments, and .NET consumers can read the defaults on `Invoke`.
+
 - Fixed crashes on untyped delegate parameters. Namespace and nested
   delegates now agree on writable `ref` and `out` parameters and retain
   invalid `scoped` diagnostics after symbol queries.

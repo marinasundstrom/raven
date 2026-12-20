@@ -35,28 +35,41 @@ internal open partial class TypeMemberBinder {
             "delegate", owner.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat), diagnostics)
 
         // A discovery query can create the runtime members before diagnostics are enabled.
-        let invoke = GetOrCreateDelegateInvoke(owner, declaration, binder)
+        let invoke = GetOrCreateDelegateInvoke(owner, declaration, binder, out let reused)
         ValidateDelegateSignatureAccessibility(owner, declaration, invoke, diagnostics)
         let syntax = declaration.ParameterList.Parameters
+        var seenOptional = false
         for i in 0..syntax.Count {
             let parameter = syntax[i]
             if parameter.TypeAnnotation is null {
                 DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(diagnostics, parameter.Identifier.ValueText, parameter.Identifier.GetLocation())
             }
-            if invoke.Parameters[i].ScopedKind == ScopedKind.ScopedValue {
-                ParameterSyntaxUtilities.GetScopedKind(parameter, invoke.Parameters[i].Type, diagnostics)
+            let bound = invoke.Parameters[i]
+            if bound.ScopedKind == ScopedKind.ScopedValue {
+                ParameterSyntaxUtilities.GetScopedKind(parameter, bound.Type, diagnostics)
+            }
+
+            // Replay diagnostics from discovery without reevaluating valid defaults.
+            if reused {
+                if bound.HasExplicitDefaultValue {
+                    seenOptional = true
+                } else if seenOptional || parameter.DefaultValue is not null {
+                    ParameterDefaults.Process(parameter, bound.Type, bound.Name, diagnostics, ref seenOptional, binder)
+                }
             }
         }
     }
 
     private static func GetOrCreateDelegateInvoke(owner: SourceNamedTypeSymbol, declaration: DelegateDeclarationSyntax,
-        binder: DelegateDeclarationBinder) -> MethodSymbol {
+        binder: DelegateDeclarationBinder, out reused: bool) -> MethodSymbol {
+        reused = true
         for member in owner.GetDeclaredMembersWithoutEnsuring("Invoke") {
             if let existing: MethodSymbol = member {
                 return existing
             }
         }
 
+        reused = false
         let compilation = binder.Compilation!
         let unitType = compilation.GetSpecialType(SpecialType.System_Unit)
         let ns = owner.ContainingNamespace
@@ -81,6 +94,7 @@ internal open partial class TypeMemberBinder {
             declaredAccessibility: Accessibility.Public)
         let syntax = declaration.ParameterList.Parameters
         let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntax.Count)
+        var seenOptional = false
         for parameter in syntax {
             let name = parameter.Identifier.ValueText
             let refKind = ParameterSyntaxUtilities.GetRefKind(parameter)
@@ -90,8 +104,10 @@ internal open partial class TypeMemberBinder {
                 compilation.ErrorTypeSymbol
             }
             let type = VariadicParameters.Normalize(compilation, parameter, declared, name, binder.Diagnostics, out let isVarParams)
+            let value = ParameterDefaults.Process(parameter, type, name, binder.Diagnostics, ref seenOptional, binder)
             parameters.Add(SourceParameterSymbol(name, type, invoke, owner, ns,
                 [parameter.GetLocation()], [parameter.GetReference()], refKind,
+                value.HasExplicitDefaultValue, value.ExplicitDefaultValue,
                 isMutable: refKind is RefKind.Ref or RefKind.Out, isVarParams: isVarParams,
                 scopedKind: ParameterSyntaxUtilities.GetScopedKind(parameter)))
         }
