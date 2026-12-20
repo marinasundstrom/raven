@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private func GetFunctionExpressionRebindRoot(functionExpression: FunctionExpressionSyntax) -> SyntaxNode {
+        // A transferred span can now identify a different method's statement.
+        // Only the function itself or one of its ancestors can be its binding root.
+        if Compilation.TryGetFunctionExpressionRebindRootDescriptor(functionExpression, out let cached) &&
+            cached.Span.Contains(functionExpression.Span) {
+            var current: SyntaxNode? = functionExpression
+            while let node: SyntaxNode = current {
+                if node.Kind == cached.Kind && node.Span == cached.Span {
+                    return node
+                }
+                current = node.Parent
+            }
+        }
+
+        let root = FindFunctionExpressionRebindRoot(functionExpression)
+        Compilation.StoreFunctionExpressionRebindRootDescriptor(functionExpression,
+            Compilation.FunctionExpressionRebindRootDescriptor(root.Span, root.Kind))
+        return root
+    }
+
+    private static func FindFunctionExpressionRebindRoot(functionExpression: FunctionExpressionSyntax) -> SyntaxNode {
+        var enclosingExpression: ExpressionSyntax? = null
+        var child: SyntaxNode = functionExpression
+        while let current: SyntaxNode = child.Parent {
+            // The path to an argument passes through the argument list. A lambda
+            // in the receiver does not need the invocation's argument context.
+            if current is InvocationExpressionSyntax invocation && IsSameSyntaxNode(child, invocation.ArgumentList) {
+                return GetInvocationArgumentFunctionExpressionRebindRoot(invocation)
+            }
+
+            // Stay inside the executable body of an expression-bodied declaration.
+            if current is FunctionStatementSyntax or BaseMethodDeclarationSyntax {
+                break
+            }
+            if let statement: StatementSyntax = current {
+                return statement
+            }
+            if enclosingExpression is null && current is not FunctionExpressionSyntax && current is ExpressionSyntax expression {
+                enclosingExpression = expression
+            }
+            child = current
+        }
+
+        return enclosingExpression ?? functionExpression
+    }
+
+    private static func GetInvocationArgumentFunctionExpressionRebindRoot(invocation: InvocationExpressionSyntax) -> SyntaxNode {
+        if invocation.Parent is InfixOperatorExpressionSyntax { OperatorToken: { Kind: SyntaxKind.PipeToken } } pipe &&
+            object.ReferenceEquals(pipe.Right, invocation) {
+            return pipe
+        }
+
+        var root = invocation
+        while root.Parent is MemberAccessExpressionSyntax member && IsSameSyntaxNode(member.Expression, root) &&
+            member.Parent is InvocationExpressionSyntax chained && IsSameSyntaxNode(chained.Expression, member) {
+            root = chained
+        }
+
+        var ancestor = root.Parent
+        while let current: SyntaxNode = ancestor {
+            if current is FunctionExpressionSyntax or FunctionStatementSyntax or BaseMethodDeclarationSyntax {
+                break
+            }
+            if let statement: StatementSyntax = current {
+                return statement
+            }
+            ancestor = current.Parent
+        }
+
+        return root
+    }
+
+    private static func IsSameSyntaxNode(left: SyntaxNode?, right: SyntaxNode?) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let first: SyntaxNode = left else {
+            return false
+        }
+        let second: SyntaxNode = right else {
+            return false
+        }
+        return first.Kind == second.Kind && first.Span == second.Span && object.ReferenceEquals(first.SyntaxTree, second.SyntaxTree)
+    }
+
+    private static func TryGetEnclosingFunctionExpression(node: SyntaxNode,
+        [NotNullWhen(true)] out enclosingFunctionExpression: FunctionExpressionSyntax?) -> bool {
+        var current = node.Parent
+        while let ancestor: SyntaxNode = current {
+            current = ancestor.Parent
+            let functionExpression: FunctionExpressionSyntax = ancestor else {
+                continue
+            }
+            let body = (functionExpression.Body as SyntaxNode) ?? functionExpression.ExpressionBody
+            if body is SyntaxNode syntax && syntax.Span.Contains(node.Span) {
+                enclosingFunctionExpression = functionExpression
+                return true
+            }
+        }
+
+        enclosingFunctionExpression = null
+        return false
+    }
+
+    internal func GetFunctionExpressionRebindRootDescriptorForTesting(functionExpression: FunctionExpressionSyntax) -> Compilation.FunctionExpressionRebindRootDescriptor {
+        let root = GetFunctionExpressionRebindRoot(functionExpression)
+        return Compilation.FunctionExpressionRebindRootDescriptor(root.Span, root.Kind)
+    }
+}

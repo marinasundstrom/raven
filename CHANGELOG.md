@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed incremental lambda binding after an edit moves a method. A statement
+  at the lambda's old position in another method can no longer supply its
+  binding context.
+
 - Fixed semantic queries reporting a lambda's provisional return type as
   the type of the lambda itself. Looking up a callback parameter in a chained
   call now works before querying the receiver or collecting diagnostics.

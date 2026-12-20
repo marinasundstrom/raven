@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda binding roots and reject unrelated transferred spans (2026-12-20)
+
+The regression moved an unchanged lambda and put another method's statement
+at its previous span. The C# baseline selected [227..281] instead of
+[366..420]. Both sources now validate the cached root on the lambda's
+ancestor chain and recompute it on a miss. The parent walk also identifies
+argument-list membership without searching every argument subtree.
+
+All 162 baseline tests and the added regression passed on .NET in C# and
+in a temporary hybrid host with 63 semantic-model methods routed through
+Raven. The Raven assembly passed IL verification and all 7,426 C# parity
+tests passed. These checks do not exercise a native neoCLR host.
+
 ## Port local declaration queries and share binder completeness checks (2026-12-20)
 
 Ported shallow and stable lookup, contextual retries and canonical local

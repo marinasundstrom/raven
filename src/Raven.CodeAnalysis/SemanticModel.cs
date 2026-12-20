@@ -8094,16 +8094,6 @@ public partial class SemanticModel : MacroLoweringServices
         return info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty;
     }
 
-    private static bool IsSameSyntaxNode(SyntaxNode? left, SyntaxNode? right)
-    {
-        return ReferenceEquals(left, right) ||
-               left is not null &&
-               right is not null &&
-               left.Kind == right.Kind &&
-               left.Span == right.Span &&
-               ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
-    }
-
     internal bool TryGetNodeInterestSymbolInfo(SyntaxNode node, out SymbolInfo info)
     {
         info = default;
@@ -12984,169 +12974,6 @@ public partial class SemanticModel : MacroLoweringServices
         };
     }
 
-    private SyntaxNode GetFunctionExpressionRebindRoot(FunctionExpressionSyntax functionExpression)
-    {
-        if (Compilation.TryGetFunctionExpressionRebindRootDescriptor(functionExpression, out var cachedDescriptor) &&
-            TryResolveFunctionExpressionRebindRootDescriptor(functionExpression.SyntaxTree.GetRoot(), cachedDescriptor, out var cachedRoot))
-        {
-            return cachedRoot;
-        }
-
-        ExpressionSyntax? enclosingExpression = null;
-
-        for (var current = functionExpression.Parent; current is not null; current = current.Parent)
-        {
-            if (current is FunctionExpressionSyntax)
-                continue;
-
-            if (current is InvocationExpressionSyntax invocation &&
-                IsFunctionExpressionInvocationArgument(functionExpression, invocation))
-            {
-                var rebindRoot = GetInvocationArgumentFunctionExpressionRebindRoot(invocation);
-                Compilation.StoreFunctionExpressionRebindRootDescriptor(
-                    functionExpression,
-                    new Compilation.FunctionExpressionRebindRootDescriptor(rebindRoot.Span, rebindRoot.Kind));
-                return rebindRoot;
-            }
-
-            // Binding a function declaration registers its signature, not its
-            // executable body. Keep an arrow-body expression inside that scope.
-            if (current is FunctionStatementSyntax or BaseMethodDeclarationSyntax)
-                break;
-
-            if (current is StatementSyntax statement)
-            {
-                Compilation.StoreFunctionExpressionRebindRootDescriptor(
-                    functionExpression,
-                    new Compilation.FunctionExpressionRebindRootDescriptor(statement.Span, statement.Kind));
-                return statement;
-            }
-
-            if (enclosingExpression is null && current is ExpressionSyntax expression)
-                enclosingExpression = expression;
-        }
-
-        var root = (SyntaxNode?)enclosingExpression ?? functionExpression;
-        Compilation.StoreFunctionExpressionRebindRootDescriptor(
-            functionExpression,
-            new Compilation.FunctionExpressionRebindRootDescriptor(root.Span, root.Kind));
-        return root;
-    }
-
-    private static SyntaxNode GetInvocationArgumentFunctionExpressionRebindRoot(InvocationExpressionSyntax invocation)
-    {
-        if (invocation.Parent is InfixOperatorExpressionSyntax
-            {
-                OperatorToken.Kind: SyntaxKind.PipeToken
-            } pipeExpression &&
-            ReferenceEquals(pipeExpression.Right, invocation))
-        {
-            return pipeExpression;
-        }
-
-        SyntaxNode root = invocation;
-        for (var current = invocation; current.Parent is not null;)
-        {
-            if (current.Parent is MemberAccessExpressionSyntax memberAccess &&
-                IsSameSyntaxNode(memberAccess.Expression, current) &&
-                memberAccess.Parent is InvocationExpressionSyntax chainedInvocation &&
-                IsSameSyntaxNode(chainedInvocation.Expression, memberAccess))
-            {
-                root = chainedInvocation;
-                current = chainedInvocation;
-                continue;
-            }
-
-            break;
-        }
-
-        for (var current = root.Parent; current is not null; current = current.Parent)
-        {
-            if (current is FunctionExpressionSyntax)
-                break;
-
-            // Binding a function declaration registers its signature, not its
-            // executable body. Keep an arrow-body expression inside that scope.
-            if (current is FunctionStatementSyntax or BaseMethodDeclarationSyntax)
-                break;
-
-            if (current is StatementSyntax statement)
-                return statement;
-        }
-
-        return root;
-    }
-
-    private static bool IsFunctionExpressionInvocationArgument(
-        FunctionExpressionSyntax functionExpression,
-        InvocationExpressionSyntax invocation)
-    {
-        return invocation.ArgumentList.Arguments.Any(argument =>
-            argument.Expression.DescendantNodesAndSelf().Contains(functionExpression, ReferenceEqualityComparer.Instance));
-    }
-
-    private static SyntaxNode GetCallableExpressionRebindRoot(SyntaxNode functionSyntax)
-    {
-        ExpressionSyntax? enclosingExpression = null;
-
-        for (var current = functionSyntax.Parent; current is not null; current = current.Parent)
-        {
-            if (current is FunctionExpressionSyntax)
-                continue;
-
-            // Binding a function declaration registers its signature, not its
-            // executable body. Keep an arrow-body expression inside that scope.
-            if (current is FunctionStatementSyntax or BaseMethodDeclarationSyntax)
-                break;
-
-            if (current is StatementSyntax statement)
-                return statement;
-
-            if (enclosingExpression is null && current is ExpressionSyntax expression)
-                enclosingExpression = expression;
-        }
-
-        return (SyntaxNode?)enclosingExpression ?? functionSyntax;
-    }
-
-    private static bool TryResolveFunctionExpressionRebindRootDescriptor(
-        SyntaxNode treeRoot,
-        Compilation.FunctionExpressionRebindRootDescriptor descriptor,
-        out SyntaxNode root)
-    {
-        var candidate = treeRoot.FindNode(descriptor.Span, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
-        {
-            if (current.Kind == descriptor.Kind && current.Span == descriptor.Span)
-            {
-                root = current;
-                return true;
-            }
-        }
-
-        root = null!;
-        return false;
-    }
-
-    private static bool TryGetEnclosingFunctionExpression(SyntaxNode node, out FunctionExpressionSyntax enclosingFunctionExpression)
-    {
-        for (var current = node.Parent; current is not null; current = current.Parent)
-        {
-            if (current is not FunctionExpressionSyntax functionExpression)
-                continue;
-
-            var body = (SyntaxNode?)functionExpression.Body ?? functionExpression.ExpressionBody;
-            if (body is not null && body.Span.Contains(node.Span))
-            {
-                enclosingFunctionExpression = functionExpression;
-                return true;
-            }
-        }
-
-        enclosingFunctionExpression = null!;
-        return false;
-    }
-
     internal bool TryGetContextualBoundFunctionExpression(
         FunctionExpressionSyntax functionExpression,
         out BoundFunctionExpression boundFunction)
@@ -13219,13 +13046,6 @@ public partial class SemanticModel : MacroLoweringServices
             return new Compilation.ExecutableOwnerDescriptor(node.Span, node.Kind);
 
         return new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind);
-    }
-
-    internal Compilation.FunctionExpressionRebindRootDescriptor GetFunctionExpressionRebindRootDescriptorForTesting(
-        FunctionExpressionSyntax functionExpression)
-    {
-        var root = GetFunctionExpressionRebindRoot(functionExpression);
-        return new Compilation.FunctionExpressionRebindRootDescriptor(root.Span, root.Kind);
     }
 
     internal NodeInterestSymbolDescriptor? GetNodeInterestSymbolDescriptorForTesting(SyntaxNode node)

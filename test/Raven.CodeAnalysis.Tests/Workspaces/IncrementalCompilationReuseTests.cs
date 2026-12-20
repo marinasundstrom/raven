@@ -2737,6 +2737,56 @@ public sealed class IncrementalCompilationReuseTests
         updatedDescriptor.ShouldBe(initialDescriptor);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void FunctionExpressionRebindRoot_MovedLambdaIgnoresAnotherStatementAtItsOldSpan()
+    {
+        const string source = """
+            class Edited {
+                func Pad() -> int { 1 }
+                func Before(value: int) -> int {
+                    let projection = func item: int -> int => item + value
+                    return projection(value)
+                }
+                func Stable(value: int) -> int {
+                    let projection = func item: int -> int => item + value
+                    return projection(value)
+                }
+            }
+            """;
+        var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+        var projectId = workspace.AddProject("test", compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            targetFramework: TestMetadataReferences.TargetFramework);
+        var project = workspace.CurrentSolution.GetProject(projectId)!;
+        foreach (var reference in TestMetadataReferences.Default)
+            project = project.AddMetadataReference(reference);
+        var document = project.AddDocument("edited.rav", SourceText.From(source), "/tmp/edited.rav");
+        workspace.TryApplyChanges(document.Project.Solution);
+
+        var initial = workspace.GetCompilation(projectId);
+        var tree = initial.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
+        var function = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Last();
+        var original = initial.GetSemanticModel(tree).GetFunctionExpressionRebindRootDescriptorForTesting(function);
+        Assert.Equal(SyntaxKind.LocalDeclarationStatement, original.Kind);
+
+        // Move Before's declaration onto Stable's old span without editing either method.
+        var shift = source.IndexOf("func Stable", System.StringComparison.Ordinal) -
+            source.IndexOf("func Before", System.StringComparison.Ordinal);
+        var changed = source.Insert(source.IndexOf("1 }", System.StringComparison.Ordinal), new string(' ', shift));
+        workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(document.Id, SourceText.From(changed)));
+        var updated = workspace.GetCompilation(projectId);
+        var updatedTree = updated.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
+        var functions = updatedTree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().ToArray();
+        Assert.Equal(2, functions.Length);
+        Assert.Equal(original.Span, functions[0].FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span);
+        Assert.True(updated.HasTransferredFunctionExpressionRebindRootDescriptorForTesting(functions[1]));
+
+        var model = updated.GetSemanticModel(updatedTree);
+        var expected = functions[1].FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span;
+        var descriptor = model.GetFunctionExpressionRebindRootDescriptorForTesting(functions[1]);
+        Assert.Equal(expected, descriptor.Span);
+        Assert.Equal(descriptor, model.GetFunctionExpressionRebindRootDescriptorForTesting(functions[1]));
+    }
+
     [Fact]
     public void WorkspaceCompilation_ReusesFunctionExpressionRebindRootDescriptors_ForMatchedExecutableOwnersInChangedSyntaxTree()
     {

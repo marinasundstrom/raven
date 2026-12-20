@@ -18,6 +18,12 @@ tree or a matched executable owner. Detached syntax nodes have no tree
 identity and cannot read or publish these descriptors. Callers continue to
 use the ordinary semantic model queries for attached nodes.
 
+For a lambda, a cached binding root must match the lambda itself or one
+of its ancestors in the current tree. An edit can move a method and leave a
+statement of the same kind at its old position. If the cached span and kind
+do not match the current ancestor chain, the model finds the binding context
+again and records its current span.
+
 ---
 
 ## Recursive type resolution
