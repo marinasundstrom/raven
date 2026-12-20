@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port storage validation and reject nested arrays of ref-like elements (2026-12-20)
+
+Both binders now check array elements while walking storage components
+for generic constraints. Nullable and generic wrappers previously hid
+invalid array elements from RAV2812. Constraint failures still retain the
+resolved signature. Field validation and static storage checks are ported
+alongside the component walk.
+
+The .NET 11 baseline passed 175 cases. Nullable and generic wrappers failed
+the new diagnostic cases before the fix. Both hosts passed the same 178
+focused and 7,444 parity cases, including neoCLR storage identity queries.
+The temporary hybrid harness passed the C# binder as an explicit receiver
+to the IL-verified Raven storage methods. The first run exposed inconsistent
+access on a virtual getter in the test copy. The corrected harness grants
+access consistently across overrides. Production accessibility is unchanged.
+No native neoCLR execution or standalone self-build was performed.
+
 ## Port field and constant declaration binding (2026-12-20)
 
 Both implementations bind the single field declarator, infer or check

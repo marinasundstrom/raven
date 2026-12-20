@@ -13,6 +13,12 @@ underlying failure at the nested type that caused it. For example, given
 specifies that two type arguments are required. The enclosing type argument
 does not add a second diagnostic for the same failure.
 
+When binding storage annotations, the compiler validates array elements
+inside nullable types and generic arguments as well as at the outermost
+level. A ref-like array element produces `RAV2812` and an error type for
+the storage location. Generic constraint diagnostics alone preserve the
+resolved signature so later source declarations can complete it.
+
 Incremental binding looks for a current result before consulting a reused
 tree or a matched executable owner. Detached syntax nodes have no tree
 identity and cannot read or publish these descriptors. Callers continue to

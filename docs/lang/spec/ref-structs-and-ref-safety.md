@@ -19,6 +19,11 @@ on every declaration of a partial struct. Source-declared ref structs follow
 the same storage, capture, generic-argument, async, and iterator restrictions as
 ref-like types imported from .NET.
 
+An array cannot store ref-like elements. This restriction applies wherever
+the array occurs in a storage type. For example, `Span<int>[]`,
+`Span<int>[]?` and `List<Span<int>[]>` all produce `RAV2812`. Making the array
+reference nullable does not change where its elements live.
+
 `readonly ref struct` additionally prevents mutable instance storage. Instance
 fields must use `readonly`, and property storage must use `val` rather than
 `var`. Partial declarations must agree on both modifiers.

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing `RAV2812` diagnostics for arrays of ref-like elements nested
+  inside nullable storage types and generic arguments.
+
 - Fixed generic extension accessors retaining the container’s type parameters
   inside tuple receivers. The receiver now uses the accessor’s type parameters
   and preserves tuple element names.

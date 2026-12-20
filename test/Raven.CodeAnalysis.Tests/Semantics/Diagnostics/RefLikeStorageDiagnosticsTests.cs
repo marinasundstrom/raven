@@ -52,11 +52,15 @@ public sealed class RefLikeStorageDiagnosticsTests : DiagnosticTestBase
         verifier.Verify();
     }
 
-    [Fact]
-    public void RefLikeType_CannotBeUsedAsArrayElement()
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System.Span<int>[]")]
+    [InlineData("System.Span<int>[]?")]
+    [InlineData("System.Collections.Generic.List<System.Span<int>[]>")]
+    [InlineData("System.Span<int>[][]")]
+    public void RefLikeType_CannotBeUsedAsArrayElement(string type)
     {
-        const string code = """
-        func Consume(values: System.Span<int>[]) -> unit {}
+        var code = $$"""
+        func Consume(values: {{type}}) -> unit {}
         """;
 
         var verifier = CreateVerifier(code, [
