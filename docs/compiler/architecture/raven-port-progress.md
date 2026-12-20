@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member modifiers and diagnostic names (2026-12-20)
+
+Matching member binder partials now handle declaration modifiers, default
+accessibility, interface dispatch flags and member diagnostic names.
+The abstract-member check formats the generic owner once and only on its
+error path. The override flag is input-only. Removed an unused variance
+helper and kept existing modifier recovery behavior.
+
+The baseline passed 150 tests. Seven new diagnostic cases passed before
+and after translation. The .NET 11 build and IL verification passed.
+A temporary hybrid used the Raven member binder as a base for its C#
+counterpart and forwarded the translated methods. It passed the same
+201 focused cases and 7,444 parity cases by name as C#. Target selection
+with host references does not establish native neoCLR execution.
+
 ## Port inherited method matching and align generic hiding diagnostics (2026-12-20)
 
 The C# and Raven member binders compare generic arity and substitute type

@@ -202,16 +202,13 @@ internal partial class TypeMemberBinder : Binder
         ValidateInheritanceModifiers(
             ref isAbstract,
             ref isVirtual,
-            ref isOverride,
+            isOverride,
             ref isSealed,
             isStatic,
             propertyName,
             identifierToken.GetLocation());
 
-        ValidateAbstractMemberInNonAbstractType(
-            isAbstract,
-            GetMemberDisplayName(propertyName),
-            identifierToken.GetLocation());
+        ValidateAbstractMemberInNonAbstractType(isAbstract, propertyName, identifierToken.GetLocation());
 
         if (isSealed && !isOverride && _containingType.TypeKind != TypeKind.Interface)
         {

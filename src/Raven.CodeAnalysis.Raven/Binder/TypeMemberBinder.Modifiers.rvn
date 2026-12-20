@@ -1,0 +1,158 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private val IsExtensionContainer: bool => _extensionReceiverTypeSyntax is not null &&
+        _containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true }
+
+    private val IsNamespaceMembersContainer: bool => _containingType is SynthesizedNamespaceMembersClassSymbol
+
+    private func GetDefaultMemberAccessibility() -> Accessibility =>
+        if IsNamespaceMembersContainer then Accessibility.Internal else Accessibility.Public
+
+    private func ReportRedundantPublicModifierIfNeeded(modifiers: SyntaxTokenList) -> () {
+        for modifier in modifiers {
+            if modifier.Kind != SyntaxKind.PublicKeyword {
+                continue
+            }
+
+            DiagnosticBagExtensions.ReportPublicModifierRedundant(_diagnostics, modifier.GetLocation())
+            break
+        }
+    }
+
+    private func ReportOpenMemberModifier(modifiers: SyntaxTokenList, memberKind: string, memberName: string) -> () {
+        for modifier in modifiers {
+            if modifier.IsKind(SyntaxKind.OpenKeyword) {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(
+                    _diagnostics, "open", memberKind, memberName, modifier.GetLocation())
+            }
+        }
+    }
+
+    private func ReportMemberHidingIfNeeded(hiddenMember: Symbol?, memberName: string,
+        hasNewModifier: bool, location: Location) -> () {
+        if hasNewModifier {
+            return
+        }
+
+        if let hidden: Symbol = hiddenMember {
+            DiagnosticBagExtensions.ReportMemberHidesInheritedMember(_diagnostics, GetMemberDisplayName(memberName),
+                GetMemberDisplayName(hidden.ContainingType, hidden.Name), location)
+        }
+    }
+
+    private static func ResolveExplicitInterfaceIdentifier(identifier: SyntaxToken,
+        explicitInterfaceSpecifier: ExplicitInterfaceSpecifierSyntax?) -> SyntaxToken {
+        if identifier.Kind == SyntaxKind.None && explicitInterfaceSpecifier is ExplicitInterfaceSpecifierSyntax specifier {
+            return specifier.Identifier
+        }
+
+        return identifier
+    }
+
+    private func GetMemberDisplayName(memberName: string) -> string =>
+        GetMemberDisplayName(_containingType, memberName)
+
+    private static func GetMemberDisplayName(owner: NamedTypeSymbol?, memberName: string) -> string {
+        return if let type: NamedTypeSymbol = owner {
+            "${type.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat)}.${memberName}"
+        } else {
+            memberName
+        }
+    }
+
+    private static func GetMethodKindDisplay(methodKind: MethodKind) -> string {
+        return methodKind match {
+            MethodKind.Constructor => "constructor"
+            MethodKind.UserDefinedOperator => "operator"
+            _ => "method"
+        }
+    }
+
+    private func ValidateAbstractMemberInNonAbstractType(isAbstract: bool, memberName: string, location: Location) -> () {
+        if !isAbstract || _containingType.TypeKind != TypeKind.Class || _containingType.IsAbstract {
+            return
+        }
+
+        let typeName = _containingType.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat)
+        DiagnosticBagExtensions.ReportAbstractMemberInNonAbstractType(
+            _diagnostics, "${typeName}.${memberName}", typeName, location)
+    }
+
+    private func ReportInstanceMemberInStaticTypeIfNeeded(isStaticMember: bool, memberName: string, location: Location) -> () {
+        if !_containingType.IsStatic || isStaticMember {
+            return
+        }
+
+        DiagnosticBagExtensions.ReportStaticClassCannotContainInstanceMember(_diagnostics,
+            _containingType.ToDisplayStringKeywordAware(TypeNameDiagnosticFormat), memberName, location)
+    }
+
+    private func ReportPartialModifierNotSupported(modifiers: SyntaxTokenList, memberKind: string, memberName: string) -> () {
+        for modifier in modifiers {
+            if modifier.IsKind(SyntaxKind.PartialKeyword) {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(
+                    _diagnostics, "partial", memberKind, memberName, modifier.GetLocation())
+            }
+        }
+    }
+
+    private func ReportInvalidNamespaceMemberModifiers(modifiers: SyntaxTokenList, memberKind: string,
+        memberName: string, allowExtern: bool = false) -> () {
+        for modifier in modifiers {
+            if modifier.Kind is SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword ||
+                (allowExtern && modifier.IsKind(SyntaxKind.ExternKeyword)) {
+                continue
+            }
+
+            DiagnosticBagExtensions.ReportModifierNotValidOnMember(
+                _diagnostics, modifier.Text, "top-level ${memberKind}", memberName, modifier.GetLocation())
+        }
+    }
+
+    private static func HasFileScopeModifier(modifiers: SyntaxTokenList) -> bool =>
+        modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.FileprivateKeyword)
+
+    private func ValidateInterfaceMemberAccessibility(accessibility: Accessibility, hasBody: bool,
+        isStatic: bool, isAbstract: bool, ref isVirtual: bool, isSealed: bool, name: string, location: Location) -> () {
+        if _containingType.TypeKind != TypeKind.Interface {
+            return
+        }
+
+        if accessibility == Accessibility.Private {
+            if !hasBody || isAbstract || isVirtual || isSealed {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "private", "interface member", name, location)
+            }
+            isVirtual = false
+        } else if !isStatic && hasBody && !isAbstract && !isSealed {
+            isVirtual = true
+        }
+    }
+
+    private func ValidateInheritanceModifiers(ref isAbstract: bool, ref isVirtual: bool, isOverride: bool,
+        ref isSealed: bool, isStatic: bool, memberName: string, location: Location) -> () {
+        if isVirtual && isOverride {
+            DiagnosticBagExtensions.ReportInvalidMemberModifierCombination(_diagnostics, memberName, "virtual", "override", location)
+            isVirtual = false
+        }
+
+        if isAbstract && isVirtual {
+            DiagnosticBagExtensions.ReportInvalidMemberModifierCombination(_diagnostics, memberName, "abstract", "virtual", location)
+            isVirtual = false
+        }
+
+        if isAbstract && isSealed {
+            DiagnosticBagExtensions.ReportInvalidMemberModifierCombination(_diagnostics, memberName, "abstract", "sealed", location)
+            isSealed = false
+        }
+
+        if isAbstract && isStatic && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportInvalidMemberModifierCombination(_diagnostics, memberName, "abstract", "static", location)
+            isAbstract = false
+        }
+    }
+}
