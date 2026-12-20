@@ -29,7 +29,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private ISemanticDataLoader? _semanticDataLoader;
     private GlobalBinder _globalBinder;
     private ErrorTypeSymbolImplementation _errorTypeSymbol;
-    private NullTypeSymbol _nullTypeSymbol;
+    private NullTypeSymbol? _nullTypeSymbol;
     private UnitTypeSymbol? _unitTypeSymbol;
     private int _sourceNamespaceLookupDeclarationCompletionSuppression;
     private readonly object _declarationGate = new();
@@ -242,7 +242,18 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         return new ErrorTypeSymbolImplementation("Error", GlobalNamespace, [], []);
     }
 
-    public TypeSymbol NullTypeSymbol => _nullTypeSymbol ??= new NullTypeSymbol(this);
+    public TypeSymbol NullTypeSymbol
+    {
+        get
+        {
+            if (Volatile.Read(ref _nullTypeSymbol) is { } current)
+                return current;
+
+            var created = new NullTypeSymbol(this);
+            return Interlocked.CompareExchange(ref _nullTypeSymbol, created, null) ?? created;
+        }
+    }
+
     public NamedTypeSymbol UnitTypeSymbol
     {
         get

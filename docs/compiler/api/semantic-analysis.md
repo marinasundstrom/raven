@@ -655,6 +655,12 @@ that remain partially covered after considering all arms. A later total
 pattern for the same leaf suppresses that warning even if another leaf
 is missing. RAV2100 still identifies the missing case.
 
+`GetMatchExhaustiveness` accepts prefix and postfix match expressions and
+match statements from the model's own syntax tree. A detached node or one
+from a different tree raises `ArgumentException` before binding, even when
+both trees contain identical text. Concurrent queries on one compilation
+share the same `NullTypeSymbol` instance.
+
 Match exhaustiveness queries retain the language's declared-member completeness
 rule for enums. Even with `IgnoreCatchAllPatterns`, an exhaustive result does not
 prove that removing a defensive enum fallback preserves behavior for unnamed

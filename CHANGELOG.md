@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `SemanticModel.GetMatchExhaustiveness` now rejects foreign syntax before
+  binding and identifies the offending match argument. Concurrent requests
+  for a compilation's `NullTypeSymbol` now return the same instance.
+
 - Fixed `SemanticModel.GetCapturedVariables` reporting the enclosing lambda's
   captures for a local function declared inside it.
 

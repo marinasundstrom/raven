@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port match exhaustiveness queries and publish one null symbol per compilation (2026-12-20)
+
+All three match query overloads validate syntax ownership before binding.
+Previously, foreign trees reached a later check that blamed syntaxTree.
+Both compilers now name the public match argument. Compilation supplies
+the evaluator's null type through MatchExhaustivenessServices and uses
+atomic publication to preserve symbol identity under concurrent reads.
+
+The .NET 11 baseline passed 278 focused and 388 adjacent tests. All four
+new cases failed on the original compiler. C# and the IL-verified hybrid
+passed identical sets of 282 focused, 388 adjacent and 7,494 parity tests.
+The hybrid routed the three queries, their common implementation and the
+null type getter through Raven. This did not test a standalone self-build
+or native neoCLR execution.
+
 ## Port capture queries and respect nested local function boundaries (2026-12-20)
 
 A local function inside a lambda reported the enclosing lambda's captures

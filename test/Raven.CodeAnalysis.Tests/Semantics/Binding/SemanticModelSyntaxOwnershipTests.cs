@@ -6,6 +6,48 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelSyntaxOwnershipTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("let value = match true { _ => 1 }", "matchExpression")]
+    [InlineData("let value = true match { _ => 1 }", "matchExpression")]
+    [InlineData("match true { _ => {} }", "matchStatement")]
+    public void MatchQueriesRejectForeignSyntax(string source, string parameter)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var foreign = SyntaxTree.ParseText(source);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+
+        MatchExhaustivenessInfo Query(SyntaxTree input, MatchExhaustivenessOptions options = default)
+        {
+            var match = input.GetRoot().DescendantNodes().Single(node =>
+                node is MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax);
+            return match switch
+            {
+                MatchExpressionSyntax prefix => model.GetMatchExhaustiveness(prefix, options),
+                PostfixMatchExpressionSyntax postfix => model.GetMatchExhaustiveness(postfix, options),
+                MatchStatementSyntax statement => model.GetMatchExhaustiveness(statement, options),
+                _ => throw new InvalidOperationException()
+            };
+        }
+
+        Assert.Throws<ArgumentException>(parameter, () => Query(foreign));
+        Assert.True(Query(tree).IsExhaustive);
+        Assert.False(Query(tree, new MatchExhaustivenessOptions(ignoreCatchAllPatterns: true)).IsExhaustive);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void NullTypeIsCanonicalWithinOneCompilation()
+    {
+        var tree = SyntaxTree.ParseText("let value: string? = null");
+        var compilation = CreateCompilation(tree);
+        compilation.EnsureSetup();
+        var symbols = new TypeSymbol[16];
+        System.Threading.Tasks.Parallel.For(0, symbols.Length, index => symbols[index] = compilation.NullTypeSymbol);
+        Assert.All(symbols, symbol => Assert.Same(compilation.NullTypeSymbol, symbol));
+        Assert.NotSame(compilation.NullTypeSymbol, CreateCompilation(tree).NullTypeSymbol);
+    }
+
     [Fact]
     public void AuthoritativeSemanticQueries_RejectNodesFromAnotherSyntaxTree()
     {

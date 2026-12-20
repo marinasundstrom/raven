@@ -10,22 +10,24 @@ public partial class SemanticModel
     public MatchExhaustivenessInfo GetMatchExhaustiveness(
         MatchExpressionSyntax matchExpression,
         MatchExhaustivenessOptions options = default)
-        => GetMatchExhaustivenessCore(matchExpression, options);
+        => GetMatchExhaustivenessCore(matchExpression, options, nameof(matchExpression));
 
     public MatchExhaustivenessInfo GetMatchExhaustiveness(
         PostfixMatchExpressionSyntax matchExpression,
         MatchExhaustivenessOptions options = default)
-        => GetMatchExhaustivenessCore(matchExpression, options);
+        => GetMatchExhaustivenessCore(matchExpression, options, nameof(matchExpression));
 
     public MatchExhaustivenessInfo GetMatchExhaustiveness(
         MatchStatementSyntax matchStatement,
         MatchExhaustivenessOptions options = default)
-        => GetMatchExhaustivenessCore(matchStatement, options);
+        => GetMatchExhaustivenessCore(matchStatement, options, nameof(matchStatement));
 
     private MatchExhaustivenessInfo GetMatchExhaustivenessCore(
         SyntaxNode matchSyntax,
-        MatchExhaustivenessOptions options)
+        MatchExhaustivenessOptions options,
+        string parameterName)
     {
+        ValidateSyntaxNode(matchSyntax, parameterName);
         using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
 
         var evaluator = new MatchExhaustivenessEvaluator(Compilation, node => TryGetCachedBoundNode(node) ?? GetBoundNode(node));
