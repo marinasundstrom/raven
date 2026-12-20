@@ -658,8 +658,7 @@ internal static class AsyncLowerer
         private int _nextAwaitResultId;
         private int _nextAwaiterLocalId;
         private readonly Stack<BoundBlockStatement> _tryBlocks = new();
-        private readonly List<LocalSymbol> _activeDisposables = new();
-        private readonly DisposalScopeIndex _disposalScopes = new();
+        private readonly AsyncDisposalScopes _disposalScopes = new();
         private readonly Dictionary<BoundBlockStatement, BoundBlockStatement> _blockMap = new(ReferenceEqualityComparer.Instance);
 
         public AwaitLoweringRewriter(
@@ -712,8 +711,7 @@ internal static class AsyncLowerer
             if (body is null)
                 throw new ArgumentNullException(nameof(body));
 
-            _disposalScopes.VisitBlockStatement(body);
-            _hoistableLocals = AwaitCaptureWalker.Analyze(body, out var declarationOrder);
+            _hoistableLocals = AwaitCaptureWalker.Analyze(body, out var declarationOrder, _disposalScopes);
 
             foreach (var local in declarationOrder)
                 AddHoistedLocal(local);
@@ -753,8 +751,8 @@ internal static class AsyncLowerer
             bool appendDisposeStatements)
         {
             var statements = new List<BoundStatement>();
-            var disposalDepth = _activeDisposables.Count;
-            _activeDisposables.AddRange(node.LocalsToDispose);
+            var disposalDepth = _disposalScopes.Count;
+            _disposalScopes.Enter(node.LocalsToDispose);
 
             foreach (var statement in node.Statements)
             {
@@ -773,7 +771,7 @@ internal static class AsyncLowerer
             if (appendDisposeStatements)
                 AppendScopeCleanup(statements, disposalDepth);
 
-            _activeDisposables.RemoveRange(disposalDepth, _activeDisposables.Count - disposalDepth);
+            _disposalScopes.Exit(node.LocalsToDispose);
             var localsToDispose = FilterLocalsToDispose(node.LocalsToDispose);
             var rewrittenBlock = new BoundBlockStatement(statements, localsToDispose);
             _blockMap[node] = rewrittenBlock;
@@ -783,18 +781,15 @@ internal static class AsyncLowerer
         // Hoisted resources no longer have an IL local scope. Dispose those whose
         // source scope is left by a jump, and clear their fields so completion or
         // cancellation cleanup cannot dispose them a second time.
-        private void AppendScopeCleanup(List<BoundStatement> statements, int start,
-            ImmutableArray<LocalSymbol> retained = default)
+        private void AppendScopeCleanup(List<BoundStatement> statements, int start)
         {
-            if (_hoistableLocals.Count == 0 || start == _activeDisposables.Count)
+            if (_hoistableLocals.Count == 0 || start == _disposalScopes.Count)
                 return;
 
             var cleanup = new AsyncCleanupLowering(_stateMachine.Compilation, _stateMachine);
-            for (var i = _activeDisposables.Count - 1; i >= start; i--)
+            for (var i = _disposalScopes.Count - 1; i >= start; i--)
             {
-                var local = _activeDisposables[i];
-                if (!retained.IsDefaultOrEmpty && retained.Contains(local))
-                    continue;
+                var local = _disposalScopes.GetLocal(i);
 
                 if (_hoistableLocals.TryGetValue(local, out var dispose) && dispose &&
                     _hoistedLocals.TryGetValue(local, out var field))
@@ -804,11 +799,12 @@ internal static class AsyncLowerer
 
         private List<BoundStatement>? LeavingDisposalScope(LabelSymbol target)
         {
-            if (_activeDisposables.Count == 0 || !_disposalScopes.Labels.TryGetValue(target, out var retained))
+            var depth = _disposalScopes.RetainedDepth(target);
+            if (depth == _disposalScopes.Count || _hoistableLocals.Count == 0)
                 return null;
 
             var statements = new List<BoundStatement>();
-            AppendScopeCleanup(statements, 0, retained);
+            AppendScopeCleanup(statements, depth);
             return statements.Count == 0 ? null : statements;
         }
 
@@ -832,29 +828,6 @@ internal static class AsyncLowerer
             return node.JumpIfTrue
                 ? new BoundIfStatement(condition, transfer)
                 : new BoundIfStatement(condition, new BoundBlockStatement([]), transfer);
-        }
-
-        private sealed class DisposalScopeIndex : BoundTreeWalker
-        {
-            private readonly List<LocalSymbol> _active = new();
-            internal readonly Dictionary<LabelSymbol, ImmutableArray<LocalSymbol>> Labels = new(SymbolEqualityComparer.Default);
-
-            public override void VisitFunctionExpression(BoundFunctionExpression node) { }
-            public override void VisitFunctionStatement(BoundFunctionStatement node) { }
-
-            public override void VisitBlockStatement(BoundBlockStatement node)
-            {
-                var depth = _active.Count;
-                _active.AddRange(node.LocalsToDispose);
-                base.VisitBlockStatement(node);
-                _active.RemoveRange(depth, _active.Count - depth);
-            }
-
-            public override void VisitLabeledStatement(BoundLabeledStatement node)
-            {
-                Labels[node.Label] = _active.ToImmutableArray();
-                base.VisitLabeledStatement(node);
-            }
         }
 
         private ImmutableArray<BoundBlockStatement> GetCurrentGuardPath()

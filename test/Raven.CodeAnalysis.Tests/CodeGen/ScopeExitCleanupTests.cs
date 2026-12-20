@@ -226,6 +226,41 @@ public sealed class ScopeExitCleanupTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public async Task DotNet_AsyncLoopExitsReleaseOnlyTheInnerResourcesBeforeCompletion()
+    {
+        var compilation = Create("""
+            public static async func Run(gate: Task<int>) -> Task<int> {
+                use outer = Resource(1)
+                var i = 0
+                while i < 2 {
+                    use first = Resource(2)
+                    use second = Resource(3)
+                    i = i + await gate
+                    if i == 1 {
+                        continue
+                    }
+                    break
+                }
+                return Record(9)
+            }
+            """, retainedAsyncScopes: true);
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe", throwOnError: true)!;
+        var log = probe.GetMethod("ReadLog")!;
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = (Task<int>)probe.GetMethod("Run")!.Invoke(null, [gate.Task])!;
+        Assert.False(operation.IsCompleted);
+        Assert.Equal(0, log.Invoke(null, null));
+        gate.SetResult(1);
+        Assert.Equal(7, await operation.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(323291, log.Invoke(null, null));
+    }
+
+    [Fact]
     public void RetainedAsyncScopesPermitSynchronousUseCleanup()
     {
         var compilation = Create("""

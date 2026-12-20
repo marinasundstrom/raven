@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
@@ -8,6 +10,70 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class AwaitCaptureWalkerTests
 {
     private readonly NamedTypeSymbol _type = Named("Core", "Example.Value");
+
+    private static LabelSymbol Label(string name)
+    {
+        var label = Make<LabelSymbol>(SymbolKind.Label, name);
+        Set(label, "get_Locations", ImmutableArray<Location>.Empty);
+        Set(label, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
+        return label;
+    }
+
+    private static BoundLabeledStatement Mark(LabelSymbol label) => new(label, new BoundBlockStatement([]));
+
+    [Fact]
+    public void CaptureIndexesJumpsAcrossNestedAndSiblingResourceScopes()
+    {
+        var outer = Local();
+        var inner = Local();
+        var sibling = Local();
+        var outside = Label("outside");
+        var parent = Label("parent");
+        var same = Label("same");
+        var other = Label("other");
+        var scopes = new AsyncDisposalScopes();
+        var body = new BoundBlockStatement([
+            new BoundBlockStatement([
+                Declare(outer),
+                new BoundBlockStatement([Declare(inner), Mark(same), Suspend()], [inner]),
+                new BoundBlockStatement([Mark(other)], [sibling]),
+                Mark(parent)
+            ], [outer]),
+            Mark(outside)
+        ]);
+
+        var captures = AwaitCaptureWalker.Analyze(body, out var order, scopes);
+        Assert.True(captures[outer]);
+        Assert.True(captures[inner]);
+        Assert.Equal(2, order.Length);
+        Assert.Equal(0, scopes.Count);
+        scopes.Enter([outer]);
+        scopes.Enter([inner]);
+        Assert.Same(inner, scopes.GetLocal(1));
+        Assert.Equal(2, scopes.RetainedDepth(same));
+        Assert.Equal(1, scopes.RetainedDepth(parent));
+        Assert.Equal(1, scopes.RetainedDepth(other));
+        Assert.Equal(0, scopes.RetainedDepth(outside));
+        Assert.Equal(2, scopes.RetainedDepth(Label("generated")));
+        scopes.Exit([inner]);
+        Assert.Same(outer, scopes.GetLocal(0));
+        Assert.Equal(1, scopes.RetainedDepth(parent));
+    }
+
+    [Fact]
+    public void HandlerResourcesAreRetainedOnlyWithinTheHandler()
+    {
+        var resource = Local();
+        var inside = Label("inside");
+        var after = Label("after");
+        var handler = new BoundCatchClause(_type, null, null, null, new BoundBlockStatement([Mark(inside)], [resource]));
+        var body = new BoundBlockStatement([new BoundTryStatement(new BoundBlockStatement([]), [handler], null), Mark(after)]);
+        var scopes = new AsyncDisposalScopes();
+        AwaitCaptureWalker.Analyze(body, out _, scopes);
+        scopes.Enter([resource]);
+        Assert.Equal(1, scopes.RetainedDepth(inside));
+        Assert.Equal(0, scopes.RetainedDepth(after));
+    }
 
     [Fact]
     public void CaptureUsesIdentityAndDeclarationOrderAndPreservesDisposal()
@@ -63,7 +129,7 @@ public sealed class AwaitCaptureWalkerTests
         var exception = Local();
         var binding = Local();
         Set(binding, "get_Type", _type);
-        Set(binding, "get_DeclaringSyntaxReferences", System.Collections.Immutable.ImmutableArray<SyntaxReference>.Empty);
+        Set(binding, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
         var pattern = new BoundDeclarationPattern(_type, new BoundSingleVariableDesignator(binding));
         var clause = new BoundCatchClause(_type, exception, pattern, null, new BoundBlockStatement([Suspend()]));
         var region = new BoundTryStatement(new BoundBlockStatement([]), [clause], null);
@@ -79,7 +145,7 @@ public sealed class AwaitCaptureWalkerTests
     {
         var local = Local();
         Set(local, "get_Type", _type);
-        Set(local, "get_DeclaringSyntaxReferences", System.Collections.Immutable.ImmutableArray<SyntaxReference>.Empty);
+        Set(local, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
         var pattern = new BoundDeclarationPattern(_type, new BoundSingleVariableDesignator(local));
         var test = new BoundIsPatternExpression(new BoundDefaultValueExpression(_type), pattern, _type);
         var empty = new BoundBlockStatement([]);

@@ -16,14 +16,19 @@ internal class AwaitCaptureWalker : BoundTreeWalker {
 
     private val _declaredLocals = HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance)
 
-    private init() { }
+    private val _disposals: AsyncDisposalScopes?
+
+    private init(disposals: AsyncDisposalScopes?) {
+        _disposals = disposals
+    }
 
     internal static func Analyze(body: BoundNode) -> ImmutableDictionary<LocalSymbol, bool>
         => Analyze(body, out _)
 
-    internal static func Analyze(body: BoundNode, out declarationOrder: ImmutableArray<LocalSymbol>) -> ImmutableDictionary<LocalSymbol, bool> {
+    internal static func Analyze(body: BoundNode, out declarationOrder: ImmutableArray<LocalSymbol>,
+        disposals: AsyncDisposalScopes? = null) -> ImmutableDictionary<LocalSymbol, bool> {
         ArgumentNullException.ThrowIfNull(body, nameof(body))
-        let walker = AwaitCaptureWalker()
+        let walker = AwaitCaptureWalker(disposals)
         walker.Visit(body)
         let order = ImmutableArray.CreateBuilder<LocalSymbol>(walker._hoisted.Count)
         for local in walker._declarationOrder {
@@ -38,8 +43,15 @@ internal class AwaitCaptureWalker : BoundTreeWalker {
 
     override func VisitBlockStatement(node: BoundBlockStatement) {
         _scopes.Push(Scope(node.LocalsToDispose))
+        _disposals?.Enter(node.LocalsToDispose)
         base.VisitBlockStatement(node)
+        _disposals?.Exit(node.LocalsToDispose)
         _scopes.Pop()
+    }
+
+    override func VisitLabeledStatement(node: BoundLabeledStatement) {
+        _disposals?.Record(node.Label)
+        base.VisitLabeledStatement(node)
     }
 
     override func VisitBlockExpression(node: BoundBlockExpression) {
@@ -113,7 +125,9 @@ internal class AwaitCaptureWalker : BoundTreeWalker {
         if let guard: BoundExpression = node.Guard {
             VisitExpression(guard)
         }
+        _disposals?.Enter(node.Block.LocalsToDispose)
         base.VisitBlockStatement(node.Block)
+        _disposals?.Exit(node.Block.LocalsToDispose)
         _scopes.Pop()
     }
 
@@ -200,5 +214,57 @@ internal class AwaitCaptureWalker : BoundTreeWalker {
         internal func Declare(local: LocalSymbol, isUsing: bool) {
             Pending[local] = isUsing || _disposables?.Contains(local) == true
         }
+    }
+}
+
+// Capture and rewriting share the same stack discipline. Labels in an unchanged
+// scope share one snapshot, independent of how many branches target them.
+internal class AsyncDisposalScopes {
+    private val _labels = Dictionary<LabelSymbol, ImmutableArray<LocalSymbol>>(SymbolEqualityComparer.Default)
+
+    private val _active = List<LocalSymbol>()
+
+    private var _snapshot: ImmutableArray<LocalSymbol> = default
+
+    internal val Count: int => _active.Count
+
+    internal func GetLocal(index: int) -> LocalSymbol => _active[index]
+
+    internal func Enter(locals: ImmutableArray<LocalSymbol>) {
+        if locals.IsDefaultOrEmpty {
+            return
+        }
+
+        _active.AddRange(locals)
+        _snapshot = default
+    }
+
+    internal func Exit(locals: ImmutableArray<LocalSymbol>) {
+        if locals.IsDefaultOrEmpty {
+            return
+        }
+
+        _active.RemoveRange(Count - locals.Length, locals.Length)
+        _snapshot = default
+    }
+
+    internal func Record(label: LabelSymbol) {
+        if _snapshot.IsDefault {
+            _snapshot = _active.ToImmutableArray()
+        }
+        _labels[label] = _snapshot
+    }
+
+    internal func RetainedDepth(target: LabelSymbol) -> int {
+        // A synthesized target outside the source body owns its own cleanup.
+        if Count == 0 || !_labels.TryGetValue(target, out let retained) {
+            return Count
+        }
+
+        var depth = 0
+        while depth < Count && depth < retained.Length && Object.ReferenceEquals(_active[depth], retained[depth]) {
+            depth += 1
+        }
+        return depth
     }
 }

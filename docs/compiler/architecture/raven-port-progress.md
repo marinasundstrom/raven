@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async disposal scopes during await capture (2026-12-20)
+
+Port AsyncDisposalScopes and collect label scopes during await capture,
+removing a separate walk of the body. Reuse snapshots between labels in the
+same scope. Compare the shared prefix by local identity so that jumps keep
+outer resources alive and release exited resources in reverse order. Skip
+building cleanup lists for jumps within the same scope.
+
+Two shared tests cover nested, sibling and catch scopes. A .NET runtime test
+suspends inside a loop, checks that nothing was released before resumption,
+and verifies disposal order through continue, break and completion.
+
+On .NET 11, 75 focused async tests, 32 cleanup tests and 7,030 C# parity
+tests passed. The isolated Raven assembly passed IL verification and all
+237 tests. Native neoCLR execution was not exercised.
+
 ## Async resume paths through rewritten try blocks (2026-12-20)
 
 Move guard remapping into AsyncStateDispatch in C# and Raven. Follow each

@@ -16,14 +16,17 @@ internal sealed class AwaitCaptureWalker : BoundTreeWalker
     private readonly List<LocalSymbol> _declarationOrder = new();
     private readonly HashSet<LocalSymbol> _declaredLocals = new(ReferenceEqualityComparer.Instance);
 
-    private AwaitCaptureWalker() { }
+    private readonly AsyncDisposalScopes? _disposals;
+
+    private AwaitCaptureWalker(AsyncDisposalScopes? disposals) => _disposals = disposals;
 
     internal static ImmutableDictionary<LocalSymbol, bool> Analyze(BoundNode body) => Analyze(body, out _);
 
-    internal static ImmutableDictionary<LocalSymbol, bool> Analyze(BoundNode body, out ImmutableArray<LocalSymbol> declarationOrder)
+    internal static ImmutableDictionary<LocalSymbol, bool> Analyze(BoundNode body, out ImmutableArray<LocalSymbol> declarationOrder,
+        AsyncDisposalScopes? disposals = null)
     {
         ArgumentNullException.ThrowIfNull(body);
-        var walker = new AwaitCaptureWalker();
+        var walker = new AwaitCaptureWalker(disposals);
         walker.Visit(body);
         var order = ImmutableArray.CreateBuilder<LocalSymbol>(walker._hoisted.Count);
         foreach (var local in walker._declarationOrder)
@@ -39,8 +42,16 @@ internal sealed class AwaitCaptureWalker : BoundTreeWalker
     public override void VisitBlockStatement(BoundBlockStatement node)
     {
         _scopes.Push(new Scope(node.LocalsToDispose));
+        _disposals?.Enter(node.LocalsToDispose);
         base.VisitBlockStatement(node);
+        _disposals?.Exit(node.LocalsToDispose);
         _scopes.Pop();
+    }
+
+    public override void VisitLabeledStatement(BoundLabeledStatement node)
+    {
+        _disposals?.Record(node.Label);
+        base.VisitLabeledStatement(node);
     }
 
     public override void VisitBlockExpression(BoundBlockExpression node)
@@ -117,7 +128,9 @@ internal sealed class AwaitCaptureWalker : BoundTreeWalker
             DeclarePatternLocals(pattern);
         if (node.Guard is { } guard)
             VisitExpression(guard);
+        _disposals?.Enter(node.Block.LocalsToDispose);
         base.VisitBlockStatement(node.Block);
+        _disposals?.Exit(node.Block.LocalsToDispose);
         _scopes.Pop();
     }
 
@@ -204,5 +217,55 @@ internal sealed class AwaitCaptureWalker : BoundTreeWalker
 
         internal void Declare(LocalSymbol local, bool isUsing) =>
             Pending[local] = isUsing || _disposables?.Contains(local) == true;
+    }
+}
+
+// Capture and rewriting share the same stack discipline. Labels in an unchanged
+// scope share one snapshot, independent of how many branches target them.
+internal sealed class AsyncDisposalScopes
+{
+    private readonly Dictionary<LabelSymbol, ImmutableArray<LocalSymbol>> _labels = new(SymbolEqualityComparer.Default);
+    private readonly List<LocalSymbol> _active = new();
+    private ImmutableArray<LocalSymbol> _snapshot;
+
+    internal int Count => _active.Count;
+
+    internal LocalSymbol GetLocal(int index) => _active[index];
+
+    internal void Enter(ImmutableArray<LocalSymbol> locals)
+    {
+        if (locals.IsDefaultOrEmpty)
+            return;
+
+        _active.AddRange(locals);
+        _snapshot = default;
+    }
+
+    internal void Exit(ImmutableArray<LocalSymbol> locals)
+    {
+        if (locals.IsDefaultOrEmpty)
+            return;
+
+        _active.RemoveRange(Count - locals.Length, locals.Length);
+        _snapshot = default;
+    }
+
+    internal void Record(LabelSymbol label)
+    {
+        if (_snapshot.IsDefault)
+            _snapshot = _active.ToImmutableArray();
+        _labels[label] = _snapshot;
+    }
+
+    internal int RetainedDepth(LabelSymbol target)
+    {
+        // A synthesized target outside the source body owns its own cleanup.
+        if (Count == 0 || !_labels.TryGetValue(target, out var retained))
+            return Count;
+
+        var depth = 0;
+        while (depth < Count && depth < retained.Length && ReferenceEquals(_active[depth], retained[depth]))
+            depth++;
+        return depth;
     }
 }
