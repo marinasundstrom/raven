@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearBranches(private val types: LinearBodyTypes, private val builder: LinearBodyBuilder) {
+    // Keep the caller's lowering session by reference through each recursive branch.
+    internal func Lower<T>(ref emitter: T, condition: BoundExpression, target: int, jumpIfTrue: bool,
+        syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearBranchEmitter {
+        var current = condition
+        var jump = jumpIfTrue
+        loop {
+            if let parenthesized: BoundParenthesizedExpression = current {
+                current = parenthesized.Expression
+                continue
+            }
+            if current is BoundUnaryExpression { Operator.OperatorKind: BoundUnaryOperatorKind.LogicalNot } negated {
+                current = negated.Operand
+                jump = !jump
+                continue
+            }
+            if current is BoundBinaryExpression { Operator.MethodSymbol: null } logical &&
+                logical.Operator.OperatorKind is (BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr) {
+                let onTrue = logical.Operator.OperatorKind == BinaryOperatorKind.LogicalOr
+                if onTrue == jump {
+                    if !Lower<T>(ref emitter, logical.Left, target, jump, syntax, atStatementBoundary) {
+                        return false
+                    }
+                    current = logical.Right
+                    continue
+                }
+                let skipped = builder.DefineLabel()
+                if !Lower<T>(ref emitter, logical.Left, skipped, onTrue, syntax, atStatementBoundary) ||
+                    !Lower<T>(ref emitter, logical.Right, target, jump, syntax, atStatementBoundary) {
+                    return false
+                }
+                builder.Emit(LinearInstructionKind.Label, syntax, skipped)
+                return true
+            }
+            break
+        }
+
+        // Resource guards can use a null test even without general case patterns.
+        if current is BoundIsPatternExpression guardTest && IsNotNullGuard(guardTest) {
+            if !emitter.BranchValue(guardTest.Expression, atStatementBoundary) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+            jump = !jump
+        } else if current is BoundIsPatternExpression test && types.Capabilities?.AllowsCasePatterns == true {
+            if !jump {
+                return emitter.BranchPattern(test, target, syntax, atStatementBoundary)
+            }
+            let failed = builder.DefineLabel()
+            if !emitter.BranchPattern(test, failed, syntax, atStatementBoundary) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.Branch, syntax, target)
+            builder.Emit(LinearInstructionKind.Label, syntax, failed)
+            return true
+        } else if !emitter.BranchValue(current, atStatementBoundary) {
+            return false
+        }
+
+        let branch = if jump { LinearInstructionKind.BranchTrue } else { LinearInstructionKind.BranchFalse }
+        builder.Emit(branch, syntax, target)
+        return true
+    }
+
+    private func IsNotNullGuard(test: BoundIsPatternExpression) -> bool {
+        let target: EmissionCapabilities = types.Capabilities else {
+            return false
+        }
+        return test.Pattern is BoundNotPattern {
+            Pattern: BoundConstantPattern {
+                Designator: null,
+                Expression: BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
+            }
+        } && test.Expression.Type is { IsReferenceType: true } input && target.Allows(LinearInstructionKind.ReferenceIsNull) &&
+            types.TryType(input, false, out let storage) && target.Allows(storage)
+    }
+}

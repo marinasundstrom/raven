@@ -1,11 +1,9 @@
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
-using OperatorKind = Raven.CodeAnalysis.BinaryOperatorKind;
-
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering
+internal partial struct LinearBodyLowering : LinearBranchEmitter
 {
     private bool LowerPattern(BoundExpression input, BoundPattern pattern, int fail, SyntaxNode syntax, bool atStatementBoundary = false)
     {
@@ -23,56 +21,14 @@ internal partial struct LinearBodyLowering
         return true;
     }
 
-    private bool LowerBranch(BoundExpression condition, int target, bool jumpIfTrue, SyntaxNode syntax, bool atStatementBoundary = false)
-    {
-        if (condition is BoundParenthesizedExpression parenthesized)
-            return LowerBranch(parenthesized.Expression, target, jumpIfTrue, syntax, atStatementBoundary);
-        if (condition is BoundUnaryExpression { Operator.OperatorKind: BoundUnaryOperatorKind.LogicalNot } negated)
-            return LowerBranch(negated.Operand, target, !jumpIfTrue, syntax, atStatementBoundary);
-        if (condition is BoundBinaryExpression { Operator.MethodSymbol: null } logical &&
-            logical.Operator.OperatorKind is OperatorKind.LogicalAnd or OperatorKind.LogicalOr)
-        {
-            bool shortCircuitOnTrue = logical.Operator.OperatorKind == OperatorKind.LogicalOr;
-            if (shortCircuitOnTrue == jumpIfTrue)
-                return LowerBranch(logical.Left, target, jumpIfTrue, syntax, atStatementBoundary) && LowerBranch(logical.Right, target, jumpIfTrue, syntax, atStatementBoundary);
-            var skipped = instructions.DefineLabel();
-            if (!LowerBranch(logical.Left, skipped, shortCircuitOnTrue, syntax, atStatementBoundary) ||
-                !LowerBranch(logical.Right, target, jumpIfTrue, syntax, atStatementBoundary)) return false;
-            Add(LinearInstructionKind.Label, syntax, skipped);
-            return true;
-        }
-        // Resource guards need only a reference null test, even on profiles
-        // without general case patterns. Invert the branch for "is not null".
-        if (condition is BoundIsPatternExpression nullTest &&
-            nullTest.Pattern is BoundNotPattern
-            {
-                Pattern: BoundConstantPattern
-                {
-                    Designator: null,
-                    Expression: BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
-                }
-            } &&
-            nullTest.Expression.Type.IsReferenceType && capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
-            TryType(nullTest.Expression.Type, false, out var referenceType) && capabilities.Allows(referenceType))
-        {
-            if (!LowerValue(nullTest.Expression, atStatementBoundary: atStatementBoundary)) return false;
-            Add(LinearInstructionKind.ReferenceIsNull, syntax);
-            Add(jumpIfTrue ? LinearInstructionKind.BranchFalse : LinearInstructionKind.BranchTrue, syntax, target);
-            return true;
-        }
-        if (condition is BoundIsPatternExpression pattern && capabilities?.AllowsCasePatterns == true)
-        {
-            if (!jumpIfTrue) return LowerPattern(pattern.Expression, pattern.Pattern, target, syntax, atStatementBoundary);
-            var failed = instructions.DefineLabel();
-            if (!LowerPattern(pattern.Expression, pattern.Pattern, failed, syntax, atStatementBoundary)) return false;
-            Add(LinearInstructionKind.Branch, syntax, target);
-            Add(LinearInstructionKind.Label, syntax, failed);
-            return true;
-        }
-        if (!LowerValue(condition, atStatementBoundary: atStatementBoundary)) return false;
-        Add(jumpIfTrue ? LinearInstructionKind.BranchTrue : LinearInstructionKind.BranchFalse, syntax, target);
-        return true;
-    }
+    private bool LowerBranch(BoundExpression condition, int target, bool jumpIfTrue, SyntaxNode syntax, bool atStatementBoundary) =>
+        new LinearBranches(bodyTypes, instructions).Lower(ref this, condition, target, jumpIfTrue, syntax, atStatementBoundary);
+
+    bool LinearBranchEmitter.BranchValue(BoundExpression expression, bool atStatementBoundary) =>
+        LowerValue(expression, atStatementBoundary: atStatementBoundary);
+
+    bool LinearBranchEmitter.BranchPattern(BoundIsPatternExpression test, int fail, SyntaxNode syntax, bool atStatementBoundary) =>
+        LowerPattern(test.Expression, test.Pattern, fail, syntax, atStatementBoundary);
 
     private bool PatternPayload(TypeSymbol input, BoundPattern pattern, int fail, SyntaxNode syntax)
     {

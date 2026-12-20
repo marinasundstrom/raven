@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive logical branch lowering (2026-12-20)
+
+Ported short-circuit conditions, negation, pattern branches and resource
+null guards to `LinearBranches`. A constrained `ref` parameter lets recursive
+calls share the lowering session and propagate failures without copying it.
+Parentheses, negations and same-target right operands use iteration.
+`LinearBranchEmitter` leaves value and pattern evaluation in the C# session
+until those routines are ported.
+
+All eight shared contract cases passed against C# and isolated Raven on
+.NET 11 after the generic receiver fix. The C# parity suite passed 7,264
+tests. The 200 focused C# tests included every one of the 176 baseline
+cases, which also passed through a temporary hybrid compiler with 254
+helper calls redirected to Raven. Both emitted component assemblies
+passed IL verification. Native neoCLR execution remains unverified.
+
 ## Preserve writable generic receiver storage in .NET emission (2026-12-20)
 
 The branch port exposed lost mutations when calling an interface method
