@@ -297,6 +297,11 @@ Classic async lowering (runtime-async off):
   state-machine fields. It evaluates initializers in declaration order even
   when only some locals move to fields. Rewriting an ordinary initializer
   preserves its fixed-address and pinning information.
+- When a call after suspension takes the address of a value parameter or
+  hoisted local, classic .NET async lowering uses the same state-machine
+  field as a read. For example, passing `&input` to an `in` parameter
+  does not require the generated `MoveNext` method to have an `input`
+  parameter. A member address and its storage share one rewritten receiver.
 - Classic .NET async lowering maps state-machine type parameters back to
   the original method through the generated bound-tree visitor. It preserves
   the payload local, propagation reason and conditional-call flag. When an

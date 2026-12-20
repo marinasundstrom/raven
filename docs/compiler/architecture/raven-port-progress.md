@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async local, parameter and receiver access (2026-12-20)
+
+Port AsyncStorageRewriter and use it as the base of the classic await
+rewriter. Use the same state-machine fields for reads and addresses, retain
+out-argument flags and share the rewritten receiver of a member address.
+Keep implicit instance writes separate from static and explicit receivers.
+
+Before the fix, passing a value parameter by address to an in parameter
+after await failed to emit MoveNext with a missing parameter builder. The
+runtime regression now returns 42 in both classic and runtime async modes.
+
+On .NET 11, 131 focused tests and 7,038 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 245 tests, including the same five
+storage access cases. No native neoCLR execution was tested.
+
 ## Async local storage and declaration order (2026-12-20)
 
 Port AsyncLocalStorage and use it in the C# await rewriter. Map each local

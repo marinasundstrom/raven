@@ -630,14 +630,12 @@ internal static class AsyncLowerer
     private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
         AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
 
-    private sealed class AwaitLoweringRewriter : BoundTreeRewriter
+    private sealed class AwaitLoweringRewriter : AsyncStorageRewriter
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
         private readonly AsyncMethodExpressionSubstituter _substituter;
-        private readonly TypeSymbol? _capturedSelf;
         private readonly List<AsyncResumePoint> _dispatches = new();
-        private readonly AsyncLocalStorage _storage;
         private int _nextState;
         private int _nextAwaitResultId;
         private int _nextAwaiterLocalId;
@@ -647,16 +645,11 @@ internal static class AsyncLowerer
         public AwaitLoweringRewriter(
             SynthesizedAsyncStateMachineTypeSymbol stateMachine,
             SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-            bool deferCompletion)
+            bool deferCompletion) : base(stateMachine ?? throw new ArgumentNullException(nameof(stateMachine)))
         {
-            if (stateMachine is null)
-                throw new ArgumentNullException(nameof(stateMachine));
-
             _stateMachine = stateMachine;
             _substituter = new AsyncMethodExpressionSubstituter(stateMachine);
-            _capturedSelf = AsyncReceiverAnalysis.CapturedSelf(stateMachine.AsyncMethod);
             _builderMembers = builderMembers;
-            _storage = new AsyncLocalStorage(stateMachine);
             _nextAwaitResultId = 0;
             _nextAwaiterLocalId = 0;
             if (deferCompletion)
@@ -694,7 +687,7 @@ internal static class AsyncLowerer
             if (body is null)
                 throw new ArgumentNullException(nameof(body));
 
-            _storage.Capture(body);
+            Storage.Capture(body);
             var rewritten = RewriteBlockStatement(body, appendDisposeStatements: false);
             AsyncStateDispatch.RemapGuards(_dispatches, _blockMap);
             return rewritten;
@@ -713,8 +706,8 @@ internal static class AsyncLowerer
             bool appendDisposeStatements)
         {
             var statements = new List<BoundStatement>();
-            var disposalDepth = _storage.Scopes.Count;
-            _storage.Scopes.Enter(node.LocalsToDispose);
+            var disposalDepth = Storage.Scopes.Count;
+            Storage.Scopes.Enter(node.LocalsToDispose);
 
             foreach (var statement in node.Statements)
             {
@@ -733,8 +726,8 @@ internal static class AsyncLowerer
             if (appendDisposeStatements)
                 AppendScopeCleanup(statements, disposalDepth);
 
-            _storage.Scopes.Exit(node.LocalsToDispose);
-            var localsToDispose = _storage.FilterLocalsToDispose(node.LocalsToDispose);
+            Storage.Scopes.Exit(node.LocalsToDispose);
+            var localsToDispose = Storage.FilterLocalsToDispose(node.LocalsToDispose);
             var rewrittenBlock = new BoundBlockStatement(statements, localsToDispose);
             _blockMap[node] = rewrittenBlock;
             return rewrittenBlock;
@@ -746,13 +739,13 @@ internal static class AsyncLowerer
         private void AppendScopeCleanup(List<BoundStatement> statements, int start)
         {
             var cleanup = new AsyncCleanupLowering(_stateMachine.Compilation, _stateMachine);
-            _storage.AppendCleanup(cleanup, statements, start);
+            Storage.AppendCleanup(cleanup, statements, start);
         }
 
         private List<BoundStatement>? LeavingDisposalScope(LabelSymbol target)
         {
-            var depth = _storage.Scopes.RetainedDepth(target);
-            if (depth == _storage.Scopes.Count)
+            var depth = Storage.Scopes.RetainedDepth(target);
+            if (depth == Storage.Scopes.Count)
                 return null;
 
             var statements = new List<BoundStatement>();
@@ -791,9 +784,6 @@ internal static class AsyncLowerer
             Array.Reverse(guards);
             return ImmutableArray.Create(guards);
         }
-
-        public override BoundNode? VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node) =>
-            node is null ? null : _storage.RewriteDeclaration(this, node);
 
         public override BoundNode? VisitExpressionStatement(BoundExpressionStatement node)
         {
@@ -1539,168 +1529,7 @@ internal static class AsyncLowerer
             return base.VisitExpression(node);
         }
 
-        public override BoundNode? VisitLocalAccess(BoundLocalAccess node)
-        {
-            if (node is null)
-                return null;
-
-            if (_storage.Find(node.Local) is { } field)
-                return new BoundFieldAccess(field, node.Reason);
-
-            return node;
-        }
-
-        public override BoundNode? VisitAddressOfExpression(BoundAddressOfExpression node)
-        {
-            if (node is null)
-                return null;
-
-            if (node.Symbol is LocalSymbol local && _storage.Find(local) is { } field)
-            {
-                var stateReceiver = new BoundSelfExpression(_stateMachine);
-                var fieldAccess = new BoundMemberAccessExpression(stateReceiver, field);
-                var fieldType = field.Type ?? node.ValueType;
-                return new BoundAddressOfExpression(field, fieldType, stateReceiver, fieldAccess);
-            }
-
-            var receiver = VisitExpression(node.Receiver) ?? node.Receiver;
-            var storage = VisitExpression(node.Storage) ?? node.Storage;
-
-            if (!ReferenceEquals(receiver, node.Receiver) || !ReferenceEquals(storage, node.Storage))
-                return new BoundAddressOfExpression(node.Symbol, node.ValueType, receiver, storage);
-
-            return node;
-        }
-
-        public override BoundNode? VisitParameterAccess(BoundParameterAccess node)
-        {
-            if (node is null)
-                return null;
-
-            if (TryGetParameterField(node.Parameter, out var field))
-                return new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), field, node.Reason);
-
-            return node;
-        }
-
-        public override BoundExpression? VisitBaseExpression(BoundBaseExpression node)
-        {
-            if (node.Receiver is not null)
-                return (BoundExpression?)base.VisitBaseExpression(node);
-            if (_stateMachine.ThisField is FieldSymbol thisField)
-                return new BoundBaseExpression(node.Type, node.Reason,
-                    new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), thisField));
-            return node;
-        }
-
-        public override BoundExpression? VisitSelfExpression(BoundSelfExpression node)
-        {
-            if (node is null)
-                return null;
-
-            // In a capturing lambda the machine's _this is the closure frame.
-            // Keep the source receiver so emission loads its field inside that frame.
-            if (_capturedSelf is not null && SymbolEqualityComparer.Default.Equals(node.Type, _capturedSelf))
-                return node;
-
-            // Receivers introduced by async lowering already refer to the synthesized
-            // state machine. Only the original method receiver should be redirected
-            // through the hoisted `_this` field.
-            if (SymbolEqualityComparer.Default.Equals(node.Type, _stateMachine))
-                return node;
-
-            // Async instance methods execute inside MoveNext on the synthesized state-machine struct.
-            // Rebind original method `self`/`this` references through the hoisted `_this` field.
-            if (_stateMachine.ThisField is FieldSymbol thisField)
-                return new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), thisField);
-
-            return node;
-        }
-
-        public override BoundNode? VisitFieldAssignmentExpression(BoundFieldAssignmentExpression node)
-        {
-            var receiver = VisitExpression(node.Receiver) ?? node.Receiver;
-            if (receiver is null && !node.Field.IsStatic
-                && !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, _stateMachine)
-                && _stateMachine.ThisField is { } thisField)
-            {
-                // An implicit instance receiver still means the original object,
-                // not MoveNext's synthesized state-machine receiver.
-                receiver = new BoundMemberAccessExpression(new BoundSelfExpression(_stateMachine), thisField);
-            }
-            var right = VisitExpression(node.Right) ?? node.Right;
-            return node.Update(receiver, node.Field, right, node.UnitType, node.RequiresReceiverAddress);
-        }
-
-        private bool TryGetParameterField(ParameterSymbol parameter, out SourceFieldSymbol field)
-        {
-            if (_stateMachine.ParameterFieldMap.TryGetValue(parameter, out field))
-                return true;
-
-            foreach (var asyncParameter in _stateMachine.AsyncMethod.Parameters)
-            {
-                if (!string.Equals(asyncParameter.Name, parameter.Name, StringComparison.Ordinal))
-                    continue;
-
-                if (!SymbolEqualityComparer.Default.Equals(asyncParameter.Type, parameter.Type))
-                    continue;
-
-                if (_stateMachine.ParameterFieldMap.TryGetValue(asyncParameter, out field))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var (mappedParameter, mappedField) in _stateMachine.ParameterFieldMap)
-            {
-                if (!string.Equals(mappedParameter.Name, parameter.Name, StringComparison.Ordinal))
-                    continue;
-
-                if (!SymbolEqualityComparer.Default.Equals(mappedParameter.Type, parameter.Type))
-                    continue;
-
-                field = mappedField;
-                return true;
-            }
-
-            field = null!;
-            return false;
-        }
-
-        public override BoundNode? VisitVariableExpression(BoundVariableExpression node)
-        {
-            if (node is null)
-                return null;
-
-            if (_storage.Find(node.Variable) is { } field)
-                return new BoundFieldAccess(field, node.Reason);
-
-            return node;
-        }
-
-        public override BoundNode DefaultVisit(BoundNode boundNode)
-        {
-            return boundNode;
-        }
-
-        public override BoundNode? VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var right = VisitExpression(node.Right) ?? node.Right;
-
-            if (_storage.Find(node.Local) is { } field)
-                return _storage.Assign(field, right);
-
-            if (!ReferenceEquals(right, node.Right))
-            {
-                var localAccess = new BoundLocalAccess(node.Local);
-                return new BoundLocalAssignmentExpression(node.Local, localAccess, right, _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit));
-            }
-
-            return node;
-        }
+        public override BoundNode DefaultVisit(BoundNode boundNode) => boundNode;
 
         public override BoundPattern VisitPattern(BoundPattern pattern)
         {

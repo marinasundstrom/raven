@@ -18,6 +18,34 @@ public sealed class RuntimeAsyncCodeGenTests
     [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task DotNet_AsyncAddressesUseParameterAndLocalStorageAfterSuspension(bool useRuntimeAsync)
+    {
+        const string code = """
+class Program {
+    static func Combine(in input: int, ref item: int) -> int {
+        item += input
+        return item
+    }
+
+    static async func Run(input: int) -> System.Threading.Tasks.Task<int> {
+        var item = 2
+        await System.Threading.Tasks.Task.Yield()
+        Program.Combine(&input, &item)
+        return item
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var run = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        var result = Assert.IsAssignableFrom<Task<int>>(run.Invoke(null, [40]));
+        Assert.Equal(42, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DotNet_AsyncGenericExtensionEvaluatesReceiverOnce(bool useRuntimeAsync)
     {
         const string code = """

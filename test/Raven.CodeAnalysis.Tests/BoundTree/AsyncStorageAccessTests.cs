@@ -1,0 +1,95 @@
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Tests.Symbols;
+
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
+namespace Raven.CodeAnalysis.Tests.BoundTree;
+
+[Trait("Target", "DotNet")]
+public sealed class AsyncStorageAccessTests
+{
+    private readonly StateMachineServices _services = StateMachinePortContractTests.Services(false);
+    private readonly SynthesizedAsyncStateMachineTypeSymbol _machine;
+    private readonly SourceParameterSymbol _parameter;
+    private readonly SourceLocalSymbol _local;
+    private readonly AsyncStorageRewriter _visitor;
+
+    public AsyncStorageAccessTests()
+    {
+        var type = _services.GetSpecialType(SpecialType.System_Int32);
+        var owner = _services.GetSpecialType(SpecialType.System_Object);
+        var method = new SourceMethodSymbol("Run", type, [], owner, owner, null, [], [], isStatic: false, isAsync: true);
+        _parameter = new SourceParameterSymbol("input", type, method, owner, null, [], []);
+        method.SetParameters([_parameter]);
+        _machine = new SynthesizedAsyncStateMachineTypeSymbol(_services, method, "State");
+        _local = new SourceLocalSymbol("item", type, true, method, owner, null, [], []);
+        _visitor = new AsyncStorageRewriter(_machine);
+        var suspend = new BoundAwaitExpression(new BoundDefaultValueExpression(type), type, type,
+            Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"), Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
+            Make<PropertySymbol>(SymbolKind.Property, "IsCompleted"));
+        _visitor.Storage.Capture(new BoundBlockStatement([
+            new BoundLocalDeclarationStatement([new BoundVariableDeclarator(_local, null)]),
+            new BoundExpressionStatement(suspend)
+        ]));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadAndAddressUseTheSameField(bool parameter)
+    {
+        BoundExpression input = parameter
+            ? new BoundParameterAccess(_parameter, BoundExpressionReason.TypeMismatch)
+            : new BoundLocalAccess(_local, BoundExpressionReason.TypeMismatch);
+        var expected = parameter ? _machine.ParameterFieldMap[_parameter] : _visitor.Storage.Find(_local)!;
+        var read = _visitor.VisitExpression(input)!;
+        Assert.Same(expected, read.Symbol);
+        Assert.Equal(input.Reason, read.Reason);
+
+        var address = new BoundAddressOfExpression(input, isUntypedOutDeclaration: !parameter);
+        var result = Assert.IsType<BoundAddressOfExpression>(_visitor.VisitExpression(address));
+        Assert.Same(expected, result.Symbol);
+        Assert.Same(expected.Type, result.ValueType);
+        Assert.Equal(address.IsUntypedOutDeclaration, result.IsUntypedOutDeclaration);
+        Assert.Same(_machine, Assert.IsType<BoundSelfExpression>(result.Receiver).Type);
+        var storage = Assert.IsType<BoundMemberAccessExpression>(result.Storage);
+        Assert.Same(result.Receiver, storage.Receiver);
+        Assert.Same(expected, storage.Member);
+    }
+
+    [Fact]
+    public void AssignmentVisitsBothTheHoistedDestinationAndTheSource()
+    {
+        var write = new BoundLocalAssignmentExpression(_local, new BoundLocalAccess(_local),
+            new BoundParameterAccess(_parameter), _services.GetSpecialType(SpecialType.System_Unit));
+        var result = Assert.IsType<BoundFieldAssignmentExpression>(_visitor.VisitExpression(write));
+        Assert.Same(_visitor.Storage.Find(_local), result.Field);
+        Assert.Same(_machine.ParameterFieldMap[_parameter], Assert.IsType<BoundMemberAccessExpression>(result.Right).Member);
+        Assert.Same(result.Field, Assert.IsType<BoundFieldAccess>(_visitor.VisitExpression(new BoundVariableExpression(_local))).Field);
+    }
+
+    [Fact]
+    public void AddressAndMemberShareOneRewrittenReceiver()
+    {
+        var receiver = new BoundParameterAccess(_parameter);
+        var member = new BoundMemberAccessExpression(receiver, _machine.StateField);
+        var address = new BoundAddressOfExpression(member);
+        var result = Assert.IsType<BoundAddressOfExpression>(_visitor.VisitExpression(address));
+        Assert.Same(_machine.ParameterFieldMap[_parameter], Assert.IsType<BoundMemberAccessExpression>(result.Receiver).Member);
+        Assert.Same(result.Receiver, Assert.IsType<BoundMemberAccessExpression>(result.Storage).Receiver);
+    }
+
+    [Fact]
+    public void SourceSelfAndBaseUseTheOriginalReceiverButMachineSelfStaysUnchanged()
+    {
+        var machineSelf = new BoundSelfExpression(_machine);
+        Assert.Same(machineSelf, _visitor.VisitExpression(machineSelf));
+        var owner = _machine.ThisField!.Type;
+        var source = new BoundSelfExpression(owner, BoundExpressionReason.TypeMismatch);
+        var read = Assert.IsType<BoundMemberAccessExpression>(_visitor.VisitExpression(source));
+        Assert.Same(_machine.ThisField, read.Member);
+        Assert.Equal(source.Reason, read.Reason);
+        var result = Assert.IsType<BoundBaseExpression>(_visitor.VisitExpression(new BoundBaseExpression(owner)));
+        Assert.Same(_machine.ThisField, Assert.IsType<BoundMemberAccessExpression>(result.Receiver).Member);
+    }
+}

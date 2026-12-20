@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+// The await rewriter owns suspension points. All child expressions go through
+// its virtual visitor so storage rewriting never skips a nested suspension.
+internal open class AsyncStorageRewriter(machine: SynthesizedAsyncStateMachineTypeSymbol) : BoundTreeRewriter {
+    private val _capturedSelf: TypeSymbol? = AsyncReceiverAnalysis.CapturedSelf(machine.AsyncMethod)
+
+    internal val Storage: AsyncLocalStorage { get; } = AsyncLocalStorage(machine)
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) -> BoundNode =>
+        Storage.RewriteDeclaration(self, node)
+
+    override func VisitLocalAccess(node: BoundLocalAccess) -> BoundNode {
+        if let target: SourceFieldSymbol = Storage.Find(node.Local) {
+            return BoundFieldAccess(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitVariableExpression(node: BoundVariableExpression) -> BoundNode {
+        if let target: SourceFieldSymbol = Storage.Find(node.Variable) {
+            return BoundFieldAccess(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitLocalAssignmentExpression(node: BoundLocalAssignmentExpression) -> BoundNode {
+        let right = VisitExpression(node.Right) ?? node.Right
+        if let target: SourceFieldSymbol = Storage.Find(node.Local) {
+            return Storage.Assign(target, right)
+        }
+        return node.Update(node.Local, node.LocalAccess, right, node.UnitType)
+    }
+
+    private func FindParameter(parameter: ParameterSymbol) -> SourceFieldSymbol? {
+        let fields = machine.ParameterFieldMap
+        if fields.TryGetValue(parameter, out let target) {
+            return target
+        }
+
+        // A substituted signature can expose a different parameter symbol.
+        for pair in fields {
+            let candidate = pair.Key
+            if string.Equals(candidate.Name, parameter.Name, StringComparison.Ordinal) &&
+                SymbolEqualityComparer.Default.Equals(candidate.Type, parameter.Type) {
+                return pair.Value
+            }
+        }
+        return null
+    }
+
+    override func VisitParameterAccess(node: BoundParameterAccess) -> BoundNode {
+        if let target: SourceFieldSymbol = FindParameter(node.Parameter) {
+            return Access(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitAddressOfExpression(node: BoundAddressOfExpression) -> BoundNode {
+        let target: SourceFieldSymbol? = match node.Symbol {
+            LocalSymbol local => Storage.Find(local)
+            ParameterSymbol parameter => FindParameter(parameter)
+            _ => null
+        }
+        if let captured: SourceFieldSymbol = target {
+            let access = Access(captured)
+            return node.Update(captured, captured.Type, access.Receiver, access, node.IsOutDiscard, node.IsUntypedOutDeclaration)
+        }
+
+        // Member addresses store their receiver both directly and inside the
+        // access. Visit it once, especially when it contains an await.
+        let storage = VisitExpression(node.Storage) ?? node.Storage
+        let receiver = if node.Storage is BoundMemberAccessExpression original &&
+            Object.ReferenceEquals(original.Receiver, node.Receiver) && storage is BoundMemberAccessExpression rewritten {
+            rewritten.Receiver
+        } else {
+            VisitExpression(node.Receiver) ?? node.Receiver
+        }
+        return node.Update(node.Symbol, node.ValueType, receiver, storage, node.IsOutDiscard, node.IsUntypedOutDeclaration)
+    }
+
+    private func Access(target: FieldSymbol, reason: BoundExpressionReason = BoundExpressionReason.None) -> BoundMemberAccessExpression =>
+        BoundMemberAccessExpression(BoundSelfExpression(machine), target, reason)
+
+    override func VisitBaseExpression(node: BoundBaseExpression) -> BoundNode? {
+        if node.Receiver is not null {
+            return base.VisitBaseExpression(node)
+        }
+        if let target: SourceFieldSymbol = machine.ThisField {
+            if let type: TypeSymbol = node.Type {
+                return node.Update(type, node.Reason, Access(target))
+            }
+        }
+        return node
+    }
+
+    override func VisitSelfExpression(node: BoundSelfExpression) -> BoundNode {
+        // A capturing lambda stores the closure frame in _this. The emitter
+        // retrieves the original receiver from the frame.
+        if (_capturedSelf is not null && SymbolEqualityComparer.Default.Equals(node.Type, _capturedSelf)) ||
+            SymbolEqualityComparer.Default.Equals(node.Type, machine) {
+            return node
+        }
+
+        if let target: SourceFieldSymbol = machine.ThisField {
+            return Access(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode {
+        var receiver = VisitExpression(node.Receiver) ?? node.Receiver
+        if receiver is null && !node.Field.IsStatic &&
+            !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, machine) {
+            if let target: SourceFieldSymbol = machine.ThisField {
+                receiver = Access(target)
+            }
+        }
+        let right = VisitExpression(node.Right) ?? node.Right
+        return node.Update(receiver, node.Field, right, node.UnitType, node.RequiresReceiverAddress)
+    }
+}
