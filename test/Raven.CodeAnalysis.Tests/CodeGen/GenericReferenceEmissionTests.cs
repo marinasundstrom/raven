@@ -20,6 +20,58 @@ public sealed class GenericReferenceEmissionTests(ITestOutputHelper output)
     [Trait("Target", "DotNet")]
     [InlineData(OptimizationLevel.Debug)]
     [InlineData(OptimizationLevel.Release)]
+    public void SafeCastToConstrainedTypeCoalescesWithLazyGenericResult(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            public static class Entry {
+                public static func Pick<T>(value: System.Exception?, fallback: System.Func<T>) -> T where T: System.Exception {
+                    return value as T ?? fallback()
+                }
+
+                public static func First<T>(value: T?, fallback: T) -> T where T: class {
+                    return value ?? fallback
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericCastFallback", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dll");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                var result = compilation.Emit(stream);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            }
+
+            using var image = File.OpenRead(path);
+            using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+            var pick = loaded.Assembly.GetType("Entry")!.GetMethod("Pick")!.MakeGenericMethod(typeof(FormatException))
+                .CreateDelegate<Func<Exception?, Func<FormatException>, FormatException>>();
+            var match = new FormatException();
+            var fallback = new FormatException();
+            Assert.Same(match, pick(match, () => throw new InvalidOperationException()));
+            Assert.Same(fallback, pick(new Exception(), () => fallback));
+            Assert.Same(fallback, pick(null, () => fallback));
+
+            var first = loaded.Assembly.GetType("Entry")!.GetMethod("First")!.MakeGenericMethod(typeof(string))
+                .CreateDelegate<Func<string?, string, string>>();
+            Assert.Equal("value", first("value", "fallback"));
+            Assert.Equal("fallback", first(null, "fallback"));
+
+            if (IlVerifyTestHelper.TryResolve(_output))
+                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "Generic safe cast failed IL verification.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
     public void ConstrainedInterfaceCallRespectsStructParameterStorage(OptimizationLevel optimization)
     {
         var tree = SyntaxTree.ParseText("""

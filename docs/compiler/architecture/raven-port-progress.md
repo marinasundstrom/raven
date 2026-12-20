@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify generic safe casts and coalescing on .NET (2026-12-20)
+
+The Raven token-tree parser exposed an invalid join between a safe cast
+and a generic factory result. The reduced program executed successfully
+but failed IL verification in both Debug and Release. Normalize the cast
+to its reference-constrained parameter and test a boxed copy for null.
+Cover matches, failed casts, null, lazy fallback and ordinary T? coalescing.
+
+On .NET 11 all 23 focused tests passed with IL verification enabled.
+The original parser component now verifies. The Raven source port has
+no corresponding Reflection.Emit expression generator yet. The portable
+type-test and coalescing operations remain unchanged.
+
 ## Port macro expression constraint resolution (2026-12-20)
 
 Resolve closed generic arguments, arrays and nested metadata names

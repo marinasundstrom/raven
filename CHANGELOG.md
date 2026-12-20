@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET IL verification for reference-constrained generic safe casts
+  and null coalescing, including `value as T ?? fallback()`.
+
 - Fixed portable lowering throwing on detached bodies. Missing bodies
   and trees outside the compilation now produce a planning failure.
 

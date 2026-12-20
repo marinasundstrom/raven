@@ -2027,7 +2027,13 @@ internal partial class ExpressionGenerator : Generator
     private void EmitAsExpression(BoundAsExpression asExpression)
     {
         new ExpressionGenerator(this, asExpression.Expression).Emit();
-        ILGenerator.Emit(OpCodes.Isinst, ResolveClrType(asExpression.Type));
+        var target = ResolveClrType(asExpression.Type);
+        ILGenerator.Emit(OpCodes.Isinst, target);
+
+        // A successful test and null both leave an object reference. Restore
+        // the generic stack type before joining a path that produces T directly.
+        if (target.IsGenericParameter && asExpression.Type.GetNonNullableType().IsReferenceType)
+            ILGenerator.Emit(OpCodes.Unbox_Any, target);
     }
 
     private void EmitIndexExpression(BoundIndexExpression indexExpression)
@@ -9180,8 +9186,11 @@ internal partial class ExpressionGenerator : Generator
 
         var endLabel = ILGenerator.DefineLabel();
 
-        // Duplicate left; if it's non-null, keep it and jump to end
+        // Keep T for the result. The null test needs an object reference
+        // even when a class constraint guarantees that T is a reference.
         ILGenerator.Emit(OpCodes.Dup);
+        if (leftClrType.IsGenericParameter)
+            ILGenerator.Emit(OpCodes.Box, leftClrType);
         ILGenerator.Emit(OpCodes.Brtrue, endLabel);
 
         // It was null: pop the null and evaluate right

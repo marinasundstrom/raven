@@ -1,3 +1,10 @@
+> **Generic safe casts on .NET, 2026-12-20.** The .NET emitter restores
+> the generic result type after a reference-constrained safe cast. For
+> coalescing, only the copy used by the null test needs an object reference.
+> The result retains its type and the fallback remains lazy. Portable
+> lowering already represents reference conversion and null testing
+> separately. Native neoCLR execution was not tested.
+
 > **Source callable plans, 2026-12-20.** Check target admission before
 > looking up the body. A missing body, detached node or tree outside the
 > compilation returns a failure at the declaration. For admitted bodies
