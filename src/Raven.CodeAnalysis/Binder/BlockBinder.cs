@@ -4558,7 +4558,12 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     }
 
     private Symbol? LookupIdentifierSymbol(IdentifierNameSyntax syntax, string name)
-        => this is TopLevelBinder topLevel ? topLevel.LookupSymbolAt(name, syntax) : LookupSymbol(name);
+        => this switch
+        {
+            TopLevelBinder topLevel => topLevel.LookupSymbolAt(name, syntax),
+            FunctionExpressionBinder lambda => lambda.LookupSymbolAt(name, syntax),
+            _ => LookupSymbol(name)
+        };
 
     private BoundExpression BindIdentifierName(
         IdentifierNameSyntax syntax,

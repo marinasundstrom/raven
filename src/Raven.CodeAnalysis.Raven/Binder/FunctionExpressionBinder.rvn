@@ -1,0 +1,200 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class FunctionExpressionBinder(containingSymbol: Symbol, parent: Binder) : BlockBinder(containingSymbol, parent) {
+    private readonly field _parameters = Dictionary<string, ParameterSymbol>()
+
+    private readonly field _declaredFunctions = Dictionary<string, MethodSymbol>()
+
+    private readonly field _declaredLocals = List<LocalSymbol>()
+
+    func DeclareParameter(param: ParameterSymbol) {
+        if param.Name == "_" && !param.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax() is ParameterSyntax { Identifier.Text: not "_" }) {
+            return
+        }
+
+        _parameters[param.Name] = param
+    }
+
+    func GetParameters() -> IEnumerable<ParameterSymbol> => _parameters.Values
+
+    func DeclareFunction(name: string, method: MethodSymbol) {
+        _declaredFunctions[name] = method
+    }
+
+    protected override func OnLocalDeclared(local: LocalSymbol, declaringSyntax: SyntaxNode) {
+        base.OnLocalDeclared(local, declaringSyntax)
+        _declaredLocals.Add(local)
+    }
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbolAt(name, null)
+
+    internal func LookupSymbolAt(name: string, usage: IdentifierNameSyntax?) -> Symbol? {
+        if _parameters.TryGetValue(name, out let param) {
+            return LookupShadowableParameter(param, usage)
+        }
+
+        if _declaredFunctions.TryGetValue(name, out let function) {
+            return function
+        }
+
+        return base.LookupSymbol(name)
+    }
+
+    override func LookupType(name: string) -> TypeSymbol? {
+        if let method: MethodSymbol = ContainingSymbol {
+            for parameter in method.TypeParameters {
+                if parameter.Name == name {
+                    return parameter
+                }
+            }
+        }
+
+        return base.LookupType(name)
+    }
+
+    override func BindExpression(expression: ExpressionSyntax) -> BoundExpression {
+        // Target-typed replay can change the scope of every descendant.
+        ClearCachedBoundNodes(expression)
+
+        // Only the lambda body is a statement context. Nested blocks retain their value.
+        if let block: BlockSyntax = expression {
+            if block.Parent is FunctionExpressionSyntax or ArrowExpressionClauseSyntax { Parent: FunctionExpressionSyntax } {
+                return BindBlock(block, allowReturn: true, isExpressionContext: false)
+            }
+        }
+
+        return base.BindExpression(expression)
+    }
+
+    override func BindStatement(statement: StatementSyntax) -> BoundStatement {
+        ClearCachedBoundNodes(statement)
+        return base.BindStatement(statement)
+    }
+
+    private func ClearCachedBoundNodes(node: SyntaxNode) {
+        RemoveCachedBoundNode(node)
+        for child in node.DescendantNodes() {
+            RemoveCachedBoundNode(child)
+        }
+    }
+
+    func CacheLambdaBodyBinders(node: SyntaxNode) {
+        if node.SyntaxTree is null {
+            return
+        }
+
+        CacheBinder(node)
+        for child in node.DescendantNodes() {
+            CacheBinder(child)
+        }
+    }
+
+    func AnalyzeCapturedVariables(body: BoundExpression) -> HashSet<Symbol> =>
+        FunctionExpressionCapturedVariableWalker.Analyze(body, self)
+
+    func IsDeclaredInLambda(symbol: Symbol) -> bool {
+        if let parameter: ParameterSymbol = symbol {
+            for declared in _parameters.Values {
+                if SymbolEqualityComparer.Default.Equals(declared, parameter) || HaveSameDeclaration(declared, parameter) {
+                    return true
+                }
+            }
+        }
+
+        for local in _locals.Values {
+            if SymbolEqualityComparer.Default.Equals(local.Symbol, symbol) || HaveSameDeclaration(local.Symbol, symbol) {
+                return true
+            }
+        }
+
+        for local in _declaredLocals {
+            if SymbolEqualityComparer.Default.Equals(local, symbol) || HaveSameDeclaration(local, symbol) {
+                return true
+            }
+        }
+
+        if symbol is LocalSymbol or ParameterSymbol {
+            if IsDeclaredInsideCurrentLambda(symbol) {
+                return true
+            }
+
+            if let containing: Symbol = symbol.ContainingSymbol {
+                return SymbolEqualityComparer.Default.Equals(containing, ContainingSymbol)
+            }
+        }
+
+        return false
+    }
+
+    private func IsDeclaredInsideCurrentLambda(symbol: Symbol) -> bool {
+        let lambdaReferences = ContainingSymbol.DeclaringSyntaxReferences
+        for symbolReference in symbol.DeclaringSyntaxReferences {
+            for lambdaReference in lambdaReferences {
+                if symbolReference.SyntaxTree == lambdaReference.SyntaxTree &&
+                    lambdaReference.Span.Contains(symbolReference.Span) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private static func HaveSameDeclaration(left: Symbol, right: Symbol) -> bool {
+        let rightReferences = right.DeclaringSyntaxReferences
+        for leftReference in left.DeclaringSyntaxReferences {
+            for rightReference in rightReferences {
+                if leftReference.SyntaxTree == rightReference.SyntaxTree && leftReference.Span == rightReference.Span {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}
+
+internal class FunctionExpressionCapturedVariableWalker : BoundTreeWalker {
+    private readonly field _accessedSymbols = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    static func Analyze(body: BoundExpression, binder: FunctionExpressionBinder) -> HashSet<Symbol> {
+        let walker = FunctionExpressionCapturedVariableWalker()
+        walker.VisitExpression(body)
+        walker._accessedSymbols.RemoveWhere(binder.IsDeclaredInLambda)
+        return walker._accessedSymbols
+    }
+
+    override func VisitLocalAccess(node: BoundLocalAccess) {
+        AddSymbol(node.Symbol)
+        base.VisitLocalAccess(node)
+    }
+
+    override func VisitParameterAccess(node: BoundParameterAccess) {
+        AddSymbol(node.Symbol)
+        base.VisitParameterAccess(node)
+    }
+
+    override func VisitVariableExpression(node: BoundVariableExpression) {
+        AddSymbol(node.Symbol)
+        base.VisitVariableExpression(node)
+    }
+
+    override func VisitSelfExpression(node: BoundSelfExpression) {
+        AddSymbol(node.Symbol)
+        base.VisitSelfExpression(node)
+    }
+
+    private func AddSymbol(symbol: Symbol?) {
+        if let accessed: Symbol = symbol {
+            _accessedSymbols.Add(accessed)
+        }
+    }
+}

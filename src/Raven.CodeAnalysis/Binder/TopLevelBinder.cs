@@ -116,15 +116,7 @@ internal sealed class TopLevelBinder(
             if (parameter.Name != name)
                 continue;
 
-            if (!_locals.TryGetValue(name, out var local))
-                return parameter;
-
-            // A later semantic query may already have registered this local.
-            var declarations = local.Symbol.DeclaringSyntaxReferences;
-            if (usage is not null && !declarations.IsDefaultOrEmpty && declarations[0].Span.Start > usage.Span.Start)
-                return parameter;
-
-            return local.Symbol;
+            return LookupShadowableParameter(parameter, usage);
         }
 
         // Block lookup already includes the current namespace and global members.

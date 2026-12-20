@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- A lambda local can shadow a parameter. Earlier references still use the
+  parameter, and later references use the local in both semantic queries
+  and compiled code. Raven continues to issue `RAV0168`.
+
 - Parameters of local functions now report the same `ContainingType` as
   their declaring method, including functions inside nested types and
   functions declared alongside top-level statements.

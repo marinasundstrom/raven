@@ -56,9 +56,6 @@ public partial class SemanticModel
             return interestSymbol;
         }
 
-        if (ResolveEnclosingFunctionParameter(contextNode, name) is { } functionParameterSymbol)
-            return functionParameterSymbol;
-
         var position = contextNode.Span.Start;
 
         foreach (var scopeNode in EnumerateVisibleValueScopes(contextNode))
@@ -92,27 +89,30 @@ public partial class SemanticModel
         return symbols;
     }
 
-    private ParameterSymbol? ResolveEnclosingFunctionParameter(SyntaxNode contextNode, string name)
+    private bool HasShadowingLocal(IdentifierNameSyntax identifier, FunctionExpressionSyntax lambda)
     {
-        foreach (var ancestor in contextNode.Ancestors())
+        // Expression-only lambdas need no scope index for local declarations.
+        for (var node = identifier.Parent; node is not null && node is not BlockSyntax; node = node.Parent)
         {
-            if (ancestor is SimpleFunctionExpressionSyntax { Parameter: { } single } &&
-                string.Equals(single.Identifier.ValueText, name, StringComparison.Ordinal))
-            {
-                return TryResolveFunctionExpressionParameterSymbolFast(single, out var symbol) ? symbol : null;
-            }
-
-            if (ancestor is not ParenthesizedFunctionExpressionSyntax { ParameterList: { } list })
-                continue;
-
-            foreach (var parameter in list.Parameters)
-            {
-                if (string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal))
-                    return TryResolveFunctionExpressionParameterSymbolFast(parameter, out var symbol) ? symbol : null;
-            }
+            if (node == lambda)
+                return false;
         }
 
-        return null;
+        var name = identifier.Identifier.ValueText;
+        var position = identifier.Span.Start;
+        foreach (var scope in EnumerateVisibleValueScopes(identifier))
+        {
+            foreach (var candidate in GetVisibleValueDeclarations(scope))
+            {
+                if (candidate.Start <= position && candidate.Name == name && candidate.DeclarationNode is VariableDeclaratorSyntax)
+                    return true;
+            }
+
+            if (scope == lambda)
+                break;
+        }
+
+        return false;
     }
 
     private Symbol? TryResolveVisibleValueSymbol(Compilation.VisibleValueDeclaration declaration, bool allowBindingFallback)

@@ -101,6 +101,16 @@ own scope still receives the use-before-declaration diagnostic.
 
 Both mutable and immutable locals can shadow an outer binding. The same
 warning applies when a function body declares a local with a parameter's name.
+This includes lambdas. In the example below, `offset.Length` reads the
+string parameter and `return offset` returns the integer local.
+
+```raven
+let f = (offset: string) -> int => {
+    let n = offset.Length
+    let offset = 42 // RAV0168
+    return offset
+}
+```
 
 In a top-level program, the implicit command-line parameter `args` follows
 the same rule. References before the local declaration still read the

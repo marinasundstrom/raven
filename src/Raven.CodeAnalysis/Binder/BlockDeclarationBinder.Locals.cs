@@ -12,6 +12,19 @@ internal abstract partial class BlockDeclarationBinder
     protected readonly Dictionary<string, (LocalSymbol Symbol, int Depth)> _locals = new();
     protected int _scopeDepth;
 
+    protected Symbol LookupShadowableParameter(ParameterSymbol parameter, IdentifierNameSyntax? usage)
+    {
+        if (!_locals.TryGetValue(parameter.Name, out var local))
+            return parameter;
+
+        // A later semantic query may already have registered this local.
+        var declarations = local.Symbol.DeclaringSyntaxReferences;
+        if (usage is not null && !declarations.IsDefaultOrEmpty && declarations[0].Span.Start > usage.Span.Start)
+            return parameter;
+
+        return local.Symbol;
+    }
+
     protected abstract IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields);
     protected abstract TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer);
     protected abstract IDisposable EnterInitializerQuery();

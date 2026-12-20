@@ -3803,6 +3803,9 @@ public partial class SemanticModel : MacroLoweringServices
             if (!string.Equals(parameter.Identifier.ValueText, identifier.Identifier.ValueText, StringComparison.Ordinal))
                 continue;
 
+            if (HasShadowingLocal(identifier, functionExpression))
+                return false;
+
             if (!TryResolveFunctionExpressionParameterSymbolFast(parameter, out var parameterSymbol) ||
                 parameterSymbol is null)
             {
@@ -3880,6 +3883,9 @@ public partial class SemanticModel : MacroLoweringServices
         {
             if (!string.Equals(parameter.Identifier.ValueText, identifier.Identifier.ValueText, StringComparison.Ordinal))
                 continue;
+
+            if (HasShadowingLocal(identifier, functionExpression))
+                return false;
 
             var parameterSymbol = GetFunctionExpressionParameterSymbol(parameter);
             if (parameterSymbol is null)

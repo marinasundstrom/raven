@@ -118,19 +118,7 @@ internal class TopLevelBinder(
                 continue
             }
 
-            if !_locals.TryGetValue(name, out let local) {
-                return parameter
-            }
-
-            // A later semantic query may already have registered this local.
-            if let identifier: IdentifierNameSyntax = usage {
-                let declarations = local.Symbol.DeclaringSyntaxReferences
-                if !declarations.IsDefaultOrEmpty && declarations[0].Span.Start > identifier.Span.Start {
-                    return parameter
-                }
-            }
-
-            return local.Symbol
+            return LookupShadowableParameter(parameter, usage)
         }
 
         // Block lookup already includes the current namespace and global members.

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda binding and capture analysis (2026-12-20)
+
+The Raven function expression binder handles parameter, function and type
+lookup, target-typed replay and capture analysis. Both implementations pass
+the bound body directly to the capture walker and reuse its symbol set.
+Lambda and top-level binders share position-aware parameter lookup.
+
+The .NET 11 baseline passed 206 cases. Three added shadowing cases failed
+before the fix. Both implementations then passed 209 focused cases and
+the same 7,452 parity cases. The expanded run passed the same 254 of 255
+cases, including all shadowing checks. The remaining node-interest test
+also crashed on the pre-port compiler during malformed parameter recovery.
+It is tracked for the next slice.
+
+The IL-verified hybrid used the Raven binder, walker, local lookup helper
+and visible-value queries with the C# block binder and semantic model.
+No native neoCLR execution or standalone self-rebuild was run.
+
 ## Port function binding and preserve parameter ownership (2026-12-20)
 
 Both implementations bind function signatures, constraints, defaults and

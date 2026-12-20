@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Lambda parameter shadowing and captures (2026-12-20)
+
+A lambda that declared an integer local named after a string parameter
+could report `RAV0168` and still bind a later return to the parameter,
+producing a spurious `RAV1503`. Symbol and type queries could disagree.
+The lambda and top-level binders now check the reference position before
+selecting an active local. Semantic queries respect declaration order
+even when a later reference is queried first.
+
+`FunctionExpressionCapturedVariablesTests` checks symbols and types before
+and after diagnostics and verifies that repeated reads of an enclosing
+parameter produce one capture. The old capture fixture used the reserved
+word `base` and accepted an empty capture list on invalid input.
+`NestedLambdaActivationTests` verifies the returned value on .NET.
+
 ## Function parameter ownership (2026-12-20)
 
 When the function binder completed a local function signature it passed

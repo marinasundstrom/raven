@@ -742,7 +742,6 @@ partial class BlockBinder : LambdaReturnServices
             }
         }
 
-        lambdaBinder.SetLambdaBody(bodyExpr);
         lambdaBinder.CacheLambdaBodyBinders(lambdaBodySyntaxNode);
 
         var capturedVariables = CollectFunctionExpressionCaptures(lambdaBinder, bodyExpr, lambdaSymbol);
@@ -1941,7 +1940,6 @@ partial class BlockBinder : LambdaReturnServices
             }
         }
 
-        lambdaBinder.SetLambdaBody(body);
         lambdaBinder.CacheLambdaBodyBinders(lambdaBodySyntax ?? syntax);
         var capturedVariables = CollectFunctionExpressionCaptures(lambdaBinder, body, lambdaSymbol);
         RefSafetyDiagnosticReporter.ReportCaptures(
@@ -2201,8 +2199,7 @@ partial class BlockBinder : LambdaReturnServices
         BoundExpression body,
         Symbol lambdaSymbol)
     {
-        var captured = lambdaBinder.AnalyzeCapturedVariables();
-        var capturedSet = new HashSet<Symbol>(captured, SymbolEqualityComparer.Default);
+        var capturedSet = lambdaBinder.AnalyzeCapturedVariables(body);
         foreach (var nestedCapture in FunctionExpressionSelfCaptureCollector.Collect(body, lambdaSymbol))
         {
             // A nested closure may capture a parameter or local owned by this function.

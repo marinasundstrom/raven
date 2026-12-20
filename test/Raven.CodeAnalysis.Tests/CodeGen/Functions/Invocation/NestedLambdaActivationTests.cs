@@ -7,6 +7,23 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class NestedLambdaActivationTests
 {
+    [Fact]
+    public void LambdaLocalShadowsParameterAfterDeclaration()
+    {
+        Assert.Equal(42, Execute("""
+            class Runner {
+                static func Run() -> int {
+                    let f = (offset: string) -> int => {
+                        let n = offset.Length
+                        let offset = 42
+                        return offset
+                    }
+                    return f("hello")
+                }
+            }
+            """));
+    }
+
     [Theory]
     [InlineData("value == candidate")]
     [InlineData("Equal(value, candidate)")]
