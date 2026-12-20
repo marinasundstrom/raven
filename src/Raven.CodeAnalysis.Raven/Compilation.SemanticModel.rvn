@@ -6,9 +6,10 @@ import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 import System.Linq.*
 import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-public open partial class Compilation : NamespaceExpansionSource {
+public open partial class Compilation : DeclarationPhaseServices, DefaultConstructorServices, NamespaceExpansionSource {
     private readonly field _semanticModels: SemanticModelStore<SemanticModel>
 
     func GetSemanticModel(syntaxTree: SyntaxTree) -> SemanticModel {
@@ -93,6 +94,51 @@ public open partial class Compilation : NamespaceExpansionSource {
     func NamespaceExpansionSource.GetNamespaceMacroModel(tree: SyntaxTree) -> NamespaceMacroModel =>
         GetSemanticModel(tree)
 
+    internal func EnsureSourceDeclarationsComplete() =>
+        EnsureDeclarationPhase(self, SourceDeclarationPhase.Complete)
+
+    internal func EnsureSourceDeclarationsDeclared() =>
+        EnsureDeclarationPhase(self, SourceDeclarationPhase.Signatures)
+
+    internal func EnsureSourceTypeDeclarationsDeclared() =>
+        EnsureDeclarationPhase(self, SourceDeclarationPhase.Types)
+
+    func DeclarationPhaseServices.EnsureSetup() => EnsureSetup()
+
+    func DeclarationPhaseServices.GetDeclarationModels() -> IEnumerable<SourceDeclarationModel> {
+        EnsureSemanticModelsCreated()
+        // ConcurrentDictionary.Values already provides a stable snapshot for all passes.
+        return _semanticModels.SourceModels
+    }
+
+    func DeclarationPhaseServices.SelectSourceObjectRoot() {
+        if _target.RuntimeContract.UsesSourceObjectRoot && !_sourceTypeDeclarationsDeclared {
+            BindSourceObjectRoot(Assembly)
+        }
+    }
+
+    func DeclarationPhaseServices.EnsureDefaultConstructorsDeclared() =>
+        EnsureDefaultConstructorsDeclared(self)
+
+    func DefaultConstructorServices.GetConstructorModel(tree: SyntaxTree) -> DefaultConstructorModel? =>
+        _semanticModels.GetSource(tree)
+
     private func EnsureSemanticModelsCreated() =>
         _semanticModels.EnsureCreated(Options.PerformanceInstrumentation.Setup)
+}
+
+public open partial class SemanticModel : SourceDeclarationModel, DefaultConstructorModel {
+    func DefaultConstructorModel.GetDeclaredTypeSymbolForDeclaration(node: SyntaxNode) -> SourceNamedTypeSymbol =>
+        GetDeclaredTypeSymbolForDeclaration(node)
+
+    func SourceDeclarationModel.EnsureDeclarations() => EnsureDeclarations()
+
+    func SourceDeclarationModel.EnsureSourceCoreNamespaceValuesDeclared() => EnsureSourceCoreNamespaceValuesDeclared()
+
+    func SourceDeclarationModel.EnsureMemberSignaturesDeclared() => EnsureMemberSignaturesDeclared()
+
+    func SourceDeclarationModel.EnsureCompilationUnitDeclarationBindersCreated() =>
+        EnsureCompilationUnitDeclarationBindersCreated()
+
+    func SourceDeclarationModel.CompleteSealedHierarchyDeclarations() => CompleteSealedHierarchyDeclarations()
 }

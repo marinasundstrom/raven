@@ -572,6 +572,13 @@ a follow-up phase after the compiler port is complete (author direction,
 while retaining the C# parity suite; keep this bounded and secondary to compiler
 porting. Avoid combining compiler sources and tests into a monolithic project.
 
+Use the same build configuration and conditional symbols for both compilers.
+When a parity harness parses Raven sources directly, pass the relevant project
+`DefineConstants` through `ParseOptions.WithPreprocessorSymbols` on each tree.
+For example, non-Release builds define `RAVEN_INSTRUMENTATION`. Omitting it
+removes conditional calls that count declaration passes, even if the referenced
+C# assembly was built with instrumentation enabled.
+
 Where a test cannot run unchanged, adapt its harness while retaining
 its behavioral assertions. Record the original-to-replacement mapping and why
 reuse was impractical. A test is not obsolete merely because the initial port

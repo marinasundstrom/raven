@@ -4,7 +4,19 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-public open partial class Compilation {
+public open partial class Compilation : IntrinsicTypeServices {
+    val IntrinsicTypeServices.RuntimeUnitContract: RuntimeUnitContract? => Options.RuntimeUnitContract
+
+    func IntrinsicTypeServices.ResolveRuntimeUnitType() -> NamedTypeSymbol? => ResolveRuntimeUnitType()
+
+    internal func ResolveRuntimeUnitType() -> NamedTypeSymbol? {
+        let contract: RuntimeUnitContract = Options.RuntimeUnitContract else {
+            return null
+        }
+        let source: AssemblySymbol? = if _target.RuntimeContract.AllowsSourceUnit then Assembly else null
+        return SelectRuntimeUnitType(contract, source, Module.ReferencedAssemblySymbols)
+    }
+
     internal static func SelectRuntimeUnitType(
         contract: RuntimeUnitContract, source: AssemblySymbol?, references: ImmutableArray<AssemblySymbol>) -> NamedTypeSymbol? {
         var owner = source

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect compilation declaration phases to semantic models (2026-12-20)
+
+Raven now requests type shells, signatures and completion through the phase
+coordinator. Each phase reuses the source model snapshot, selects the source
+Object root when required and invokes the appropriate model callbacks. Default
+constructor synthesis looks up existing source models. Unit resolution consults
+the selected runtime contract before considering the source assembly.
+
+The .NET 11 hybrid ran Raven phase coordination, model adapters, Object root
+binding, constructor synthesis and Unit selection against shared host state.
+Setup, declaration leases and the underlying semantic model callbacks still
+used C#. The first run omitted RAVEN_INSTRUMENTATION in the temporary harness
+and failed the declaration counter assertion in both suites. Matching the
+project symbols restored those calls. IL verification passed and C# and the
+hybrid passed identical sets of 240 focused and 7,455 parity tests, including
+reentrancy, concurrent completion and retries. No native neoCLR execution or
+standalone compiler rebuild was performed.
+
 ## Connect special-type and metadata lookup to the Raven compilation (2026-12-20)
 
 Ported the public and scoped metadata queries, reference-only entry points,
