@@ -135,8 +135,15 @@ public sealed class AwaitLoopLoweringContractTests
             Method("DisposeAsync", cursor, cleanup.Input));
         var loop = new BoundForStatement(null, iteration, new BoundUnitExpression(cursor), new BoundBreakStatement());
 
-        var body = AwaitForLowerer.Rewrite(services, owner, new BoundBlockStatement([loop]));
-        var expanded = Assert.IsType<BoundBlockStatement>(Assert.Single(body.Statements));
+        var local = Make<LocalSymbol>(SymbolKind.Local, "resource");
+        var unchanged = new BoundBlockStatement([new BoundExpressionStatement(new BoundUnitExpression(cursor))]);
+        var input = new BoundBlockStatement([unchanged, loop], [local], introduceILScope: false);
+        var body = AwaitForLowerer.Rewrite(services, owner, input);
+        Assert.Same(unchanged, body.Statements.First());
+        Assert.Same(loop, input.Statements.Last());
+        Assert.Same(local, Assert.Single(body.LocalsToDispose));
+        Assert.False(body.IntroduceILScope);
+        var expanded = Assert.IsType<BoundBlockStatement>(body.Statements.Last());
         var lifetime = Assert.IsType<BoundTryStatement>(expanded.Statements.Last());
         Assert.Empty(lifetime.CatchClauses);
         var repeated = Assert.IsType<BoundWhileStatement>(Assert.Single(lifetime.TryBlock.Statements));

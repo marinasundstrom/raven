@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async method and lambda lowering (2026-12-20)
+
+Port AsyncLowerer and share body preparation and machine initialization
+between methods and lambdas. Preserve current method parameter symbols on
+rebinding and the selected lambda receiver and machine. The C# compilation
+provides AsyncLoweringServices. Connect the Raven compilation to this contract
+when its general lowering and compilation services are available. Await-for
+rewriting now copies a block only when one of its statements changes.
+
+On .NET 11, 346 focused tests passed, including neoCLR profile checks.
+After adding four more runtime awaiter cases, 7,096 C# parity tests and
+335 isolated Raven tests passed. Twelve new shared cases cover both kinds
+of callable, reuse, heap and runtime policies, and direct and custom awaits.
+The isolated assembly passed IL verification using the earlier dictionary
+visitor adapter, a separate state-machine service contract and renamed
+await-for types alongside the older snapshot. Full Raven compilation and
+native neoCLR execution remain unverified.
+
 ## Async body preparation before suspension (2026-12-20)
 
 Port AsyncBodyPreparation in both sources. Share the preparation order for

@@ -4,217 +4,148 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
+internal interface AsyncLoweringServices : StateMachineServices
+{
+    AwaitForServices Loops { get; }
+    AwaitlessAsyncServices Awaitless { get; }
+    AsyncProtectedRegionServices Regions { get; }
+    RuntimeAsyncServices Runtime { get; }
+    UseLoweringServices Disposal { get; }
+    bool PropagateCancellation { get; }
+    Func<Symbol, BoundBlockStatement, BoundBlockStatement> LowerBlock { get; }
+    AsyncBodyPreparation CreatePreparation(MethodSymbol owner);
+    SynthesizedAsyncStateMachineTypeSymbol CreateMachine(MethodSymbol method, TypeSymbol? selfType);
+}
+
 internal static class AsyncLowerer
 {
+    internal readonly record struct AsyncRewriteResult(
+        BoundBlockStatement Body, SynthesizedAsyncStateMachineTypeSymbol? StateMachine, AsyncMethodAnalysis Analysis);
+
     public static bool ContainsAwait(BoundNode node) => BoundAwaitAnalysis.ContainsAwait(node);
 
     public static BoundExpression RewriteAwaitlessLambdaBody(SourceLambdaSymbol lambda, BoundExpression body)
     {
-        if (lambda is null)
-            throw new ArgumentNullException(nameof(lambda));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        // This rewrite is only valid for truly awaitless async lambdas.
-        // If await is present, runtime-async expects value returns directly.
+        ArgumentNullException.ThrowIfNull(lambda);
+        ArgumentNullException.ThrowIfNull(body);
         if (ContainsAwait(body))
             return body;
 
-        var compilation = GetCompilation(lambda);
-        if (compilation.Options.UseHeapAsyncStateMachines)
-            return body;
-
-        return AwaitlessAsyncRewriter.RewriteLambdaBody(compilation, lambda.ReturnType, body);
+        var services = GetServices(lambda);
+        return services.UseHeapAsyncStateMachines
+            ? body
+            : AwaitlessAsyncRewriter.RewriteLambdaBody(services.Awaitless, lambda.ReturnType, body);
     }
 
-    public static BoundBlockStatement Rewrite(SourceMethodSymbol method, BoundBlockStatement body)
-    {
-        return RewriteMethod(method, body).Body;
-    }
+    public static BoundBlockStatement Rewrite(SourceMethodSymbol method, BoundBlockStatement body) =>
+        RewriteMethod(method, body).Body;
 
     public static AsyncRewriteResult RewriteMethod(SourceMethodSymbol method, BoundBlockStatement body)
     {
-        if (method is null)
-            throw new ArgumentNullException(nameof(method));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        var compilation = GetCompilation(method);
-        body = AwaitForLowerer.Rewrite(compilation, method, body);
-
-        var analysis = AsyncMethodAnalysis.Analyze(compilation, method, body);
-        if (analysis.ContainsAwait)
-        {
-            body = LowerBeforeAsyncRewrite(compilation, method, body);
-            body = AsyncProtectedRegionLowerer.Rewrite(compilation, method, body);
-            if (compilation.IsRuntimeAsyncEnabled)
-                body = RuntimeAsyncLowerer.Rewrite(compilation, method, body);
-        }
-
-        return RewriteMethod(compilation, method, body, analysis);
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(body);
+        return RewriteMethod(GetServices(method), method, body);
     }
 
-    public static AsyncRewriteResult Rewrite(
-        SourceLambdaSymbol lambda,
-        BoundBlockStatement body,
-        SynthesizedAsyncStateMachineTypeSymbol? stateMachine = null,
-        TypeSymbol? selfType = null)
+    internal static AsyncRewriteResult RewriteMethod(AsyncLoweringServices services, SourceMethodSymbol method, BoundBlockStatement body)
     {
-        if (lambda is null)
-            throw new ArgumentNullException(nameof(lambda));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
+        body = AwaitForLowerer.Rewrite(services.Loops, method, body);
+        var analysis = AsyncMethodAnalysis.Analyze(services, method, body);
+        body = Prepare(services, method, body, analysis);
+        var machine = method.AsyncStateMachine;
+        if (!analysis.RequiresStateMachine)
+            return new(body, machine, analysis);
 
-        var compilation = GetCompilation(lambda);
-        body = AwaitForLowerer.Rewrite(compilation, lambda, body);
-
-        var analysis = AsyncMethodAnalysis.Analyze(compilation, lambda, body);
-        if (analysis.ContainsAwait)
+        if (machine is null)
         {
-            body = LowerBeforeAsyncRewrite(compilation, lambda, body);
-            body = AsyncProtectedRegionLowerer.Rewrite(compilation, lambda, body);
-            if (compilation.IsRuntimeAsyncEnabled)
-                body = RuntimeAsyncLowerer.Rewrite(compilation, lambda, body);
+            machine = services.CreateMachine(method, null);
+            method.SetAsyncStateMachine(machine);
         }
 
-        if (!analysis.ContainsAwait && !compilation.IsRuntimeAsyncEnabled && !compilation.Options.UseHeapAsyncStateMachines)
-            body = AwaitlessAsyncRewriter.RewriteBlock(compilation, lambda.ReturnType, body);
+        // Rebinding can supply a new method with different parameter symbols.
+        return Finish(services, machine, method, body, analysis);
+    }
 
+    public static AsyncRewriteResult Rewrite(SourceLambdaSymbol lambda, BoundBlockStatement body,
+        SynthesizedAsyncStateMachineTypeSymbol? stateMachine = null, TypeSymbol? selfType = null)
+    {
+        ArgumentNullException.ThrowIfNull(lambda);
+        ArgumentNullException.ThrowIfNull(body);
+        return Rewrite(GetServices(lambda), lambda, body, stateMachine, selfType);
+    }
+
+    internal static AsyncRewriteResult Rewrite(AsyncLoweringServices services, SourceLambdaSymbol lambda,
+        BoundBlockStatement body, SynthesizedAsyncStateMachineTypeSymbol? stateMachine = null, TypeSymbol? selfType = null)
+    {
+        body = AwaitForLowerer.Rewrite(services.Loops, lambda, body);
+        var analysis = AsyncMethodAnalysis.Analyze(services, lambda, body);
+        body = Prepare(services, lambda, body, analysis);
         if (!analysis.RequiresStateMachine)
-            return new AsyncRewriteResult(body, stateMachine, analysis);
+            return new(body, stateMachine, analysis);
 
         stateMachine ??= lambda.AsyncStateMachine;
         if (stateMachine is null)
         {
-            var receiver = AsyncReceiverAnalysis.Resolve(lambda, body, selfType);
-            stateMachine = compilation.CreateAsyncStateMachine(lambda, receiver);
+            stateMachine = services.CreateMachine(lambda, AsyncReceiverAnalysis.Resolve(lambda, body, selfType));
             lambda.SetAsyncStateMachine(stateMachine);
         }
 
-        if (stateMachine.OriginalBody is null)
-            stateMachine.SetOriginalBody(body);
-
-        if (stateMachine.MoveNextBody is null)
-        {
-            var moveNextBody = CreateMoveNextBody(compilation, stateMachine);
-            stateMachine.SetMoveNextBody(moveNextBody);
-        }
-
-        if (stateMachine.SetStateMachineBody is null)
-        {
-            var setStateMachineBody = AsyncKickoffLowering.SetStateMachineBody(stateMachine);
-            if (setStateMachineBody is not null)
-                stateMachine.SetSetStateMachineBody(setStateMachineBody);
-        }
-
-        var asyncMethod = stateMachine.AsyncMethod;
-        var rewrittenBody = AsyncKickoffLowering.Rewrite(stateMachine, asyncMethod);
-        return new AsyncRewriteResult(rewrittenBody, stateMachine, analysis);
+        return Finish(services, stateMachine, stateMachine.AsyncMethod, body, analysis);
     }
 
-    private static BoundBlockStatement LowerBeforeAsyncRewrite(Compilation compilation, MethodSymbol owner, BoundBlockStatement body) =>
-        new BodyPreparation(owner, compilation).Rewrite(body, compilation, compilation.IsRuntimeAsyncEnabled,
-            useExceptionHandling: compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false });
-
-    private sealed class BodyPreparation(MethodSymbol owner, UseLoweringServices disposal) : AsyncBodyPreparation(owner, disposal)
+    private static BoundBlockStatement Prepare(AsyncLoweringServices services, MethodSymbol owner,
+        BoundBlockStatement body, AsyncMethodAnalysis analysis)
     {
-        protected override BoundStatement LowerStatement(BoundStatement statement) => Lowerer.LowerStatement(Owner, statement);
-        protected override BoundExpression LowerExpression(BoundExpression expression) => Lowerer.LowerExpression(Owner, expression);
-        protected override BoundBlockStatement LowerBlock(BoundBlockStatement block) => Lowerer.LowerBlock(Owner, block);
+        var runtime = services.IsRuntimeAsyncEnabled;
+        if (!analysis.ContainsAwait)
+            return runtime || services.UseHeapAsyncStateMachines
+                ? body
+                : AwaitlessAsyncRewriter.RewriteBlock(services.Awaitless, owner.ReturnType, body);
+
+        var regions = services.Regions;
+        body = services.CreatePreparation(owner).Rewrite(body, regions, runtime,
+            useExceptionHandling: services.Disposal.DisposalContract is not { UseExceptionHandling: false });
+        body = AsyncProtectedRegionLowerer.Rewrite(regions, owner, body);
+        return runtime ? RuntimeAsyncLowerer.Rewrite(services.Runtime, owner, body) : body;
     }
 
-    private static AsyncRewriteResult RewriteMethod(
-        Compilation compilation,
-        SourceMethodSymbol method,
-        BoundBlockStatement body,
-        AsyncMethodAnalysis analysis)
+    private static AsyncRewriteResult Finish(AsyncLoweringServices services, SynthesizedAsyncStateMachineTypeSymbol machine,
+        MethodSymbol method, BoundBlockStatement body, AsyncMethodAnalysis analysis)
     {
+        if (machine.OriginalBody is null)
+            machine.SetOriginalBody(body);
 
-        if (!analysis.ContainsAwait && !compilation.IsRuntimeAsyncEnabled && !compilation.Options.UseHeapAsyncStateMachines)
-            body = AwaitlessAsyncRewriter.RewriteBlock(compilation, method.ReturnType, body);
-
-        if (!analysis.RequiresStateMachine)
-            return new AsyncRewriteResult(body, method.AsyncStateMachine, analysis);
-
-        if (method.AsyncStateMachine is null)
+        if (machine.MoveNextBody is null)
         {
-            var stateMachine = compilation.CreateAsyncStateMachine(method);
-            method.SetAsyncStateMachine(stateMachine);
+            var builder = new AsyncMoveNextBody(machine, machine.GetBuilderMembers(machine.AsyncMethod),
+                services.Regions, services.Disposal, services.PropagateCancellation);
+            machine.SetMoveNextBody(builder.Build(services.LowerBlock));
         }
 
-        var asyncStateMachine = method.AsyncStateMachine;
-        if (asyncStateMachine is null)
-            throw new InvalidOperationException("Async state machine not created.");
+        if (machine.SetStateMachineBody is null && AsyncKickoffLowering.SetStateMachineBody(machine) is { } registration)
+            machine.SetSetStateMachineBody(registration);
 
-        if (asyncStateMachine.OriginalBody is null)
-            asyncStateMachine.SetOriginalBody(body);
-
-        if (asyncStateMachine.MoveNextBody is null)
-        {
-            var moveNextBody = CreateMoveNextBody(compilation, asyncStateMachine);
-            asyncStateMachine.SetMoveNextBody(moveNextBody);
-        }
-
-        if (asyncStateMachine.SetStateMachineBody is null)
-        {
-            var setStateMachineBody = AsyncKickoffLowering.SetStateMachineBody(asyncStateMachine);
-            if (setStateMachineBody is not null)
-                asyncStateMachine.SetSetStateMachineBody(setStateMachineBody);
-        }
-
-        var rewrittenBody = AsyncKickoffLowering.Rewrite(asyncStateMachine, method);
-        return new AsyncRewriteResult(rewrittenBody, asyncStateMachine, analysis);
+        return new(AsyncKickoffLowering.Rewrite(machine, method), machine, analysis);
     }
 
     public static bool ShouldRewrite(SourceMethodSymbol method, BoundBlockStatement body)
     {
-        if (method is null)
-            throw new ArgumentNullException(nameof(method));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(body);
         return method.IsAsync && !method.IsIterator && !method.IsSignatureSkeleton;
     }
 
     public static bool ShouldRewrite(SourceLambdaSymbol lambda, BoundBlockStatement body)
     {
-        if (lambda is null)
-            throw new ArgumentNullException(nameof(lambda));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
+        ArgumentNullException.ThrowIfNull(lambda);
+        ArgumentNullException.ThrowIfNull(body);
         return lambda.IsAsync && !lambda.IsIterator;
     }
 
-    private static BoundBlockStatement CreateMoveNextBody(
-        Compilation compilation,
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine) =>
-        new AsyncMoveNextBody(stateMachine, stateMachine.GetBuilderMembers(stateMachine.AsyncMethod),
-            compilation, compilation, compilation.Options.PropagateAsyncCancellation).Build(Lowerer.LowerBlock);
-
-    internal readonly struct AsyncRewriteResult
+    private static AsyncLoweringServices GetServices(MethodSymbol method)
     {
-        public AsyncRewriteResult(
-            BoundBlockStatement body,
-            SynthesizedAsyncStateMachineTypeSymbol? stateMachine,
-            AsyncMethodAnalysis analysis)
-        {
-            Body = body;
-            StateMachine = stateMachine;
-            Analysis = analysis;
-        }
-
-        public BoundBlockStatement Body { get; }
-
-        public SynthesizedAsyncStateMachineTypeSymbol? StateMachine { get; }
-
-        public AsyncMethodAnalysis Analysis { get; }
-    }
-
-    private static Compilation GetCompilation(Symbol symbol)
-    {
-        if (symbol?.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
-            return sourceAssembly.Compilation;
+        if (method.ContainingAssembly is SourceAssemblySymbol { Services: AsyncLoweringServices services })
+            return services;
 
         throw new InvalidOperationException("Async lowering requires a source assembly symbol.");
     }

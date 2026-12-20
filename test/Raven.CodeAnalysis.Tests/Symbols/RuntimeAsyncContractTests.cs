@@ -69,7 +69,7 @@ public sealed class RuntimeAsyncContractTests
         Assert.Equal(["AwaitAwaiter:A", "UnsafeAwaitAwaiter:B", "AwaitAwaiter:C", "UnsafeAwaitAwaiter:D"], services.Constructions);
     }
 
-    private sealed class Services : RuntimeAsyncServices
+    internal sealed class Services : RuntimeAsyncServices
     {
         private readonly Dictionary<SpecialType, NamedTypeSymbol> _types = [];
         internal int Lookups { get; private set; }

@@ -283,6 +283,14 @@ Sample project:
 
 ### Classic lowering vs runtime-async
 
+Methods and lambdas share the `AsyncLowerer` pipeline. The compilation
+provides `AsyncLoweringServices` for policy, type lookup, state-machine
+creation and general lowering. The pipeline expands `await for` before
+checking for suspension and reuses blocks whose statements are unchanged.
+Method kickoff uses the current parameter symbols after rebinding. Lambda
+kickoff uses the selected machine’s method and respects an explicit receiver.
+Repeated rewrites reuse the prepared machine bodies.
+
 Both paths use `AsyncBodyPreparation` to remove omitted calls, prepare loops
 and expose control flow from matches and propagation before planning suspension.
 Each lowered expression gets distinct branch labels. A label without a

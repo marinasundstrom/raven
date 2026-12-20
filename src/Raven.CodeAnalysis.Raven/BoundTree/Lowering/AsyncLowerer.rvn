@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface AsyncLoweringServices : StateMachineServices {
+    val Loops: AwaitForServices { get; }
+
+    val Awaitless: AwaitlessAsyncServices { get; }
+
+    val Regions: AsyncProtectedRegionServices { get; }
+
+    val Runtime: RuntimeAsyncServices { get; }
+
+    val Disposal: UseLoweringServices { get; }
+
+    val PropagateCancellation: bool { get; }
+
+    val LowerBlock: (Symbol, BoundBlockStatement) -> BoundBlockStatement { get; }
+
+    func CreatePreparation(owner: MethodSymbol) -> AsyncBodyPreparation
+
+    func CreateMachine(method: MethodSymbol, selfType: TypeSymbol?) -> SynthesizedAsyncStateMachineTypeSymbol
+}
+
+internal static class AsyncLowerer {
+    internal readonly record struct AsyncRewriteResult(
+        val Body: BoundBlockStatement, val StateMachine: SynthesizedAsyncStateMachineTypeSymbol?, val Analysis: AsyncMethodAnalysis)
+
+    static func ContainsAwait(node: BoundNode) -> bool => BoundAwaitAnalysis.ContainsAwait(node)
+
+    static func RewriteAwaitlessLambdaBody(lambda: SourceLambdaSymbol, body: BoundExpression) -> BoundExpression {
+        ArgumentNullException.ThrowIfNull(lambda, nameof(lambda))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        if ContainsAwait(body) {
+            return body
+        }
+
+        let services = GetServices(lambda)
+        return if services.UseHeapAsyncStateMachines {
+            body
+        } else {
+            AwaitlessAsyncRewriter.RewriteLambdaBody(services.Awaitless, lambda.ReturnType, body)
+        }
+    }
+
+    static func Rewrite(method: SourceMethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement =>
+        RewriteMethod(method, body).Body
+
+    static func RewriteMethod(method: SourceMethodSymbol, body: BoundBlockStatement) -> AsyncRewriteResult {
+        ArgumentNullException.ThrowIfNull(method, nameof(method))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        return RewriteMethod(GetServices(method), method, body)
+    }
+
+    internal static func RewriteMethod(services: AsyncLoweringServices, method: SourceMethodSymbol,
+        body: BoundBlockStatement) -> AsyncRewriteResult {
+        let expanded = AwaitForLowerer.Rewrite(services.Loops, method, body)
+        let analysis = AsyncMethodAnalysis.Analyze(services, method, expanded)
+        let prepared = Prepare(services, method, expanded, analysis)
+        let existing = method.AsyncStateMachine
+        if !analysis.RequiresStateMachine {
+            return AsyncRewriteResult(prepared, existing, analysis)
+        }
+
+        let machine = if let current: SynthesizedAsyncStateMachineTypeSymbol = existing {
+            current
+        } else {
+            let created = services.CreateMachine(method, null)
+            method.SetAsyncStateMachine(created)
+            created
+        }
+
+        // Rebinding can supply a new method with different parameter symbols.
+        return Finish(services, machine, method, prepared, analysis)
+    }
+
+    static func Rewrite(lambda: SourceLambdaSymbol, body: BoundBlockStatement,
+        stateMachine: SynthesizedAsyncStateMachineTypeSymbol? = null, selfType: TypeSymbol? = null) -> AsyncRewriteResult {
+        ArgumentNullException.ThrowIfNull(lambda, nameof(lambda))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        return Rewrite(GetServices(lambda), lambda, body, stateMachine, selfType)
+    }
+
+    internal static func Rewrite(services: AsyncLoweringServices, lambda: SourceLambdaSymbol,
+        body: BoundBlockStatement, stateMachine: SynthesizedAsyncStateMachineTypeSymbol? = null,
+        selfType: TypeSymbol? = null) -> AsyncRewriteResult {
+        let expanded = AwaitForLowerer.Rewrite(services.Loops, lambda, body)
+        let analysis = AsyncMethodAnalysis.Analyze(services, lambda, expanded)
+        let prepared = Prepare(services, lambda, expanded, analysis)
+        if !analysis.RequiresStateMachine {
+            return AsyncRewriteResult(prepared, stateMachine, analysis)
+        }
+
+        let machine = if let current: SynthesizedAsyncStateMachineTypeSymbol = stateMachine ?? lambda.AsyncStateMachine {
+            current
+        } else {
+            let created = services.CreateMachine(lambda, AsyncReceiverAnalysis.Resolve(lambda, prepared, selfType))
+            lambda.SetAsyncStateMachine(created)
+            created
+        }
+
+        return Finish(services, machine, machine.AsyncMethod, prepared, analysis)
+    }
+
+    private static func Prepare(services: AsyncLoweringServices, owner: MethodSymbol,
+        body: BoundBlockStatement, analysis: AsyncMethodAnalysis) -> BoundBlockStatement {
+        let runtime = services.IsRuntimeAsyncEnabled
+        if !analysis.ContainsAwait {
+            return if runtime || services.UseHeapAsyncStateMachines {
+                body
+            } else {
+                AwaitlessAsyncRewriter.RewriteBlock(services.Awaitless, owner.ReturnType, body)
+            }
+        }
+
+        let regions = services.Regions
+        let prepared = services.CreatePreparation(owner).Rewrite(body, regions, runtime,
+            useExceptionHandling: services.Disposal.DisposalContract is not { UseExceptionHandling: false })
+        let guarded = AsyncProtectedRegionLowerer.Rewrite(regions, owner, prepared)
+        return if runtime {
+            RuntimeAsyncLowerer.Rewrite(services.Runtime, owner, guarded)
+        } else {
+            guarded
+        }
+    }
+
+    private static func Finish(services: AsyncLoweringServices, machine: SynthesizedAsyncStateMachineTypeSymbol,
+        method: MethodSymbol, body: BoundBlockStatement, analysis: AsyncMethodAnalysis) -> AsyncRewriteResult {
+        if machine.OriginalBody is null {
+            machine.SetOriginalBody(body)
+        }
+
+        if machine.MoveNextBody is null {
+            let builder = AsyncMoveNextBody(machine, machine.GetBuilderMembers(machine.AsyncMethod),
+                services.Regions, services.Disposal, services.PropagateCancellation)
+            machine.SetMoveNextBody(builder.Build(services.LowerBlock))
+        }
+
+        if machine.SetStateMachineBody is null {
+            if let registration: BoundBlockStatement = AsyncKickoffLowering.SetStateMachineBody(machine) {
+                machine.SetSetStateMachineBody(registration)
+            }
+        }
+
+        return AsyncRewriteResult(AsyncKickoffLowering.Rewrite(machine, method), machine, analysis)
+    }
+
+    static func ShouldRewrite(method: SourceMethodSymbol, body: BoundBlockStatement) -> bool {
+        ArgumentNullException.ThrowIfNull(method, nameof(method))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        return method.IsAsync && !method.IsIterator && !method.IsSignatureSkeleton
+    }
+
+    static func ShouldRewrite(lambda: SourceLambdaSymbol, body: BoundBlockStatement) -> bool {
+        ArgumentNullException.ThrowIfNull(lambda, nameof(lambda))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        return lambda.IsAsync && !lambda.IsIterator
+    }
+
+    private static func GetServices(method: MethodSymbol) -> AsyncLoweringServices {
+        if let assembly: SourceAssemblySymbol = method.ContainingAssembly {
+            if let services: AsyncLoweringServices = assembly.Services {
+                return services
+            }
+        }
+
+        throw InvalidOperationException("Async lowering requires a source assembly symbol.")
+    }
+}

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -23,6 +24,23 @@ internal sealed class AwaitForLowerer(Symbol owner, AwaitForServices services) :
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(body);
         return (BoundBlockStatement)new AwaitForLowerer(owner, services).VisitStatement(body)!;
+    }
+
+    public override BoundNode VisitBlockStatement(BoundBlockStatement node)
+    {
+        // Most async blocks have no await-for. Copy only on the first changed statement.
+        var items = node.Statements.ToImmutableArray();
+        ImmutableArray<BoundStatement>.Builder? changes = null;
+        for (var index = 0; index < items.Length; index++)
+        {
+            var original = items[index];
+            var rewritten = VisitStatement(original);
+            if (!ReferenceEquals(original, rewritten))
+                (changes ??= items.ToBuilder())[index] = rewritten;
+        }
+
+        return changes is null ? node
+            : new BoundBlockStatement(changes.MoveToImmutable(), node.LocalsToDispose, node.IntroduceILScope);
     }
 
     public override TypeSymbol UnitType => _unitType ??= services.GetSpecialType(SpecialType.System_Unit);

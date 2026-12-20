@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal interface AwaitForServices : TypeInferenceMatchingServices {
@@ -23,6 +24,26 @@ internal class AwaitForLowerer(owner: Symbol, services: AwaitForServices) : Awai
         ArgumentNullException.ThrowIfNull(owner)
         ArgumentNullException.ThrowIfNull(body)
         return (BoundBlockStatement)AwaitForLowerer(owner, services).VisitStatement(body)!
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode {
+        // Most async blocks have no await-for. Copy only on the first changed statement.
+        let items = node.Statements.ToImmutableArray()
+        var changes: ImmutableArray<BoundStatement>.Builder? = null
+        for index in 0..items.Length {
+            let original = items[index]
+            let rewritten = VisitStatement(original) ?? original
+            if !Object.ReferenceEquals(original, rewritten) {
+                let builder = changes ?? items.ToBuilder()
+                builder[index] = rewritten
+                changes = builder
+            }
+        }
+
+        let updated: ImmutableArray<BoundStatement>.Builder = changes else {
+            return node
+        }
+        return BoundBlockStatement(updated.MoveToImmutable(), node.LocalsToDispose, node.IntroduceILScope)
     }
 
     override val UnitType: TypeSymbol {
