@@ -5,6 +5,7 @@ public partial class Compilation
     internal bool SupportsFunctionTypeMethods => _target.RuntimeContract.SupportsFunctionTypeMethods;
     internal bool SupportsFunctionReturnTypeProjection => _target.RuntimeContract.SupportsFunctionReturnTypeProjection;
     internal bool SupportsIntersectionTypes => _target.RuntimeContract.SupportsIntersectionTypes;
+    internal INamedTypeSymbol? PatternCollection(INamedTypeSymbol input, bool keyed) => _target.RuntimeContract.PatternCollection(input, keyed);
     internal Targets.MapLiteralBinding? ResolveMapLiteral(INamedTypeSymbol target) => _target.RuntimeContract.ResolveMapLiteral(target);
     internal bool SupportsCharKeyword => _target.RuntimeContract.SupportsCharKeyword;
 

@@ -1198,7 +1198,14 @@ internal partial class BlockBinder
         var keyType = Compilation.ErrorTypeSymbol;
         var valueType = Compilation.ErrorTypeSymbol;
 
-        if (inputType.GetNonNullableType() is INamedTypeSymbol namedInput &&
+        if (inputType.GetNonNullableType() is INamedTypeSymbol nativeInput &&
+            Compilation.PatternCollection(nativeInput, keyed: true) is { } map)
+        {
+            receiverType = map;
+            keyType = map.TypeArguments[0];
+            valueType = map.TypeArguments[1];
+        }
+        else if (inputType.GetNonNullableType() is INamedTypeSymbol namedInput &&
             TryGetDictionaryInterfaceInfo(namedInput, out var dictionaryReceiverType, out var dictionaryKeyType, out var dictionaryValueType))
         {
             receiverType = dictionaryReceiverType;
@@ -1265,6 +1272,12 @@ internal partial class BlockBinder
         if (inputType.TypeKind == TypeKind.Error)
             return false;
 
+        if (inputType is INamedTypeSymbol nativeInput && Compilation.PatternCollection(nativeInput, keyed: false) is { } sequence)
+        {
+            elementType = sequence.TypeArguments[0];
+            return true;
+        }
+
         if (inputType is IArrayTypeSymbol arrayType)
         {
             elementType = arrayType.ElementType;
@@ -1303,7 +1316,7 @@ internal partial class BlockBinder
             indexerElementType = default!;
 
             var hasCount = type
-                .GetMembers("Count")
+                .GetPatternMembers("Count")
                 .OfType<IPropertySymbol>()
                 .Any(static property =>
                     property.Parameters.Length == 0 &&
@@ -1314,7 +1327,7 @@ internal partial class BlockBinder
                 return false;
 
             var indexer = type
-                .GetMembers("Item")
+                .GetPatternMembers("Item")
                 .OfType<IPropertySymbol>()
                 .FirstOrDefault(static property =>
                     property.Parameters.Length == 1 &&
@@ -1796,7 +1809,10 @@ internal partial class BlockBinder
     private BoundPattern BindBinaryPattern(BinaryPatternSyntax syntax, ITypeSymbol? inputType)
     {
         var left = BindPattern(syntax.Left, inputType);
-        var right = BindPattern(syntax.Right, inputType);
+        var rightInput = syntax.Kind == SyntaxKind.AndPattern && left is BoundDeclarationPattern declaration &&
+            syntax.Right is DictionaryPatternSyntax or SequencePatternSyntax
+            ? declaration.DeclaredType : inputType;
+        var right = BindPattern(syntax.Right, rightInput);
 
         return syntax.Kind switch
         {

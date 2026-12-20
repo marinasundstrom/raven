@@ -35,6 +35,20 @@ public static partial class SymbolExtensions
         ["System.Unit"] = "unit"
     };
 
+    internal static IEnumerable<ISymbol> GetPatternMembers(this INamedTypeSymbol type, string name)
+    {
+        if (type.TypeKind == TypeKind.Interface)
+            return type.AllInterfaces.Prepend(type).SelectMany(owner => owner.GetMembers(name));
+        return ClassMembers();
+
+        IEnumerable<ISymbol> ClassMembers()
+        {
+            for (var owner = type; owner is not null; owner = owner.BaseType)
+                foreach (var member in owner.GetMembers(name))
+                    yield return member;
+        }
+    }
+
     public static string ToFullyQualifiedMetadataName(this INamedTypeSymbol typeSymbol)
     {
         if (typeSymbol is null)

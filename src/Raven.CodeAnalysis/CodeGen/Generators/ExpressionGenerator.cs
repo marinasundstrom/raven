@@ -6012,8 +6012,8 @@ internal partial class ExpressionGenerator : Generator
             collectionAccess = default;
 
             var countGetter = candidate
-                .GetMembers("Length")
-                .Concat(candidate.GetMembers("Count"))
+                .GetPatternMembers("Length")
+                .Concat(candidate.GetPatternMembers("Count"))
                 .OfType<IPropertySymbol>()
                 .FirstOrDefault(static p =>
                     p.Name is "Length" or "Count" &&
@@ -6022,7 +6022,7 @@ internal partial class ExpressionGenerator : Generator
                     p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
                 ?.GetMethod;
             var indexerGetter = candidate
-                .GetMembers("Item")
+                .GetPatternMembers("Item")
                 .OfType<IPropertySymbol>()
                 .FirstOrDefault(static p =>
                     p.Name == "Item" &&

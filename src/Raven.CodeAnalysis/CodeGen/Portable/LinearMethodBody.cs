@@ -378,9 +378,138 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             return PatternValue(input, pattern, fail, syntax);
         }
 
+        int StorePatternLocal(ITypeSymbol type, SyntaxNode syntax)
+        {
+            if (!TryType(type, false, out var storage) || capabilities?.Allows(storage) != true) return -1;
+            var slot = localTypes.Count;
+            localTypes.Add(storage);
+            Add(LinearInstructionKind.StoreLocal, syntax, slot);
+            return slot;
+        }
+
+        bool CollectionPattern(ITypeSymbol input, BoundPattern pattern, INamedTypeSymbol contract, int fail, SyntaxNode syntax)
+        {
+            var receiver = StorePatternLocal(input, syntax);
+            if (receiver < 0 || !UsesReferenceStorage(input)) return Reject("unsupported collection pattern receiver", syntax);
+            Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+            Add(LinearInstructionKind.ReferenceIsNull, syntax);
+            Add(LinearInstructionKind.BranchTrue, syntax, fail);
+            BoundDesignator? designation;
+            if (pattern is BoundDictionaryPattern map)
+            {
+                var find = contract.GetMembers("Find").OfType<IMethodSymbol>().SingleOrDefault(m => m.Parameters.Length == 1);
+                var extract = find?.ReturnType.GetMembers("TryGetOutput").OfType<IMethodSymbol>()
+                    .SingleOrDefault(m => m.Parameters is [{ RefKind: RefKind.Out } output] &&
+                        CallableSignature.SameStorageType(output.Type, map.ValueType) && m.ReturnType.SpecialType == SpecialType.System_Boolean);
+                if (find is null || extract is null || !SupportedInstanceCall(find) || !SupportedInstanceCall(extract) ||
+                    !TryType(map.ValueType, false, out var valueStorage) || capabilities?.Allows(valueStorage) != true)
+                    return Reject("unsupported map lookup contract", syntax);
+                foreach (var entry in map.Entries)
+                {
+                    if (!LowerValue(entry.Key)) return false;
+                    var key = StorePatternLocal(map.KeyType, syntax);
+                    if (key < 0) return Reject("unsupported map key storage", syntax);
+                    Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+                    Add(LinearInstructionKind.LoadLocal, syntax, key);
+                    Add(InstanceCallKind(find), syntax, method: find);
+                    var optional = StorePatternLocal(find.ReturnType, syntax);
+                    if (optional < 0) return Reject("unsupported optional storage", syntax);
+                    var value = localTypes.Count;
+                    localTypes.Add(valueStorage);
+                    Add(LinearInstructionKind.LocalAddress, syntax, optional);
+                    Add(LinearInstructionKind.LocalAddress, syntax, value);
+                    Add(InstanceCallKind(extract), syntax, method: extract);
+                    Add(LinearInstructionKind.BranchFalse, syntax, fail);
+                    Add(LinearInstructionKind.LoadLocal, syntax, value);
+                    if (!PatternPayload(map.ValueType, entry.Pattern, fail, syntax)) return false;
+                }
+                designation = map.Designator;
+            }
+            else
+            {
+                var sequence = (BoundPositionalPattern)pattern;
+                var count = contract.AllInterfaces.Prepend(contract).SelectMany(t => t.GetMembers("Count"))
+                    .OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 0)?.GetMethod;
+                var item = contract.GetMembers("Item").OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 1)?.GetMethod;
+                if (count is null || item is null || !SupportedInstanceCall(count) || !SupportedInstanceCall(item))
+                    return Reject("unsupported sequence pattern contract", syntax);
+                Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+                Add(InstanceCallKind(count), syntax, method: count);
+                var length = StorePatternLocal(count.ReturnType, syntax);
+                if (length < 0) return Reject("unsupported sequence length", syntax);
+                long minimumLength = sequence.ElementWidths.Sum(width => (long)Math.Max(0, width));
+                if (minimumLength > int.MaxValue)
+                {
+                    Add(LinearInstructionKind.Branch, syntax, fail);
+                    return true;
+                }
+                var required = (int)minimumLength;
+                Add(LinearInstructionKind.LoadLocal, syntax, length);
+                Add(LinearInstructionKind.Constant, syntax, required);
+                Add(sequence.RestIndex < 0 ? LinearInstructionKind.Equal : LinearInstructionKind.Less, syntax);
+                Add(sequence.RestIndex < 0 ? LinearInstructionKind.BranchFalse : LinearInstructionKind.BranchTrue, syntax, fail);
+                var offset = 0;
+                for (var i = 0; i < sequence.Elements.Length; i++)
+                {
+                    var element = sequence.Elements[i];
+                    if (sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single)
+                    {
+                        Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+                        if (sequence.RestIndex >= 0 && i > sequence.RestIndex)
+                        {
+                            Add(LinearInstructionKind.LoadLocal, syntax, length);
+                            Add(LinearInstructionKind.Constant, syntax, required - offset);
+                            Add(LinearInstructionKind.Subtract, syntax);
+                        }
+                        else Add(LinearInstructionKind.Constant, syntax, offset);
+                        Add(InstanceCallKind(item), syntax, method: item);
+                        if (!PatternPayload(item.ReturnType, element, fail, syntax)) return false;
+                    }
+                    else if (element is not BoundDiscardPattern)
+                        return Reject("captured sequence segments require slice materialization", syntax);
+                    offset += Math.Max(0, sequence.ElementWidths[i]);
+                }
+                designation = sequence.Designator;
+            }
+            if (designation is null) return true;
+            Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+            return PatternDesignator(designation, input, syntax);
+        }
+
         bool PatternValue(ITypeSymbol input, BoundPattern pattern, int fail, SyntaxNode syntax)
         {
             if (pattern is BoundDiscardPattern) { Add(LinearInstructionKind.Pop, syntax); return true; }
+            if (pattern is BoundAndPattern { Left: BoundDeclarationPattern narrowing, Right: var shape } &&
+                shape is BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true } &&
+                UsesReferenceStorage(input) && narrowing.DeclaredType.IsReferenceType)
+            {
+                var original = StorePatternLocal(input, syntax);
+                if (original < 0) return Reject("unsupported narrowed pattern receiver", syntax);
+                Add(LinearInstructionKind.LoadLocal, syntax, original);
+                if (!PatternValue(input, narrowing, fail, syntax)) return false;
+                Add(LinearInstructionKind.LoadLocal, syntax, original);
+                instructions.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: narrowing.DeclaredType));
+                return PatternValue(narrowing.DeclaredType, shape, fail, syntax);
+            }
+            if (input.GetNonNullableType() is INamedTypeSymbol collectionType &&
+                pattern is BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true } &&
+                model.Compilation.PatternCollection(collectionType, pattern is BoundDictionaryPattern) is { } contract)
+                return CollectionPattern(input, pattern, contract, fail, syntax);
+            if (pattern is BoundOrPattern alternatives && !alternatives.GetDesignators().Any())
+            {
+                var subject = StorePatternLocal(input, syntax);
+                if (subject < 0) return Reject("unsupported alternative pattern input", syntax);
+                var tryRight = nextLabel++;
+                var matched = nextLabel++;
+                Add(LinearInstructionKind.LoadLocal, syntax, subject);
+                if (!PatternValue(input, alternatives.Left, tryRight, syntax)) return false;
+                Add(LinearInstructionKind.Branch, syntax, matched);
+                Add(LinearInstructionKind.Label, syntax, tryRight);
+                Add(LinearInstructionKind.LoadLocal, syntax, subject);
+                if (!PatternValue(input, alternatives.Right, fail, syntax)) return false;
+                Add(LinearInstructionKind.Label, syntax, matched);
+                return true;
+            }
             if (pattern is BoundAndPattern conjunction &&
                 input.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
                 !conjunction.GetDesignators().Any() && TryType(input, false, out var conjunctionType) &&

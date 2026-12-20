@@ -23441,3 +23441,19 @@ provided it preserves evaluation order, key equality and duplicate behavior.
 This binding covers target-typed entries, including single-entry spreads.
 Whole-collection spreads, comprehensions and comparer arguments are outside
 this binding. The ordinary .NET dictionary path remains independent.
+
+## Nested collection patterns (development, 2026-12-20)
+
+After a type test, a dictionary or sequence pattern on the right of `and` uses
+the narrowed receiver. A statically known collection passes its value or element
+type to the nested pattern. A missing key or an insufficient sequence length
+fails that arm before a value is read. A guard may use the extracted values.
+
+The neoCLR target resolves `System.Collections.Map<K,V>` and `Sequence<T>`
+from the configured runtime iteration contract assembly. Portable emission calls
+`Find` and tests the returned optional for each requested key. Sequences read
+`Count` once and use the indexer for the requested positions, including suffixes
+after an open rest. Noncapturing gaps do not allocate a slice. Capturing a
+sequence segment on these interfaces still requires slice materialization.
+The CLI bridge uses existing interface calls and locals. Native metadata and
+code generation can use the same lookup and indexing contracts.

@@ -612,8 +612,8 @@ internal partial class ExpressionGenerator
                 EmitPattern(binaryPattern.Left, inputType, scope, scrutineeLocal2);
                 ILGenerator.Emit(OpCodes.Brfalse, labelFail);
 
-                ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-                EmitPattern(binaryPattern.Right, inputType, scope, scrutineeLocal2);
+                var rightInput = EmitAndReceiver(binaryPattern, inputType, scrutineeLocal);
+                EmitPattern(binaryPattern.Right, rightInput, scope, null);
                 ILGenerator.Emit(OpCodes.Brfalse, labelFail);
 
                 ILGenerator.Emit(OpCodes.Ldc_I4_1);
@@ -1780,6 +1780,22 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Ldc_I4_0);
 
         ILGenerator.MarkLabel(labelDone);
+    }
+
+    // The left side of a type-and-collection pattern already checked the runtime type.
+    // Present the right side with that type, including for a base-class subject.
+    private ITypeSymbol EmitAndReceiver(BoundBinaryPattern pattern, ITypeSymbol input, IILocal subject)
+    {
+        ILGenerator.Emit(OpCodes.Ldloc, subject);
+        if (pattern.Left is not BoundDeclarationPattern declaration ||
+            pattern.Right is not (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) ||
+            SymbolEqualityComparer.Default.Equals(input, declaration.DeclaredType))
+            return input;
+        if (RequiresValueTypeHandling(input))
+            ILGenerator.Emit(OpCodes.Box, ResolveClrType(input));
+        var target = ResolveClrType(declaration.DeclaredType);
+        ILGenerator.Emit(target.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, target);
+        return declaration.DeclaredType;
     }
 
     private void EmitDictionaryPattern(BoundDictionaryPattern dictionaryPattern, ITypeSymbol inputType, Generator scope, IILocal? local)
@@ -3300,8 +3316,8 @@ internal partial class ExpressionGenerator
                 ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
                 EmitPatternBranchFalse(binaryPattern.Left, inputType, scope, labelFail, scrutineeLocal);
 
-                ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-                EmitPatternBranchFalse(binaryPattern.Right, inputType, scope, labelFail, scrutineeLocal);
+                var rightInput = EmitAndReceiver(binaryPattern, inputType, scrutineeLocal);
+                EmitPatternBranchFalse(binaryPattern.Right, rightInput, scope, labelFail, null);
                 return;
             }
 

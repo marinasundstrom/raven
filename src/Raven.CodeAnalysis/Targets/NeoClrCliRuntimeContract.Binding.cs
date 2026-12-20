@@ -8,6 +8,14 @@ internal sealed partial class NeoClrCliRuntimeContract
     internal override bool SupportsFunctionTypeMethods => true;
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;
+    internal override INamedTypeSymbol? PatternCollection(INamedTypeSymbol input, bool keyed)
+    {
+        var name = keyed ? "System.Collections.Map`2" : "System.Collections.Sequence`1";
+        return input.AllInterfaces.Prepend(input).FirstOrDefault(candidate =>
+            candidate.ContainingAssembly?.Name == Options.RuntimeIterationContract?.AssemblyName &&
+            candidate.OriginalDefinition is INamedTypeSymbol definition && definition.ToFullyQualifiedMetadataName() == name);
+    }
+
     internal override MapLiteralBinding? ResolveMapLiteral(INamedTypeSymbol target)
     {
         if (target.ContainingAssembly is not { } owner || owner.Name != Options.RuntimeIterationContract?.AssemblyName ||

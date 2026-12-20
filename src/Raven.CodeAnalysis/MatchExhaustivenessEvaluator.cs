@@ -195,8 +195,8 @@ internal sealed class MatchExhaustivenessEvaluator
                        IsCatchAllPattern(scrutineeType, orPattern.Right);
             case BoundPositionalPattern tuplePattern:
                 {
-                    if (IsTotalRestOnlySequencePattern(scrutineeType, tuplePattern))
-                        return true;
+                    if (tuplePattern.IsSequence)
+                        return IsTotalRestOnlySequencePattern(scrutineeType, tuplePattern);
 
                     var elementTypes = GetTupleElementTypes(scrutineeType);
 
@@ -789,8 +789,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 }
             case BoundPositionalPattern tuplePattern:
                 {
-                    if (IsTotalRestOnlySequencePattern(inputType, tuplePattern))
-                        return true;
+                    if (tuplePattern.IsSequence)
+                        return IsTotalRestOnlySequencePattern(inputType, tuplePattern);
 
                     var elementTypes = GetTupleElementTypes(inputType);
 

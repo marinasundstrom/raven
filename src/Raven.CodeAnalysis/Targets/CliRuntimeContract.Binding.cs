@@ -10,6 +10,7 @@ internal abstract partial class CliRuntimeContract
     internal virtual bool SupportsFunctionTypeMethods => false;
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;
+    internal virtual INamedTypeSymbol? PatternCollection(INamedTypeSymbol input, bool keyed) => null;
     internal virtual MapLiteralBinding? ResolveMapLiteral(INamedTypeSymbol target) => null;
     internal virtual bool SupportsCharKeyword => true;
     protected virtual string CharacterMetadataName => "System.Char";
