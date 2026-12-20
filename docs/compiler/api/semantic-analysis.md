@@ -686,6 +686,10 @@ capture evaluates reference receivers and indices once. User RHS expressions
 remain inside the guarded write, including property and indexer setters.
 Conditional receiver assignments retain their outer receiver-null guard.
 
+On .NET, a reference-constrained `T?` occupies the same generic slot as `T`.
+The emitter boxes the slot for the null test used by both `is null` and
+`??=`. A value-constrained `T?` still uses `Nullable<T>.HasValue`.
+
 The emitter produces a `unit` value when a statement-only block is consumed as an
 expression, including nested guarded mutation blocks. Runtime regressions cover
 nullable reference/value locals, static fields, ref storage, arrays, properties,

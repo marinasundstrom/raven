@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify generic null tests during declared-symbol lookup porting (2026-12-20)
+
+The .NET emitter now recognizes a generic slot beneath a nullable reference
+annotation. The original lookup assembly and reduced examples using both
+`is null` and `??=` failed IL verification. The corrected lookup assembly
+verified and the 32-test .NET 11 baseline grew to 33 passing tests including
+the runtime regression. The corresponding .NET expression emitter is still
+C# only. The neoCLR portable path uses a dedicated reference null operation
+and does not share this emission defect. Native execution was not tested.
+
 ## Port effective type members and macro replacement identity (2026-12-20)
 
 Raven now discovers members from attached and freestanding macros and

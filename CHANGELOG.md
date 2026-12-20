@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- .NET now emits verifiable null checks for reference-constrained `T?`
+  in `is null` patterns and `??=` assignments.
+
 - Macro replacement lookup now distinguishes repeated occurrences of shared
   syntax and keeps mappings separate across syntax trees. A generated member
   can no longer redirect a query for the same syntax in another tree.

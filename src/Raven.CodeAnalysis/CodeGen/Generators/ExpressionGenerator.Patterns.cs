@@ -2076,10 +2076,10 @@ internal partial class ExpressionGenerator
 
     private void EmitNullConstantPattern(TypeSymbol scrutineeType, Type scrutineeClr, IILocal? scrutineeLocal2)
     {
-        if (scrutineeType is TypeParameterSymbol)
+        if (scrutineeClr.IsGenericParameter)
         {
-            // A generic argument can be a reference, value or Nullable<T>.
-            // CLI boxing gives all three their ordinary null-test semantics.
+            // A nullable annotation on a reference-constrained T still emits T.
+            // Box the generic slot for the CLI null test, leaving Nullable<T> to HasValue.
             ILGenerator.Emit(OpCodes.Box, scrutineeClr);
             ILGenerator.Emit(OpCodes.Ldnull);
             ILGenerator.Emit(OpCodes.Ceq);

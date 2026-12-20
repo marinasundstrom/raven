@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Null patterns on annotated generic references (2026-12-20)
+
+The declared-symbol lookup port exposed unverifiable .NET code in
+`fallback ??= candidate` for `T?` constrained to a class and an interface.
+The nullable annotation hid the type parameter from the emitter. ILVerify
+also rejected the reduced `value is null` case. Null-pattern emission now
+checks the resolved CLI type to identify generic slots.
+
+`GenericConstraintConversionTests` verifies the generated assembly and
+executes both null and non-null inputs, including zero in a nullable
+value type. The neoCLR portable backend uses a separate reference null
+test. It does not emit this CLI comparison.
+
 ## Macro replacement identity (2026-12-20)
 
 Syntax equality alone conflated repeated children of the same parent and

@@ -9,6 +9,57 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class GenericConstraintConversionTests(ITestOutputHelper output)
 {
     [Fact]
+    public void NullableGenericNullTestsPreserveReferenceAndValueSemantics()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static func Fill<T>(value: T?, candidate: T) -> T? where T: class {
+                    var fallback: T? = value
+                    fallback ??= candidate
+                    return fallback
+                }
+
+                static func Missing<T>(value: T?) -> bool where T: class => value is null
+
+                static func Empty<T>(value: T?) -> bool where T: struct => value is null
+            }
+            """);
+        var compilation = Compilation.Create("GenericNullTests", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dll");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                var result = compilation.Emit(stream);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            }
+
+            if (IlVerifyTestHelper.TryResolve(output))
+                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "Generic null tests must be verifiable.");
+
+            using var image = File.OpenRead(path);
+            using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+            var probe = loaded.Assembly.GetType("Probe")!;
+            var fill = probe.GetMethod("Fill")!.MakeGenericMethod(typeof(object));
+            var original = new object();
+            var candidate = new object();
+            Assert.Same(original, fill.Invoke(null, [original, candidate]));
+            Assert.Same(candidate, fill.Invoke(null, [null, candidate]));
+            var missing = probe.GetMethod("Missing")!.MakeGenericMethod(typeof(object));
+            Assert.Equal(true, missing.Invoke(null, [null]));
+            Assert.Equal(false, missing.Invoke(null, [original]));
+            var empty = probe.GetMethod("Empty")!.MakeGenericMethod(typeof(int));
+            Assert.Equal(true, empty.Invoke(null, [null]));
+            Assert.Equal(false, empty.Invoke(null, [0]));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ConstrainedAccessorsPreserveClassAndStructReceivers()
     {
         var tree = SyntaxTree.ParseText("""
