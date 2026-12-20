@@ -7074,6 +7074,15 @@ internal partial class ExpressionGenerator : Generator
     {
         var effectiveType = runtimeType ?? declaredType;
 
+        // A constrained call can mutate a struct even when T only has an interface
+        // constraint. Keep the writable alias instead of spilling its value to a copy.
+        if (effectiveType is TypeParameterSymbol &&
+            receiver is BoundParameterAccess { Parameter.RefKind: RefKind.Ref or RefKind.Out } parameter)
+        {
+            EmitParameterForByRefUse(parameter.Parameter);
+            return true;
+        }
+
         if (effectiveType is null || !effectiveType.IsValueType)
             return false;
 

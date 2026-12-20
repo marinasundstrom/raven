@@ -1,3 +1,11 @@
+> **Generic receiver storage, .NET, 2026-12-20.** An interface constraint
+> alone does not establish whether a type argument is a struct. For constrained
+> instance calls on a writable `ref T` or assigned `out T` parameter, the
+> .NET emitter uses the caller's storage. A struct enumerator advanced through
+> such a parameter must retain its new position. The portable planner already
+> passes the managed reference to constrained calls. Readonly `in` parameters
+> are outside this change.
+
 > **Portable union pattern extraction, 2026-12-20.** Case and member
 > patterns preserve the extractor selected by binding. Declaration patterns
 > require one matching instance `bool TryGetValue(out T)`. The payload local

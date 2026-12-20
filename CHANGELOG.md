@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET interface calls on generic `ref` and assigned `out` parameters
+  that lost mutations to struct receivers by calling a temporary copy.
+
 - Portable union pattern planning now uses the element type of by-reference
   payloads and reports ambiguous extractors or case properties as unsupported
   instead of throwing during lookup.

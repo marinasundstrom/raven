@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve writable generic receiver storage in .NET emission (2026-12-20)
+
+The branch port exposed lost mutations when calling an interface method
+through a generic `ref T`. The general .NET emitter spilled the receiver
+to a temporary because an interface constraint alone does not classify
+`T` as a value type. Use the existing parameter address for writable
+`ref` and assigned `out` receivers. Portable lowering already passes that
+address to constrained calls, including the neoCLR path. The corresponding
+general emitter has not yet been ported to Raven.
+
+The .NET enumerator regression failed in Debug and Release before the fix.
+Both now preserve mutations and leave a readonly `in` argument unchanged.
+All 43 focused generic, branch and by-reference cases passed on .NET 11.
+Native neoCLR execution was not performed.
+
 ## Portable method body selection and preparation (2026-12-20)
 
 Ported body selection, constructor initializer placement and portable loop

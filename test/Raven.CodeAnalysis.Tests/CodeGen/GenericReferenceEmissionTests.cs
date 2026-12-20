@@ -8,11 +8,64 @@ using Raven.CodeAnalysis.Tests.Utilities;
 
 using Xunit.Abstractions;
 
+using Cursor = System.Collections.Generic.List<int>.Enumerator;
+
 namespace Raven.CodeAnalysis.Tests;
 
 public sealed class GenericReferenceEmissionTests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
+    public void ConstrainedInterfaceCallRespectsStructParameterStorage(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            public static class Entry {
+                public static func Advance<T>(ref cursor: T) -> bool where T: System.Collections.IEnumerator {
+                    return cursor.MoveNext()
+                }
+
+                public static func Start<T>(initial: T, out cursor: T) -> bool where T: System.Collections.IEnumerator {
+                    cursor = initial
+                    return cursor.MoveNext()
+                }
+
+                public static func Peek<T>(in cursor: T) -> bool where T: System.Collections.IEnumerator {
+                    return cursor.MoveNext()
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericRefReceiver", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var entry = loaded.Assembly.GetType("Entry")!;
+        var values = new System.Collections.Generic.List<int> { 42, 17 };
+        var cursor = values.GetEnumerator();
+        var move = entry.GetMethod("Advance")!.MakeGenericMethod(cursor.GetType()).CreateDelegate<AdvanceCursor>();
+        Assert.True(move(ref cursor));
+        Assert.Equal(42, cursor.Current);
+        Assert.True(move(ref cursor));
+        Assert.Equal(17, cursor.Current);
+        Assert.False(move(ref cursor));
+
+        var start = entry.GetMethod("Start")!.MakeGenericMethod(cursor.GetType()).CreateDelegate<StartCursor>();
+        Assert.True(start(values.GetEnumerator(), out cursor));
+        Assert.Equal(42, cursor.Current);
+
+        var peek = entry.GetMethod("Peek")!.MakeGenericMethod(cursor.GetType()).CreateDelegate<PeekCursor>();
+        Assert.True(peek(in cursor));
+        Assert.Equal(42, cursor.Current);
+    }
+
+    private delegate bool AdvanceCursor(ref Cursor cursor);
+    private delegate bool StartCursor(Cursor initial, out Cursor cursor);
+    private delegate bool PeekCursor(in Cursor cursor);
 
     [Fact]
     [Trait("Target", "DotNet")]
