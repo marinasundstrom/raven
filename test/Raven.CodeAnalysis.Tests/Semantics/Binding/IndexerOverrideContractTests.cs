@@ -61,7 +61,43 @@ public sealed class IndexerOverrideContractTests
         var tree = SyntaxTree.ParseText(baseDeclaration + "\nclass Derived : Base { override val self[index: int]: int => index + 1 }");
         var compilation = Compilation.Create("InvalidIndexerOverride", [tree], TestMetadataReferences.Default,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == expectedDiagnostic);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == expectedDiagnostic);
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "RAV0331");
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void GetterCannotWeakenScopedParameter(bool explicitInterface, bool arrow)
+    {
+        var contract = explicitInterface
+            ? "interface Parent { val self[scoped key: System.Span<int>]: int { get; } }"
+            : "open class Parent { virtual val self[scoped key: System.Span<int>]: int => 0 }";
+        var declaration = explicitInterface ? "val Parent.self" : "override val self";
+        var body = arrow ? "=> 1" : "{ get => 1 }";
+        var tree = SyntaxTree.ParseText($$"""
+            {{contract}}
+            class Child : Parent { {{declaration}}[key: System.Span<int>]: int {{body}} }
+            """);
+        var compilation = Compilation.Create("ScopedIndexer", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(), d => d.Id == "RAV0358");
+        Assert.Equal("key", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void PrivateBaseIndexerIsNotHidden()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open class Parent { private val self[index: int]: int => index }
+            class Child : Parent { val self[index: int]: int => index }
+            """);
+        var compilation = Compilation.Create("PrivateIndexer", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Id == "RAV0331" || d.Severity == DiagnosticSeverity.Error);
     }
 
     private static Compilation Create(TargetPlatform target, bool baseArrow, bool derivedArrow)

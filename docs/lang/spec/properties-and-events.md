@@ -133,6 +133,10 @@ var self[index: int]: string {
 }
 ```
 
+An indexer override or explicit interface implementation must preserve
+`scoped` on a parameter when the corresponding base or interface accessor
+requires it. This applies equally to `=>` getters and explicit `get` accessors.
+
 Indexers require element access (`items[index]`), including imported indexers whose
 CLI property name is `Item` or another name. That metadata name is not an ordinary
 member-access expression: `items.Item` is invalid. Dot completion omits indexers and

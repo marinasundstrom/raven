@@ -69,4 +69,17 @@ internal open partial class TypeMemberBinder {
         memberKind: string, memberName: string, typeRole: string, location: Location) -> () =>
         ValidateTypeAccessibility(type, memberAccessibility, _containingType, memberKind, memberName,
             typeRole, _diagnostics, location)
+
+    private static func IsLessAccessible(candidate: Accessibility, baseline: Accessibility) -> bool =>
+        GetAccessibilityRank(candidate) < GetAccessibilityRank(baseline)
+
+    private static func GetAccessibilityRank(accessibility: Accessibility) -> int =>
+        accessibility match {
+            Accessibility.Private => 0
+            Accessibility.ProtectedAndInternal => 1
+            Accessibility.ProtectedAndProtected => 2
+            Accessibility.Internal => 3
+            Accessibility.ProtectedOrInternal => 4
+            _ => 5
+        }
 }

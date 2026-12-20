@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port indexer declaration binding and unify getter contracts (2026-12-20)
+
+Expression-bodied indexers and accessor lists share one path for binding
+parameters, extension receivers, interface slots and overrides. Both
+implementations build the parameter signature once and size the accessor
+parameter builders for the receiver and setter value. Arrow getters retain
+their original body binder key and now reject weakened scoped parameters.
+Failed overrides and private base indexers no longer cause hiding warnings.
+
+All 202 baseline tests passed. Five new or strengthened cases failed against
+the original binder. After the fix, the .NET 11 C# and hybrid hosts passed
+identical sets of 207 focused, 137 adjacent and 7,447 parity cases. The
+hybrid host routed BindIndexerDeclaration to the IL-verified Raven binder.
+Coverage includes neoCLR symbol checks and .NET execution. No native neoCLR
+execution or standalone self-build was performed.
+
 ## Port event declaration binding and preserve custom partial events (2026-12-20)
 
 The C# and Raven binders complete existing event symbols and their add and

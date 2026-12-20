@@ -1,0 +1,385 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    func BindIndexerDeclaration(indexerDecl: IndexerDeclarationSyntax) -> Dictionary<SyntaxNode, Binder> {
+        let modifiers = indexerDecl.Modifiers
+        ReportPartialModifierNotSupported(modifiers, "indexer", "Item")
+        let typeSyntax = indexerDecl.Type.Type
+        let declaredType = ResolveTypeSyntaxForSignature(self, typeSyntax, RefKind.None)
+        let propertyType = EnsureTypeValidForStorageLocation(declaredType, typeSyntax.GetLocation())
+        let isExtensionContainer = IsExtensionContainer
+        if !isExtensionContainer {
+            ReportOpenMemberModifier(modifiers, "indexer", "Item")
+        }
+        ReportRedundantPublicModifierIfNeeded(modifiers)
+
+        var isStatic = false
+        var isAbstract = false
+        var isVirtual = false
+        var isOverride = false
+        var isSealed = false
+        var hasNewModifier = false
+        var hasInternalModifier = false
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.StaticKeyword => isStatic = true
+                SyntaxKind.AbstractKeyword => isAbstract = true
+                SyntaxKind.VirtualKeyword => isVirtual = true
+                SyntaxKind.OverrideKeyword => isOverride = true
+                SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => isSealed = true
+                SyntaxKind.NewKeyword => hasNewModifier = true
+                SyntaxKind.InternalKeyword => hasInternalModifier = true
+                _ => {}
+            }
+        }
+
+        let accessors: SyntaxList<AccessorDeclarationSyntax> = indexerDecl.AccessorList?.Accessors ?? default
+        let arrow = indexerDecl.ExpressionBody
+        var hasGetter = arrow is not null
+        var hasSetter = false
+        var anyBody = hasGetter
+        var allBodies = indexerDecl.AccessorList is not null
+        for accessor in accessors {
+            hasGetter = hasGetter || accessor.Kind == SyntaxKind.GetAccessorDeclaration
+            hasSetter = hasSetter || accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration
+            let hasBody = accessor.Body is not null || accessor.ExpressionBody is not null
+            anyBody = anyBody || hasBody
+            allBodies = allBodies && hasBody
+        }
+
+        isAbstract = isAbstract || (_containingType.TypeKind == TypeKind.Interface && !anyBody && indexerDecl.AccessorList is not null)
+        var indexerAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        let explicitInterfaceSpecifier = indexerDecl.ExplicitInterfaceSpecifier
+        let location = ResolveExplicitInterfaceIdentifier(indexerDecl.Identifier, explicitInterfaceSpecifier).GetLocation()
+        let isExtensionMember = isExtensionContainer && !isStatic
+        let receiverType: TypeSymbol? = if isExtensionMember then GetExtensionReceiverType() else null
+        if isExtensionContainer {
+            for modifier in modifiers {
+                if modifier.Kind is not (SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword) {
+                    DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics,
+                        modifier.Text, "extension indexer", "Item", modifier.GetLocation())
+                }
+            }
+
+            isAbstract = false
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            indexerAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
+        }
+
+        let syntaxParameters = indexerDecl.ParameterList.Parameters
+        let signature = (TypeSymbol, RefKind)[](syntaxParameters.Count)
+        let details = (bool, ParameterDefaults.Evaluation, ScopedKind)[](syntaxParameters.Count)
+        var seenOptional = false
+        for i in 0..syntaxParameters.Count {
+            let parameter = syntaxParameters[i]
+            let identifier = parameter.Identifier
+            let annotation = parameter.TypeAnnotation?.Type
+            if annotation is null {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_diagnostics, identifier.ValueText, identifier.GetLocation())
+            }
+
+            ReportParameterModifierByRefTypeConflictIfNeeded(parameter)
+            let refKind = ParameterSyntaxUtilities.GetRefKind(parameter)
+            let declared: TypeSymbol = if let input: TypeSyntax = annotation {
+                ResolveParameterTypeSyntaxForSignature(self, input, refKind)
+            } else {
+                Compilation!.ErrorTypeSymbol
+            }
+            let type = VariadicParameters.Normalize(Compilation!, parameter, declared, identifier.ValueText, _diagnostics, out let variadic)
+            let value = ParameterDefaults.Process(parameter, type, identifier.ValueText, _diagnostics, ref seenOptional, context: self)
+            let keyword = parameter.BindingKeyword
+            if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_diagnostics, keyword.Text, identifier.ValueText, keyword.GetLocation())
+            }
+
+            signature[i] = (type, refKind)
+            details[i] = (variadic, value, ParameterSyntaxUtilities.GetScopedKind(parameter, type, _diagnostics))
+        }
+
+        var metadataName: string = "Item"
+        var explicitInterfaceType: NamedTypeSymbol? = null
+        var explicitInterfaceMetadataName: string? = null
+        var explicitInterfaceProperty: PropertySymbol? = null
+        if let specifier: ExplicitInterfaceSpecifierSyntax = explicitInterfaceSpecifier {
+            let resolved = ResolveNamedTypeSyntax(self, specifier.Name)
+            if resolved is NamedTypeSymbol { TypeKind: TypeKind.Interface } interfaceType {
+                explicitInterfaceType = interfaceType
+                let interfaceMetadataName = GetInterfaceMetadataName(interfaceType)
+                metadataName = "${interfaceMetadataName}.Item"
+                explicitInterfaceMetadataName = interfaceMetadataName
+                indexerAccessibility = Accessibility.Private
+                if !ImplementsInterface(interfaceType) {
+                    DiagnosticBagExtensions.ReportContainingTypeDoesNotImplementInterface(_diagnostics, _containingType.Name,
+                        interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), specifier.Name.GetLocation())
+                }
+
+                explicitInterfaceProperty = FindExplicitInterfacePropertyImplementation(interfaceType, "Item", propertyType,
+                    isIndexer: true, parameters: signature)
+                if explicitInterfaceProperty is null {
+                    DiagnosticBagExtensions.ReportExplicitInterfaceMemberNotFound(_diagnostics,
+                        interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), "Item", location)
+                }
+            } else {
+                DiagnosticBagExtensions.ReportExplicitInterfaceSpecifierMustBeInterface(_diagnostics, specifier.Name.GetLocation())
+            }
+        }
+
+        if explicitInterfaceType is not null {
+            isStatic = false
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            isAbstract = false
+        }
+
+        ReportInstanceMemberInStaticTypeIfNeeded(isStatic, "Item", location)
+        ValidateInheritanceModifiers(ref isAbstract, ref isVirtual, isOverride, ref isSealed, isStatic, "Item", location)
+        ValidateAbstractMemberInNonAbstractType(isAbstract, "Item", location)
+        if isSealed && !isOverride && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportSealedMemberMustOverride(_diagnostics, "Item", location)
+            isSealed = false
+        }
+
+        if isStatic && (isVirtual || isOverride) {
+            if isVirtual {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, "Item", "virtual", location)
+            }
+
+            if isOverride {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, "Item", "override", location)
+            }
+
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+        }
+
+        if isVirtual && !isOverride && _containingType.IsClosed && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportVirtualMemberInClosedType(_diagnostics, "Item", _containingType.Name, location)
+            isVirtual = false
+        }
+
+        if explicitInterfaceType is null {
+            ValidateInterfaceMemberAccessibility(indexerAccessibility, arrow is not null || allBodies,
+                isStatic, isAbstract, ref isVirtual, isSealed, "Item", location)
+        }
+
+        let memberName = GetMemberDisplayName("Item")
+        ValidateTypeAccessibility(propertyType, indexerAccessibility, "indexer", memberName, "indexer", typeSyntax.GetLocation())
+        if receiverType is TypeSymbol receiver && _extensionReceiverTypeSyntax is TypeSyntax receiverSyntax {
+            ValidateTypeAccessibility(receiver, indexerAccessibility, "indexer", memberName, "receiver", receiverSyntax.GetLocation())
+        }
+
+        for i in 0..syntaxParameters.Count {
+            let parameter = syntaxParameters[i]
+            ValidateTypeAccessibility(signature[i].Item1, indexerAccessibility, "indexer", memberName,
+                "parameter '${parameter.Identifier.ValueText}'", parameter.TypeAnnotation?.Type.GetLocation() ?? parameter.Identifier.GetLocation())
+        }
+
+        let sourceNamespace = NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace)
+        let propertySymbol: PropertySymbol = if isExtensionMember {
+            SynthesizedExtensionPropertySymbol(_containingType, [indexerDecl.GetLocation()], [indexerDecl.GetReference()],
+                name: "Item", declaredType: propertyType)
+        } else {
+            SourcePropertySymbol("Item", propertyType, _containingType, _containingType, sourceNamespace,
+                [indexerDecl.GetLocation()], [indexerDecl.GetReference()], isIndexer: true, isStatic: isStatic,
+                metadataName: metadataName, declaredAccessibility: indexerAccessibility)
+        }
+
+        if explicitInterfaceProperty is PropertySymbol implemented && propertySymbol is SourcePropertySymbol sourceIndexer {
+            sourceIndexer.SetExplicitInterfaceImplementations(ImmutableArray.Create<PropertySymbol>(implemented))
+        }
+
+        if indexerDecl.BindingKeyword.Kind == SyntaxKind.VarKeyword && !hasSetter {
+            DiagnosticBagExtensions.ReportVarPropertyRequiresWritableShape(_diagnostics, "indexer", indexerDecl.BindingKeyword.GetLocation())
+        }
+
+        var overridden: PropertySymbol? = null
+        if isOverride {
+            let candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
+                isStatic, true, signature, readOnlyOverride: hasGetter && !hasSetter)
+            if candidate is null || hasGetter && candidate is not PropertySymbol { GetMethod: { IsVirtual: true } } {
+                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, "Item", "indexer", location)
+            } else if hasGetter && candidate is PropertySymbol { GetMethod: { IsFinal: true } } sealedGetter {
+                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, "Item", sealedGetter.Name, location)
+            } else if hasSetter && candidate is not PropertySymbol { SetMethod: { IsVirtual: true } } {
+                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, "Item", "indexer", location)
+            } else if hasSetter && candidate is PropertySymbol { SetMethod: { IsFinal: true } } sealedSetter {
+                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, "Item", sealedSetter.Name, location)
+            } else {
+                overridden = candidate
+            }
+
+            isVirtual = overridden is not null
+            isSealed = isSealed && isVirtual
+        } else if explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier {
+            let hidden = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
+                isStatic, true, signature)
+            if hidden is PropertySymbol inheritedProperty && AccessibilityUtilities.IsAccessible(inheritedProperty, _containingType) {
+                ReportMemberHidingIfNeeded(inheritedProperty, "Item", hasNewModifier, location)
+            }
+        }
+
+        var getterAccessibility = indexerAccessibility
+        if indexerDecl.BindingKeyword.Kind == SyntaxKind.ValKeyword && hasSetter && explicitInterfaceType is null {
+            for accessor in accessors {
+                if accessor.Kind != SyntaxKind.GetAccessorDeclaration {
+                    continue
+                }
+
+                getterAccessibility = AccessibilityUtilities.DetermineAccessibility(accessor.Modifiers, indexerAccessibility)
+                break
+            }
+        }
+
+        let binders = Dictionary<SyntaxNode, Binder>()
+        var getMethod: SourceMethodSymbol? = null
+        var setMethod: SourceMethodSymbol? = null
+        let prefix = if let qualifier: string = explicitInterfaceMetadataName then qualifier + "." else string.Empty
+        // An arrow getter shares its signature and contracts with an explicit getter.
+        // Its declaring syntax is the indexer, but the body binder is keyed by the arrow.
+        let count = if indexerDecl.AccessorList is null && arrow is not null then 1 else accessors.Count
+        for ordinal in 0..count {
+            let accessor: AccessorDeclarationSyntax? = if indexerDecl.AccessorList is null then null else accessors[ordinal]
+            let kind = accessor?.Kind ?? SyntaxKind.GetAccessorDeclaration
+            let isGet = kind == SyntaxKind.GetAccessorDeclaration
+            let isInit = kind == SyntaxKind.InitAccessorDeclaration
+            if !isGet && !isInit && kind != SyntaxKind.SetAccessorDeclaration {
+                continue
+            }
+
+            let syntax: SyntaxNode = if let declaration: AccessorDeclarationSyntax = accessor then declaration else indexerDecl
+            let accessibility = if explicitInterfaceType is null && accessor is AccessorDeclarationSyntax explicitAccessor {
+                AccessibilityUtilities.DetermineAccessibility(explicitAccessor.Modifiers, indexerAccessibility)
+            } else {
+                indexerAccessibility
+            }
+            if kind == SyntaxKind.SetAccessorDeclaration && indexerDecl.BindingKeyword.Kind == SyntaxKind.ValKeyword &&
+                !IsLessAccessible(accessibility, getterAccessibility) && accessor is AccessorDeclarationSyntax setter {
+                DiagnosticBagExtensions.ReportValPropertyCannotDeclareWritableAccessor(_diagnostics,
+                    "indexer", setter.Keyword.Text, setter.Keyword.GetLocation())
+            }
+
+            let name = prefix + (if isGet then "get_Item" else "set_Item")
+            let inherited = if isGet then overridden?.GetMethod else overridden?.SetMethod
+            var accessorVirtual = isVirtual
+            let accessorSealed = isSealed && (inherited is not null || _containingType.TypeKind == TypeKind.Interface)
+            let hasBody = accessor is null || accessor?.Body is not null || accessor?.ExpressionBody is not null
+            if accessor is not null && _containingType.TypeKind == TypeKind.Interface &&
+                explicitInterfaceType is null && accessibility == Accessibility.Private {
+                accessorVirtual = false
+                ValidateInterfaceMemberAccessibility(accessibility, hasBody, isStatic, isAbstract,
+                    ref accessorVirtual, accessorSealed, name, syntax.GetLocation())
+            }
+
+            let isAsync = accessor is AccessorDeclarationSyntax item && item.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.AsyncKeyword)
+            if isGet && isAsync && (!IsValidAsyncReturnType(propertyType) || propertyType.TypeKind == TypeKind.Error) {
+                let display = if propertyType.TypeKind == TypeKind.Error then typeSyntax.ToString() else
+                    propertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation!, propertyType)
+                DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_diagnostics, display, suggestion, typeSyntax.GetLocation())
+            }
+
+            if isAbstract && hasBody {
+                DiagnosticBagExtensions.ReportAbstractMemberCannotHaveBody(_diagnostics, if accessor is null then "Item" else name, location)
+            }
+
+            let returnType: TypeSymbol = if isGet then propertyType else Compilation!.GetSpecialType(SpecialType.System_Unit)
+            let methodKind = if isGet then MethodKind.PropertyGet else if isInit then MethodKind.InitOnly else MethodKind.PropertySet
+            let method = SourceMethodSymbol(name, returnType, ImmutableArray<SourceParameterSymbol>.Empty,
+                propertySymbol, _containingType, sourceNamespace, [syntax.GetLocation()], [syntax.GetReference()],
+                isStatic: isStatic || isExtensionContainer, methodKind: methodKind, isAsync: isAsync, isVirtual: accessorVirtual,
+                isOverride: inherited is not null, isSealed: accessorSealed, isAbstract: isAbstract, declaredAccessibility: accessibility)
+
+            let capacity = syntaxParameters.Count + (if isExtensionMember then 1 else 0) + (if isGet then 0 else 1)
+            let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(capacity)
+            if isExtensionMember {
+                method.MarkDeclaredInExtension()
+                method.SetTypeParameters(CreateExtensionTypeParameters(method))
+            }
+
+            let binder = MethodBinder(method, self)
+            var valueType = propertyType
+            var options: Binder.TypeResolutionOptions? = null
+            if isExtensionMember && _extensionReceiverTypeSyntax is TypeSyntax receiverInput {
+                options = CreateMemberSignatureTypeResolutionOptions(method.TypeParameters)
+                binder.EnsureTypeParameterConstraintTypesResolved(method.TypeParameters)
+                valueType = ResolveTypeSyntaxForSignature(binder, typeSyntax, RefKind.None, options)
+                if isGet {
+                    method.SetReturnType(valueType)
+                }
+
+                parameters.Add(SourceParameterSymbol("self",
+                    ResolveExtensionReceiverTypeForMember(binder, method.TypeParameters, options),
+                    method, _containingType, sourceNamespace, [receiverInput.GetLocation()], [receiverInput.GetReference()]))
+            }
+
+            for i in 0..syntaxParameters.Count {
+                let parameter = syntaxParameters[i]
+                let refKind = signature[i].Item2
+                let value = details[i].Item2
+                let type = if isExtensionMember && parameter.TypeAnnotation is TypeAnnotationClauseSyntax annotation {
+                    ResolveTypeSyntaxForSignature(binder, annotation.Type, refKind, options)
+                } else {
+                    signature[i].Item1
+                }
+                parameters.Add(SourceParameterSymbol(parameter.Identifier.ValueText, type, method, _containingType,
+                    sourceNamespace, [parameter.GetLocation()], [parameter.GetReference()], refKind,
+                    value.HasExplicitDefaultValue, value.ExplicitDefaultValue, refKind is RefKind.Ref or RefKind.Out,
+                    details[i].Item1, details[i].Item3))
+            }
+
+            if !isGet {
+                parameters.Add(SourceParameterSymbol("value", valueType, method, _containingType, sourceNamespace,
+                    [syntax.GetLocation()], [syntax.GetReference()]))
+            }
+
+            method.SetParameters(parameters.MoveToImmutable())
+            let slot = if isGet then explicitInterfaceProperty?.GetMethod else explicitInterfaceProperty?.SetMethod
+            if let contract: MethodSymbol = slot ?? inherited {
+                RefSafetyContractAnalyzer.ReportWeakenedParameterContracts(contract, method, syntaxParameters, _diagnostics)
+            }
+
+            if let implementation: MethodSymbol = slot {
+                method.SetExplicitInterfaceImplementations(ImmutableArray.Create<MethodSymbol>(implementation))
+            } else if explicitInterfaceType is NamedTypeSymbol owner && explicitInterfaceProperty is not null {
+                DiagnosticBagExtensions.ReportExplicitInterfaceMemberNotFound(_diagnostics,
+                    owner.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    "Item", accessor?.Keyword.GetLocation() ?? location)
+            }
+
+            if let parent: MethodSymbol = inherited {
+                method.SetOverriddenMethod(parent)
+            }
+
+            let bodyBinder = MethodBodyBinder(method, binder)
+            if let key: AccessorDeclarationSyntax = accessor {
+                binders[key] = bodyBinder
+            } else if let clause: ArrowExpressionClauseSyntax = arrow {
+                binders[clause] = bodyBinder
+            }
+
+            if isGet {
+                getMethod = method
+            } else {
+                setMethod = method
+            }
+        }
+
+        if let extensionProperty: SynthesizedExtensionPropertySymbol = propertySymbol {
+            extensionProperty.SetAccessors(getMethod, setMethod)
+        } else if let source: SourcePropertySymbol = propertySymbol {
+            source.SetAccessors(getMethod, setMethod)
+        }
+
+        return binders
+    }
+}

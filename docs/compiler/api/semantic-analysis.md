@@ -1145,6 +1145,11 @@ indexer does. Conformance checks and emitted interface dispatch use those links;
 qualified metadata names alone do not establish implementation. This symbol
 contract is shared across targets; runtime regression coverage executes on .NET.
 
+Both indexer getter forms check the same inherited or explicit interface
+parameter contracts. Removing `scoped` reports `RAV0358` at the parameter
+identifier. The expression-bodied getter keeps the indexer as its declaring
+syntax and the arrow clause as the key for its body binder.
+
 Local function symbol identity includes declaration identity in addition to its
 signature. Two same-named, same-signature functions in different methods are
 distinct symbols, including when neither captures state. Equality and hashing
