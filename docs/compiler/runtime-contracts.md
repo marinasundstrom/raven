@@ -6801,8 +6801,10 @@ build also passes.
 
 
 Checked unary negation uses an explicit internal operator identity so that lowering
-cannot silently discard checking. .NET emits zero of the result width followed by
-the operand and checked signed subtraction; operand evaluation occurs once. The
+cannot silently discard checking. .NET evaluates the operand once before
+multiplying by negative one with checked signed arithmetic at the result width.
+This leaves the stack empty for early returns inside the operand and still
+throws on the minimum signed value. The
 public `UnaryOperation.IsChecked` reports built-in integer checking and defaults
 to false for other unary operation implementations. Source/imported unary overload
 lookup uses standard `op_CheckedUnaryNegation` with ordinary fallback only when no

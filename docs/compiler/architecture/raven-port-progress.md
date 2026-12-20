@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Checked negation in the .NET emitter (2026-12-20)
+
+Reproduced InvalidProgramException when a checked negation operand
+returned from its enclosing method. The general .NET emitter now evaluates
+the operand before multiplying by negative one with signed overflow
+checking. This avoids leaving zero on the evaluation stack at a return.
+All 42 checked-expression tests passed on .NET 11, including new Int32
+and Int64 early returns, normal results and minimum-value overflow.
+
 ## Portable frame value reads (2026-12-20)
 
 Moved local, parameter, self and implicit base reads into LinearBodyFrame

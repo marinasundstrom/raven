@@ -163,6 +163,27 @@ public class CheckedExpressionTests
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int", int.MinValue, 42, 7, -7)]
+    [InlineData("long", long.MinValue, 42L, 7L, -7L)]
+    public void CheckedNegationAllowsEarlyReturnFromOperand(string type, object minimum, object early, object input, object expected)
+    {
+        using var image = Emit(Create($$"""
+            class Runner {
+                static func Run(stop: bool, value: {{type}}) -> {{type}} {
+                    return checked(-(if stop { if stop { return 42 }; value } else { value }))
+                }
+            }
+            """));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var method = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Assert.Equal(early, method.Invoke(null, [true, minimum]));
+        Assert.Equal(expected, method.Invoke(null, [false, input]));
+        Assert.IsType<OverflowException>(Assert.Throws<TargetInvocationException>(() =>
+            method.Invoke(null, [false, minimum])).InnerException);
+    }
+
+    [Theory]
     [InlineData("checked(-a)", -42)]
     [InlineData("checked(unchecked(-a))", -42)]
     [InlineData("checked(-42)", -42)]

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when a checked integer negation operand returns
+  from its enclosing method. Negating the minimum signed value still overflows.
+
 - Portable lowering now reports missing or ambiguous `System.Index` and
   `System.Range` construction members at the source expression. It ignores
   generic factories, by-reference parameters and incorrect return types.

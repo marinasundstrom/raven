@@ -2152,12 +2152,14 @@ internal partial class ExpressionGenerator : Generator
         switch (op.OperatorKind)
         {
             case BoundUnaryOperatorKind.CheckedUnaryMinus:
-                if (op.ResultType.SpecialType == SpecialType.System_Int64)
-                    ILGenerator.Emit(OpCodes.Ldc_I8, 0L);
-                else
-                    ILGenerator.Emit(OpCodes.Ldc_I4_0);
+                // Keep the stack empty for returns inside the operand. Multiplication by
+                // -1 has the same signed overflow case as subtraction from zero.
                 EmitExpression(operand);
-                ILGenerator.Emit(OpCodes.Sub_Ovf);
+                if (op.ResultType.SpecialType == SpecialType.System_Int64)
+                    ILGenerator.Emit(OpCodes.Ldc_I8, -1L);
+                else
+                    ILGenerator.Emit(OpCodes.Ldc_I4_M1);
+                ILGenerator.Emit(OpCodes.Mul_Ovf);
                 break;
 
             case BoundUnaryOperatorKind.UnaryMinus: // -x
