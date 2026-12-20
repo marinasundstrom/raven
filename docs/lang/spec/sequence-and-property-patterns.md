@@ -146,3 +146,9 @@ Rules:
     or another dedicated pattern-binding construct to bind the receiver.
 
 A sequence pattern uses the element type for nested patterns. Given a `List<Dictionary<string, string>>`, `[["number": let number], ...]` binds a string from the first item. The arm fails on an empty list or a missing key.
+
+On neoCLR, `[1, ...let middle, 9]` against a `System.Collections.Sequence<int>`
+containing 1, 4, 5 and 9 binds `middle` to a fresh `int[]` containing 4 and 5.
+Against 1 and 9, it binds an empty array. Capturing from a sequence of reference
+types preserves the identity of each element. A captured array can itself be
+matched with another sequence pattern. A bare rest skips the copy.

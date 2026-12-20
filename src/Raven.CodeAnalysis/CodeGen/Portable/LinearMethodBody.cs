@@ -387,7 +387,15 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             return slot;
         }
 
-        bool CollectionPattern(ITypeSymbol input, BoundPattern pattern, INamedTypeSymbol contract, int fail, SyntaxNode syntax)
+        void LoadSequenceElement(IMethodSymbol? indexer, ITypeSymbol elementType, SyntaxNode syntax)
+        {
+            if (indexer is null)
+                instructions.Add(new(LinearInstructionKind.LoadElement, syntax, Type: elementType));
+            else
+                Add(InstanceCallKind(indexer), syntax, method: indexer);
+        }
+
+        bool CollectionPattern(ITypeSymbol input, BoundPattern pattern, INamedTypeSymbol? contract, int fail, SyntaxNode syntax)
         {
             var receiver = StorePatternLocal(input, syntax);
             if (receiver < 0 || !UsesReferenceStorage(input)) return Reject("unsupported collection pattern receiver", syntax);
@@ -395,7 +403,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             Add(LinearInstructionKind.ReferenceIsNull, syntax);
             Add(LinearInstructionKind.BranchTrue, syntax, fail);
             BoundDesignator? designation;
-            if (pattern is BoundDictionaryPattern map)
+            if (pattern is BoundDictionaryPattern map && contract is not null)
             {
                 var find = contract.GetMembers("Find").OfType<IMethodSymbol>().SingleOrDefault(m => m.Parameters.Length == 1);
                 var extract = find?.ReturnType.GetMembers("TryGetOutput").OfType<IMethodSymbol>()
@@ -428,14 +436,28 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             else
             {
                 var sequence = (BoundPositionalPattern)pattern;
-                var count = contract.AllInterfaces.Prepend(contract).SelectMany(t => t.GetMembers("Count"))
-                    .OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 0)?.GetMethod;
-                var item = contract.GetMembers("Item").OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 1)?.GetMethod;
-                if (count is null || item is null || !SupportedInstanceCall(count) || !SupportedInstanceCall(item))
-                    return Reject("unsupported sequence pattern contract", syntax);
+                IMethodSymbol? item = null;
+                ITypeSymbol elementType;
+                var intType = model.Compilation.GetSpecialType(SpecialType.System_Int32);
                 Add(LinearInstructionKind.LoadLocal, syntax, receiver);
-                Add(InstanceCallKind(count), syntax, method: count);
-                var length = StorePatternLocal(count.ReturnType, syntax);
+                if (input.GetNonNullableType() is IArrayTypeSymbol { Rank: 1 } vector)
+                {
+                    elementType = vector.ElementType;
+                    Add(LinearInstructionKind.ArrayLength, syntax);
+                }
+                else if (contract is not null)
+                {
+                    var count = contract.AllInterfaces.Prepend(contract).SelectMany(t => t.GetMembers("Count"))
+                        .OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 0)?.GetMethod;
+                    item = contract.GetMembers("Item").OfType<IPropertySymbol>().FirstOrDefault(p => p.Parameters.Length == 1)?.GetMethod;
+                    if (count is null || item is null || !SupportedInstanceCall(count) || !SupportedInstanceCall(item))
+                        return Reject("unsupported sequence pattern contract", syntax);
+                    elementType = item.ReturnType;
+                    Add(InstanceCallKind(count), syntax, method: count);
+                }
+                else
+                    return Reject("unsupported sequence pattern receiver", syntax);
+                var length = StorePatternLocal(intType, syntax);
                 if (length < 0) return Reject("unsupported sequence length", syntax);
                 long minimumLength = sequence.ElementWidths.Sum(width => (long)Math.Max(0, width));
                 if (minimumLength > int.MaxValue)
@@ -448,6 +470,18 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 Add(LinearInstructionKind.Constant, syntax, required);
                 Add(sequence.RestIndex < 0 ? LinearInstructionKind.Equal : LinearInstructionKind.Less, syntax);
                 Add(sequence.RestIndex < 0 ? LinearInstructionKind.BranchFalse : LinearInstructionKind.BranchTrue, syntax, fail);
+                void LoadOffset(int index, int fixedOffset)
+                {
+                    if (sequence.RestIndex >= 0 && index > sequence.RestIndex)
+                    {
+                        Add(LinearInstructionKind.LoadLocal, syntax, length);
+                        Add(LinearInstructionKind.Constant, syntax, required - fixedOffset);
+                        Add(LinearInstructionKind.Subtract, syntax);
+                    }
+                    else
+                        Add(LinearInstructionKind.Constant, syntax, fixedOffset);
+                }
+
                 var offset = 0;
                 for (var i = 0; i < sequence.Elements.Length; i++)
                 {
@@ -455,18 +489,57 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     if (sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single)
                     {
                         Add(LinearInstructionKind.LoadLocal, syntax, receiver);
-                        if (sequence.RestIndex >= 0 && i > sequence.RestIndex)
-                        {
-                            Add(LinearInstructionKind.LoadLocal, syntax, length);
-                            Add(LinearInstructionKind.Constant, syntax, required - offset);
-                            Add(LinearInstructionKind.Subtract, syntax);
-                        }
-                        else Add(LinearInstructionKind.Constant, syntax, offset);
-                        Add(InstanceCallKind(item), syntax, method: item);
-                        if (!PatternPayload(item.ReturnType, element, fail, syntax)) return false;
+                        LoadOffset(i, offset);
+                        LoadSequenceElement(item, elementType, syntax);
+                        if (!PatternPayload(elementType, element, fail, syntax)) return false;
                     }
                     else if (element is not BoundDiscardPattern)
-                        return Reject("captured sequence segments require slice materialization", syntax);
+                    {
+                        var sliceType = model.Compilation.CreateArrayTypeSymbol(elementType);
+                        if (capabilities?.AllowsArrays != true || !TryType(sliceType, false, out var storage) || !capabilities.Allows(storage))
+                            return Reject("unsupported sequence capture array type", syntax);
+
+                        if (i == sequence.RestIndex)
+                        {
+                            Add(LinearInstructionKind.LoadLocal, syntax, length);
+                            Add(LinearInstructionKind.Constant, syntax, required);
+                            Add(LinearInstructionKind.Subtract, syntax);
+                        }
+                        else
+                            Add(LinearInstructionKind.Constant, syntax, sequence.ElementWidths[i]);
+
+                        var size = StorePatternLocal(intType, syntax);
+                        Add(LinearInstructionKind.LoadLocal, syntax, size);
+                        instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: elementType));
+                        var slice = StorePatternLocal(sliceType, syntax);
+                        LoadOffset(i, offset);
+                        var start = StorePatternLocal(intType, syntax);
+                        Add(LinearInstructionKind.Constant, syntax, 0);
+                        var position = StorePatternLocal(intType, syntax);
+                        var copy = nextLabel++;
+                        var done = nextLabel++;
+                        Add(LinearInstructionKind.Label, syntax, copy);
+                        Add(LinearInstructionKind.LoadLocal, syntax, position);
+                        Add(LinearInstructionKind.LoadLocal, syntax, size);
+                        Add(LinearInstructionKind.Less, syntax);
+                        Add(LinearInstructionKind.BranchFalse, syntax, done);
+                        Add(LinearInstructionKind.LoadLocal, syntax, slice);
+                        Add(LinearInstructionKind.LoadLocal, syntax, position);
+                        Add(LinearInstructionKind.LoadLocal, syntax, receiver);
+                        Add(LinearInstructionKind.LoadLocal, syntax, start);
+                        Add(LinearInstructionKind.LoadLocal, syntax, position);
+                        Add(LinearInstructionKind.Add, syntax);
+                        LoadSequenceElement(item, elementType, syntax);
+                        instructions.Add(new(LinearInstructionKind.StoreElement, syntax, Type: elementType));
+                        Add(LinearInstructionKind.LoadLocal, syntax, position);
+                        Add(LinearInstructionKind.Constant, syntax, 1);
+                        Add(LinearInstructionKind.Add, syntax);
+                        Add(LinearInstructionKind.StoreLocal, syntax, position);
+                        Add(LinearInstructionKind.Branch, syntax, copy);
+                        Add(LinearInstructionKind.Label, syntax, done);
+                        Add(LinearInstructionKind.LoadLocal, syntax, slice);
+                        if (!PatternPayload(sliceType, element, fail, syntax)) return false;
+                    }
                     offset += Math.Max(0, sequence.ElementWidths[i]);
                 }
                 designation = sequence.Designator;
@@ -491,6 +564,9 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 instructions.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: narrowing.DeclaredType));
                 return PatternValue(narrowing.DeclaredType, shape, fail, syntax);
             }
+            if (pattern is BoundPositionalPattern { IsSequence: true } &&
+                input.GetNonNullableType() is IArrayTypeSymbol { Rank: 1 } && capabilities?.AllowsArrays == true)
+                return CollectionPattern(input, pattern, null, fail, syntax);
             if (input.GetNonNullableType() is INamedTypeSymbol collectionType &&
                 pattern is BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true } &&
                 model.Compilation.PatternCollection(collectionType, pattern is BoundDictionaryPattern) is { } contract)
