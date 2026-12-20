@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- A top-level local named `args` now shadows the implicit command-line
+  parameter after the declaration. Later references use the local’s type,
+  and the compiler still reports the shadowing warning `RAV0168`.
+
 - `RAV2706` now distinguishes functions, local functions and methods. It names
   property and indexer accessors using source terms such as `getter for 'Value'`
   instead of generated names such as `get_Value`.

@@ -1,0 +1,141 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class TopLevelBinder(
+    parent: Binder,
+    semanticModel: SemanticModel,
+    scriptMethod: SourceMethodSymbol,
+    entryPointMethod: SynthesizedMainMethodSymbol,
+    compilationUnit: CompilationUnitSyntax
+) : BlockBinder(scriptMethod, parent), TopLevelStatementServices, TopLevelResultServices {
+    private readonly field _compilationUnit: CompilationUnitSyntax = compilationUnit
+
+    private field _globalFunctionsDeclared: bool
+
+    private field _globalStatementsBound: bool
+
+    override val SemanticModel: SemanticModel { get; } = semanticModel
+
+    val EntryPointMethod: SynthesizedMainMethodSymbol { get; } = entryPointMethod
+
+    val ScriptMethod: SourceMethodSymbol { get; } = scriptMethod
+
+    val MainMethod: MethodSymbol => ScriptMethod
+
+    func DeclareGlobalFunctions(statements: IEnumerable<GlobalStatementSyntax>) {
+        if _globalFunctionsDeclared {
+            return
+        }
+
+        var declaredAny = false
+        for statement in statements {
+            let localFunc: FunctionStatementSyntax = statement.Statement else {
+                continue
+            }
+
+            declaredAny = true
+            let binder: FunctionBinder = SemanticModel.GetBinder(localFunc, self) else {
+                continue
+            }
+
+            let symbol = binder.GetMethodSymbol()
+            if HasMatchingFunction(symbol) {
+                SemanticModel.ReportTopLevelFunctionAlreadyDefined(symbol.Name, localFunc.Identifier.GetLocation())
+            } else {
+                AddFunctionToScope(symbol)
+            }
+        }
+
+        if declaredAny {
+            _globalFunctionsDeclared = true
+        }
+    }
+
+    private func HasMatchingFunction(symbol: MethodSymbol) -> bool {
+        if !_functions.TryGetValue(symbol.Name, out let overloads) {
+            return false
+        }
+
+        for candidate in overloads {
+            if HaveSameSignature(candidate, symbol) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    val TopLevelStatementServices.IsSubmission: bool => Compilation!.IsSubmission
+
+    val TopLevelStatementServices.UnitType: TypeSymbol => Compilation!.UnitTypeSymbol
+
+    func TopLevelStatementServices.GetDeclaredLocal(declarator: VariableDeclaratorSyntax) -> LocalSymbol? =>
+        SemanticModel.GetDeclaredSymbol(declarator) as LocalSymbol
+
+    func BindGlobalStatements(statements: IReadOnlyList<GlobalStatementSyntax>) {
+        if _globalStatementsBound {
+            return
+        }
+
+        let block = TopLevelStatementBinding.Bind(self, statements)
+        CacheBoundNode(_compilationUnit, block)
+        _globalStatementsBound = true
+    }
+
+    func ApplyInferredTopLevelReturnTypes(globalStatements: IReadOnlyList<GlobalStatementSyntax>) {
+        let inferredResultType: TypeSymbol = TopLevelResultInference.Infer(self, globalStatements) else {
+            return
+        }
+
+        if ScriptMethod.IsAsync {
+            let compilation = Compilation!
+            ScriptMethod.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, inferredResultType))
+            EntryPointMethod.SetReturnType(EntryPointSignature.ResolveBridgeReturnType(compilation, ScriptMethod.ReturnType))
+            return
+        }
+
+        ScriptMethod.SetReturnType(inferredResultType)
+    }
+
+    func TopLevelResultServices.GetSpecialType(type: SpecialType) -> TypeSymbol => Compilation!.GetSpecialType(type)
+
+    func TopLevelResultServices.GetTypeByMetadataName(name: string) -> NamedTypeSymbol? =>
+        Compilation!.GetTypeByMetadataName(name) as NamedTypeSymbol
+
+    func TopLevelResultServices.BindPayload(expression: ExpressionSyntax) -> TypeSymbol? =>
+        BindExpression(expression, allowReturn: false).Type
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbolAt(name, null)
+
+    internal func LookupSymbolAt(name: string, usage: IdentifierNameSyntax?) -> Symbol? {
+        // An active local can shadow the implicit command-line parameter.
+        for parameter in ScriptMethod.Parameters {
+            if parameter.Name != name {
+                continue
+            }
+
+            if !_locals.TryGetValue(name, out let local) {
+                return parameter
+            }
+
+            // A later semantic query may already have registered this local.
+            if let identifier: IdentifierNameSyntax = usage {
+                let declarations = local.Symbol.DeclaringSyntaxReferences
+                if !declarations.IsDefaultOrEmpty && declarations[0].Span.Start > identifier.Span.Start {
+                    return parameter
+                }
+            }
+
+            return local.Symbol
+        }
+
+        // Block lookup already includes the current namespace and global members.
+        return base.LookupSymbol(name)
+    }
+
+    func GetParameters() -> ImmutableArray<ParameterSymbol> => ScriptMethod.Parameters
+}

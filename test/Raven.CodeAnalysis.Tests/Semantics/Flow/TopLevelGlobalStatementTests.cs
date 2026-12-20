@@ -11,6 +11,51 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class TopLevelGlobalStatementTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void LocalShadowsImplicitArgsOnlyAfterDeclaration(bool diagnosticsFirst, bool reverse)
+    {
+        const string source = """
+            let count = args.Length
+            let args = 42
+            let result: int = args
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = CreateCompilation(tree, assemblyName: "app");
+        var model = compilation.GetSemanticModel(tree);
+        var uses = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Where(id => id.Identifier.ValueText == "args").ToArray();
+        Assert.Equal(2, uses.Length);
+
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        foreach (var index in reverse ? new[] { 1, 0 } : new[] { 0, 1 })
+        {
+            var symbol = model.GetSymbolInfo(uses[index]).Symbol;
+            var type = model.GetTypeInfo(uses[index]).Type;
+            if (index == 0)
+            {
+                var parameter = Assert.IsAssignableFrom<ParameterSymbol>(symbol);
+                Assert.Equal(SpecialType.System_String, Assert.IsAssignableFrom<ArrayTypeSymbol>(type).ElementType.SpecialType);
+                Assert.True(SymbolEqualityComparer.Default.Equals(parameter.Type, type));
+            }
+            else
+            {
+                var local = Assert.IsAssignableFrom<LocalSymbol>(symbol);
+                Assert.Equal(SpecialType.System_Int32, type?.SpecialType);
+                Assert.True(SymbolEqualityComparer.Default.Equals(local.Type, type));
+            }
+        }
+
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Single(diagnostics.Where(d => d.Id == "RAV0168"));
+    }
+
     [Fact]
     public void GlobalStatements_CanReferenceTopLevelTypes()
     {

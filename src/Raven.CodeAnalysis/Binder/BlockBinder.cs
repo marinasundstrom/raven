@@ -4557,6 +4557,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return field is not null;
     }
 
+    private Symbol? LookupIdentifierSymbol(IdentifierNameSyntax syntax, string name)
+        => this is TopLevelBinder topLevel ? topLevel.LookupSymbolAt(name, syntax) : LookupSymbol(name);
+
     private BoundExpression BindIdentifierName(
         IdentifierNameSyntax syntax,
         bool allowEventAccess = false,
@@ -4586,7 +4589,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return error;
         }
 
-        var symbol = LookupSymbol(name);
+        var symbol = LookupIdentifierSymbol(syntax, name);
         if (symbol is NamedTypeSymbol { IsAlias: false } namedType && RequiresExplicitTypeArguments(NormalizeDefinition(namedType)))
         {
             var resolution = BindTypeSyntax(syntax);

@@ -2870,7 +2870,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
 
         var name = identifier.Identifier.ValueText;
-        return TryGetSameNamedValueType(name, LookupSymbol(name), out namedType);
+        return TryGetSameNamedValueType(name, LookupIdentifierSymbol(identifier, name), out namedType);
     }
 
     private bool TryGetSameNamedValueType(string name, Symbol? symbol, out NamedTypeSymbol namedType)

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port top-level binding and respect parameter shadowing at each use (2026-12-20)
+
+Both implementations use primary constructors, avoid capturing predicates
+for overload and parameter lookup, and return the immutable parameter array
+directly. Block lookup already searches the current namespace and global
+members. The new binder avoids repeating both searches after a miss.
+
+Four query-order regressions failed after the 143-case baseline. Checking the
+active local fixed three. A later query could register the local before an
+earlier use, so identifier and receiver binding now pass the use site to
+`LookupSymbolAt`. Preserve these calls when porting `BlockBinder`.
+
+The .NET 11 reference and IL-verified hybrid passed identical sets of 222
+focused and adjacent tests and 7,452 parity cases. The hybrid used Raven
+top-level binding, statement binding and result inference with the C# block
+binder. Coverage included script execution and incremental queries. No
+standalone self-build or native neoCLR execution was performed.
+
 ## Port async warning reporting and identify source declarations (2026-12-20)
 
 Both implementations use the declaration syntax to identify the source

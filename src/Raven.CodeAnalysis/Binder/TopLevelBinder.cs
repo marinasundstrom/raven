@@ -1,39 +1,30 @@
 using System.Collections.Generic;
-using System.Linq;
+using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class TopLevelBinder : BlockBinder, TopLevelStatementServices, TopLevelResultServices
+internal sealed class TopLevelBinder(
+    Binder parent,
+    SemanticModel semanticModel,
+    SourceMethodSymbol scriptMethod,
+    SynthesizedMainMethodSymbol entryPointMethod,
+    CompilationUnitSyntax compilationUnit)
+    : BlockBinder(scriptMethod, parent), TopLevelStatementServices, TopLevelResultServices
 {
-    private readonly CompilationUnitSyntax _compilationUnit;
-    private readonly SourceMethodSymbol _scriptMethod;
+    private readonly CompilationUnitSyntax _compilationUnit = compilationUnit;
     private bool _globalFunctionsDeclared;
     private bool _globalStatementsBound;
 
-    public TopLevelBinder(
-        Binder parent,
-        SemanticModel semanticModel,
-        SourceMethodSymbol scriptMethod,
-        SynthesizedMainMethodSymbol entryPointMethod,
-        CompilationUnitSyntax compilationUnit)
-        : base(scriptMethod, parent)
-    {
-        SemanticModel = semanticModel;
-        _compilationUnit = compilationUnit;
-        _scriptMethod = scriptMethod;
-        EntryPointMethod = entryPointMethod;
-    }
+    public override SemanticModel SemanticModel { get; } = semanticModel;
 
-    public override SemanticModel SemanticModel { get; }
+    public SynthesizedMainMethodSymbol EntryPointMethod { get; } = entryPointMethod;
 
-    public SynthesizedMainMethodSymbol EntryPointMethod { get; }
+    public SourceMethodSymbol ScriptMethod { get; } = scriptMethod;
 
-    public SourceMethodSymbol ScriptMethod => _scriptMethod;
-
-    public MethodSymbol MainMethod => _scriptMethod;
+    public MethodSymbol MainMethod => ScriptMethod;
 
     public void DeclareGlobalFunctions(IEnumerable<GlobalStatementSyntax> statements)
     {
@@ -47,19 +38,32 @@ class TopLevelBinder : BlockBinder, TopLevelStatementServices, TopLevelResultSer
                 continue;
 
             declaredAny = true;
-            var binder = SemanticModel.GetBinder(localFunc, this);
-            if (binder is FunctionBinder lfBinder)
-            {
-                var symbol = lfBinder.GetMethodSymbol();
-                if (_functions.TryGetValue(symbol.Name, out var existing) && existing.Any(candidate => HaveSameSignature(candidate, symbol)))
-                    SemanticModel.ReportTopLevelFunctionAlreadyDefined(symbol.Name, localFunc.Identifier.GetLocation());
-                else
-                    DeclareFunction(symbol);
-            }
+            if (SemanticModel.GetBinder(localFunc, this) is not FunctionBinder binder)
+                continue;
+
+            var symbol = binder.GetMethodSymbol();
+            if (HasMatchingFunction(symbol))
+                SemanticModel.ReportTopLevelFunctionAlreadyDefined(symbol.Name, localFunc.Identifier.GetLocation());
+            else
+                AddFunctionToScope(symbol);
         }
 
         if (declaredAny)
             _globalFunctionsDeclared = true;
+    }
+
+    private bool HasMatchingFunction(MethodSymbol symbol)
+    {
+        if (!_functions.TryGetValue(symbol.Name, out var overloads))
+            return false;
+
+        foreach (var candidate in overloads)
+        {
+            if (HaveSameSignature(candidate, symbol))
+                return true;
+        }
+
+        return false;
     }
 
     bool TopLevelStatementServices.IsSubmission => Compilation.IsSubmission;
@@ -84,14 +88,14 @@ class TopLevelBinder : BlockBinder, TopLevelStatementServices, TopLevelResultSer
         if (TopLevelResultInference.Infer(this, globalStatements) is not { } inferredResultType)
             return;
 
-        if (_scriptMethod.IsAsync)
+        if (ScriptMethod.IsAsync)
         {
-            _scriptMethod.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(Compilation, inferredResultType));
-            EntryPointMethod.SetReturnType(EntryPointSignature.ResolveBridgeReturnType(Compilation, _scriptMethod.ReturnType));
+            ScriptMethod.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(Compilation, inferredResultType));
+            EntryPointMethod.SetReturnType(EntryPointSignature.ResolveBridgeReturnType(Compilation, ScriptMethod.ReturnType));
             return;
         }
 
-        _scriptMethod.SetReturnType(inferredResultType);
+        ScriptMethod.SetReturnType(inferredResultType);
     }
 
     TypeSymbol TopLevelResultServices.GetSpecialType(SpecialType type) => Compilation.GetSpecialType(type);
@@ -102,34 +106,30 @@ class TopLevelBinder : BlockBinder, TopLevelStatementServices, TopLevelResultSer
     TypeSymbol? TopLevelResultServices.BindPayload(ExpressionSyntax expression)
         => BindExpression(expression, allowReturn: false).Type;
 
-    public override Symbol? LookupSymbol(string name)
+    public override Symbol? LookupSymbol(string name) => LookupSymbolAt(name, null);
+
+    internal Symbol? LookupSymbolAt(string name, IdentifierNameSyntax? usage)
     {
-        var paramSymbol = _scriptMethod.Parameters.FirstOrDefault(p => p.Name == name);
-        if (paramSymbol is not null)
-            return paramSymbol;
-
-        var parentSymbol = base.LookupSymbol(name);
-        if (parentSymbol != null)
-            return parentSymbol;
-
-        var currentNamespace = CurrentNamespace;
-        if (currentNamespace is not null)
+        // An active local can shadow the implicit command-line parameter.
+        foreach (var parameter in ScriptMethod.Parameters)
         {
-            var namespaceMember = currentNamespace.GetMembers(name).FirstOrDefault();
-            if (namespaceMember is not null)
-                return namespaceMember;
+            if (parameter.Name != name)
+                continue;
+
+            if (!_locals.TryGetValue(name, out var local))
+                return parameter;
+
+            // A later semantic query may already have registered this local.
+            var declarations = local.Symbol.DeclaringSyntaxReferences;
+            if (usage is not null && !declarations.IsDefaultOrEmpty && declarations[0].Span.Start > usage.Span.Start)
+                return parameter;
+
+            return local.Symbol;
         }
 
-        return Compilation.SymbolLookup.GetGlobalMembersSourceFirst(name).FirstOrDefault();
+        // Block lookup already includes the current namespace and global members.
+        return base.LookupSymbol(name);
     }
 
-    public IEnumerable<ParameterSymbol> GetParameters()
-    {
-        return _scriptMethod.Parameters;
-    }
-
-    public void DeclareFunction(MethodSymbol symbol)
-    {
-        AddFunctionToScope(symbol);
-    }
+    public ImmutableArray<ParameterSymbol> GetParameters() => ScriptMethod.Parameters;
 }

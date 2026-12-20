@@ -102,6 +102,16 @@ own scope still receives the use-before-declaration diagnostic.
 Both mutable and immutable locals can shadow an outer binding. The same
 warning applies when a function body declares a local with a parameter's name.
 
+In a top-level program, the implicit command-line parameter `args` follows
+the same rule. References before the local declaration still read the
+command-line arguments.
+
+```raven
+let count = args.Length
+let args = 42 // RAV0168
+let result: int = args // 42
+```
+
 Positional deconstruction lets you bind or assign multiple values at once. The outer
 `val`/`var` controls the default mutability for shorthand forms, while each element
 uses a designation (possibly nested) to capture or discard the corresponding value.

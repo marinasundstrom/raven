@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Top-level parameter shadowing (2026-12-20)
+
+After `let args = 42`, a type query could return `int` while a symbol query
+returned the implicit `string[]` parameter. Diagnostic binding could also
+report a spurious conversion error on `let result: int = args`. Both
+top-level binders now check the active local before returning a matching
+parameter. Identifier and member receiver lookups compare the local’s
+declaration position with the use site because incremental queries can
+register a later declaration first. The shared block lookup handles other
+names, including namespace and global members. Existing command-line parameter visibility before the
+declaration and the shadowing warning are preserved.
+
 ## Async warning descriptions (2026-12-20)
 
 Top-level and local functions can both have ordinary method symbols.
