@@ -3,11 +3,44 @@ namespace Raven.CodeAnalysis
 import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
+import System.Linq.*
 import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
 
 public open partial class SemanticModel {
+    private const MaxMacroFragmentNestingDepth: int = 16
+
+    func GetMacroFragmentSemanticInfo(expression: FreestandingMacroExpressionSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroFragmentSemanticInfoCore(expression, position, cancellationToken)
+
+    func GetMacroFragmentSemanticInfo(declaration: FreestandingMacroDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroFragmentSemanticInfoCore(declaration, position, cancellationToken)
+
+    func GetMacroFragmentSemanticInfo(member: FreestandingMacroMemberDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroFragmentSemanticInfoCore(member, position, cancellationToken)
+
+    internal func GetMacroFragmentSemanticInfoCore(syntax: SyntaxNode, position: int,
+        cancellationToken: CancellationToken) -> MacroFragmentSemanticInfo? {
+        ValidateMacroPosition(syntax, position, cancellationToken)
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        let region: MacroFragmentRegion = GetMacroInputSnapshotCore(syntax, cancellationToken).FindFragmentRegion(position) else {
+            return null
+        }
+
+        let parentBinder = GetBinder(syntax)
+        let visibleSymbols = MacroFragmentBinder.CreateVisibleSymbols(GetVisibleValueSymbols(syntax, allowBindingFallback: true))
+        return GetMacroFragmentSemanticInfo(syntax, region, position, parentBinder, visibleSymbols, syntax, 0, cancellationToken)
+    }
+
     func GetMacroFragmentInferredTypeAnnotations(expression: FreestandingMacroExpressionSyntax,
         cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentInferredTypeAnnotation> =>
         GetMacroFragmentInferredTypeAnnotationsCore(expression, cancellationToken)
@@ -106,6 +139,227 @@ public open partial class SemanticModel {
         }
 
         return SemanticClassificationResult(tokenMap, triviaMap)
+    }
+
+    func GetMacroTokenInfo(expression: FreestandingMacroExpressionSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroTokenInfo? =>
+        GetMacroTokenInfoCore(expression, position, cancellationToken)
+
+    func GetMacroTokenInfo(declaration: FreestandingMacroDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroTokenInfo? =>
+        GetMacroTokenInfoCore(declaration, position, cancellationToken)
+
+    func GetMacroTokenInfo(member: FreestandingMacroMemberDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroTokenInfo? =>
+        GetMacroTokenInfoCore(member, position, cancellationToken)
+
+    internal func GetMacroTokenInfoCore(syntax: SyntaxNode, position: int, cancellationToken: CancellationToken) -> MacroTokenInfo? {
+        ValidateMacroPosition(syntax, position, cancellationToken)
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        return GetMacroTokenInfo(syntax, position, syntax, 0, cancellationToken)
+    }
+
+    private func GetMacroTokenInfo(syntax: SyntaxNode, position: int, resolutionContext: SyntaxNode,
+        nestingDepth: int, cancellationToken: CancellationToken) -> MacroTokenInfo? {
+        cancellationToken.ThrowIfCancellationRequested()
+
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) || invocation.TokenTree is null {
+            return null
+        }
+
+        let context = CreateTokenTreeMacroContext(syntax, cancellationToken)
+        let snapshot = if nestingDepth == 0 {
+            GetMacroInputSnapshotCore(syntax, cancellationToken)
+        } else {
+            MacroInputSnapshot(context.BodySpan,
+                MacroTokenInfoService.GetTokens(self, syntax, resolutionContext, cancellationToken),
+                MacroFragmentRegionService.GetFragmentRegions(self, syntax, resolutionContext, cancellationToken))
+        }
+
+        if nestingDepth < MaxMacroFragmentNestingDepth {
+            if let region: MacroFragmentRegion = snapshot.FindFragmentRegion(position) {
+                if let fragment: SyntaxNode = ParseMacroFragment(context, region) {
+                    let searchPosition = GetFragmentSearchPosition(fragment, position)
+                    var current = fragment.FindToken(searchPosition).Parent
+                    while let node: SyntaxNode = current {
+                        current = node.Parent
+                        let nestedInvocation: FreestandingMacroExpressionSyntax = node else {
+                            continue
+                        }
+                        if nestedInvocation.TokenTree?.Span.Contains(searchPosition) != true {
+                            continue
+                        }
+                        if let nestedInfo: MacroTokenInfo = GetMacroTokenInfo(nestedInvocation, position,
+                            resolutionContext, nestingDepth + 1, cancellationToken) {
+                            return nestedInfo
+                        }
+                    }
+                }
+            }
+        }
+
+        return snapshot.FindToken(position)
+    }
+
+    private func GetMacroFragmentSemanticInfo(syntax: SyntaxNode, region: MacroFragmentRegion, position: int,
+        parentBinder: Binder, visibleSymbols: ImmutableArray<MacroFragmentVisibleSymbol>, resolutionContext: SyntaxNode,
+        nestingDepth: int, cancellationToken: CancellationToken) -> MacroFragmentSemanticInfo? {
+        cancellationToken.ThrowIfCancellationRequested()
+
+        let context = CreateTokenTreeMacroContext(syntax, cancellationToken)
+        let fragment: SyntaxNode = ParseMacroFragment(context, region) else {
+            return null
+        }
+        let binder = MacroFragmentBinder(parentBinder, region.Locals, visibleSymbols, SyntaxTree)
+        binder.BindFragment(fragment, region.TargetType)
+
+        let searchPosition = GetFragmentSearchPosition(fragment, position)
+        let token = fragment.FindToken(searchPosition)
+        if token.Kind == SyntaxKind.None {
+            return null
+        }
+        let parent: SyntaxNode = token.Parent else {
+            return null
+        }
+
+        if let macroSymbol: MacroSymbol = ResolveFragmentMacro(token, resolutionContext) {
+            let resultType = macroSymbol.ExpressionResultType
+            return MacroFragmentSemanticInfo(region, token.Span, SymbolInfo(macroSymbol),
+                TypeInfo(resultType, resultType), parent)
+        }
+
+        if nestingDepth < MaxMacroFragmentNestingDepth {
+            var current: SyntaxNode? = parent
+            while let node: SyntaxNode = current {
+                current = node.Parent
+                let nestedInvocation: FreestandingMacroExpressionSyntax = node else {
+                    continue
+                }
+                if nestedInvocation.TokenTree?.Span.Contains(searchPosition) != true ||
+                    !binder.TryGetNestedMacroVisibleSymbols(nestedInvocation, out let nestedVisibleSymbols) {
+                    continue
+                }
+
+                let nestedRegion: MacroFragmentRegion = MacroInputSnapshot.FindFragmentRegion(
+                    MacroFragmentRegionService.GetFragmentRegions(self, nestedInvocation, resolutionContext, cancellationToken),
+                    position) else {
+                    continue
+                }
+
+                if let nestedInfo: MacroFragmentSemanticInfo = GetMacroFragmentSemanticInfo(nestedInvocation, nestedRegion,
+                    position, binder, nestedVisibleSymbols, resolutionContext, nestingDepth + 1, cancellationToken) {
+                    return nestedInfo
+                }
+            }
+        }
+
+        let fragmentSpan = fragment.FullSpan
+        var next: SyntaxNode? = parent
+        while let candidate: SyntaxNode = next {
+            next = candidate.Parent
+            if !fragmentSpan.Contains(candidate.Span) {
+                break
+            }
+
+            if candidate is FreestandingMacroExpressionSyntax nestedInvocation &&
+                nestedInvocation.TokenTree?.Span.Contains(searchPosition) == true {
+                continue
+            }
+
+            if let parameterSyntax: ParameterSyntax = candidate {
+                if TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax, out let resolved) {
+                    if let parameter: ParameterSymbol = resolved {
+                        return MacroFragmentSemanticInfo(region, token.Span, SymbolInfo(parameter),
+                            TypeInfo(parameter.Type, parameter.Type), parent)
+                    }
+                }
+            }
+
+            let bound = TryGetCachedBoundNode(candidate)
+            let info = if TryGetSymbolMapping(candidate, out let mapped) && HasSymbolInfo(mapped) {
+                mapped
+            } else {
+                bound match {
+                    BoundExpression expression => expression.GetSymbolInfo()
+                    BoundStatement statement => statement.GetSymbolInfo()
+                    _ => SymbolInfo.None
+                }
+            }
+            if info.Symbol is null && info.CandidateSymbols.IsDefaultOrEmpty {
+                continue
+            }
+
+            let symbolInfo = UseAuthoredLocalName(info, token.ValueText)
+            let type: TypeSymbol? = if let expressionNode: BoundExpression = bound {
+                expressionNode.Type
+            } else if candidate is ExpressionSyntax {
+                GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol ?? symbolInfo.Symbol)
+            } else {
+                null
+            }
+            return MacroFragmentSemanticInfo(region, token.Span, symbolInfo, TypeInfo(type, type), parent)
+        }
+
+        return null
+    }
+
+    private func ResolveFragmentMacro(token: SyntaxToken, resolutionContext: SyntaxNode) -> MacroSymbol? {
+        // The fragment records expansion symbols. Resolve the name in the authored
+        // invocation's scope because the speculative fragment has no imports.
+        var current = token.Parent
+        while let node: SyntaxNode = current {
+            current = node.Parent
+            let invocation: FreestandingMacroExpressionSyntax = node else {
+                continue
+            }
+            if !invocation.Name.Span.Contains(token.Span) {
+                continue
+            }
+            if !invocation.TryGetMacroName(out let name) {
+                return null
+            }
+
+            if Compilation.TryResolveLocalMacroDeclarationSymbol(resolutionContext, name,
+                invocation.Name.GetMacroArity(), out let local, out _) {
+                return ConstructLocalMacroSymbol(invocation.Name, local)
+            }
+
+            return if Compilation.GetMacroRegistry().TryResolveMacroSymbol(
+                Compilation, resolutionContext, name, out let loaded, out _) then loaded else null
+        }
+
+        return null
+    }
+
+    private static func UseAuthoredLocalName(symbolInfo: SymbolInfo, authoredName: string) -> SymbolInfo {
+        let local: LocalSymbol = symbolInfo.Symbol else {
+            return symbolInfo
+        }
+        if !local.IsImplicitlyDeclared || string.IsNullOrWhiteSpace(authoredName) ||
+            string.Equals(local.Name, authoredName, StringComparison.Ordinal) {
+            return symbolInfo
+        }
+
+        let authoredLocal = SourceLocalSymbol(authoredName, local.Type, local.IsMutable, local.ContainingSymbol!,
+            local.ContainingType, local.ContainingNamespace, local.Locations.ToArray(),
+            local.DeclaringSyntaxReferences.ToArray(), local.IsConst, local.ConstantValue, local.ScopedKind,
+            isImplicitlyDeclared: true)
+        return SymbolInfo(authoredLocal)
+    }
+
+    private func ValidateMacroPosition(syntax: SyntaxNode, position: int, cancellationToken: CancellationToken) {
+        ValidateMacroInvocationSyntax(syntax)
+        let end = SyntaxTree.GetRoot(cancellationToken).FullSpan.End
+        if position < 0 || position > end {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+    }
+
+    private static func GetFragmentSearchPosition(fragment: SyntaxNode, position: int) -> int {
+        let span = fragment.FullSpan
+        // An insertion point at the end belongs to the last token unless the fragment is empty.
+        return Math.Clamp(position, span.Start, if span.Length == 0 then span.Start else span.End - 1)
     }
 
     private static func ParseMacroFragment(context: TokenTreeMacroContext, region: MacroFragmentRegion) -> SyntaxNode? =>

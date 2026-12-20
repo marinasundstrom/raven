@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Tests.Macros;
 
 public sealed class MacroFragmentSemanticInfoTests
 {
+    [Fact, Trait("Target", "Shared")]
+    public void PositionQueriesAcceptEndOfFileAndRejectOffsetsOutsideTheTree()
+    {
+        const string source = "let value = identity!(42)";
+        var tree = SyntaxTree.ParseText(source);
+        var model = Compilation.Create("MacroPositions").AddSyntaxTrees(tree).GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>().Single();
+
+        Assert.Null(model.GetMacroTokenInfo(invocation, source.Length));
+        Assert.Null(model.GetMacroFragmentSemanticInfo(invocation, source.Length));
+        foreach (var position in new[] { -1, source.Length + 1 })
+        {
+            Assert.Throws<System.ArgumentOutOfRangeException>("position", () => model.GetMacroTokenInfo(invocation, position));
+            Assert.Throws<System.ArgumentOutOfRangeException>("position", () => model.GetMacroFragmentSemanticInfo(invocation, position));
+        }
+    }
+
     [Theory]
     [InlineData("token")]
     [InlineData("fragment")]

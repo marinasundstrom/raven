@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Complete macro fragment position queries (2026-12-20)
+
+Ported nested token metadata and semantic lookups for expression, declaration
+and member carriers. Both implementations walk parents directly, share the
+snapshot's most-specific region selection and clamp end positions consistently.
+A new test checks both APIs at EOF and on either side of the source range.
+
+The 167-test .NET baseline passed. All 168 focused tests passed on C# and
+again with 38 Raven semantic-model methods, fragment binding and region
+selection in a temporary hybrid host. Both that assembly and a build with
+the Raven visible-symbol record passed IL verification. RAV0403 flags the
+same intentional containing-symbol assertion as the C# authored-local copy.
+All 7,426 C# parity tests passed. These checks cover .NET only.
+
 ## Port macro fragment classifications and inferred types (2026-12-20)
 
 Ported all three carrier overloads for each query plus context creation

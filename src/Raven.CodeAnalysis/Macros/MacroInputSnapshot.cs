@@ -53,8 +53,13 @@ public sealed record class MacroInputSnapshot
         if (position < BodySpan.Start || position > BodySpan.End)
             return null;
 
+        return FindFragmentRegion(FragmentRegions, position);
+    }
+
+    internal static MacroFragmentRegion? FindFragmentRegion(ImmutableArray<MacroFragmentRegion> regions, int position)
+    {
         MacroFragmentRegion? best = null;
-        foreach (var region in FragmentRegions)
+        foreach (var region in regions)
         {
             var containsPosition = region.Span.Length == 0
                 ? position == region.Span.Start
