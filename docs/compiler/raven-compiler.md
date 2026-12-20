@@ -289,6 +289,26 @@ Classic async lowering (runtime-async off):
 - Await-containing `catch` and `finally` handlers are normalized into resumable
   ordinary blocks before state-machine generation. Pending returns, branches,
   and exceptions are restored after every handler suspension completes.
+- In classic .NET state machines, resuming inside nested `try` blocks enters
+  each protected region from the outside before jumping to the resume label.
+  Inserting these branches preserves statement and expression block scopes
+  and their disposal locals.
+- Classic .NET async lowering maps state-machine type parameters back to
+  the original method through the generated bound-tree visitor. It preserves
+  the payload local, propagation reason and conditional-call flag. When an
+  extension receiver already occupies the first argument of a complete call,
+  lowering visits it once. A separate argument can still refer to the same
+  value as the receiver.
+- The classic .NET async closure rewriter preserves explicit field receivers
+  and static accesses. When a lambda captures `self`, the state machine holds
+  the closure frame. The emitter loads the original receiver from that frame
+  before reading its members. The rewriter recognizes the compiler's
+  `<name>__ordinal` capture names for locals and parameters. A backing field such as
+  `<Value>k__BackingField` does not allocate a new state-machine field.
+- For .NET async iterators, the generated async state machine captures the
+  iterator instance. An implicit instance field assignment uses that capture.
+  An explicit receiver still selects its original instance, and a static field
+  has no receiver. Rewriting preserves the receiver address requirement.
 - Generated IL uses `GetAwaiter` / `GetResult` patterns from compiler-generated machinery.
 - Async return types in this mode include `Task`, `Task<T>`, `ValueTask`, and `ValueTask<T>`.
 
@@ -310,20 +330,6 @@ What runtime-async fills:
   When the lowerer adds a completion path, it preserves the enclosing block’s
   scope and disposal locals. For a bare rethrow in a suspending handler, it
   captures the original exception before evaluating the catch guard.
-- In classic .NET state machines, resuming inside nested `try` blocks enters
-  each protected region from the outside before jumping to the resume label.
-  Inserting these branches preserves statement and expression block scopes
-  and their disposal locals.
-- The classic .NET async closure rewriter preserves explicit field receivers
-  and static accesses. When a lambda captures `self`, the state machine holds
-  the closure frame. The emitter loads the original receiver from that frame
-  before reading its members. The rewriter recognizes the compiler's
-  `<name>__ordinal` capture names for locals and parameters. A backing field such as
-  `<Value>k__BackingField` does not allocate a new state-machine field.
-- For .NET async iterators, the generated async state machine captures the
-  iterator instance. An implicit instance field assignment uses that capture.
-  An explicit receiver still selects its original instance, and a static field
-  has no receiver. Rewriting preserves the receiver address requirement.
 - Disposal follows the callable that declares the resource. When a synchronous
   lambda declares `use` inside an async method, the lambda calls `Dispose`
   even if both the resource and the enclosing method support asynchronous

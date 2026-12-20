@@ -18,6 +18,44 @@ public sealed class RuntimeAsyncCodeGenTests
     [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task DotNet_AsyncGenericExtensionEvaluatesReceiverOnce(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+extension Values<T> for T {
+    func FirstOf(other: T) -> T => self
+}
+
+class Program {
+    static var Calls: int = 0
+
+    static func Record<T>(value: T) -> T {
+        Program.Calls += 1
+        return value
+    }
+
+    static async func Read<T>(value: T, other: T) -> Task<T> {
+        await Task.Yield()
+        return Program.Record(value).FirstOf(other)
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var read = program.GetMethod("Read")!;
+        var number = Assert.IsAssignableFrom<Task<int>>(read.MakeGenericMethod(typeof(int)).Invoke(null, [42, 7]));
+        Assert.Equal(42, await number.WaitAsync(TimeSpan.FromSeconds(10)));
+        var text = Assert.IsAssignableFrom<Task<string>>(read.MakeGenericMethod(typeof(string)).Invoke(null, ["first", "other"]));
+        Assert.Equal("first", await text.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(2, program.GetProperty("Calls")!.GetValue(null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DotNet_AsyncClosurePreservesDistinctReceiversAfterSuspension(bool useRuntimeAsync)
     {
         const string code = """

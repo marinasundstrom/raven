@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Fix duplicate or missing extension arguments during classic .NET async lowering. Generic substitution now preserves propagation reasons and conditional-call flags.
+
 - 2026-12-20: Fix invalid .NET IL when an async lambda reads a captured `self` after suspension. Preserve explicit receivers and static field reads. Auto-property backing fields no longer become captured locals.
 
 - 2026-12-20: Preserve explicit field assignment receivers and receiver address requirements during .NET async iterator lowering. Static assignments no longer acquire an instance receiver.

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async generic expression substitution (2026-12-20)
+
+Port AsyncMethodExpressionSubstituter and reuse one visitor per async rewrite.
+Generated visitors preserve carrier payload locals, propagation reasons and
+invocation flags. Normalize extension receivers before visiting arguments so
+an embedded receiver runs once and a separate argument survives even when it
+shares the same node. Five of eight initial regression cases failed before
+the fix.
+
+On .NET 11, 111 focused tests passed, including receiver side effects under
+both async modes. The C# parity suite passed 7,026 tests. The isolated Raven
+assembly passed IL verification and 233 tests, including the same nine new
+substitution cases. This covers classic .NET lowering. The separate neoCLR
+runtime async path does not use this substitution and was not executed.
+
 ## Async lambda closures and captured self (2026-12-20)
 
 Port AsyncLambdaClosureRewriter and the captured receiver analysis. Preserve

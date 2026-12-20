@@ -178,72 +178,6 @@ internal static class AsyncLowerer
         return ImplicitReturnRewriter.RewriteIfNeeded(returnType, unitType, body);
     }
 
-    private static BoundInvocationExpression NormalizeInvocationForLowering(
-        MethodSymbol method,
-        BoundExpression[] arguments,
-        BoundExpression? receiver,
-        BoundExpression? extensionReceiver,
-        bool requiresReceiverAddress)
-    {
-        if (!method.IsExtensionMethod)
-        {
-            return new BoundInvocationExpression(
-                method,
-                arguments,
-                receiver,
-                extensionReceiver,
-                requiresReceiverAddress);
-        }
-
-        var normalizedReceiver = extensionReceiver ?? receiver;
-        var staticQualifiedExtensionCall =
-            extensionReceiver is null &&
-            receiver is BoundTypeExpression &&
-            arguments.Length == method.Parameters.Length &&
-            method.Parameters.Length > 0;
-
-        if (staticQualifiedExtensionCall)
-        {
-            return new BoundInvocationExpression(
-                method,
-                arguments,
-                receiver: null,
-                extensionReceiver: null,
-                requiresReceiverAddress: requiresReceiverAddress);
-        }
-
-        if (normalizedReceiver is null)
-        {
-            return new BoundInvocationExpression(
-                method,
-                arguments,
-                receiver,
-                extensionReceiver,
-                requiresReceiverAddress);
-        }
-
-        if (arguments.Length > 0 && ReferenceEquals(arguments[0], normalizedReceiver))
-        {
-            return new BoundInvocationExpression(
-                method,
-                arguments,
-                receiver: null,
-                extensionReceiver: null,
-                requiresReceiverAddress: requiresReceiverAddress);
-        }
-
-        var normalizedArguments = new BoundExpression[arguments.Length + 1];
-        normalizedArguments[0] = normalizedReceiver;
-        Array.Copy(arguments, 0, normalizedArguments, 1, arguments.Length);
-
-        return new BoundInvocationExpression(
-            method,
-            normalizedArguments,
-            receiver: null,
-            extensionReceiver: null,
-            requiresReceiverAddress: requiresReceiverAddress);
-    }
-
     private sealed class AsyncControlFlowExpressionLowerer(Compilation compilation, Symbol containingSymbol) : BoundTreeRewriter
     {
         private int _rewriteOrdinal;
@@ -709,352 +643,11 @@ internal static class AsyncLowerer
             requiresReceiverAddress: stateMachine.IsValueType);
     }
 
-    private sealed class AsyncMethodExpressionSubstituter : BoundTreeRewriter
-    {
-        private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
-        private readonly NamedTypeSymbol? _builderTypeDefinition;
-
-        private AsyncMethodExpressionSubstituter(SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-        {
-            _stateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
-            _builderTypeDefinition = GetBuilderTypeDefinition(stateMachine.BuilderField.Type);
-        }
-
-        public static BoundExpression Substitute(
-            SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-            BoundExpression expression)
-        {
-            if (expression is null)
-                throw new ArgumentNullException(nameof(expression));
-
-            var substituter = new AsyncMethodExpressionSubstituter(stateMachine);
-            return (BoundExpression)(substituter.VisitExpression(expression) ?? expression);
-        }
-
-        public override TypeSymbol VisitType(TypeSymbol type)
-        {
-            if (type is null)
-                return type;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(type);
-        }
-
-        public override MethodSymbol VisitMethod(MethodSymbol method)
-        {
-            if (method is null)
-                return method;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(method);
-        }
-
-        private TypeSymbol? SubstituteType(TypeSymbol? type)
-        {
-            if (type is null)
-                return null;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(type);
-        }
-
-        private MethodSymbol? SubstituteMethod(MethodSymbol? method)
-        {
-            if (method is null)
-                return null;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(method);
-        }
-
-        private PropertySymbol? SubstituteProperty(PropertySymbol? property)
-        {
-            if (property is null)
-                return null;
-
-            return _stateMachine.SubstituteStateMachineTypeParameters(property);
-        }
-
-        public override BoundNode? VisitCarrierConditionalAccessExpression(BoundCarrierConditionalAccessExpression node)
-        {
-            if (node is null)
-                return null;
-
-            // Rewrite child expressions first.
-            var receiver = (BoundExpression?)VisitExpression(node.Receiver) ?? node.Receiver;
-            var whenPresent = (BoundExpression?)VisitExpression(node.WhenPresent) ?? node.WhenPresent;
-
-            // Substitute the type/method symbols carried on the node so codegen doesn't
-            // try to reflect over TypeBuilderInstantiation (which throws / can produce invalid IL).
-            var payloadType = SubstituteType(node.PayloadType) ?? node.PayloadType;
-            var resultType = SubstituteType(node.ResultType) ?? node.ResultType;
-            var carrierType = SubstituteType(node.CarrierType) ?? node.CarrierType;
-
-            var resultOkCaseType = SubstituteType(node.ResultOkCaseType) ?? node.ResultOkCaseType;
-            var resultErrorCaseType = SubstituteType(node.ResultErrorCaseType) ?? node.ResultErrorCaseType;
-
-            var tryGetOk = SubstituteMethod(node.ResultTryGetValueForOkCaseMethod) ?? node.ResultTryGetValueForOkCaseMethod;
-            var tryGetError = SubstituteMethod(node.ResultTryGetValueForErrorCaseMethod) ?? node.ResultTryGetValueForErrorCaseMethod;
-
-            var okValueGetter = SubstituteMethod(node.ResultOkValueGetter) ?? node.ResultOkValueGetter;
-            var errorDataGetter = SubstituteMethod(node.ResultErrorDataGetter) ?? node.ResultErrorDataGetter;
-
-            var okCtor = SubstituteMethod(node.ResultOkCtor) ?? node.ResultOkCtor;
-            var errorCtor = SubstituteMethod(node.ResultErrorCtor) ?? node.ResultErrorCtor;
-
-            var implicitFromOk = SubstituteMethod(node.ResultImplicitFromOk) ?? node.ResultImplicitFromOk;
-            var implicitFromError = SubstituteMethod(node.ResultImplicitFromError) ?? node.ResultImplicitFromError;
-
-            var receiverResultOkCaseType = SubstituteType(node.ReceiverResultOkCaseType) ?? node.ReceiverResultOkCaseType;
-            var receiverResultErrorCaseType = SubstituteType(node.ReceiverResultErrorCaseType) ?? node.ReceiverResultErrorCaseType;
-            var receiverResultOkValueGetter = SubstituteMethod(node.ReceiverResultOkValueGetter) ?? node.ReceiverResultOkValueGetter;
-            var receiverResultErrorDataGetter = SubstituteMethod(node.ReceiverResultErrorDataGetter) ?? node.ReceiverResultErrorDataGetter;
-
-            var optionSomeCaseType = SubstituteType(node.OptionSomeCaseType) ?? node.OptionSomeCaseType;
-            var optionNoneCaseType = SubstituteType(node.OptionNoneCaseType) ?? node.OptionNoneCaseType;
-            var optionTryGetValueMethod = SubstituteMethod(node.OptionTryGetValueMethod) ?? node.OptionTryGetValueMethod;
-            var optionSomeValueGetter = SubstituteMethod(node.OptionSomeValueGetter) ?? node.OptionSomeValueGetter;
-            var optionSomeCtor = SubstituteMethod(node.OptionSomeCtor) ?? node.OptionSomeCtor;
-            var optionNoneCtorOrFactory = SubstituteMethod(node.OptionNoneCtorOrFactory) ?? node.OptionNoneCtorOrFactory;
-            var optionImplicitFromSome = SubstituteMethod(node.OptionImplicitFromSome) ?? node.OptionImplicitFromSome;
-            var optionImplicitFromNone = SubstituteMethod(node.OptionImplicitFromNone) ?? node.OptionImplicitFromNone;
-
-            // If nothing changed, keep the existing node.
-            if (ReferenceEquals(receiver, node.Receiver) &&
-                ReferenceEquals(whenPresent, node.WhenPresent) &&
-                SymbolEqualityComparer.Default.Equals(payloadType, node.PayloadType) &&
-                SymbolEqualityComparer.Default.Equals(resultType, node.ResultType) &&
-                SymbolEqualityComparer.Default.Equals(carrierType, node.CarrierType) &&
-                SymbolEqualityComparer.Default.Equals(resultOkCaseType, node.ResultOkCaseType) &&
-                SymbolEqualityComparer.Default.Equals(resultErrorCaseType, node.ResultErrorCaseType) &&
-                SymbolEqualityComparer.Default.Equals(tryGetOk, node.ResultTryGetValueForOkCaseMethod) &&
-                SymbolEqualityComparer.Default.Equals(tryGetError, node.ResultTryGetValueForErrorCaseMethod) &&
-                SymbolEqualityComparer.Default.Equals(okValueGetter, node.ResultOkValueGetter) &&
-                SymbolEqualityComparer.Default.Equals(errorDataGetter, node.ResultErrorDataGetter) &&
-                SymbolEqualityComparer.Default.Equals(okCtor, node.ResultOkCtor) &&
-                SymbolEqualityComparer.Default.Equals(errorCtor, node.ResultErrorCtor) &&
-                SymbolEqualityComparer.Default.Equals(implicitFromOk, node.ResultImplicitFromOk) &&
-                SymbolEqualityComparer.Default.Equals(implicitFromError, node.ResultImplicitFromError) &&
-                SymbolEqualityComparer.Default.Equals(receiverResultOkCaseType, node.ReceiverResultOkCaseType) &&
-                SymbolEqualityComparer.Default.Equals(receiverResultErrorCaseType, node.ReceiverResultErrorCaseType) &&
-                SymbolEqualityComparer.Default.Equals(receiverResultOkValueGetter, node.ReceiverResultOkValueGetter) &&
-                SymbolEqualityComparer.Default.Equals(receiverResultErrorDataGetter, node.ReceiverResultErrorDataGetter) &&
-                SymbolEqualityComparer.Default.Equals(optionSomeCaseType, node.OptionSomeCaseType) &&
-                SymbolEqualityComparer.Default.Equals(optionNoneCaseType, node.OptionNoneCaseType) &&
-                SymbolEqualityComparer.Default.Equals(optionTryGetValueMethod, node.OptionTryGetValueMethod) &&
-                SymbolEqualityComparer.Default.Equals(optionSomeValueGetter, node.OptionSomeValueGetter) &&
-                SymbolEqualityComparer.Default.Equals(optionSomeCtor, node.OptionSomeCtor) &&
-                SymbolEqualityComparer.Default.Equals(optionNoneCtorOrFactory, node.OptionNoneCtorOrFactory) &&
-                SymbolEqualityComparer.Default.Equals(optionImplicitFromSome, node.OptionImplicitFromSome) &&
-                SymbolEqualityComparer.Default.Equals(optionImplicitFromNone, node.OptionImplicitFromNone))
-            {
-                return node;
-            }
-
-            // IMPORTANT: PayloadLocal is preserved as-is; it's a temp local used by the expression lowering.
-            // Recreate the node with substituted types/symbols so later codegen doesn't see open generic defs.
-            return new BoundCarrierConditionalAccessExpression(
-             receiver: receiver,
-                whenPresent: whenPresent,
-                payloadType: payloadType,
-                resultType: resultType,
-                payloadLocal: node.PayloadLocal,
-                carrierType: (NamedTypeSymbol?)carrierType,
-                receiverResultOkCaseType: (NamedTypeSymbol?)receiverResultOkCaseType,
-                receiverResultErrorCaseType: (NamedTypeSymbol?)receiverResultErrorCaseType,
-                receiverResultOkValueGetter: receiverResultOkValueGetter,
-                receiverResultErrorDataGetter: receiverResultErrorDataGetter,
-                resultOkCaseType: (NamedTypeSymbol?)resultOkCaseType,
-                resultErrorCaseType: (NamedTypeSymbol?)resultErrorCaseType,
-                resultTryGetValueForOkCaseMethod: tryGetOk,
-                resultTryGetValueForErrorCaseMethod: tryGetError,
-                resultOkValueGetter: okValueGetter,
-                resultErrorDataGetter: errorDataGetter,
-                resultOkCtor: okCtor,
-                resultErrorCtor: errorCtor,
-                resultImplicitFromOk: implicitFromOk,
-                resultImplicitFromError: implicitFromError,
-                optionSomeCaseType: (NamedTypeSymbol?)optionSomeCaseType,
-                optionNoneCaseType: (NamedTypeSymbol?)optionNoneCaseType,
-                optionTryGetValueMethod: optionTryGetValueMethod,
-                optionSomeValueGetter: optionSomeValueGetter,
-                optionSomeCtor: optionSomeCtor,
-                optionNoneCtorOrFactory: optionNoneCtorOrFactory,
-                optionImplicitFromSome: optionImplicitFromSome,
-                optionImplicitFromNone: optionImplicitFromNone,
-                carrierKind: node.CarrierKind);
-        }
-
-        public override BoundNode? VisitRequiredResultExpression(BoundRequiredResultExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var operand = (BoundExpression?)VisitExpression(node.Operand) ?? node.Operand;
-
-            if (ReferenceEquals(operand, node.Operand))
-            {
-                return node;
-            }
-
-            return new BoundRequiredResultExpression(
-                operand: operand);
-        }
-
-        public override BoundNode? VisitPropagateExpression(BoundPropagateExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var operand = (BoundExpression?)VisitExpression(node.Operand) ?? node.Operand;
-
-            var okType = SubstituteType(node.OkType) ?? node.OkType;
-            var errorType = SubstituteType(node.ErrorType) ?? node.ErrorType;
-            var enclosingResultType = SubstituteType(node.EnclosingResultType) ?? node.EnclosingResultType;
-
-            var okCaseType = SubstituteType(node.OkCaseType) ?? node.OkCaseType;
-            var errorCaseType = SubstituteType(node.ErrorCaseType) ?? node.ErrorCaseType;
-
-            var enclosingErrorCtor = SubstituteMethod(node.EnclosingErrorConstructor) ?? node.EnclosingErrorConstructor;
-            var unwrapError = SubstituteMethod(node.UnwrapErrorMethod) ?? node.UnwrapErrorMethod;
-            var tryGetOutput = SubstituteMethod(node.TryGetOutputMethod) ?? node.TryGetOutputMethod;
-            var tryGetResidual = SubstituteMethod(node.TryGetResidualMethod) ?? node.TryGetResidualMethod;
-
-            var okValueProperty = SubstituteProperty(node.OkValueProperty) ?? node.OkValueProperty;
-
-            if (ReferenceEquals(operand, node.Operand) &&
-                SymbolEqualityComparer.Default.Equals(okType, node.OkType) &&
-                SymbolEqualityComparer.Default.Equals(errorType, node.ErrorType) &&
-                SymbolEqualityComparer.Default.Equals(enclosingResultType, node.EnclosingResultType) &&
-                SymbolEqualityComparer.Default.Equals(okCaseType, node.OkCaseType) &&
-                SymbolEqualityComparer.Default.Equals(errorCaseType, node.ErrorCaseType) &&
-                SymbolEqualityComparer.Default.Equals(enclosingErrorCtor, node.EnclosingErrorConstructor) &&
-                SymbolEqualityComparer.Default.Equals(unwrapError, node.UnwrapErrorMethod) &&
-                SymbolEqualityComparer.Default.Equals(tryGetOutput, node.TryGetOutputMethod) &&
-                SymbolEqualityComparer.Default.Equals(tryGetResidual, node.TryGetResidualMethod) &&
-                SymbolEqualityComparer.Default.Equals(okValueProperty, node.OkValueProperty))
-            {
-                return node;
-            }
-
-            return new BoundPropagateExpression(
-                operand: operand,
-                okType: okType,
-                errorType: errorType,
-                enclosingResultType: (NamedTypeSymbol)enclosingResultType,
-                enclosingErrorConstructor: enclosingErrorCtor,
-                unwrapErrorMethod: unwrapError,
-                okCaseName: node.OkCaseName,
-                errorCaseName: node.ErrorCaseName,
-                errorCaseHasPayload: node.ErrorCaseHasPayload,
-                okCaseType: okCaseType,
-                errorCaseType: errorCaseType,
-                okValueProperty: okValueProperty,
-                errorConversion: node.ErrorConversion,
-                tryGetOutputMethod: tryGetOutput,
-                tryGetResidualMethod: tryGetResidual);
-        }
-
-        public override BoundNode? VisitInvocationExpression(BoundInvocationExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var originalArguments = node.Arguments.ToArray();
-            var rewrittenArguments = new BoundExpression[originalArguments.Length];
-            var changed = false;
-
-            for (var i = 0; i < originalArguments.Length; i++)
-            {
-                var rewritten = VisitExpression(originalArguments[i]) ?? originalArguments[i];
-                rewrittenArguments[i] = rewritten;
-                if (!ReferenceEquals(rewritten, originalArguments[i]))
-                    changed = true;
-            }
-
-            var receiver = VisitExpression(node.Receiver) ?? node.Receiver;
-            var extensionReceiver = VisitExpression(node.ExtensionReceiver) ?? node.ExtensionReceiver;
-            var method = VisitMethod(node.Method);
-
-            changed |= !ReferenceEquals(receiver, node.Receiver);
-            changed |= !ReferenceEquals(extensionReceiver, node.ExtensionReceiver);
-            changed |= !SymbolEqualityComparer.Default.Equals(method, node.Method);
-
-            var normalized = NormalizeInvocationForLowering(
-                method,
-                rewrittenArguments,
-                receiver,
-                extensionReceiver,
-                node.RequiresReceiverAddress);
-
-            if (!changed &&
-                ReferenceEquals(normalized.Arguments, node.Arguments) &&
-                ReferenceEquals(normalized.Receiver, node.Receiver) &&
-                ReferenceEquals(normalized.ExtensionReceiver, node.ExtensionReceiver) &&
-                SymbolEqualityComparer.Default.Equals(normalized.Method, node.Method))
-            {
-                return node;
-            }
-
-            return normalized;
-        }
-
-        private static NamedTypeSymbol? GetBuilderTypeDefinition(TypeSymbol builderType)
-        {
-            if (builderType is NamedTypeSymbol named)
-            {
-                if (named.IsGenericType && !named.IsUnboundGenericType)
-                    return named.ConstructedFrom as NamedTypeSymbol ?? named;
-
-                return named;
-            }
-
-            return null;
-        }
-
-        private bool IsBuilderType(TypeSymbol type)
-        {
-            if (_builderTypeDefinition is null)
-                return false;
-
-            if (SymbolEqualityComparer.Default.Equals(type, _builderTypeDefinition))
-                return true;
-
-            if (type is NamedTypeSymbol named)
-            {
-                var definition = named.ConstructedFrom as NamedTypeSymbol ?? named;
-                if (SymbolEqualityComparer.Default.Equals(definition, _builderTypeDefinition))
-                    return true;
-
-                if (named.OriginalDefinition is NamedTypeSymbol original &&
-                    !ReferenceEquals(original, named) &&
-                    SymbolEqualityComparer.Default.Equals(original, _builderTypeDefinition))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private bool IsBuilderMethod(MethodSymbol method)
-        {
-            if (method is null)
-                return false;
-
-            if (method.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, method))
-                return IsBuilderMethod(underlying);
-
-            if (method.OriginalDefinition is MethodSymbol original && !ReferenceEquals(original, method))
-                return IsBuilderMethod(original);
-
-            if (method.ContainingType is TypeSymbol containingType && IsBuilderType(containingType))
-                return true;
-
-            return false;
-        }
-    }
-
     private sealed class AwaitLoweringRewriter : BoundTreeRewriter
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
+        private readonly AsyncMethodExpressionSubstituter _substituter;
         private readonly TypeSymbol? _capturedSelf;
         private readonly List<AsyncResumePoint> _dispatches = new();
         private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(ReferenceEqualityComparer.Instance);
@@ -1078,6 +671,7 @@ internal static class AsyncLowerer
                 throw new ArgumentNullException(nameof(stateMachine));
 
             _stateMachine = stateMachine;
+            _substituter = new AsyncMethodExpressionSubstituter(stateMachine);
             _capturedSelf = AsyncReceiverAnalysis.CapturedSelf(stateMachine.AsyncMethod);
             _builderMembers = builderMembers;
             _nextHoistedLocalId = DetermineInitialHoistedLocalId(stateMachine);
@@ -1679,7 +1273,7 @@ internal static class AsyncLowerer
                 return null;
 
             var expression = VisitExpression(node.Expression) ?? node.Expression;
-            expression = AsyncMethodExpressionSubstituter.Substitute(_stateMachine, expression);
+            expression = _substituter.Substitute(expression);
 
             var resultType = SubstituteStateMachineTypeParameters(node.ResultType);
             var awaiterType = SubstituteStateMachineTypeParameters(node.AwaiterType);
@@ -1909,10 +1503,10 @@ internal static class AsyncLowerer
                         if (!ReferenceEquals(left, binaryExpression.Left) || !ReferenceEquals(right, binaryExpression.Right))
                         {
                             var rewritten = new BoundBinaryExpression(left, binaryExpression.Operator, right);
-                            return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, rewritten);
+                            return _substituter.Substitute(rewritten);
                         }
 
-                        return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, binaryExpression);
+                        return _substituter.Substitute(binaryExpression);
                     }
 
                 case BoundUnaryExpression unaryExpression:
@@ -1921,53 +1515,14 @@ internal static class AsyncLowerer
                         if (!ReferenceEquals(operand, unaryExpression.Operand))
                         {
                             var rewritten = new BoundUnaryExpression(unaryExpression.Operator, operand);
-                            return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, rewritten);
+                            return _substituter.Substitute(rewritten);
                         }
 
-                        return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, unaryExpression);
+                        return _substituter.Substitute(unaryExpression);
                     }
 
                 case BoundInvocationExpression invocationExpression:
-                    {
-                        var receiver = VisitExpression(invocationExpression.Receiver) ?? invocationExpression.Receiver;
-                        var extensionReceiver = invocationExpression.ExtensionReceiver is null
-                            ? null
-                            : VisitExpression(invocationExpression.ExtensionReceiver) ?? invocationExpression.ExtensionReceiver;
-
-                        var originalArguments = invocationExpression.Arguments.ToArray();
-                        var rewrittenArguments = new BoundExpression[originalArguments.Length];
-                        var changed = !ReferenceEquals(receiver, invocationExpression.Receiver) ||
-                            !ReferenceEquals(extensionReceiver, invocationExpression.ExtensionReceiver);
-
-                        for (var i = 0; i < originalArguments.Length; i++)
-                        {
-                            var rewritten = VisitExpression(originalArguments[i]) ?? originalArguments[i];
-                            rewrittenArguments[i] = rewritten;
-                            if (!ReferenceEquals(rewritten, originalArguments[i]))
-                                changed = true;
-                        }
-
-                        if (changed)
-                        {
-                            var normalized = NormalizeInvocationForLowering(
-                                invocationExpression.Method,
-                                rewrittenArguments,
-                                receiver,
-                                extensionReceiver,
-                                invocationExpression.RequiresReceiverAddress);
-
-                            return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, normalized);
-                        }
-
-                        var stable = NormalizeInvocationForLowering(
-                            invocationExpression.Method,
-                            originalArguments,
-                            invocationExpression.Receiver,
-                            invocationExpression.ExtensionReceiver,
-                            invocationExpression.RequiresReceiverAddress);
-
-                        return AsyncMethodExpressionSubstituter.Substitute(_stateMachine, stable);
-                    }
+                    return _substituter.Substitute(AsyncMethodExpressionSubstituter.RewriteInvocation(this, invocationExpression));
 
                 case BoundObjectCreationExpression objectCreationExpression:
                     {
