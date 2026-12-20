@@ -142,51 +142,10 @@ internal abstract class TypeDeclarationBinder : Binder
             return;
         }
 
-        if (baseType is SourceNamedTypeSymbol sourceBase && sourceBase.IsSealedHierarchy)
-        {
-            if (sourceBase.HasExplicitPermits)
-            {
-                var derivingName = declaration.Identifier.ValueText;
-                var isPermitted = false;
-                foreach (var permitted in sourceBase.PermittedDirectSubtypes)
-                {
-                    if (string.Equals(permitted.Name, derivingName, StringComparison.Ordinal))
-                    {
-                        isPermitted = true;
-                        break;
-                    }
-                }
-
-                if (!isPermitted)
-                {
-                    Diagnostics.ReportSealedHierarchyInheritanceDeniedNotPermitted(
-                        derivingName,
-                        baseType.Name,
-                        baseList.Types[0].GetLocation());
-                }
-            }
-            else
-            {
-                var derivingFile = declaration.SyntaxTree?.FilePath;
-                var baseFile = sourceBase.SealedHierarchySourceFile;
-
-                if (!string.Equals(derivingFile, baseFile, StringComparison.Ordinal))
-                {
-                    Diagnostics.ReportSealedHierarchyInheritanceDeniedSameFile(
-                        declaration.Identifier.ValueText,
-                        baseType.Name,
-                        baseList.Types[0].GetLocation());
-                }
-            }
-            return;
-        }
-
-        if (baseType.IsClosed || baseType.IsSealedHierarchy)
-        {
-            Diagnostics.ReportCannotInheritFromClosedType(
-                baseType.Name,
-                baseList.Types[0].GetLocation());
-        }
+        if (baseType.IsSealedHierarchy)
+            SealedHierarchyBinding.ValidateInheritance(baseType, ContainingSymbol, declaration, baseList.Types[0], Diagnostics);
+        else if (baseType.IsClosed)
+            Diagnostics.ReportCannotInheritFromClosedType(baseType.Name, baseList.Types[0].GetLocation());
     }
 
     internal void ReportInvalidInheritedInterfaceType(
@@ -194,46 +153,8 @@ internal abstract class TypeDeclarationBinder : Binder
         BaseTypeSyntax baseTypeSyntax,
         NamedTypeSymbol interfaceType)
     {
-        if (interfaceType is not SourceNamedTypeSymbol sourceInterface)
-        {
-            if (interfaceType.IsSealedHierarchy)
-            {
-                Diagnostics.ReportCannotInheritFromClosedType(
-                    interfaceType.Name,
-                    baseTypeSyntax.GetLocation());
-            }
-            return;
-        }
-
-        if (!sourceInterface.IsSealedHierarchy)
-            return;
-
-        if (sourceInterface.HasExplicitPermits)
-        {
-            var derivingName = declaration.Identifier.ValueText;
-            var isPermitted = sourceInterface.PermittedDirectSubtypes
-                .Any(permitted => string.Equals(permitted.Name, derivingName, StringComparison.Ordinal));
-
-            if (!isPermitted)
-            {
-                Diagnostics.ReportSealedHierarchyInheritanceDeniedNotPermitted(
-                    derivingName,
-                    interfaceType.Name,
-                    baseTypeSyntax.GetLocation());
-            }
-
-            return;
-        }
-
-        var derivingFile = declaration.SyntaxTree?.FilePath;
-        var baseFile = sourceInterface.SealedHierarchySourceFile;
-        if (!string.Equals(derivingFile, baseFile, StringComparison.Ordinal))
-        {
-            Diagnostics.ReportSealedHierarchyInheritanceDeniedSameFile(
-                declaration.Identifier.ValueText,
-                interfaceType.Name,
-                baseTypeSyntax.GetLocation());
-        }
+        if (interfaceType.IsSealedHierarchy)
+            SealedHierarchyBinding.ValidateInheritance(interfaceType, ContainingSymbol, declaration, baseTypeSyntax, Diagnostics);
     }
 
     private static BaseListSyntax? GetBaseList(TypeDeclarationSyntax declaration)

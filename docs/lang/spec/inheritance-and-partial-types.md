@@ -88,6 +88,10 @@ class Lit : Expr {}
 class Add : Expr {}
 ```
 
+Entries identify resolved types. For example, `permits Left.Item` does
+not allow `Right.Item` to derive from the root. A clause can list both
+types as `permits Left.Item, Right.Item`.
+
 Sealed interfaces follow the same closure rules, but their direct subtypes are any classes, records, structs, or interfaces
 that list the sealed interface directly in their base list.
 

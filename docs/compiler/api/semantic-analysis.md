@@ -506,6 +506,12 @@ complement of that singleton within the scrutinee domain.
 Missing interval patterns use `..=` for a closed upper bound and `low..` for an
 open end. Character endpoints use Raven literal escaping.
 
+Sealed hierarchy binding compares resolved type definitions when checking
+a `permits` clause. Two different namespaces may each contribute an `Item`.
+Listing one does not authorize the other (RAV0335). Listing both retains
+both symbols in `PermittedDirectSubtypes`. Listing the same definition
+twice produces RAV0337.
+
 For sealed hierarchies, `GetDiagnostics()` reports RAV2110 only for leaves
 that remain partially covered after considering all arms. A later total
 pattern for the same leaf suppresses that warning even if another leaf

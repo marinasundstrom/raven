@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port sealed hierarchy binding and compare permitted type identities (2026-12-20)
+
+The C# and Raven binders now share the same rules for resolving permits,
+checking direct inheritance and enforcing closure. Compare resolved type
+definitions for duplicate detection and membership. Four new class and
+interface cases failed before the fix. Permitting Left.Item alone admitted
+Right.Item, and permitting both incorrectly reported a duplicate.
+
+The .NET 11 compiler build passed. A temporary hybrid routed all four
+helper entry points to the IL-verified Raven implementation while retaining
+the surrounding C# binder. The C# and hybrid runs passed the same 238
+focused tests and 7,444 parity tests by name. Native neoCLR execution
+and a full Raven self-build remain unverified.
+
 ## Port inherited member enumeration and type scope lookup (2026-12-20)
 
 The type declaration and member binders share owner, parameter and nested

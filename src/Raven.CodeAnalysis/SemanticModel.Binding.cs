@@ -1021,7 +1021,7 @@ public partial class SemanticModel
         var isAbstract = isStatic || classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword) || hasSealedModifier;
         var isSealedHierarchy = hasSealedModifier && !isStatic;
         var isSealed = isStatic || (!isSealedHierarchy && !classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !isAbstract);
-        var hasPermitsClause = GetPermitsClause(classDecl) is not null;
+        var hasPermitsClause = SealedHierarchyBinding.GetPermitsClause(classDecl) is not null;
 
         if (hasPermitsClause && !hasSealedModifier)
         {
@@ -1463,7 +1463,7 @@ public partial class SemanticModel
                         var nestedIsSealedHierarchy = nestedHasSealedModifier && !nestedStatic;
                         var nestedSealed = nestedStatic || (!nestedIsSealedHierarchy && !nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !nestedAbstract);
                         var nestedRecord = nestedClass is RecordDeclarationSyntax || nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword);
-                        var nestedHasPermitsClause = GetPermitsClause(nestedClass) is not null;
+                        var nestedHasPermitsClause = SealedHierarchyBinding.GetPermitsClause(nestedClass) is not null;
                         var nestedFileScoped = HasFileScopeModifier(nestedClass.Modifiers);
                         var nestedAccessibility = AccessibilityUtilities.DetermineAccessibility(
                             nestedClass.Modifiers,
@@ -3021,7 +3021,7 @@ public partial class SemanticModel
                     CacheBinder(typeDeclaration, classBinder);
                     RegisterClassSymbol(typeDeclaration, typeSymbol);
                     if (typeSymbol.IsSealedHierarchy)
-                        ResolveSealedHierarchyPermits(typeDeclaration, typeSymbol, classBinder);
+                        SealedHierarchyBinding.ResolvePermits(typeDeclaration, typeSymbol, classBinder, _declarationDiagnostics);
                     RegisterClassMembers(typeDeclaration, classBinder);
                     classBinder.EnsureDefaultConstructor();
                     return typeSymbol;
@@ -3228,7 +3228,7 @@ public partial class SemanticModel
                         ValidateTypeDeclarationConstraintAccessibility(interfaceSymbol, "type", interfaceBinder.Diagnostics);
                         CacheBinder(interfaceDecl, interfaceBinder);
                         if (interfaceSymbol.IsSealedHierarchy)
-                            ResolveSealedHierarchyPermits(interfaceDecl, interfaceSymbol, interfaceBinder);
+                            SealedHierarchyBinding.ResolvePermits(interfaceDecl, interfaceSymbol, interfaceBinder, _declarationDiagnostics);
                         interfaceBinders.Add((interfaceDecl, interfaceBinder));
                         break;
                     }
@@ -3471,7 +3471,7 @@ public partial class SemanticModel
         RegisterClassSymbol(declaration, typeSymbol);
 
         if (typeSymbol.IsSealedHierarchy)
-            ResolveSealedHierarchyPermits(declaration, typeSymbol, declarationBinder);
+            SealedHierarchyBinding.ResolvePermits(declaration, typeSymbol, declarationBinder, _declarationDiagnostics);
 
         return declarationBinder;
     }
@@ -3611,7 +3611,7 @@ public partial class SemanticModel
         foreach (var (declaration, binder) in GetSealedHierarchyBinders(classBinders, interfaceBinders))
         {
             var typeSymbol = (SourceNamedTypeSymbol)binder.ContainingSymbol;
-            if (typeSymbol.IsSealedHierarchy && GetPermitsClause(declaration) is not null)
+            if (typeSymbol.IsSealedHierarchy && SealedHierarchyBinding.GetPermitsClause(declaration) is not null)
                 _pendingPermitsValidation[declaration] = typeSymbol;
         }
 
@@ -3625,12 +3625,12 @@ public partial class SemanticModel
         // Validate only after every semantic model has completed that pass.
         foreach (var (declaration, typeSymbol) in _pendingPermitsValidation)
         {
-            var permitsClause = GetPermitsClause(declaration)!;
+            var permitsClause = SealedHierarchyBinding.GetPermitsClause(declaration)!;
             var binder = GetBinder(declaration);
             foreach (var typeSyntax in permitsClause.Types)
             {
                 if (binder.TryBindNamedTypeFromTypeSyntax(typeSyntax, out var permitted, reportDiagnostics: false) &&
-                    permitted is not null && !IsDirectSealedHierarchySubtype(typeSymbol, permitted))
+                    permitted is not null && !SealedHierarchyBinding.IsDirectSubtype(typeSymbol, permitted))
                 {
                     _declarationDiagnostics.ReportPermitsTypeNotDirectSubtype(
                         permitted.Name, typeSymbol.Name, typeSyntax.GetLocation());
@@ -3661,7 +3661,7 @@ public partial class SemanticModel
                     continue;
 
                 if (string.Equals(otherDecl.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
-                    IsDirectSealedHierarchySubtype(typeSymbol, otherSymbol))
+                    SealedHierarchyBinding.IsDirectSubtype(typeSymbol, otherSymbol))
                 {
                     directSubtypes.Add(otherSymbol);
                 }
@@ -3669,70 +3669,6 @@ public partial class SemanticModel
 
             typeSymbol.SetPermittedDirectSubtypes(directSubtypes.ToImmutable());
         }
-    }
-
-    private void ResolveSealedHierarchyPermits(
-        TypeDeclarationSyntax declaration,
-        SourceNamedTypeSymbol typeSymbol,
-        Binder declarationBinder)
-    {
-        var permitsClause = GetPermitsClause(declaration);
-
-        if (permitsClause is null)
-            return;
-
-        var permitted = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var typeSyntax in permitsClause.Types)
-        {
-            if (!declarationBinder.TryBindNamedTypeFromTypeSyntax(typeSyntax, out var resolved, reportDiagnostics: true) || resolved is null)
-            {
-                _declarationDiagnostics.ReportPermitsTypeNotFound(
-                    typeSyntax.ToString(),
-                    typeSyntax.GetLocation());
-                continue;
-            }
-
-            if (!seen.Add(resolved.Name))
-            {
-                _declarationDiagnostics.ReportPermitsTypeDuplicate(
-                    resolved.Name,
-                    typeSyntax.GetLocation());
-                continue;
-            }
-
-            permitted.Add(resolved);
-        }
-
-        typeSymbol.SetPermittedDirectSubtypes(permitted.ToImmutable());
-    }
-
-    private static PermitsClauseSyntax? GetPermitsClause(TypeDeclarationSyntax declaration)
-        => declaration switch
-        {
-            ClassDeclarationSyntax classDecl => classDecl.PermitsClause,
-            RecordDeclarationSyntax recordDecl => recordDecl.PermitsClause,
-            InterfaceDeclarationSyntax interfaceDecl => interfaceDecl.PermitsClause,
-            _ => null,
-        };
-
-    private static bool IsDirectSealedHierarchySubtype(NamedTypeSymbol root, NamedTypeSymbol candidate)
-    {
-        var rootDefinition = root.OriginalDefinition as NamedTypeSymbol ?? root;
-
-        if (candidate.BaseType is not null &&
-            SymbolEqualityComparer.Default.Equals(
-                candidate.BaseType.OriginalDefinition as NamedTypeSymbol ?? candidate.BaseType,
-                rootDefinition))
-        {
-            return true;
-        }
-
-        return candidate.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(
-                interfaceType.OriginalDefinition as NamedTypeSymbol ?? interfaceType,
-                rootDefinition));
     }
 
     private static IEnumerable<(TypeDeclarationSyntax Syntax, Binder Binder)> GetSealedHierarchyBinders(
@@ -3782,7 +3718,7 @@ public partial class SemanticModel
             if (!string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal))
                 continue;
 
-            if (!IsDirectSealedHierarchySubtype(root, symbol))
+            if (!SealedHierarchyBinding.IsDirectSubtype(root, symbol))
                 continue;
 
             if (seen.Add(symbol))
@@ -5568,7 +5504,7 @@ public partial class SemanticModel
             if (originalSyntax is not null)
                 CacheBinder(originalSyntax, nestedInterfaceBinder);
             if (nestedInterfaceSymbol.IsSealedHierarchy)
-                ResolveSealedHierarchyPermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
+                SealedHierarchyBinding.ResolvePermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder, _declarationDiagnostics);
             RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
             nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
         }
@@ -5720,7 +5656,7 @@ public partial class SemanticModel
                         CacheBinder(originalSyntax, nestedBinder);
                     RegisterClassSymbol(nestedClass, nestedSymbol);
                     if (nestedSymbol.IsSealedHierarchy)
-                        ResolveSealedHierarchyPermits(nestedClass, nestedSymbol, nestedBinder);
+                        SealedHierarchyBinding.ResolvePermits(nestedClass, nestedSymbol, nestedBinder, _declarationDiagnostics);
                     RegisterClassMembers(nestedClass, nestedBinder);
                     nestedBinder.EnsureDefaultConstructor();
                     nestedClassBinders.Add((nestedClass, nestedBinder));
@@ -6157,7 +6093,7 @@ public partial class SemanticModel
             ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
             CacheBinder(nestedInterface, nestedInterfaceBinder);
             if (nestedInterfaceSymbol.IsSealedHierarchy)
-                ResolveSealedHierarchyPermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
+                SealedHierarchyBinding.ResolvePermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder, _declarationDiagnostics);
             RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
             nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
         }
@@ -6238,7 +6174,7 @@ public partial class SemanticModel
                         CacheBinder(nestedType, nestedBinder);
                         RegisterClassSymbol(nestedType, nestedSymbol);
                         if (nestedSymbol.IsSealedHierarchy)
-                            ResolveSealedHierarchyPermits(nestedType, nestedSymbol, nestedBinder);
+                            SealedHierarchyBinding.ResolvePermits(nestedType, nestedSymbol, nestedBinder, _declarationDiagnostics);
                         RegisterClassMembers(nestedType, nestedBinder);
                         nestedBinder.EnsureDefaultConstructor();
                         nestedClassBinders.Add((nestedType, nestedBinder));

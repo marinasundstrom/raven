@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class SealedHierarchyBinding {
+    internal static func GetPermitsClause(declaration: TypeDeclarationSyntax) -> PermitsClauseSyntax? {
+        return declaration match {
+            ClassDeclarationSyntax type => type.PermitsClause
+            RecordDeclarationSyntax recordType => recordType.PermitsClause
+            InterfaceDeclarationSyntax contract => contract.PermitsClause
+            _ => null
+        }
+    }
+
+    internal static func ResolvePermits(declaration: TypeDeclarationSyntax, root: SourceNamedTypeSymbol,
+        binder: Binder, diagnostics: DiagnosticBag) -> () {
+        let clause: PermitsClauseSyntax = GetPermitsClause(declaration) else {
+            return
+        }
+
+        let permitted = ImmutableArray.CreateBuilder<NamedTypeSymbol>(clause.Types.Count)
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for syntax in clause.Types {
+            if !binder.TryBindNamedTypeFromTypeSyntax(syntax, out let resolved, reportDiagnostics: true) ||
+                resolved is not NamedTypeSymbol type {
+                DiagnosticBagExtensions.ReportPermitsTypeNotFound(diagnostics, syntax.ToString(), syntax.GetLocation())
+                continue
+            }
+
+            if !seen.Add(Definition(type)) {
+                DiagnosticBagExtensions.ReportPermitsTypeDuplicate(diagnostics, type.Name, syntax.GetLocation())
+                continue
+            }
+
+            permitted.Add(type)
+        }
+
+        root.SetPermittedDirectSubtypes(permitted.DrainToImmutable())
+    }
+
+    internal static func IsDirectSubtype(root: NamedTypeSymbol, candidate: NamedTypeSymbol) -> bool {
+        let definition = Definition(root)
+        if candidate.BaseType is NamedTypeSymbol parent && SymbolEqualityComparer.Default.Equals(Definition(parent), definition) {
+            return true
+        }
+
+        for contract in candidate.Interfaces {
+            if SymbolEqualityComparer.Default.Equals(Definition(contract), definition) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal static func ValidateInheritance(inherited: NamedTypeSymbol, derived: NamedTypeSymbol,
+        declaration: BaseTypeDeclarationSyntax, syntax: BaseTypeSyntax, diagnostics: DiagnosticBag) -> () {
+        let root: SourceNamedTypeSymbol = Definition(inherited) else {
+            DiagnosticBagExtensions.ReportCannotInheritFromClosedType(diagnostics, inherited.Name, syntax.GetLocation())
+            return
+        }
+
+        if root.HasExplicitPermits {
+            let definition = Definition(derived)
+            for permitted in root.PermittedDirectSubtypes {
+                if SymbolEqualityComparer.Default.Equals(Definition(permitted), definition) {
+                    return
+                }
+            }
+
+            DiagnosticBagExtensions.ReportSealedHierarchyInheritanceDeniedNotPermitted(
+                diagnostics, declaration.Identifier.ValueText, root.Name, syntax.GetLocation())
+        } else if declaration.SyntaxTree?.FilePath != root.SealedHierarchySourceFile {
+            DiagnosticBagExtensions.ReportSealedHierarchyInheritanceDeniedSameFile(
+                diagnostics, declaration.Identifier.ValueText, root.Name, syntax.GetLocation())
+        }
+    }
+
+    private static func Definition(type: NamedTypeSymbol) -> NamedTypeSymbol =>
+        type.OriginalDefinition as NamedTypeSymbol ?? type
+}
