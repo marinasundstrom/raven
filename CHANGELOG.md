@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: Refresh the VS Code extension lockfile, including
+  brace-expansion 2.1.8 and semver 7.8.6 for the language client.
+  A clean production audit found no issues. Seven moderate findings
+  remain in packaging dependencies. Existing VSIX files require rebuilding.
+
 - Conditional member access across a line break (`?` followed by a dot) composes
   compatible Result and Optional members once per link. Inner failures and
   absence now flow through the chain. Use explicit `Map` to preserve nesting.
