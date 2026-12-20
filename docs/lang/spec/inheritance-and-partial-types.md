@@ -369,6 +369,11 @@ An explicit interface implementation belongs to its interface slot.
 It cannot serve as a class method to hide or override. In a declaration
 such as `func Reader<int>.Read<T>(value: T) -> T => value`, `int` is an
 argument of the interface and `T` is a type parameter of the method.
+Method type parameters match by position, including within constructed
+types. The generic arity, parameter types and passing modes, and return
+type must match the interface contract. A unique name does not excuse
+a signature mismatch. An incompatible method, property, indexer or event
+produces `RAV0315` when no matching interface member exists.
 
 ### Generic and covariant method overrides
 

@@ -8,11 +8,13 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class GenericInterfaceMethodDispatchTests
 {
     [Theory]
-    [InlineData(false, "T")]
-    [InlineData(false, "U")]
-    [InlineData(true, "T")]
-    [InlineData(true, "U")]
-    public void MethodTypeParametersMatchByPositionAcrossInterfaceOwners(bool inherited, string parameterName)
+    [InlineData(false, "T", "")]
+    [InlineData(false, "U", "")]
+    [InlineData(true, "T", "")]
+    [InlineData(true, "U", "")]
+    [InlineData(false, "U", "Root.")]
+    [InlineData(true, "U", "Root.")]
+    public void MethodTypeParametersMatchByPositionAcrossInterfaceOwners(bool inherited, string parameterName, string qualifier)
     {
         var source = $$"""
             public class Box<T>(val Value: T) { }
@@ -22,8 +24,8 @@ public sealed class GenericInterfaceMethodDispatchTests
             }
             public interface Derived : Root { }
             public class Reader : {{(inherited ? "Derived" : "Root")}} {
-                func Read<{{parameterName}}>(value: Box<{{parameterName}}>) -> {{parameterName}} => value.Value
-                func Read(value: int) -> int => value + 1
+                func {{qualifier}}Read<{{parameterName}}>(value: Box<{{parameterName}}>) -> {{parameterName}} => value.Value
+                func {{qualifier}}Read(value: int) -> int => value + 1
             }
             func Main() -> int {
                 let reader: Root = Reader()

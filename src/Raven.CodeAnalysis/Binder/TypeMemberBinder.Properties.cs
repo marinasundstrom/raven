@@ -940,7 +940,7 @@ internal partial class TypeMemberBinder : Binder
             {
                 methodSymbol.SetExplicitInterfaceImplementations(ImmutableArray.Create(explicitInterfaceProperty.GetMethod));
             }
-            else if (explicitInterfaceType is not null)
+            else if (explicitInterfaceType is not null && explicitInterfaceProperty is not null)
             {
                 _diagnostics.ReportExplicitInterfaceMemberNotFound(
                     explicitInterfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),

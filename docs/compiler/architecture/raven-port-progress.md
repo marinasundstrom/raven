@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port explicit interface member lookup and signature matching (2026-12-20)
+
+The C# and Raven binders complete named source signatures across trees and
+compare generic methods in the implementation’s type parameter context.
+Keep the declared interface slot for symbol identity and dispatch. A single
+same-name candidate no longer bypasses signature checks. A shared visited
+set avoids repeated interface traversal and lookup no longer allocates
+filtered candidate lists. The C# declaration drivers suppress duplicate
+RAV0315 reports on expression-bodied properties and indexers. Preserve
+that guard when porting those drivers.
+
+Twelve new cases failed before the binder change. Added an expression-bodied
+indexer regression during validation. On .NET 11 the C# host and the same
+host with the Raven binder methods routed into it passed identical sets of
+128 focused and 7,447 parity cases. The Raven assembly passed IL verification.
+Coverage includes both tree orders, incompatible signatures and .NET runtime
+dispatch through direct and inherited interfaces. No native neoCLR execution
+or standalone Raven self-build in this slice.
+
 ## Keep explicit method type parameters in both declaration parsers (2026-12-20)
 
 The qualifier parser consumes generic segments only when another dot

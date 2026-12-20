@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func ResolveNamedTypeSyntax(binder: Binder, typeSyntax: TypeSyntax) -> NamedTypeSymbol? =>
+        if binder.TryBindNamedTypeFromTypeSyntax(typeSyntax, out let namedType, reportDiagnostics: true) then namedType else null
+
+    private func ImplementsInterface(interfaceType: NamedTypeSymbol) -> bool {
+        let seen = HashSet<Symbol>(SymbolEqualityComparer.Default)
+        EnsureInterfaceHierarchy(_containingType, seen)
+        let implemented = seen.Contains(interfaceType)
+        EnsureInterfaceHierarchy(interfaceType, seen)
+        if implemented {
+            return true
+        }
+
+        // AllInterfaces also includes interfaces inherited through the base class.
+        for inherited in _containingType.AllInterfaces {
+            if SymbolEqualityComparer.Default.Equals(inherited, interfaceType) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func EnsureInterfaceHierarchy(type: NamedTypeSymbol, seen: HashSet<Symbol>) -> unit {
+        if !seen.Add(type) {
+            return
+        }
+
+        let source = type as SourceNamedTypeSymbol ?? type.OriginalDefinition as SourceNamedTypeSymbol
+        if let declared: SourceNamedTypeSymbol = source {
+            for reference in declared.DeclaringSyntaxReferences {
+                let tree: SyntaxTree = reference.SyntaxTree else {
+                    continue
+                }
+
+                let model = SemanticModel.GetDeclaringSemanticModel(declared, tree)
+                if !model.RootBinderCreated {
+                    model.EnsureRootBinderCreated()
+                }
+            }
+        }
+
+        for inherited in type.Interfaces {
+            EnsureInterfaceHierarchy(inherited, seen)
+        }
+    }
+
+    private func GetExplicitInterfaceMembers(interfaceType: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol> {
+        SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(interfaceType, name, out let lookupType)
+        return lookupType.GetMembers(name)
+    }
+
+    private func FindExplicitInterfaceImplementation(interfaceType: NamedTypeSymbol, methodName: string, returnType: TypeSymbol,
+        parameters: (type: TypeSymbol, refKind: RefKind)[], typeArguments: ImmutableArray<TypeSymbol>) -> MethodSymbol? {
+        for member in GetExplicitInterfaceMembers(interfaceType, methodName) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+
+            if method.IsStatic || method.IsFinal || method.Arity != typeArguments.Length ||
+                method.Parameters.Length != parameters.Length || !AccessibilityUtilities.IsAccessible(method, _containingType) {
+                continue
+            }
+
+            // Compare in the implementation's type parameter context, but retain the interface slot.
+            let signature: MethodSymbol = if method.Arity == 0 then method else ConstructedMethodSymbol(method, typeArguments)
+            if ReturnTypesMatch(returnType, signature.ReturnType) && ExplicitImplementationSignaturesMatch(signature, parameters) {
+                return method
+            }
+        }
+
+        return null
+    }
+
+    private func FindExplicitInterfacePropertyImplementation(interfaceType: NamedTypeSymbol, propertyName: string,
+        propertyType: TypeSymbol, isIndexer: bool, parameters: (type: TypeSymbol, refKind: RefKind)[]) -> PropertySymbol? {
+        for member in GetExplicitInterfaceMembers(interfaceType, propertyName) {
+            let property: PropertySymbol = member else {
+                continue
+            }
+
+            if !property.IsStatic && property.IsIndexer == isIndexer &&
+                AccessibilityUtilities.IsAccessible(property, _containingType) &&
+                TypesMatchForExplicitImplementation(property.Type, propertyType) &&
+                (!isIndexer || IndexerParametersMatch(property, parameters)) {
+                return property
+            }
+        }
+
+        return null
+    }
+
+    private func FindExplicitInterfaceEventImplementation(interfaceType: NamedTypeSymbol, eventName: string,
+        eventType: TypeSymbol) -> EventSymbol? {
+        for member in GetExplicitInterfaceMembers(interfaceType, eventName) {
+            let candidate: EventSymbol = member else {
+                continue
+            }
+
+            if !candidate.IsStatic && AccessibilityUtilities.IsAccessible(candidate, _containingType) &&
+                TypesMatchForExplicitImplementation(candidate.Type, eventType) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    private static func GetInterfaceMetadataName(interfaceType: NamedTypeSymbol) -> string {
+        // Explicit members of different constructions need distinct CLR member names.
+        if interfaceType.Arity > 0 {
+            return interfaceType.ToDisplayString(SymbolDisplayFormat()
+                .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces)
+                .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters))
+        }
+
+        let metadataName = interfaceType.ToFullyQualifiedMetadataName()
+        if !string.IsNullOrEmpty(metadataName) && metadataName[0] == '.' {
+            return metadataName.Substring(1)
+        }
+
+        return metadataName
+    }
+
+    private static func ExplicitImplementationSignaturesMatch(existing: MethodSymbol,
+        parameters: (type: TypeSymbol, refKind: RefKind)[]) -> bool {
+        let existingParameters = existing.Parameters
+        if existingParameters.Length != parameters.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            let existingParam = existingParameters[i]
+            let newParam = parameters[i]
+            if existingParam.RefKind != newParam.refKind || !TypesMatchForExplicitImplementation(existingParam.Type, newParam.type) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

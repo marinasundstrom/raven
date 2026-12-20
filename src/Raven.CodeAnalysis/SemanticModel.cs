@@ -7281,7 +7281,7 @@ public partial class SemanticModel : MacroLoweringServices
         return ensured;
     }
 
-    private SemanticModel GetDeclaringSemanticModel(
+    internal SemanticModel GetDeclaringSemanticModel(
         SourceNamedTypeSymbol sourceType,
         SyntaxTree syntaxTree)
     {

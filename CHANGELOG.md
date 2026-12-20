@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed explicit interface implementations accepting an incompatible member
+  solely because its name was unique. Generic methods now match by type
+  parameter position even when the implementation uses different names.
+
 - Fixed the parser dropping the method type parameter list from explicit
   implementations such as `func Reader<int>.Read<T>(value: T) -> T`.
 

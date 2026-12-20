@@ -1125,7 +1125,13 @@ syntax tree and span. Querying the getter or setter first returns the same
 method instance as the owning indexer’s `GetMethod` or `SetMethod`.
 Requesting diagnostics before or after lookup preserves that identity.
 
-### Explicit interface indexer symbols
+### Explicit interface implementation symbols
+
+The binder resolves the named interface member across syntax trees before
+comparing signatures. It substitutes the implementing method’s type parameters
+by position for comparison. `ExplicitInterfaceImplementations` retains the
+original slot on the requested interface, including its own method type
+parameters. An incompatible member with the same name does not create a link.
 
 Source explicit-interface indexers record `ExplicitInterfaceImplementations` on
 the property symbol as well as each implemented accessor. An expression-bodied
