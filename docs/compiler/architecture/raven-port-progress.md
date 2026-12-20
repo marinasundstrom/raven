@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async MoveNext body assembly (2026-12-20)
+
+Extract AsyncMoveNextBody in C# and Raven. Pass general block lowering
+as a callback so both sources can assemble dispatch, disposal, cancellation
+and completion independently of the compiler host. Skip constructed receiver
+lookup for static methods and the redundant closure traversal after dispatch.
+Append immediate completion directly to the entry statements.
+
+On .NET 11, 7,071 C# parity tests and 217 focused compiler tests passed.
+The isolated Raven component passed IL verification and 276 shared tests
+with the earlier dictionary visitor adapter. Four new shared cases cover
+awaited returns with and without a resource and exception capture. The
+cancellation path retains the existing assertion that the builder protocol
+has been validated before lowering (RAV0403). Full Raven integration and
+native neoCLR execution remain unverified.
+
 ## Async statements, scope exits and returns (2026-12-20)
 
 Extract AsyncStatementRewriter in both sources. Reuse generated visitors

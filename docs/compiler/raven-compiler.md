@@ -293,6 +293,10 @@ Classic async lowering (runtime-async off):
   each protected region from the outside before jumping to the resume label.
   Inserting these branches preserves statement and expression block scopes
   and their disposal locals.
+- `AsyncMoveNextBody` assembles classic .NET dispatch and completion. When
+  a `use` declaration survives await rewriting, general lowering expands it
+  before resume points are placed. A deferred completion runs outside the
+  source scopes. The state-machine service controls exception capture.
 - Classic .NET async lowering stores locals that survive suspension in
   state-machine fields. It evaluates initializers in declaration order even
   when only some locals move to fields. Rewriting an ordinary initializer

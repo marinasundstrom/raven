@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct AsyncMoveNextBody(
+    machine: SynthesizedAsyncStateMachineTypeSymbol,
+    builder: SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers,
+    operators: BinaryOperatorServices,
+    disposal: UseLoweringServices,
+    propagateCancellation: bool) {
+    internal func Build(lowerBlock: (Symbol, BoundBlockStatement) -> BoundBlockStatement) -> BoundBlockStatement {
+        var body = machine.OriginalBody ?? BoundBlockStatement([])
+        var closure: AsyncLambdaClosureRewriter? = null
+        if let definition: FieldSymbol = machine.ThisField {
+            let receiver = machine.GetConstructedMembers(machine.AsyncMethod).ThisField
+            if receiver is FieldSymbol captured && machine.AsyncMethod.ContainingType is SynthesizedIteratorTypeSymbol iterator {
+                body = AsyncIteratorReceiverRewriter(machine, iterator, captured).Rewrite(body)
+            } else {
+                let rewriter = AsyncLambdaClosureRewriter(machine, receiver ?? definition)
+                body = rewriter.Rewrite(body)
+                closure = rewriter
+            }
+        }
+
+        let analysis = AsyncCleanupAnalysis.Inspect(body)
+        let visitor = AsyncStatementRewriter(machine, builder, analysis.DeferCompletion,
+            propagateCancellation, operators, disposal)
+        body = visitor.Rewrite(body)
+
+        // A use declaration must survive await rewriting. Expand it before dispatch
+        // so resume branches enter the final protected regions.
+        let owner = machine.MoveNextMethod
+        if analysis.HasUsingDeclaration {
+            body = lowerBlock(owner, body)
+        }
+
+        let entry = LabelSymbolImplementation("state", owner, machine, machine.ContainingNamespace, [Location.None], [])
+        let points = visitor.GetDispatches()
+        let prologue = List<BoundStatement>(points.Length + 2)
+        body = AsyncStateDispatch.Rewrite(operators, owner, machine.StateField, body, entry, points, prologue)
+
+        let cleanup = AsyncCleanupLowering(disposal, machine)
+        let resources = ImmutableArray<FieldSymbol>.CastUp<SourceFieldSymbol>(machine.HoistedLocalsToDispose)
+        var entryBlock = CreateEntry(body, visitor, cleanup, resources)
+        if let current: AsyncLambdaClosureRewriter = closure {
+            entryBlock = current.Rewrite(entryBlock)
+        }
+
+        prologue.Add(BoundLabeledStatement(entry, entryBlock))
+        let guarded = BoundBlockStatement(prologue)
+        var dispatch: BoundStatement = guarded
+        if machine.Services.CaptureAsyncExceptions {
+            let exception = SourceLocalSymbol("<>ex", machine.Services.GetSpecialType(SpecialType.System_Exception),
+                true, owner, machine, machine.ContainingNamespace, [], [])
+            let handler = cleanup.Catch(exception, machine.StateField, builder.BuilderField, builder.SetException, resources)
+            dispatch = BoundTryStatement(guarded, ImmutableArray.Create<BoundCatchClause>(handler), null, BoundTryStatementKind.AsyncDispatchGuard)
+        }
+
+        let moveNext = if let result: SourceLocalSymbol = visitor.CompletionResult {
+            BoundBlockStatement([
+                BoundLocalDeclarationStatement([BoundVariableDeclarator(result, BoundDefaultValueExpression(result.Type))]),
+                dispatch
+            ])
+        } else {
+            BoundBlockStatement([dispatch])
+        }
+        return lowerBlock(owner, moveNext)
+    }
+
+    private func CreateEntry(body: BoundBlockStatement, visitor: AsyncStatementRewriter,
+        cleanup: AsyncCleanupLowering, resources: ImmutableArray<FieldSymbol>) -> BoundBlockStatement {
+        let deferred = visitor.CompletionLabel
+        let statements = if deferred is null {
+            List<BoundStatement>(body.Statements)
+        } else {
+            let items = List<BoundStatement>(3)
+            items.Add(body)
+            items
+        }
+        // A deferred return leaves all source scopes before completing the task.
+        let completion = if deferred is null { statements } else { List<BoundStatement>(resources.Length + 3) }
+        cleanup.AppendResources(completion, resources)
+        completion.Add(AsyncCompletionLowering.AssignState(machine, machine.StateField, -2, disposal.UnitTypeSymbol))
+        let value: BoundExpression? = if let result: SourceLocalSymbol = visitor.CompletionResult {
+            BoundLocalAccess(result)
+        } else {
+            null
+        }
+        if let call: BoundExpressionStatement = AsyncCompletionLowering.SetResult(machine, builder.BuilderField, builder.SetResult, value) {
+            completion.Add(call)
+        }
+        completion.Add(BoundReturnStatement(null))
+        if let label: LabelSymbolImplementation = deferred {
+            statements.Add(BoundLabeledStatement(label, BoundBlockStatement(completion)))
+        }
+
+        if let cancelled: LabelSymbolImplementation = visitor.CancellationLabel {
+            let method = AsyncCancellationProtocol.FindSetCancelled(builder.BuilderField.Type)!
+            let cancel = cleanup.Cancel(machine.StateField, builder.BuilderField, method, resources)
+            statements.Add(BoundLabeledStatement(cancelled, cancel))
+        }
+
+        let locals = if deferred is null { body.LocalsToDispose } else { ImmutableArray<LocalSymbol>.Empty }
+        return BoundBlockStatement(statements, locals)
+    }
+}
