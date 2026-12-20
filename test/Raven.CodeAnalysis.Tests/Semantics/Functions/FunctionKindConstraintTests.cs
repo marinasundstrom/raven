@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -125,6 +126,34 @@ public sealed class FunctionKindConstraintTests
         return Compilation.Create("Inspection", [SyntaxTree.ParseText(source)], TestMetadataReferences.DefaultWithRavenCore,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target)
                 .WithRuntimeTypeOfContract(new("Inspection", "Contracts.Info", "Contracts.Context")));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("T", "<T: func>", true)]
+    [InlineData("() -> int", "", false)]
+    public void NeoClrFunctionInspectionRequiresReceiverConversion(string type, string generic, bool needsBox)
+    {
+        var compilation = InspectionCompilation($$"""
+            public static class Consumer {
+                public static func Inspect{{generic}}(handler: {{type}}) -> MethodInfo => handler.Function
+            }
+            """);
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(Diagnostics(compilation), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Inspect");
+        var method = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        static EmissionCapabilities Capabilities(LinearInstructionKind? excluded = null) => new(
+            Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>().Where(kind => kind != excluded),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsRootClassSignatures: true, allowsGenericMethods: true, allowsInterfaceSignatures: true,
+            allowsExternalReferenceSignatures: true, allowsFunctionValues: true, allowsMethodFunctionTypeConstraints: true);
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, Capabilities()));
+        var required = needsBox ? LinearInstructionKind.BoxToObject : LinearInstructionKind.ReferenceConvert;
+        Assert.False(plan!.TryLowerBody(compilation, _ => false, out _, out var rejection, Capabilities(required)));
+        Assert.Equal("unsupported structural function receiver conversion", rejection?.Detail);
+        Assert.True(plan.TryLowerBody(compilation, _ => false, out _, out var failure, Capabilities()), failure?.Detail);
     }
 
     [Theory]

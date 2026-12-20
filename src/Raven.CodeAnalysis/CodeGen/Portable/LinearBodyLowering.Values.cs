@@ -44,19 +44,6 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
     bool LinearConditionalEmitter.RejectConditional(string detail, BoundNode node) =>
         Reject(detail, Syntax(node));
 
-    private bool LowerFieldValue(BoundExpression expression, FieldSymbol member, BoundExpression? receiver)
-    {
-        var syntax = Syntax(expression);
-        if (LinearConstants.TryField(member, capabilities, instructions, syntax))
-            return true;
-        if (!memberAccess.SupportsField(member))
-            return Reject("lowered expression " + expression.GetType().Name, syntax);
-        if (!member.IsStatic && !Receiver(receiver, member.ContainingType!, syntax))
-            return false;
-        instructions.Add(new(LinearInstructionKind.LoadField, syntax, Field: member));
-        return true;
-    }
-
     private bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
     {
         if (capabilities?.AllowsDecimalValueContracts == true &&
@@ -82,9 +69,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return indexValues.Index(ref this, indexValue, indexOwner);
             case BoundRangeExpression range when range.Type is NamedTypeSymbol rangeOwner:
                 return indexValues.Range(ref this, range, rangeOwner);
-            case BoundIndexerAccessExpression indexer when indexer.Indexer.GetMethod is { } indexGetter:
-                if (!LowerIndexerReceiverAndArguments(indexer, indexGetter, false)) return false;
-                Add(indexGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(indexGetter, indexer.Receiver), Syntax(expression), method: indexGetter); return true;
+            case BoundIndexerAccessExpression indexer:
+                return receivers.ReadIndexer(ref this, indexer, Syntax(expression));
             case BoundArrayCreationExpression arrayCreation when arrays.Supports(arrayCreation.Type):
                 return arrays.Create(ref this, arrayCreation, Syntax(expression));
             case BoundCollectionExpression collection when arrays.Supports(collection.Type):
@@ -105,27 +91,6 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return arrays.Literal(ref this, (ArrayTypeSymbol)empty.Type, [], Syntax(expression));
             case BoundArrayAccessExpression access:
                 return arrays.Read(ref this, access, Syntax(expression), address: false);
-            case BoundMemberAccessExpression { Member: StructuralFunctionPropertySymbol functionProperty } functionAccess:
-                var functionBinding = functionProperty.Binding;
-                if (!TrySignature(functionBinding.CurrentGetter, out var functionCurrent) ||
-                    !TrySignature(functionBinding.Resolver, out var functionResolver) ||
-                    capabilities is not null && (!capabilities.Allows(functionCurrent) || !capabilities.Allows(functionResolver)))
-                    return Reject("unsupported structural function inspection contract", Syntax(expression));
-                Add(LinearInstructionKind.Call, Syntax(expression), method: functionBinding.CurrentGetter);
-                if (!LowerValue(functionAccess.Receiver)) return false;
-                var functionConversion = functionAccess.Receiver.Type is TypeParameterSymbol
-                    ? LinearInstructionKind.BoxToObject : LinearInstructionKind.ReferenceConvert;
-                if (capabilities?.Allows(functionConversion) != true)
-                    return Reject("unsupported structural function receiver conversion", Syntax(expression));
-                instructions.Add(new(functionConversion, Syntax(expression), Type: functionAccess.Receiver.Type is TypeParameterSymbol
-                    ? functionAccess.Receiver.Type : functionBinding.Resolver.Parameters[0].Type));
-                Add(LinearBodyMembers.InstanceCallKind(functionBinding.Resolver), Syntax(expression), method: functionBinding.Resolver);
-                return true;
-            case BoundMemberAccessExpression { Member: PropertySymbol { Name: "Length", IsStatic: false, Type.SpecialType: SpecialType.System_Int32, GetMethod.Parameters.Length: 0 } lengthProperty } length
-                when arrays.Supports(length.Receiver.Type) && (lengthProperty.ContainingType?.SpecialType == SpecialType.System_Array ||
-                    lengthProperty.ContainingType is { } arrayShape && model.Compilation.IsRuntimeArrayShape(arrayShape)):
-                if (!LowerValue(length.Receiver)) return false;
-                Add(LinearInstructionKind.ArrayLength, Syntax(expression)); return true;
             case BoundBlockExpression block:
                 return conditionalValues.Block(ref this, block, atStatementBoundary);
             case BoundIfExpression conditional:
@@ -148,15 +113,13 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 frame.TryLoadBase(baseType, instructions, Syntax(expression)):
                 return true;
             case BoundFieldAccess field:
-                return LowerFieldValue(field, field.Field, field.Receiver);
+                return receivers.ReadField(ref this, field, field.Field, field.Receiver, Syntax(field));
             case BoundMemberAccessExpression { Member: FieldSymbol memberField } access:
-                return LowerFieldValue(access, memberField, access.Receiver);
-            case BoundPropertyAccess property when property.Property.GetMethod is { } getter && memberAccess.SupportsPropertyCall(getter):
-                if (!PropertyReceiver(null, getter, Syntax(expression))) return false;
-                Add(getter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(getter), Syntax(expression), method: getter); return true;
-            case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access when memberProperty.GetMethod is { } memberGetter && memberAccess.SupportsPropertyCall(memberGetter):
-                if (!PropertyReceiver(access.Receiver, memberGetter, Syntax(expression))) return false;
-                Add(memberGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(memberGetter, access.Receiver), Syntax(expression), method: memberGetter); return true;
+                return receivers.ReadField(ref this, access, memberField, access.Receiver, Syntax(access));
+            case BoundPropertyAccess property:
+                return receivers.ReadProperty(ref this, property, property.Property, null, model.Compilation, Syntax(property));
+            case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access:
+                return receivers.ReadProperty(ref this, access, memberProperty, access.Receiver, model.Compilation, Syntax(access));
             case BoundAsExpression safeCast:
                 return typeTests.SafeCast(ref this, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary);
             case BoundIsPatternExpression test:

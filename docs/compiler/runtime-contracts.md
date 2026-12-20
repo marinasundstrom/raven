@@ -1,3 +1,14 @@
+> **Portable member reads, 2026-12-20.** An instance field needs a
+> declaring type. An ordinary property can use an implicit receiver, but
+> structural function inspection needs an explicit function value. When a
+> required owner or receiver is missing, the planner rejects the read at
+> the access site before evaluating the receiver. Array length uses the
+> runtime array shape only for a supported array receiver. Other properties
+> and indexers require a getter and use the normal dispatch rules.
+> For structural function inspection (neoCLR only), the resolver takes
+> an object. A function-constrained type parameter requires boxing support.
+> A concrete function value requires reference conversion support.
+
 > **Portable conditional values, 2026-12-20.** The operands of `??`
 > inherit the enclosing evaluation boundary. The left operand runs once.
 > Only the null path removes the original value and evaluates the fallback.

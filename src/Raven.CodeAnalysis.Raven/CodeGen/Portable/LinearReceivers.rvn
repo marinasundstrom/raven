@@ -145,4 +145,96 @@ internal readonly struct LinearReceivers(private val source: MethodSymbol, priva
         }
         return true
     }
+
+    internal func ReadField<T>(ref emitter: T, expression: BoundExpression, member: FieldSymbol,
+        receiver: BoundExpression?, syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
+        if LinearConstants.TryField(member, types.Capabilities, builder, syntax) {
+            return true
+        }
+        if !members.SupportsField(member) {
+            return emitter.RejectReceiver("lowered expression " + expression.GetType().Name, syntax)
+        }
+        if !member.IsStatic {
+            let owner: NamedTypeSymbol = member.ContainingType else {
+                return emitter.RejectReceiver("instance field requires a containing type", syntax)
+            }
+            if !Lower<T>(ref emitter, receiver, owner, syntax) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.LoadField, syntax, Field: member))
+        return true
+    }
+
+    private func EmitGetter(getter: MethodSymbol, receiver: BoundExpression?, syntax: SyntaxNode) -> unit {
+        let kind = if getter.IsStatic { LinearInstructionKind.Call } else { LinearBodyMembers.InstanceCallKind(getter, receiver) }
+        builder.Emit(kind, syntax, method: getter)
+    }
+
+    internal func ReadIndexer<T>(ref emitter: T, access: BoundIndexerAccessExpression,
+        syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
+        let getter: MethodSymbol = access.Indexer.GetMethod else {
+            return emitter.RejectReceiver("lowered expression " + access.GetType().Name, syntax)
+        }
+        if !Indexer<T>(ref emitter, access, getter, false, syntax) {
+            return false
+        }
+        EmitGetter(getter, access.Receiver, syntax)
+        return true
+    }
+
+    internal func ReadProperty<T>(ref emitter: T, expression: BoundExpression, property: PropertySymbol,
+        receiver: BoundExpression?, compilation: Compilation, syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
+        if let inspection: StructuralFunctionPropertySymbol = property {
+            return ReadFunction<T>(ref emitter, inspection, receiver, syntax)
+        }
+        let getter: MethodSymbol = property.GetMethod else {
+            return emitter.RejectReceiver("lowered expression " + expression.GetType().Name, syntax)
+        }
+        if property.Name == "Length" && !property.IsStatic && receiver is { Type: {} input } array &&
+            property.Type.SpecialType == SpecialType.System_Int32 && getter.Parameters.Length == 0 &&
+            LinearArrays.TryStorage(types, input, out _) && property.ContainingType is {} owner &&
+            (owner.SpecialType == SpecialType.System_Array || compilation.IsRuntimeArrayShape(owner)) {
+            if !emitter.ReceiverValue(array) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.ArrayLength, syntax)
+            return true
+        }
+        if !members.SupportsPropertyCall(getter) {
+            return emitter.RejectReceiver("lowered expression " + expression.GetType().Name, syntax)
+        }
+        if !Property<T>(ref emitter, receiver, getter, syntax) {
+            return false
+        }
+        EmitGetter(getter, receiver, syntax)
+        return true
+    }
+
+    private func ReadFunction<T>(ref emitter: T, property: StructuralFunctionPropertySymbol,
+        receiver: BoundExpression?, syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
+        let subject: BoundExpression = receiver else {
+            return emitter.RejectReceiver("structural function inspection requires a receiver", syntax)
+        }
+        let binding = property.Binding
+        let target = types.Capabilities
+        if !types.TrySignature(binding.CurrentGetter, out let current) || current is not {} currentSignature ||
+            !types.TrySignature(binding.Resolver, out let resolved) || resolved is not {} resolverSignature ||
+            target is {} available && (!available.Allows(currentSignature) || !available.Allows(resolverSignature)) {
+            return emitter.RejectReceiver("unsupported structural function inspection contract", syntax)
+        }
+        builder.Emit(LinearInstructionKind.Call, syntax, method: binding.CurrentGetter)
+        if !emitter.ReceiverValue(subject) {
+            return false
+        }
+        let input = subject.Type
+        let conversion = if input is TypeParameterSymbol { LinearInstructionKind.BoxToObject } else { LinearInstructionKind.ReferenceConvert }
+        if target?.Allows(conversion) != true {
+            return emitter.RejectReceiver("unsupported structural function receiver conversion", syntax)
+        }
+        let destination = if input is TypeParameterSymbol { input } else { binding.Resolver.Parameters[0].Type }
+        builder.Add(LinearInstruction(conversion, syntax, Type: destination))
+        builder.Emit(LinearBodyMembers.InstanceCallKind(binding.Resolver), syntax, method: binding.Resolver)
+        return true
+    }
 }

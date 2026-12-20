@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable member reads and receiver validation (2026-12-20)
+
+Moved field, property, indexer, array length and structural function reads
+into the C# and Raven implementations of `LinearReceivers`. Getter dispatch
+uses the original receiver to preserve base calls. Constants skip receiver
+evaluation. Reject missing instance field owners and missing structural
+inspection receivers at the access site before evaluating an operand.
+
+On .NET 11 the 208-test baseline, 215 focused C# tests and 7,426 C# parity
+tests passed. The same 15 receiver tests passed against isolated Raven.
+Both Raven assemblies passed IL verification. The hybrid compiler passed
+200 focused tests with 102 references redirected across the ported components.
+A further 28 function and projection tests passed on both hosts, including
+neoCLR target checks for generic and concrete function inspection. No native
+neoCLR execution or complete self-rebuild was performed.
+
 ## Portable safe casts, pattern values and runtime type queries (2026-12-20)
 
 Moved value-producing `as`, `is` and runtime `typeof` lowering into matching

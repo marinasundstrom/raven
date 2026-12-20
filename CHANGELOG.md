@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now rejects incomplete instance field and structural
+  function reads at the access site instead of dereferencing a missing
+  declaring type or receiver.
+
 - Portable delegate calls now enumerate arguments once and report an
   argument count mismatch at the call site. Function references handle
   methods without a separate original definition. Static calls avoid
