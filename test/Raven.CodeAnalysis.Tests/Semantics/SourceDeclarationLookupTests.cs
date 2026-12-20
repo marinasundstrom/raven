@@ -294,6 +294,26 @@ public sealed class SourceDeclarationLookupTests
         Assert.Same(Assert.Single(type.TypeParameters), second.Type);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("fileprivate class Helper {}", "types.rvn", "__fs$368e5dc3_0_27_Helper")]
+    [InlineData("fileprivate delegate `Å job`()", "📄/a.rvn", "__fs$b45e184e_0_30_Å_job")]
+    [InlineData("fileprivate extension Extras for int {}", "types.rvn", "__fs$528e89d7_0_39_Extras")]
+    [InlineData("extension for int {}", "types.rvn", "__ext$438e723a_0_20_extension")]
+    [InlineData("extension for int {}", "other.rvn", "__ext$30a7393d_0_20_extension")]
+    public void EarlyTypeDeclarationKeepsMetadataIdentity(string source, string path, string expectedName)
+    {
+        var tree = SyntaxTree.ParseText(source, path: path);
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(tree.GetRoot().Members);
+
+        Assert.True(model.TryDeclareAvailableSourceTypeSymbol(declaration, out var early));
+        Assert.Equal(expectedName, early.MetadataName);
+        compilation.EnsureSourceDeclarationsComplete();
+        Assert.True(compilation.TryGetDeclaredTypeSymbol(declaration, out var completed));
+        Assert.Same(early, completed);
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

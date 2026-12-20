@@ -7,6 +7,36 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private func TryReuseDeclaredTypeSymbol(declaration: SyntaxNode, name: string, supportsPartial: bool, isPartial: bool,
+        diagnosticLocation: Location, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool {
+        if !Compilation.TryGetDeclaredTypeSymbol(declaration, out symbol) {
+            return false
+        }
+        let declaredType: SourceNamedTypeSymbol = symbol else {
+            return false
+        }
+        if IsPrimaryDeclaration(declaredType, declaration) {
+            return true
+        }
+
+        if supportsPartial && (declaredType.HasPartialModifier || isPartial) {
+            if declaredType.HasPartialModifier && declaredType.HasNonPartialDeclaration {
+                DiagnosticBagExtensions.ReportPartialTypeDeclarationMissingPartial(_declarationDiagnostics, name, diagnosticLocation)
+            }
+            return true
+        }
+
+        DiagnosticBagExtensions.ReportTypeAlreadyDefined(_declarationDiagnostics, name, diagnosticLocation)
+        return true
+    }
+
+    private static func IsPrimaryDeclaration(symbol: SourceNamedTypeSymbol, declaration: SyntaxNode) -> bool =>
+        symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is SyntaxNode primary &&
+            IsSameDeclarationSyntax(primary, declaration)
+
+    private static func IsSameDeclarationSyntax(left: SyntaxNode, right: SyntaxNode) -> bool =>
+        left.SyntaxTree == right.SyntaxTree && left.Span == right.Span && left.Kind == right.Kind
+
     private func RegisterDeclaredTypeSymbol(node: SyntaxNode, symbol: SourceNamedTypeSymbol) {
         Compilation.RegisterDeclaredTypeSymbol(node, symbol)
 

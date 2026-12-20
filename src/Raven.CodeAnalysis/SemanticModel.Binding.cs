@@ -1873,67 +1873,39 @@ public partial class SemanticModel
         DeclareClassMemberTypes(interfaceDecl, interfaceSymbol);
     }
 
-    private void DeclareExtensionSymbol(ExtensionDeclarationSyntax extensionDecl, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)
+    private void DeclareExtensionSymbol(ExtensionDeclarationSyntax declaration, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)
     {
-        ReportInvalidTypeModifiers(extensionDecl, isNestedType: false, _declarationDiagnostics);
+        ReportInvalidTypeModifiers(declaration, isNestedType: false, _declarationDiagnostics);
 
-        var extensionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            extensionDecl.Modifiers,
-            Accessibility.Internal);
-        var isFileScoped = HasFileScopeModifier(extensionDecl.Modifiers);
+        var modifiers = declaration.Modifiers;
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal);
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var unnamed = declaration.Identifier.Kind == SyntaxKind.None;
+        var location = declaration.GetLocation();
+        if (unnamed && modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PublicKeyword))
+            _declarationDiagnostics.ReportPublicExtensionRequiresIdentifier(location);
 
-        var hasExplicitPublicModifier = extensionDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PublicKeyword);
-        if (hasExplicitPublicModifier &&
-            extensionDecl.Identifier.Kind == SyntaxKind.None)
-        {
-            _declarationDiagnostics.ReportPublicExtensionRequiresIdentifier(
-                extensionDecl.GetLocation());
-        }
-
-        var extensionName = extensionDecl.Identifier.Kind == SyntaxKind.None
-            ? MangleUnnamedExtensionName(extensionDecl)
-            : extensionDecl.Identifier.ValueText;
-
-        if (TryReuseDeclaredTypeSymbol(
-            extensionDecl,
-            extensionName,
-            supportsPartial: false,
-            isPartial: false,
-            extensionDecl.GetLocation(),
-            out _))
-        {
+        var name = unnamed
+            ? CreateMangledTypeName("__ext$", declaration, "extension")
+            : declaration.Identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, location, out _))
             return;
-        }
 
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            extensionName,
-            extensionDecl.GetLocation(),
-            extensionDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
+        var metadataName = unnamed ? name : isFileScoped ? CreateMangledTypeName("__fs$", declaration, name) : null;
+        ReportExternalTypeRedeclaration(parentNamespace, name, location,
+            declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics);
 
-        var extensionSymbol = new SourceNamedTypeSymbol(
-            extensionName,
-            objectType!,
-            TypeKind.Class,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { extensionDecl.GetLocation() },
-            new[] { extensionDecl.GetReference() },
-            isSealed: true,
-            isAbstract: true,
-            declaredAccessibility: extensionAccessibility,
-            metadataName: extensionDecl.Identifier.Kind == SyntaxKind.None
-                ? extensionName
-                : GetFileScopedMetadataName(extensionDecl, extensionDecl.Identifier.ValueText));
-
-        extensionSymbol.MarkAsExtensionContainer();
-
+        var owner = parentNamespace.AsSourceNamespace()
+            ?? throw new InvalidOperationException("Extension declarations require a source namespace.");
+        var symbol = new SourceNamedTypeSymbol(name, objectType, TypeKind.Class,
+            owner, null, owner, [location], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, declaredAccessibility: accessibility, metadataName: metadataName);
+        symbol.MarkAsExtensionContainer();
         if (isFileScoped)
-            extensionSymbol.MarkFileScoped(extensionDecl.SyntaxTree.FilePath);
-        TypeParameterInitializer.InitializeTypeParameters(extensionSymbol, extensionDecl.TypeParameterList, extensionDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(extensionDecl, extensionSymbol);
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
+
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+        RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
     private void DeclareEnumSymbol(EnumDeclarationSyntax enumDecl, NamespaceSymbol parentNamespace)
@@ -2825,60 +2797,42 @@ public partial class SemanticModel
         }
     }
 
-    private static string MangleUnnamedExtensionName(ExtensionDeclarationSyntax extensionDecl)
-    {
-        return CreateMangledTypeName("__ext$", extensionDecl, "extension");
-    }
-
     private static string? GetFileScopedMetadataName(MemberDeclarationSyntax declaration, string logicalName)
-    {
-        if (!HasFileScopeModifier(GetModifiers(declaration)))
-            return null;
-
-        return CreateMangledTypeName("__fs$", declaration, logicalName);
-    }
+        => HasFileScopeModifier(declaration.Modifiers) ? CreateMangledTypeName("__fs$", declaration, logicalName) : null;
 
     private static bool HasFileScopeModifier(SyntaxTokenList modifiers)
         => AccessibilityUtilities.HasFileScopeModifier(modifiers);
 
-    private static SyntaxTokenList GetModifiers(MemberDeclarationSyntax declaration)
-        => declaration switch
-        {
-            TypeDeclarationSyntax typeDeclaration => typeDeclaration.Modifiers,
-            DelegateDeclarationSyntax delegateDeclaration => delegateDeclaration.Modifiers,
-            ExtensionDeclarationSyntax extensionDeclaration => extensionDeclaration.Modifiers,
-            EnumDeclarationSyntax enumDeclaration => enumDeclaration.Modifiers,
-            UnionDeclarationSyntax unionDeclaration => unionDeclaration.Modifiers,
-            _ => default
-        };
+    private static string SanitizeTypeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "type";
 
-    private static string CreateMangledTypeName(string prefix, MemberDeclarationSyntax declaration, string logicalName)
-        => CreateMangledTypeName(prefix, (SyntaxNode)declaration, logicalName);
+        char[]? characters = null;
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (name[i] == '_' || char.IsLetterOrDigit(name[i]))
+                continue;
+            characters ??= name.ToCharArray();
+            characters[i] = '_';
+        }
+        return characters is null ? name : new string(characters);
+    }
 
     private static string CreateMangledTypeName(string prefix, SyntaxNode declaration, string logicalName)
     {
-        var loc = declaration.GetLocation();
-        var span = loc.SourceSpan;
-        var filePath = declaration.SyntaxTree?.FilePath ?? string.Empty;
-        var sanitizedLogicalName = string.IsNullOrWhiteSpace(logicalName)
-            ? "type"
-            : new string(logicalName.Select(static ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
-
+        var tree = declaration.SyntaxTree;
+        var span = tree is null ? default : declaration.Span;
+        var filePath = tree?.FilePath ?? string.Empty;
         unchecked
         {
             uint hash = 2166136261;
             foreach (var ch in filePath)
-            {
-                hash ^= ch;
-                hash *= 16777619;
-            }
+                hash = (hash ^ ch) * 16777619;
 
-            hash ^= (uint)span.Start;
-            hash *= 16777619;
-            hash ^= (uint)span.Length;
-            hash *= 16777619;
-
-            return $"{prefix}{hash:x8}_{span.Start}_{span.Length}_{sanitizedLogicalName}";
+            hash = (hash ^ (uint)span.Start) * 16777619;
+            hash = (hash ^ (uint)span.Length) * 16777619;
+            return $"{prefix}{hash:x8}_{span.Start}_{span.Length}_{SanitizeTypeName(logicalName)}";
         }
     }
 

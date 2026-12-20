@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareExtensionSymbol(declaration: ExtensionDeclarationSyntax, parentNamespace: NamespaceSymbol,
+        objectType: NamedTypeSymbol?) {
+        ReportInvalidTypeModifiers(declaration, false, _declarationDiagnostics)
+
+        let modifiers = declaration.Modifiers
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal)
+        let isFileScoped = HasFileScopeModifier(modifiers)
+        let unnamed = declaration.Identifier.Kind == SyntaxKind.None
+        let location = declaration.GetLocation()
+        if unnamed && modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.PublicKeyword) {
+            DiagnosticBagExtensions.ReportPublicExtensionRequiresIdentifier(_declarationDiagnostics, location)
+        }
+
+        let name = if unnamed {
+            CreateMangledTypeName("__ext$", declaration, "extension")
+        } else {
+            declaration.Identifier.ValueText
+        }
+        if TryReuseDeclaredTypeSymbol(declaration, name, false, false, location, out _) {
+            return
+        }
+
+        let metadataName: string? = if unnamed {
+            name
+        } else if isFileScoped {
+            CreateMangledTypeName("__fs$", declaration, name)
+        } else {
+            null
+        }
+        ReportExternalTypeRedeclaration(parentNamespace, name, location,
+            declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics)
+
+        let owner = NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace) ??
+            throw InvalidOperationException("Extension declarations require a source namespace.")
+        let symbol = SourceNamedTypeSymbol(name, objectType, TypeKind.Class,
+            owner, null, owner, [location], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, declaredAccessibility: accessibility, metadataName: metadataName)
+        symbol.MarkAsExtensionContainer()
+        if isFileScoped {
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath)
+        }
+
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses)
+        RegisterDeclaredTypeSymbol(declaration, symbol)
+    }
+}

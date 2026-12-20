@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private static func GetFileScopedMetadataName(declaration: MemberDeclarationSyntax, logicalName: string) -> string? =>
+        if HasFileScopeModifier(declaration.Modifiers) {
+            CreateMangledTypeName("__fs$", declaration, logicalName)
+        } else {
+            null
+        }
+
+    private static func HasFileScopeModifier(modifiers: SyntaxTokenList) -> bool =>
+        AccessibilityUtilities.HasFileScopeModifier(modifiers)
+
+    private static func SanitizeTypeName(name: string) -> string {
+        if string.IsNullOrWhiteSpace(name) {
+            return "type"
+        }
+
+        var characters: char[]? = null
+        for i in 0..name.Length {
+            if name[i] == '_' || char.IsLetterOrDigit(name[i]) {
+                continue
+            }
+            let buffer = characters ?? name.ToCharArray()
+            buffer[i] = '_'
+            characters = buffer
+        }
+        return if let result: char[] = characters then string(result) else name
+    }
+
+    private static func CreateMangledTypeName(prefix: string, declaration: SyntaxNode, logicalName: string) -> string {
+        let tree = declaration.SyntaxTree
+        let span: TextSpan = if tree is null then default else declaration.Span
+        let filePath = tree?.FilePath ?? string.Empty
+        unchecked {
+            var hash = (uint)2166136261
+            for ch in filePath {
+                hash = (hash ^ (uint)ch) * (uint)16777619
+            }
+
+            hash = (hash ^ (uint)span.Start) * (uint)16777619
+            hash = (hash ^ (uint)span.Length) * (uint)16777619
+            let hex = hash.ToString("x8")
+            return "${prefix}${hex}_${span.Start}_${span.Length}_${SanitizeTypeName(logicalName)}"
+        }
+    }
+}

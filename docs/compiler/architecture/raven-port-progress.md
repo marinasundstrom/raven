@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port extension declarations, type reuse and metadata naming (2026-12-20)
+
+Both compilers use declaration modifiers directly and reuse the location
+and source namespace during extension declaration. The name sanitizer
+allocates a character buffer only for names that require replacement.
+The generated names retain the existing path and source span calculation.
+The shared fixtures capture current compiler output for parity. These
+file-local names remain implementation details.
+
+The .NET 11 baseline passed 120 cases plus five new identity checks,
+including Unicode and unnamed extensions in different files. C# and the
+IL-verified hybrid passed identical sets of 210 focused and 7,487 parity
+cases. The hybrid ran all eight new Raven methods. Neither native neoCLR
+execution nor standalone bootstrapping was tested here.
+
 ## Port delegate declaration and declared type registration (2026-12-20)
 
 Nested and namespace-level delegates share a declaration path in both
