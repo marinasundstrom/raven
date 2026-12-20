@@ -59,17 +59,8 @@ public partial class TokenTreeMacroContext
         FreestandingMacroExpressionSyntax syntax,
         IMacroDefinition macro,
         CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            FreestandingMacroInvocation.Create(syntax),
-            macro as IMacroTokenStreamProvider,
-            macro is IMacroKeywordProvider keywordProvider
-                ? keywordProvider.Keywords
-                : ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
+        : this(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax), macro, cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(macro);
     }
 
     internal TokenTreeMacroContext(
@@ -98,7 +89,7 @@ public partial class TokenTreeMacroContext
         IMacroTokenStreamProvider? tokenStreamProvider,
         ImmutableArray<MacroKeyword> keywords,
         CancellationToken cancellationToken)
-        : this(CreateServices(compilation, semanticModel, invocation), invocation, tokenStreamProvider, keywords, cancellationToken)
+        : this(SemanticModelMacroServices.Create(compilation, semanticModel, invocation), invocation, tokenStreamProvider, keywords, cancellationToken)
     {
     }
 
@@ -106,32 +97,6 @@ public partial class TokenTreeMacroContext
 
     public SemanticModel SemanticModel => HostServices.SemanticModel;
 
-    private SemanticModelFragmentServices HostServices => _services as SemanticModelFragmentServices
+    private SemanticModelMacroServices HostServices => _services as SemanticModelMacroServices
         ?? throw new InvalidOperationException("This internal context has no semantic-model host adapter.");
-
-    private static MacroFragmentServices CreateServices(Compilation compilation, SemanticModel semanticModel, FreestandingMacroInvocation invocation)
-    {
-        ArgumentNullException.ThrowIfNull(invocation.Syntax, "invocationSyntax");
-        ArgumentNullException.ThrowIfNull(compilation);
-        ArgumentNullException.ThrowIfNull(semanticModel);
-        return new SemanticModelFragmentServices(compilation, semanticModel, MacroArgument.CreateServices(invocation.Syntax, semanticModel));
-    }
-
-    private sealed class SemanticModelFragmentServices(Compilation compilation, SemanticModel semanticModel,
-        MacroArgumentServices argumentServices) : MacroFragmentServices
-    {
-        public Compilation Compilation => compilation;
-        public SemanticModel SemanticModel => semanticModel;
-        public MacroArgumentServices ArgumentServices => argumentServices;
-        public TypeSymbol ErrorType => compilation.ErrorTypeSymbol;
-        public TypeSymbol CharacterType => ((SequenceTypeServices)compilation).CharacterType;
-        public NamedTypeSymbol? GetSequenceDefinition(bool asynchronous)
-            => ((SequenceTypeServices)compilation).GetSequenceDefinition(asynchronous);
-        public TypeSymbol? GetExpressionType(SyntaxNode invocation, ExpressionSyntax expression)
-            => semanticModel.GetMacroFragmentExpressionType(invocation, expression);
-        public TypeInfo GetTypeInfo(SyntaxNode invocation, ExpressionSyntax expression)
-            => semanticModel.GetMacroFragmentTypeInfo(invocation, expression);
-        public SymbolInfo GetSymbolInfo(SyntaxNode invocation, ExpressionSyntax expression)
-            => semanticModel.GetMacroFragmentSymbolInfo(invocation, expression);
-    }
 }

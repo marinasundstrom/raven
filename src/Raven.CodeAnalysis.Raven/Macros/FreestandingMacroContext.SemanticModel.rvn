@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class FreestandingMacroContext {
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax), cancellationToken) {
+    }
+
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax), cancellationToken) {
+    }
+
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax), cancellationToken) {
+    }
+
+    internal init(compilation: Compilation, semanticModel: SemanticModel,
+        invocation: FreestandingMacroInvocation, cancellationToken: CancellationToken = default)
+        : self(SemanticModelMacroServices.Create(compilation, semanticModel, invocation), invocation, cancellationToken) {
+    }
+
+    val Compilation: Compilation => HostServices.Compilation
+
+    val SemanticModel: SemanticModel => HostServices.SemanticModel
+
+    private val HostServices: SemanticModelMacroServices =>
+        _services as SemanticModelMacroServices
+            ?? throw InvalidOperationException("This internal context has no semantic-model host adapter.")
+}

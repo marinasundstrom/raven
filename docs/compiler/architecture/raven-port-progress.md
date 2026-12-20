@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro context constructors and semantic services (2026-12-20)
+
+Port semantic-model construction for macro arguments and attached,
+freestanding and token-tree contexts. Use one service instance for
+argument and fragment queries per context in both compilers. Keep the
+supplied host and the semantic model used for argument binding distinct.
+Use Raven function types for the parser callbacks. Cover cancellation
+token preservation and validation order for member invocations.
+
+On .NET 11, 133 focused C# tests and 7,426 C# parity tests passed.
+A 12-source Raven component passed IL verification and 97 direct C#
+tests, including invocation-scope type and symbol queries. The framework
+fixture supplied .NET 11 references. Compilation, semantic queries and
+the parser were supplied by the C# host. One existing RAV0403 warning
+remains in expression facade construction. No native neoCLR execution.
+
 ## Verify generic safe casts and coalescing on .NET (2026-12-20)
 
 The Raven token-tree parser exposed an invalid join between a safe cast

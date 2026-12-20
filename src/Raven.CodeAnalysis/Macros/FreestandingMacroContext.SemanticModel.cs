@@ -36,7 +36,7 @@ public partial class FreestandingMacroContext
 
     internal FreestandingMacroContext(Compilation compilation, SemanticModel semanticModel,
         FreestandingMacroInvocation invocation, CancellationToken cancellationToken = default)
-        : this(CreateServices(compilation, semanticModel, invocation), invocation, cancellationToken)
+        : this(SemanticModelMacroServices.Create(compilation, semanticModel, invocation), invocation, cancellationToken)
     {
     }
 
@@ -44,14 +44,6 @@ public partial class FreestandingMacroContext
 
     public SemanticModel SemanticModel => HostServices.SemanticModel;
 
-    private SemanticModelMacroArgumentServices HostServices => _services as SemanticModelMacroArgumentServices
+    private SemanticModelMacroServices HostServices => _services as SemanticModelMacroServices
         ?? throw new InvalidOperationException("This internal context has no semantic-model host adapter.");
-
-    private static MacroArgumentServices CreateServices(Compilation compilation, SemanticModel semanticModel, FreestandingMacroInvocation invocation)
-    {
-        ArgumentNullException.ThrowIfNull(invocation.Syntax, "invocationSyntax");
-        ArgumentNullException.ThrowIfNull(compilation);
-        ArgumentNullException.ThrowIfNull(semanticModel);
-        return new SemanticModelMacroArgumentServices(compilation, semanticModel, MacroArgument.CreateServices(invocation.Syntax, semanticModel));
-    }
 }

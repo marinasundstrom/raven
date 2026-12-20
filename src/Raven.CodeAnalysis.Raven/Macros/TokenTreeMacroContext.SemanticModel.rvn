@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class TokenTreeMacroContext {
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax),
+            null, ImmutableArray<MacroKeyword>.Empty, cancellationToken) {
+    }
+
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax),
+            null, ImmutableArray<MacroKeyword>.Empty, cancellationToken) {
+    }
+
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax),
+            null, ImmutableArray<MacroKeyword>.Empty, cancellationToken) {
+    }
+
+    internal init(compilation: Compilation, semanticModel: SemanticModel,
+        syntax: FreestandingMacroExpressionSyntax, macro: IMacroDefinition,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, FreestandingMacroInvocation.Create(syntax), macro, cancellationToken) {
+    }
+
+    internal init(compilation: Compilation, semanticModel: SemanticModel,
+        invocation: FreestandingMacroInvocation, macro: IMacroDefinition,
+        cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, invocation, macro as IMacroTokenStreamProvider,
+            (macro as IMacroKeywordProvider)?.Keywords ?? ImmutableArray<MacroKeyword>.Empty, cancellationToken) {
+        ArgumentNullException.ThrowIfNull(macro, nameof(macro))
+    }
+
+    private init(compilation: Compilation, semanticModel: SemanticModel,
+        invocation: FreestandingMacroInvocation, tokenStreamProvider: IMacroTokenStreamProvider?,
+        keywords: ImmutableArray<MacroKeyword>, cancellationToken: CancellationToken)
+        : self(SemanticModelMacroServices.Create(compilation, semanticModel, invocation),
+            invocation, tokenStreamProvider, keywords, cancellationToken) {
+    }
+
+    val Compilation: Compilation => HostServices.Compilation
+
+    val SemanticModel: SemanticModel => HostServices.SemanticModel
+
+    private val HostServices: SemanticModelMacroServices =>
+        _services as SemanticModelMacroServices
+            ?? throw InvalidOperationException("This internal context has no semantic-model host adapter.")
+}

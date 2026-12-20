@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class SemanticModelMacroServices(val Compilation: Compilation, val SemanticModel: SemanticModel)
+    : MacroArgumentServices, MacroFragmentServices {
+    val ArgumentServices: MacroArgumentServices => self
+
+    internal static func Create(compilation: Compilation, semanticModel: SemanticModel,
+        invocation: FreestandingMacroInvocation) -> SemanticModelMacroServices {
+        ArgumentNullException.ThrowIfNull(invocation.Syntax, "invocationSyntax")
+        ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
+        ArgumentNullException.ThrowIfNull(semanticModel, nameof(semanticModel))
+        return SemanticModelMacroServices(compilation, semanticModel)
+    }
+
+    func GetSpecialType(specialType: SpecialType) -> TypeSymbol => SemanticModel.Compilation.GetSpecialType(specialType)
+
+    func GetArgumentType(expression: ExpressionSyntax) -> TypeSymbol? => SemanticModel.GetMacroArgumentType(expression)
+
+    func ResolveConstraint(runtimeType: Type) -> TypeSymbol? =>
+        MacroExpressionTypeFacts.ResolveConstraint(SemanticModel.Compilation, runtimeType)
+
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol) -> Conversion =>
+        SemanticModel.Compilation.ClassifyConversion(source, destination)
+
+    val ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    val CharacterType: TypeSymbol => ((SequenceTypeServices)Compilation).CharacterType
+
+    func GetSequenceDefinition(asynchronous: bool) -> NamedTypeSymbol? =>
+        ((SequenceTypeServices)Compilation).GetSequenceDefinition(asynchronous)
+
+    func GetExpressionType(invocation: SyntaxNode, expression: ExpressionSyntax) -> TypeSymbol? =>
+        SemanticModel.GetMacroFragmentExpressionType(invocation, expression)
+
+    func GetTypeInfo(invocation: SyntaxNode, expression: ExpressionSyntax) -> TypeInfo =>
+        SemanticModel.GetMacroFragmentTypeInfo(invocation, expression)
+
+    func GetSymbolInfo(invocation: SyntaxNode, expression: ExpressionSyntax) -> SymbolInfo =>
+        SemanticModel.GetMacroFragmentSymbolInfo(invocation, expression)
+}

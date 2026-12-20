@@ -18,7 +18,7 @@ public partial class AttachedMacroContext
 
     public SemanticModel SemanticModel => HostServices.SemanticModel;
 
-    private SemanticModelMacroArgumentServices HostServices => _services as SemanticModelMacroArgumentServices
+    private SemanticModelMacroServices HostServices => _services as SemanticModelMacroServices
         ?? throw new InvalidOperationException("This internal context has no semantic-model host adapter.");
 
     private static MacroArgumentServices CreateServices(Compilation compilation, SemanticModel semanticModel, AttributeSyntax syntax)
@@ -26,6 +26,6 @@ public partial class AttachedMacroContext
         ArgumentNullException.ThrowIfNull(syntax);
         ArgumentNullException.ThrowIfNull(compilation);
         ArgumentNullException.ThrowIfNull(semanticModel);
-        return new SemanticModelMacroArgumentServices(compilation, semanticModel, MacroArgument.CreateServices(syntax, semanticModel));
+        return new SemanticModelMacroServices(compilation, semanticModel);
     }
 }

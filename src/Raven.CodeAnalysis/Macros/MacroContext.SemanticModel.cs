@@ -4,13 +4,35 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal sealed class SemanticModelMacroArgumentServices(Compilation compilation, SemanticModel semanticModel,
-    MacroArgumentServices arguments) : MacroArgumentServices
+internal sealed class SemanticModelMacroServices(Compilation compilation, SemanticModel semanticModel)
+    : MacroArgumentServices, MacroFragmentServices
 {
-    public Compilation Compilation => compilation;
-    public SemanticModel SemanticModel => semanticModel;
-    public TypeSymbol GetSpecialType(SpecialType specialType) => arguments.GetSpecialType(specialType);
-    public TypeSymbol? GetArgumentType(ExpressionSyntax expression) => arguments.GetArgumentType(expression);
-    public TypeSymbol? ResolveConstraint(Type runtimeType) => arguments.ResolveConstraint(runtimeType);
-    public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination) => arguments.ClassifyConversion(source, destination);
+    public Compilation Compilation { get; } = compilation;
+    public SemanticModel SemanticModel { get; } = semanticModel;
+    public MacroArgumentServices ArgumentServices => this;
+
+    internal static SemanticModelMacroServices Create(Compilation compilation, SemanticModel semanticModel,
+        FreestandingMacroInvocation invocation)
+    {
+        ArgumentNullException.ThrowIfNull(invocation.Syntax, "invocationSyntax");
+        ArgumentNullException.ThrowIfNull(compilation);
+        ArgumentNullException.ThrowIfNull(semanticModel);
+        return new SemanticModelMacroServices(compilation, semanticModel);
+    }
+
+    public TypeSymbol GetSpecialType(SpecialType specialType) => SemanticModel.Compilation.GetSpecialType(specialType);
+    public TypeSymbol? GetArgumentType(ExpressionSyntax expression) => SemanticModel.GetMacroArgumentType(expression);
+    public TypeSymbol? ResolveConstraint(Type runtimeType) => MacroExpressionTypeFacts.ResolveConstraint(SemanticModel.Compilation, runtimeType);
+    public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination) => SemanticModel.Compilation.ClassifyConversion(source, destination);
+
+    public TypeSymbol ErrorType => Compilation.ErrorTypeSymbol;
+    public TypeSymbol CharacterType => ((SequenceTypeServices)Compilation).CharacterType;
+    public NamedTypeSymbol? GetSequenceDefinition(bool asynchronous)
+        => ((SequenceTypeServices)Compilation).GetSequenceDefinition(asynchronous);
+    public TypeSymbol? GetExpressionType(SyntaxNode invocation, ExpressionSyntax expression)
+        => SemanticModel.GetMacroFragmentExpressionType(invocation, expression);
+    public TypeInfo GetTypeInfo(SyntaxNode invocation, ExpressionSyntax expression)
+        => SemanticModel.GetMacroFragmentTypeInfo(invocation, expression);
+    public SymbolInfo GetSymbolInfo(SyntaxNode invocation, ExpressionSyntax expression)
+        => SemanticModel.GetMacroFragmentSymbolInfo(invocation, expression);
 }

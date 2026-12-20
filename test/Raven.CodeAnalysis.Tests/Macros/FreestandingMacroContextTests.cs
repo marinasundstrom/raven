@@ -61,6 +61,26 @@ public sealed class FreestandingMacroContextTests
         Assert.NotEqual(TypeKind.Error, argument.SemanticType!.TypeKind);
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void MemberContextsValidateHostArgumentsAndPreserveCancellation()
+    {
+        var (compilation, model, invocation) = CreateMemberInvocation("Generate! { value }");
+        using var source = new CancellationTokenSource();
+        var context = new FreestandingMacroContext(compilation, model, invocation, source.Token);
+        var tokens = new TokenTreeMacroContext(compilation, model, invocation, source.Token);
+        Assert.Equal(source.Token, context.CancellationToken);
+        Assert.Equal(source.Token, tokens.CancellationToken);
+
+        Assert.Equal("compilation", Assert.Throws<ArgumentNullException>(() =>
+            new FreestandingMacroContext(null!, null!, invocation)).ParamName);
+        Assert.Equal("semanticModel", Assert.Throws<ArgumentNullException>(() =>
+            new FreestandingMacroContext(compilation, null!, invocation)).ParamName);
+        Assert.Equal("compilation", Assert.Throws<ArgumentNullException>(() =>
+            new TokenTreeMacroContext(null!, null!, invocation)).ParamName);
+        Assert.Equal("semanticModel", Assert.Throws<ArgumentNullException>(() =>
+            new TokenTreeMacroContext(compilation, null!, invocation)).ParamName);
+    }
+
     private static (
         Compilation Compilation,
         SemanticModel SemanticModel,

@@ -580,7 +580,8 @@ public open partial class TokenTreeMacroContext : MacroContext, MacroFragmentPar
                 SyntaxTokenList.Empty,
                 SyntaxFactory.MissingToken(SyntaxKind.None)))
 
-    private func ParseSyntaxResult<TSyntax>(bodyText: string, bodyRelativeSpan: TextSpan, consumeFullText: bool, createMissingSyntax: Func<TSyntax>) -> MacroSyntaxParseResult<TSyntax> where TSyntax : SyntaxNode {
+    private func ParseSyntaxResult<TSyntax>(bodyText: string, bodyRelativeSpan: TextSpan, consumeFullText: bool,
+        createMissingSyntax: () -> TSyntax) -> MacroSyntaxParseResult<TSyntax> where TSyntax : SyntaxNode {
         if bodyRelativeSpan.Start < 0 || bodyRelativeSpan.End > BodySpan.Length {
             throw ArgumentOutOfRangeException(nameof(bodyRelativeSpan))
         }
@@ -629,7 +630,8 @@ public open partial class TokenTreeMacroContext : MacroContext, MacroFragmentPar
             diagnostics)
     }
 
-    private func ParseSyntaxFromStream<TSyntax>(stream: IMacroTokenStream, createMissingSyntax: Func<TSyntax>) -> MacroSyntaxParseResult<TSyntax> where TSyntax : SyntaxNode {
+    private func ParseSyntaxFromStream<TSyntax>(stream: IMacroTokenStream,
+        createMissingSyntax: () -> TSyntax) -> MacroSyntaxParseResult<TSyntax> where TSyntax : SyntaxNode {
         ArgumentNullException.ThrowIfNull(stream)
 
         let start = if stream.IsEndOfFile {
