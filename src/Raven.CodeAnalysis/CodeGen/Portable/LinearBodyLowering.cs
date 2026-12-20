@@ -25,6 +25,7 @@ internal partial struct LinearBodyLowering
     private readonly LinearReferences references;
     private readonly LinearReceivers receivers;
     private readonly LinearOperandLowering operands;
+    private readonly LinearLocalDeclarations declarations;
     private LinearBodyFailure? rejected;
 
     internal LinearBodyLowering(MethodSymbol source, SemanticModel model, SyntaxNode bodySyntax,
@@ -47,6 +48,7 @@ internal partial struct LinearBodyLowering
         references = new(source, frame, bodyTypes, memberAccess, locals, instructions);
         receivers = new(source, frame, bodyTypes, memberAccess, locals, instructions);
         operands = new(bodyTypes, locals, instructions, model.Compilation);
+        declarations = new(source, bodyTypes, locals, instructions);
     }
 
     internal bool TryBuild(BoundBlockStatement? preparedBody, out LinearMethodBody? lowered, out LinearBodyFailure? failure)

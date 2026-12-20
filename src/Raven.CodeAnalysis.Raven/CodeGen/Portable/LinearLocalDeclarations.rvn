@@ -1,0 +1,93 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearLocalDeclarations(private val source: MethodSymbol, private val types: LinearBodyTypes,
+    private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder) {
+    internal func Lower<T>(ref emitter: T, declaration: BoundLocalDeclarationStatement, atStatementBoundary: bool) -> bool where T: LinearLocalEmitter {
+        if declaration.IsUsing {
+            return emitter.RejectLocal("using local", emitter.LocalSyntax(declaration))
+        }
+        for variable in declaration.Declarators {
+            let initializer = variable.Initializer
+            if (initializer is null && types.Capabilities?.AllowsManagedReferences != true) ||
+                variable.FixedAddressInitializer is not null || variable.FixedPinnedLocal is not null {
+                return emitter.RejectLocal("only initialized value locals", emitter.LocalSyntax(variable))
+            }
+            let local = variable.Local
+            let input = local.Type
+            if let detail: string = Storage(input, initializer, out let storage) {
+                return emitter.RejectLocal(detail, emitter.LocalSyntax(variable))
+            }
+            // Only completed initializers can make the new slot visible to later declarators.
+            if let value: BoundExpression = initializer {
+                if !emitter.LocalInitializer(value, input, atStatementBoundary) {
+                    return false
+                }
+            }
+            let slot = locals.Reserve(storage)
+            locals.Bind(local, slot)
+            if initializer is not null {
+                builder.Emit(LinearInstructionKind.StoreLocal, emitter.LocalSyntax(variable), slot)
+            }
+        }
+        return true
+    }
+
+    private func Supported(input: TypeSymbol, out storage: EmissionType) -> bool =>
+        types.TryType(input, false, out storage) && types.Capabilities?.Allows(storage) == true
+
+    private func Storage(input: TypeSymbol, initializer: BoundExpression?, out storage: EmissionType) -> string? {
+        storage = default
+        let target = types.Capabilities
+        if locals.TryCompositionLocal(source, initializer, target, out let imported) &&
+            imported.Composition is {} composition && CallableSignature.SameStorageType(input, composition) {
+            storage = imported
+            return null
+        }
+        if EmissionPrimitiveTypes.TryGetValueType(input, out let primitive) {
+            if target?.Allows(primitive) == false {
+                return "target does not support local type " + primitive.ToString()
+            }
+            storage = EmissionType(Primitive: primitive)
+            return null
+        }
+        if input is TupleTypeSymbol {
+            if !Supported(input, out storage) {
+                return "target does not support tuple locals"
+            }
+            return null
+        }
+        if input is (StructuralUnionTypeSymbol or IntersectionTypeSymbol or UnitTypeSymbol { RuntimeRepresentation: not null } or
+            NamedTypeSymbol { TypeKind: TypeKind.Delegate }) && Supported(input, out storage) {
+            return null
+        }
+        if target is { AllowsExternalValueSignatures: true } values && input is NamedTypeSymbol externalValue &&
+            CallableSignature.IsExternalValue(externalValue, values.AllowsNestedExternalTypes, values.AllowsInternalExternalSymbols) &&
+            Supported(externalValue, out storage) {
+            return null
+        }
+
+        let underlying = input.GetNonNullableType()
+        if let nominal: NamedTypeSymbol = underlying {
+            if target is { AllowsExternalReferenceSignatures: true } references &&
+                CallableSignature.IsExternalReference(nominal, references.AllowsNestedExternalTypes, references.AllowsInternalExternalSymbols) &&
+                Supported(nominal, out storage) {
+                return null
+            }
+            if target?.AllowsRootClassLocals == true && (!input.IsNullable || nominal.IsReferenceType) &&
+                SourceTypePlan.TryCreate(nominal, out let plan, target) && plan is { IsStatic: false } {
+                storage = EmissionType(Nominal: nominal)
+                return null
+            }
+        }
+        if (underlying is NamedTypeSymbol { TypeKind: TypeKind.Interface } or ArrayTypeSymbol ||
+            input is TypeParameterSymbol or PointerTypeSymbol or AddressTypeSymbol or FunctionReturnTypeSymbol) &&
+            Supported(input, out storage) {
+            return null
+        }
+        return "target does not support local type " + input.Name
+    }
+}

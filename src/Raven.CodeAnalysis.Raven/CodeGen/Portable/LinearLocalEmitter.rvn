@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearLocalEmitter {
+    func LocalSyntax(node: BoundNode) -> SyntaxNode
+
+    func LocalInitializer(expression: BoundExpression, expected: TypeSymbol, atStatementBoundary: bool) -> bool
+
+    func RejectLocal(detail: string, syntax: SyntaxNode) -> bool
+}

@@ -3,8 +3,15 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering
+internal partial struct LinearBodyLowering : LinearLocalEmitter
 {
+    SyntaxNode LinearLocalEmitter.LocalSyntax(BoundNode node) => Syntax(node);
+
+    bool LinearLocalEmitter.LocalInitializer(BoundExpression expression, TypeSymbol expected, bool atStatementBoundary) =>
+        LowerValue(expression, expected, atStatementBoundary);
+
+    bool LinearLocalEmitter.RejectLocal(string detail, SyntaxNode syntax) => Reject(detail, syntax);
+
     private bool LowerStatements(BoundStatement body, bool atStatementBoundary = true)
     {
         foreach (var statement in LinearBodyStatements.Flatten(body))
@@ -58,53 +65,7 @@ internal partial struct LinearBodyLowering
             }
             if (statement is BoundLocalDeclarationStatement declaration)
             {
-                if (declaration.IsUsing) return Reject("using local", Syntax(statement));
-                foreach (var variable in declaration.Declarators)
-                {
-                    if (variable.Initializer is null && capabilities?.AllowsManagedReferences != true || variable.FixedAddressInitializer is not null || variable.FixedPinnedLocal is not null)
-                        return Reject("only initialized value locals", Syntax(variable));
-                    EmissionType localType;
-                    if (locals.TryCompositionLocal(source, variable.Initializer, capabilities, out var compositionLocal) &&
-                        CallableSignature.SameStorageType(variable.Local.Type, compositionLocal.Composition!))
-                        localType = compositionLocal;
-                    else if (EmissionPrimitiveTypes.TryGetValueType(variable.Local.Type, out var primitive))
-                    {
-                        if (capabilities is not null && !capabilities.Allows(primitive)) return Reject("target does not support local type " + primitive, Syntax(variable));
-                        localType = new(Primitive: primitive);
-                    }
-                    else if (variable.Local.Type is TupleTypeSymbol)
-                    {
-                        if (!TryType(variable.Local.Type, false, out localType) || capabilities?.Allows(localType) != true)
-                            return Reject("target does not support tuple locals", Syntax(variable));
-                    }
-                    else if (variable.Local.Type is (StructuralUnionTypeSymbol or IntersectionTypeSymbol) &&
-                        TryType(variable.Local.Type, false, out var structuralLocal) && capabilities?.Allows(structuralLocal) == true)
-                        localType = structuralLocal;
-                    else if (variable.Local.Type is UnitTypeSymbol { RuntimeRepresentation: not null } &&
-                        TryType(variable.Local.Type, false, out var unitType) && capabilities?.Allows(unitType) == true)
-                        localType = unitType;
-                    else if (variable.Local.Type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } &&
-                        TryType(variable.Local.Type, false, out var callableType) && capabilities?.Allows(callableType) == true)
-                        localType = callableType;
-                    else if (variable.Local.Type is NamedTypeSymbol externalValue && capabilities?.AllowsExternalValueSignatures == true &&
-                        CallableSignature.IsExternalValue(externalValue, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) && TryType(externalValue, false, out var importedValueType) && capabilities.Allows(importedValueType))
-                        localType = importedValueType;
-                    else if (variable.Local.Type.GetNonNullableType() is NamedTypeSymbol external && capabilities?.AllowsExternalReferenceSignatures == true &&
-                        CallableSignature.IsExternalReference(external, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) && TryType(external, false, out var externalType) && capabilities.Allows(externalType))
-                        localType = externalType;
-                    else if (variable.Local.Type.GetNonNullableType() is NamedTypeSymbol nominal && (!variable.Local.Type.IsNullable || nominal.IsReferenceType) && SourceTypePlan.TryCreate(nominal, out var typePlan, capabilities) && !typePlan!.IsStatic && capabilities?.AllowsRootClassLocals == true)
-                        localType = new(Nominal: nominal);
-                    else if (variable.Local.Type.GetNonNullableType() is NamedTypeSymbol { TypeKind: TypeKind.Interface } &&
-                        TryType(variable.Local.Type, false, out var contractType) && capabilities?.Allows(contractType) == true)
-                        localType = contractType;
-                    else if ((variable.Local.Type.GetNonNullableType() is ArrayTypeSymbol || variable.Local.Type is (TypeParameterSymbol or PointerTypeSymbol or AddressTypeSymbol or FunctionReturnTypeSymbol)) && TryType(variable.Local.Type, false, out var arrayType) && capabilities?.Allows(arrayType) == true)
-                        localType = arrayType;
-                    else return Reject("target does not support local type " + variable.Local.Type.Name, Syntax(variable));
-                    if (variable.Initializer is not null && !LowerValue(variable.Initializer, variable.Local.Type, atStatementBoundary)) return false;
-                    var slot = locals.Reserve(localType);
-                    locals.Bind(variable.Local, slot);
-                    if (variable.Initializer is not null) Add(LinearInstructionKind.StoreLocal, Syntax(variable), slot);
-                }
+                if (!declarations.Lower(ref this, declaration, atStatementBoundary)) return false;
                 continue;
             }
             var memberAssignment = statement switch

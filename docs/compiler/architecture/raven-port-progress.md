@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable local declarations (2026-12-20)
+
+Moved local storage selection and declaration lowering into parallel
+`LinearLocalDeclarations` helpers. Both implementations reuse the declared
+type and its non-nullable form and skip source type planning when the
+target disallows root class locals. Initializers see only earlier completed
+bindings. Identity copies preserve imported composition producers.
+
+On .NET 11 the 207 baseline cases passed. The focused C# run passed 215
+cases before the final composition test was added. All nine shared tests
+then passed against the isolated Raven helper and in the 7,306-case C#
+parity run. A temporary hybrid host redirected 196 references and passed
+the 207 baseline cases. Both component assemblies passed IL verification.
+Native neoCLR execution and self-hosting remain unverified.
+
 ## Portable operand lowering (2026-12-20)
 
 Ported typed nulls, numeric promotion, temporary storage, tuple access
