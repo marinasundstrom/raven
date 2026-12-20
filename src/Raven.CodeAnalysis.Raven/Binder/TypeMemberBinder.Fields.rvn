@@ -1,0 +1,235 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func CreateMemberInitializerBinder(initializer: SyntaxNode, isStatic: bool) -> BlockBinder {
+        var primary: SourceMethodSymbol? = null
+        if !isStatic && _containingType is SourceNamedTypeSymbol source {
+            for member in source.GetMembers(".ctor") {
+                if member is SourceMethodSymbol { IsPrimaryConstructorSymbol: true } method {
+                    primary = method
+                    break
+                }
+            }
+        }
+
+        let binder = if let constructor: SourceMethodSymbol = primary {
+            BlockBinder(constructor, MethodBinder(constructor, self))
+        } else {
+            BlockBinder(_containingType, self)
+        }
+        SemanticModel?.CacheBinderForNode(initializer, binder)
+        return binder
+    }
+
+    func BindFieldDeclaration(fieldDecl: FieldDeclarationSyntax) -> () {
+        BindFieldLikeDeclaration(fieldDecl.Modifiers, fieldDecl.FieldKeyword,
+            fieldDecl.Declaration, fieldDecl.GetReference())
+    }
+
+    func BindConstDeclaration(constDecl: ConstDeclarationSyntax) -> () {
+        BindFieldLikeDeclaration(constDecl.Modifiers, constDecl.ConstKeyword,
+            constDecl.Declaration, constDecl.GetReference())
+    }
+
+    private func BindFieldLikeDeclaration(modifiers: SyntaxTokenList, declarationKeyword: SyntaxToken,
+        declaration: VariableDeclarationSyntax, declarationReference: SyntaxReference) -> () {
+        // The field grammar permits a single declarator.
+        if declaration.Declarators.Count == 0 {
+            return
+        }
+
+        let decl = declaration.Declarators[0]
+        let identifier = decl.Identifier
+        let name = identifier.ValueText
+        let location = identifier.GetLocation()
+        let isConstDeclaration = declarationKeyword.Kind == SyntaxKind.ConstKeyword
+        ReportPartialModifierNotSupported(modifiers, "field", name)
+        if IsNamespaceMembersContainer {
+            ReportInvalidNamespaceMemberModifiers(modifiers, "const", name, allowExtern: isConstDeclaration)
+        } else {
+            ReportRedundantPublicModifierIfNeeded(modifiers)
+        }
+
+        let isExternalConstant = isConstDeclaration && modifiers.Any(static func(m) => m.Kind == SyntaxKind.ExternKeyword)
+        let isReadonlyField = modifiers.Any(static func(m) => m.Kind == SyntaxKind.ReadonlyKeyword)
+        let isStatic = isConstDeclaration || modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+        if _containingType is SourceNamedTypeSymbol { IsReadOnly: true } and not SourceUnionSymbol &&
+            !isStatic && !isReadonlyField {
+            DiagnosticBagExtensions.ReportReadonlyStructMemberMustBeReadonly(_diagnostics, name, declaration.GetLocation())
+        }
+
+        let hasNewModifier = modifiers.Any(static func(m) => m.Kind == SyntaxKind.NewKeyword)
+        let isRequired = modifiers.Any(static func(m) => m.IsKind(SyntaxKind.RequiredKeyword))
+        let fieldAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        ReportMemberNameMatchesContainingTypeIfNeeded(name, location)
+
+        var fieldType: TypeSymbol? = null
+        if let annotation: TypeAnnotationClauseSyntax = decl.TypeAnnotation {
+            let declared = ResolveTypeSyntaxForSignature(self, annotation.Type, RefKind.None)
+            fieldType = EnsureTypeValidForField(declared, annotation.Type.GetLocation())
+        }
+
+        var initializer: BoundExpression? = null
+        var constantValue: object? = null
+        var constantValueComputed = false
+
+        if isExternalConstant && decl.TypeAnnotation is null {
+            DiagnosticBagExtensions.ReportExternalConstantRequiresType(_diagnostics, name, location)
+        }
+
+        if let clause: EqualsValueClauseSyntax = decl.Initializer {
+            let expression = clause.Value
+            let exprBinder = CreateMemberInitializerBinder(expression, isStatic)
+            let bound = if let target: TypeSymbol = fieldType {
+                exprBinder.BindExpressionWithTargetTypeForSemanticQuery(expression, target)
+            } else {
+                exprBinder.BindExpression(expression)
+            }
+
+            for diagnostic in exprBinder.Diagnostics.AsEnumerable() {
+                _diagnostics.Report(diagnostic)
+            }
+
+            if decl.TypeAnnotation is null && bound.Type is {} inferred {
+                fieldType = TypeSymbolNormalization.NormalizeForInference(inferred)
+            }
+
+            let targetType = fieldType ?? BindingRuntime.GetSpecialType(SpecialType.System_Object)
+            fieldType = targetType
+            initializer = if isConstDeclaration then bound else ConvertMemberInitializer(bound, targetType, expression)
+            if isConstDeclaration && bound is not BoundErrorExpression {
+                if !exprBinder.TryEvaluateConstant(bound, expression, out let evaluated) {
+                    DiagnosticBagExtensions.ReportConstFieldMustBeConstant(_diagnostics, name, expression.GetLocation())
+                } else if !ConstantValueEvaluator.TryConvert(targetType, evaluated, out constantValue) {
+                    let display = targetType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                    DiagnosticBagExtensions.ReportConstFieldCannotConvert(_diagnostics, name, display, expression.GetLocation())
+                } else {
+                    constantValueComputed = true
+                    initializer = null
+                }
+            }
+        } else if isConstDeclaration && !isExternalConstant {
+            DiagnosticBagExtensions.ReportConstFieldRequiresInitializer(_diagnostics, name, location)
+        }
+
+        let type = fieldType ?? BindingRuntime.GetSpecialType(SpecialType.System_Object)
+        if isExternalConstant {
+            if Compilation!.Options.ExternalConstantValues.TryGetValue(name, out let externalValue) {
+                if ConstantValueEvaluator.TryParseExternal(type, externalValue, out let parsedValue) {
+                    constantValue = parsedValue
+                    constantValueComputed = true
+                    initializer = null
+                    if decl.Initializer is not null {
+                        DiagnosticBagExtensions.ReportExternalConstantInitializerOverridden(_diagnostics, name, location)
+                    }
+                } else {
+                    let display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                    DiagnosticBagExtensions.ReportExternalConstantCannotConvert(_diagnostics, externalValue, display, name, location)
+                }
+            } else if decl.Initializer is null {
+                DiagnosticBagExtensions.ReportExternalConstantRequiresValue(_diagnostics, name, location)
+            }
+        }
+
+        if let refType: RefTypeSymbol = type {
+            if !_containingType.IsRefLikeType {
+                DiagnosticBagExtensions.ReportRefFieldRequiresRefStruct(_diagnostics, name, location)
+            }
+            if isStatic {
+                DiagnosticBagExtensions.ReportRefFieldCannotBeStatic(_diagnostics, name, location)
+            }
+            if SemanticFacts.MayBeRefLike(refType.ElementType) {
+                DiagnosticBagExtensions.ReportRefFieldCannotReferToRefLikeType(_diagnostics, name,
+                    refType.ElementType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+            }
+        }
+
+        let isMutable = !isConstDeclaration && !isReadonlyField
+        if isRequired && !isMutable {
+            DiagnosticBagExtensions.ReportRequiredFieldMustBeMutable(_diagnostics, name, location)
+        }
+
+        let fieldTypeLocation = decl.TypeAnnotation?.Type.GetLocation() ?? location
+        ValidateTypeAccessibility(type, fieldAccessibility, "field", GetMemberDisplayName(name),
+            "field '${name}'", fieldTypeLocation)
+        ReportInstanceMemberInStaticTypeIfNeeded(isStatic, name, location)
+        if !IsExtensionContainer {
+            let hiddenMember = FindHidingFieldCandidate(name, isStatic, type)
+            ReportMemberHidingIfNeeded(hiddenMember, name, hasNewModifier, location)
+        }
+
+        // Complete the canonical field so earlier references see the resolved initializer.
+        for member in _containingType.GetMembers(name) {
+            let existing: SourceFieldSymbol = member else {
+                continue
+            }
+            if !SymbolDeclarationUtilities.HasDeclaringSpan(existing, decl) ||
+                (!isConstDeclaration && !SymbolEqualityComparer.Default.Equals(existing.Type, type)) {
+                continue
+            }
+
+            if constantValueComputed {
+                existing.CompleteConstant(type, constantValue)
+            } else if !isConstDeclaration {
+                existing.SetInitializer(initializer)
+            }
+            return
+        }
+
+        let symbol = SourceFieldSymbol(name, type, isStatic, isMutable, constantValueComputed,
+            if constantValueComputed then constantValue else null, _containingType, _containingType,
+            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace), [decl.GetLocation()],
+            [decl.GetReference(), declarationReference], initializer, declaredAccessibility: fieldAccessibility)
+        if IsNamespaceMembersContainer && HasFileScopeModifier(modifiers) {
+            symbol.MarkFileScoped(decl.SyntaxTree?.FilePath)
+        }
+        if isRequired {
+            symbol.MarkAsRequired()
+        }
+    }
+
+    private func ConvertMemberInitializer(initializer: BoundExpression, targetType: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression {
+        if initializer is BoundErrorExpression || targetType.TypeKind == TypeKind.Error {
+            return initializer
+        }
+        let sourceType: TypeSymbol = initializer.Type else {
+            return initializer
+        }
+        if sourceType.ContainsErrorType() {
+            return initializer
+        }
+
+        let conversion = BindingRuntime.ClassifyConversion(sourceType, targetType, true)
+        if !conversion.Exists || !conversion.IsImplicit {
+            ReportCannotAssignFromTypeToType(sourceType, targetType, syntax.GetLocation())
+            return BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        return if conversion.IsIdentity then initializer else BoundFactory.CreateConversionExpression(initializer, targetType, conversion)
+    }
+
+    private func FindHidingFieldCandidate(name: string, isStatic: bool, fieldType: TypeSymbol) -> FieldSymbol? {
+        let newType = StripNullableReference(fieldType)
+        var current = _containingType.BaseType
+        while let parent: NamedTypeSymbol = current {
+            for member in parent.GetMembers(name) {
+                let candidate: FieldSymbol = member else {
+                    continue
+                }
+                if candidate.IsStatic != isStatic || !AccessibilityUtilities.IsAccessible(candidate, _containingType) {
+                    continue
+                }
+                if SymbolEqualityComparer.Default.Equals(StripNullableReference(candidate.Type), newType) {
+                    return candidate
+                }
+            }
+            current = parent.BaseType
+        }
+
+        return null
+    }
+}

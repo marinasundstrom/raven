@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port field and constant declaration binding (2026-12-20)
+
+Both implementations bind the single field declarator, infer or check
+its type, evaluate constants and external overrides, and complete canonical
+symbols on repeat binding. Field and property initializers share primary
+constructor lookup and implicit conversion checks. The binders reuse the
+identifier location and avoid intermediate LINQ iterators for constructor
+and inherited field lookup.
+
+The .NET 11 baseline and both final hosts passed the same 201 focused
+tests. The C# and hybrid hosts also passed 7,444 matching parity cases.
+The hybrid routed all six field and initializer methods through IL-verified
+Raven code. Coverage includes forward references, null constants, external
+values, ref fields, emitted initialization and neoCLR semantic queries
+hosted on .NET. Expression binding still uses the C# host. No native
+execution or self-build was performed.
+
 ## Port extension receiver binding and preserve accessor-owned type parameters (2026-12-20)
 
 The C# and Raven member binders cache the receiver resolved in the
