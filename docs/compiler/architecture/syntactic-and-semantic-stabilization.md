@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Escaped modules in the neoCLR source core (2026-12-20)
+
+The deferred value pass used the source spelling of a module name after the
+type pass had registered its logical name. This created a second namespace
+even for a module containing only a class. Both implementations now use
+the same namespace resolution helpers for both passes. File-scoped names
+are absolute and block-scoped names are qualified by the parent.
+
+`SourceDeclarationLookupTests.NeoClrSourceCoreReusesEscapedModule` checks
+that the logical namespace exists and that the escaped spelling does not
+introduce another namespace. Both file-scoped and block-scoped cases failed
+before the fix.
+
 ## neoCLR async provider identity (2026-12-20)
 
 With `SourceTasks` defining the runtime names and `OtherTasks` selected

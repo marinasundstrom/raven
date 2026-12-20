@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static readonly field s_namespaceMembersDisabled: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAV7003", "Top-level members are disabled", "", "",
+        "Top-level members are disabled by compilation options", "compiler", DiagnosticSeverity.Error, true)
+
+    private readonly field _bindingSetupGate: object = object()
+
+    private field _declarationsComplete: bool
+
+    private field _isEnsuringDeclarations: bool
+
+    private field _declarationSetupThreadId: int
+
+    private field _sourceCoreNamespaceValuesDeclared: bool
+
+    internal val DeclarationsComplete: bool => _declarationsComplete
+
+    internal func EnsureDeclarations() {
+        Compilation.Options.PerformanceInstrumentation.Setup.RecordEnsureDeclarationsCall()
+        if _declarationsComplete {
+            return
+        }
+
+        let thread = Environment.CurrentManagedThreadId
+        lock _bindingSetupGate {
+            while _isEnsuringDeclarations && _declarationSetupThreadId != thread {
+                Monitor.Wait(_bindingSetupGate)
+            }
+
+            if _declarationsComplete || _isEnsuringDeclarations {
+                return
+            }
+
+            _isEnsuringDeclarations = true
+            _declarationSetupThreadId = thread
+            try {
+                let root = SyntaxTree.GetRoot()
+                Compilation.Options.PerformanceInstrumentation.Setup.RecordDeclarationPass()
+                DeclareCompilationUnit(root)
+                _declarationsComplete = true
+            } finally {
+                _declarationSetupThreadId = 0
+                _isEnsuringDeclarations = false
+                Monitor.PulseAll(_bindingSetupGate)
+            }
+        }
+    }
+
+    private func DeclareCompilationUnit(root: CompilationUnitSyntax) =>
+        DeclareNamespaceMembers(root, GetCompilationUnitNamespace(root))
+
+    private func GetCompilationUnitNamespace(root: CompilationUnitSyntax) -> NamespaceSymbol {
+        if let file: FileScopedNamespaceDeclarationSyntax = root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault() {
+            return Compilation.GetOrCreateNamespaceSymbol(file.Name.ToValueString())
+        }
+        return Compilation.GlobalNamespace
+    }
+
+    private func GetNestedDeclarationNamespace(declaration: BaseNamespaceDeclarationSyntax, parent: NamespaceSymbol) -> NamespaceSymbol {
+        let name = declaration.Name.ToValueString()
+        return Compilation.GetOrCreateNamespaceSymbol(if declaration is FileScopedNamespaceDeclarationSyntax {
+            name
+        } else {
+            NamespaceSymbolExtensions.QualifyName(parent, name)
+        })
+    }
+
+    private func DeclareNamespaceMembers(containerNode: SyntaxNode, parentNamespace: NamespaceSymbol) {
+        let objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object")
+
+        // Top-level functions can reference types declared later in the same namespace.
+        for member in Compilation.GetEffectiveNamespaceMembers(containerNode) {
+            let target: SyntaxNode? = member match {
+                GlobalStatementSyntax { Statement: FunctionStatementSyntax function } => function
+                MemberDeclarationSyntax declaration when declaration is not GlobalStatementSyntax => declaration
+                _ => null
+            }
+            if let declaration: SyntaxNode = target {
+                if GetNamespaceContainerAttributeLists(declaration).Any(AttributeUsageHelper.IsNamespaceContainerAttributeDeclaration) {
+                    let owner = if containerNode is CompilationUnitSyntax && member is FileScopedNamespaceDeclarationSyntax {
+                        Compilation.SourceGlobalNamespace
+                    } else {
+                        NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace)
+                    }
+                    if let source: SourceNamespaceSymbol = owner {
+                        GetOrCreateNamespaceMembersContainer(declaration, source)
+                    }
+                }
+            }
+
+            member match {
+                BaseNamespaceDeclarationSyntax ns => {
+                    DeclareNamespaceMembers(ns, GetNestedDeclarationNamespace(ns, parentNamespace))
+                }
+                TypeDeclarationSyntax type when IsNominalTypeDeclaration(type) => {
+                    let symbol = DeclareClassSymbol(type, parentNamespace, objectType)
+                    DeclareClassMemberTypes(type, symbol)
+                }
+                DelegateDeclarationSyntax decl => DeclareDelegateSymbol(decl, parentNamespace)
+                InterfaceDeclarationSyntax decl => DeclareInterfaceSymbol(decl, parentNamespace, objectType)
+                ExtensionDeclarationSyntax decl => DeclareExtensionSymbol(decl, parentNamespace, objectType)
+                EnumDeclarationSyntax decl => DeclareEnumSymbol(decl, parentNamespace)
+                UnionDeclarationSyntax decl => DeclareUnionSymbol(decl, parentNamespace)
+                _ => {}
+            }
+        }
+
+        if Compilation.Options.MetadataImportOptions?.UseSourceCore != true {
+            DeclareNamespaceValueMembers(containerNode, parentNamespace)
+        }
+    }
+
+    private static func GetNamespaceContainerAttributeLists(declaration: SyntaxNode) -> IEnumerable<AttributeListSyntax> {
+        return declaration match {
+            FunctionStatementSyntax function => function.AttributeLists
+            MemberDeclarationSyntax member => member.AttributeLists
+            _ => []
+        }
+    }
+
+    private static func IsNominalTypeDeclaration(declaration: TypeDeclarationSyntax) -> bool =>
+        declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or StructDeclarationSyntax
+
+    internal func EnsureSourceCoreNamespaceValuesDeclared() {
+        if _sourceCoreNamespaceValuesDeclared || Compilation.Options.MetadataImportOptions?.UseSourceCore != true {
+            return
+        }
+        _sourceCoreNamespaceValuesDeclared = true
+        let root = SyntaxTree.GetRoot()
+        DeclareNamespaceValueMembers(root, GetCompilationUnitNamespace(root))
+    }
+
+    private func DeclareNamespaceValueMembers(containerNode: SyntaxNode, parentNamespace: NamespaceSymbol) {
+        for member in Compilation.GetEffectiveNamespaceMembers(containerNode) {
+            member match {
+                BaseNamespaceDeclarationSyntax ns when Compilation.Options.MetadataImportOptions?.UseSourceCore == true => {
+                    DeclareNamespaceValueMembers(ns, GetNestedDeclarationNamespace(ns, parentNamespace))
+                }
+                GlobalStatementSyntax { Statement: FunctionStatementSyntax function } global
+                    when Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global) && !Compilation.IsFileScopeLocalFunction(global) => {
+                    DeclareTopLevelFunctionSymbol(function, parentNamespace)
+                }
+                MacroDeclarationSyntax macro => DeclareMacroSymbol(macro, parentNamespace)
+                ConstDeclarationSyntax constant when !Compilation.Options.AllowNamespaceMembers => {
+                    _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, constant.GetLocation()))
+                }
+                _ => {}
+            }
+        }
+    }
+
+    internal func EnsureCompilationUnitDeclarationBindersCreated() {
+        EnsureDeclarations()
+        let root = SyntaxTree.GetRoot()
+        GetBinder(root)
+        EnsureTopLevelFunctionDeclarations(root)
+    }
+
+    internal func GetDeclaredTypeSymbolForDeclaration(node: SyntaxNode) -> SourceNamedTypeSymbol =>
+        GetDeclaredTypeSymbol(node)
+}

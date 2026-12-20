@@ -7,6 +7,11 @@ Semantic analysis is orchestrated by the `Compilation` and its per-tree
 `SemanticModel`. Together they resolve symbols, infer types, track diagnostics,
 and expose higher-level views such as operations.
 
+Namespace lookup uses the logical name of each identifier. For example,
+`module @match` contributes the name `match`. In neoCLR source-core builds,
+the compiler declares namespace values after it selects the source Object
+root. Both passes use the same namespace symbol, including for escaped names.
+
 When a type annotation fails to resolve, the binder reports the first
 underlying failure at the nested type that caused it. For example, given
 `Box<A, B>`, the annotation `Container<Box>` reports RAV0305 on `Box` and

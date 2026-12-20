@@ -115,6 +115,21 @@ public sealed class SourceDeclarationLookupTests
         Assert.True(Compilation.Create("Core", options.WithMetadataImportOptions(imports)).UsesDeferredSourceAttributes);
     }
 
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("module @match\nclass Item {}", "match", "@match")]
+    [InlineData("module `Price models` { class Item {} }", "Price models", "`Price models`")]
+    public void NeoClrSourceCoreReusesEscapedModule(string source, string name, string spelling)
+    {
+        var imports = new MetadataImportOptions("Core", null, null, true).WithNativeMetadata().WithSourceCore();
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("Core", [tree], options: CompilationOptions.NeoCLR.WithMetadataImportOptions(imports));
+
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+
+        Assert.NotNull(compilation.SourceGlobalNamespace.LookupNamespace(name));
+        Assert.Null(compilation.SourceGlobalNamespace.LookupNamespace(spelling));
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

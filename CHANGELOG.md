@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- neoCLR source-core builds now resolve escaped module names consistently
+  when declaring types and values. The compiler no longer creates a second
+  namespace named after the escaped spelling.
+
 - With an explicit neoCLR async provider, metadata-name lookup now
   agrees with special-type lookup for the generic task, its builder and
   the state-machine interface. A same-named source declaration can no

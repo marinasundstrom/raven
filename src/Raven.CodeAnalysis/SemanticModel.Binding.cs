@@ -146,21 +146,18 @@ public partial class SemanticModel
     internal bool DeclarationsComplete => _declarationsComplete;
 
     private void DeclareCompilationUnit(CompilationUnitSyntax cu)
+        => DeclareNamespaceMembers(cu, GetCompilationUnitNamespace(cu));
+
+    private NamespaceSymbol GetCompilationUnitNamespace(CompilationUnitSyntax root)
+        => root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault() is { } file
+            ? Compilation.GetOrCreateNamespaceSymbol(file.Name.ToValueString())
+            : Compilation.GlobalNamespace;
+
+    private NamespaceSymbol GetNestedDeclarationNamespace(BaseNamespaceDeclarationSyntax declaration, NamespaceSymbol parent)
     {
-        var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        NamespaceSymbol targetNamespace;
-
-        if (fileScopedNamespace is not null)
-        {
-            targetNamespace = Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString())
-                ?? throw new Exception("Namespace not found");
-        }
-        else
-        {
-            targetNamespace = Compilation.GlobalNamespace;
-        }
-
-        DeclareNamespaceMembers(cu, targetNamespace);
+        var name = declaration.Name.ToValueString();
+        return Compilation.GetOrCreateNamespaceSymbol(
+            declaration is FileScopedNamespaceDeclarationSyntax ? name : parent.QualifyName(name));
     }
 
     private void DeclareNamespaceMembers(SyntaxNode containerNode, NamespaceSymbol parentNamespace)
@@ -194,14 +191,7 @@ public partial class SemanticModel
             {
                 case BaseNamespaceDeclarationSyntax nsDecl:
                     {
-                        var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                            ? nsDecl.Name.ToValueString()
-                            : parentNamespace.QualifyName(nsDecl.Name.ToValueString());
-
-                        var nsSymbol = Compilation.GetOrCreateNamespaceSymbol(namespaceName)
-                            ?? throw new Exception($"Unable to resolve namespace '{namespaceName}'.");
-
-                        DeclareNamespaceMembers(nsDecl, nsSymbol);
+                        DeclareNamespaceMembers(nsDecl, GetNestedDeclarationNamespace(nsDecl, parentNamespace));
                         break;
                     }
 
@@ -263,10 +253,7 @@ public partial class SemanticModel
             return;
         _sourceCoreNamespaceValuesDeclared = true;
         var root = (CompilationUnitSyntax)SyntaxTree.GetRoot();
-        var fileNamespace = root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        var owner = fileNamespace is null ? Compilation.GlobalNamespace
-            : Compilation.GetOrCreateNamespaceSymbol(fileNamespace.Name.ToString())!;
-        DeclareNamespaceValueMembers(root, owner);
+        DeclareNamespaceValueMembers(root, GetCompilationUnitNamespace(root));
     }
 
     private void DeclareNamespaceValueMembers(SyntaxNode containerNode, NamespaceSymbol parentNamespace)
@@ -276,10 +263,7 @@ public partial class SemanticModel
             switch (member)
             {
                 case BaseNamespaceDeclarationSyntax nsDecl when Compilation.Options.MetadataImportOptions?.UseSourceCore == true:
-                    var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                        ? nsDecl.Name.ToString()
-                        : parentNamespace.QualifyName(nsDecl.Name.ToString());
-                    DeclareNamespaceValueMembers(nsDecl, Compilation.GetOrCreateNamespaceSymbol(namespaceName)!);
+                    DeclareNamespaceValueMembers(nsDecl, GetNestedDeclarationNamespace(nsDecl, parentNamespace));
                     break;
                 case GlobalStatementSyntax globalStatement
                     when Compilation.IsTopLevelFunctionMember(globalStatement) &&

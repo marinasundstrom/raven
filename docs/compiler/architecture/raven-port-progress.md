@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the per-tree type and namespace value passes (2026-12-20)
+
+Raven now coordinates per-model declaration access, walks effective namespace
+members, dispatches type and value declarations, and requests compilation-unit
+binders and top-level functions. Source-core builds defer namespace values
+until the object root is available. Both implementations use logical identifier
+names throughout the two passes. Previously, escaped module names created
+extra namespaces during the second pass.
+
+The .NET 11 baseline passed 336 focused tests. Both new escaped-module cases
+failed on the original C# compiler. After the fix, C# and the IL-verified
+hybrid passed identical sets of 338 focused and 7,457 parity tests. The
+hybrid ran the Raven declaration walk over shared host state. Individual
+symbol creation, member signature binding and sealed hierarchy completion
+still use C#. Native neoCLR execution and self-hosting remain unverified.
+
 ## Connect compilation declaration phases to semantic models (2026-12-20)
 
 Raven now requests type shells, signatures and completion through the phase
