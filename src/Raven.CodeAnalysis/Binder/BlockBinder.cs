@@ -6298,7 +6298,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             }
             else if (boundIdentifier is BoundTypeExpression { Type: NamedTypeSymbol namedType })
             {
-                if (!HasApplicableExplicitFunctionConstructor(namedType, syntax) &&
+                if (HasExplicitFunctionExpressionArgument(syntax) &&
+                    !HasApplicableExplicitFunctionConstructor(namedType, syntax) &&
                     TryBindInferredGenericConstructorAlternative(id.Identifier.ValueText, syntax, out var inferredGenericConstructor))
                 {
                     return inferredGenericConstructor;
@@ -6498,9 +6499,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         out BoundExpression boundExpression)
     {
         boundExpression = null!;
-
-        if (!HasExplicitFunctionExpressionArgument(syntax))
-            return false;
 
         BoundExpression? inferredCandidate = null;
         NamedTypeSymbol? inferredCandidateType = null;

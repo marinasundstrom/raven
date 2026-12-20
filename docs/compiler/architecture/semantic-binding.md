@@ -99,6 +99,21 @@ When multiple distinct types remain, the collector produces a union; otherwise t
 single type is returned. The inferred (and normalized) result is used as the
 default type when assigning the result to a declaration without an explicit annotation.
 
+### Constructor arguments and speculative binding
+
+When a call contains a function expression with explicit parameters, the
+binder can check whether an existing constructor accepts it before trying
+a same-named generic type. Other constructor calls skip this check.
+
+Overload selection can succeed even when a nested argument conversion fails.
+The method invocation cache therefore skips lookups and writes while the
+binder suppresses diagnostics. Binding the selected call must report any
+errors in its arguments.
+
+For example, if `Take` requires a non-nullable string, `Box(Take(input))`
+must report a nullable `input` at the inner call. An applicable `Box`
+constructor cannot make that conversion valid.
+
 ### Method groups and unrelated overload parameters
 
 Method groups carry a placeholder error type before conversion. Overload applicability

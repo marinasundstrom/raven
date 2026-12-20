@@ -337,7 +337,9 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
 
         private InvocationCacheKey? CreateCacheKey(BoundMethodGroupExpression methodGroup, InvocationExpressionSyntax syntax)
         {
-            if (syntax.SyntaxTree is null)
+            // Overload resolution can succeed even when a nested conversion fails.
+            // A speculative bind cannot replay those diagnostics on a cache hit.
+            if (_binder.Diagnostics.IsReportingDisabled || syntax.SyntaxTree is null)
                 return null;
 
             return new InvocationCacheKey(

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Report invalid arguments inside nested constructor calls. Previously a suppressed conversion error could allow the compiler to emit a null argument.
+
 - 2026-12-20: Rename neoCLR borrowed types to System.Span<T> and
   System.ReadOnlySpan<T>. Rebuild native consumers with matching metadata
   tools and libraries. Slice methods and .NET array copies are unchanged.

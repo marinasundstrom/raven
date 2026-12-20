@@ -12,6 +12,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class FunctionExpressionInferenceTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ConstructorProbePreservesNestedArgumentDiagnostics(bool withFunction, bool genericAlternative)
+    {
+        var parameter = withFunction ? ", handler: int -> int" : "";
+        var argument = withFunction ? ", func (i: int) => i" : "";
+        var alternative = genericAlternative ? "class Box<T>(val Value: string, handler: T -> T)" : "";
+        var (compilation, tree) = CreateCompilation($$"""
+            class Box(val Value: string{{parameter}})
+            {{alternative}}
+
+            class Probe {
+                func Take(input: string) -> string => input
+
+                func Run(input: string?) -> string {
+                    let box = Box(Take(input){{argument}})
+                    return box.Value
+                }
+            }
+            """);
+
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Contains(errors, d => d.Id is "RAV1503" or "RAV1509" &&
+            tree.GetText().ToString(d.Location.SourceSpan) == "input");
+        using var image = new MemoryStream();
+        Assert.False(compilation.Emit(image).Success);
+    }
+
     [Fact]
     public void Lambda_WithoutParameterTypes_UsesTargetDelegateSignature()
     {

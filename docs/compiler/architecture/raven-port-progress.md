@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nested constructor argument diagnostics (2026-12-20)
+
+The async storage port exposed a missing conversion diagnostic. A nested
+call with a nullable argument could bind to the right method but emit null
+in place of its invalid argument. Skip the constructor applicability probe
+when there is no explicit function argument. Do not cache method invocations
+while reporting is disabled. Preserve Raven's existing nullability rules.
+Carry both checks into BlockBinder when that part of binding is translated.
+
+All three regressions failed before the fix. Each now checks the inner
+argument location and unsuccessful emission. The combined binding and async
+run passed 447 tests on .NET 11. The fix is shared before target emission.
+Native neoCLR was not run.
+
 ## Async disposal scopes during await capture (2026-12-20)
 
 Port AsyncDisposalScopes and collect label scopes during await capture,
