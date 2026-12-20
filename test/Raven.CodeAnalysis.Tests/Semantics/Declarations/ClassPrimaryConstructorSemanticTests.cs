@@ -78,8 +78,10 @@ public sealed class ClassPrimaryConstructorSemanticTests : CompilationTestBase
         var parameterSyntax = tree.GetRoot().DescendantNodes().OfType<ParameterSyntax>().First();
         var parameterSymbol = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(parameterSyntax));
 
-        var methodSymbol = model.GetSymbolInfo(methodIdentifier).Symbol;
-        Assert.Same(parameterSymbol, methodSymbol);
+        var info = model.GetSymbolInfo(methodIdentifier);
+        Assert.Same(parameterSymbol, info.Symbol);
+        Assert.Same(parameterSymbol, Assert.Single(info.CandidateSymbols));
+        Assert.Equal(CandidateReason.None, info.CandidateReason);
         Assert.Empty(compilation.GetDiagnostics());
     }
 

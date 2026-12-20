@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic symbol projection and cached results (2026-12-20)
+
+Moved the semantic-model result checks, bound-symbol cache lookup and
+symbol projection helpers into matching partials. The common single-candidate
+case reuses the selected projection instead of rechecking the declaration
+and building a candidate list. Explicit member access and the field keyword
+retain their original lookup rules. The constructor capture test checks
+parameter identity in both the selected symbol and the candidate list.
+
+All 260 focused tests passed on C# and again with 48 semantic-model methods
+routed through the IL-verified Raven assembly. All 7,426 C# parity tests
+passed. The temporary host still provides unported dependencies. neoCLR
+coverage uses semantic queries with host references only.
+
 ## Preserve callable types in cold lambda queries (2026-12-20)
 
 A node-interest baseline failed 1 of 167 tests. A first lookup of a
