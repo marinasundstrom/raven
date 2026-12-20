@@ -1,0 +1,321 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) : Binder(CreateParentBinder(parent, syntax)) {
+    private readonly field _syntax: FunctionStatementSyntax = syntax
+
+    private field _methodBodyBinder: MethodBinder?
+
+    private field _methodSymbol: SourceMethodSymbol?
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? =>
+        if node == _syntax then GetMethodSymbol() else base.BindDeclaredSymbol(node)
+
+    func GetMethodSymbol() -> MethodSymbol {
+        if let cached: SourceMethodSymbol = _methodSymbol {
+            ValidateNamespaceFunctionAccessibility(cached)
+            return cached
+        }
+
+        let compilation = Compilation!
+        if compilation.TryGetMethodSymbol(_syntax, out let cachedMethod) &&
+            cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false } completed {
+            _methodSymbol = completed
+            _methodBodyBinder ??= MethodBinder(completed, self)
+            ValidateNamespaceFunctionAccessibility(completed)
+            return completed
+        }
+
+        let container = ResolveContainingType() ??
+            throw InvalidOperationException("Unable to resolve containing type for function declaration.")
+        let name = _syntax.Identifier.ValueText
+        let existingMethod = FindDeclaredMethod(container, name)
+        if existingMethod is SourceMethodSymbol { IsSignatureSkeleton: false } existing {
+            _methodSymbol = existing
+            compilation.RegisterMethodSymbol(_syntax, existing)
+            ValidateNamespaceFunctionAccessibility(existing)
+            return existing
+        }
+
+        let isNamespaceMember = IsNamespaceLevelFunctionMember(_syntax)
+        let modifiers = _syntax.Modifiers
+        var isAsync = false
+        var isExtern = false
+        var isFilePrivate = false
+        for i in 0..modifiers.Count {
+            match modifiers[i].Kind {
+                SyntaxKind.AsyncKeyword => {
+                    isAsync = true
+                }
+                SyntaxKind.ExternKeyword => {
+                    isExtern = true
+                }
+                SyntaxKind.FileprivateKeyword => {
+                    isFilePrivate = true
+                }
+                _ => {}
+            }
+        }
+
+        let inferredReturnType = if isAsync {
+            compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+        } else {
+            compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        let accessibility = if compilation.IsSubmission && _syntax.Parent is GlobalStatementSyntax {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+        } else if isNamespaceMember {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal)
+        } else {
+            Accessibility.Internal
+        }
+
+        let method = existingMethod ?? SourceMethodSymbol(
+            name, inferredReturnType, [], container, container, container.ContainingNamespace,
+            [_syntax.GetLocation()], [_syntax.GetReference()], isStatic: true, isAsync: isAsync,
+            isExtern: isExtern, declaredAccessibility: accessibility)
+        _methodSymbol = method
+        TypeParameterInitializer.InitializeMethodTypeParameters(method, container,
+            _syntax.TypeParameterList, _syntax.ConstraintClauses, _syntax.SyntaxTree, _diagnostics)
+
+        let methodBinder = _methodBodyBinder ?? MethodBinder(method, self)
+        _methodBodyBinder = methodBinder
+        if method.TypeParameters.Length > 0 {
+            methodBinder.EnsureTypeParameterConstraintTypesResolved(method.TypeParameters)
+        }
+
+        var hasInvalidAsyncReturnType = false
+        let annotation = _syntax.ReturnType
+        var returnType = if let annotated: ArrowTypeClauseSyntax = annotation {
+            methodBinder.BindTypeSyntaxAndReport(annotated.Type)
+        } else {
+            inferredReturnType
+        }
+
+        if isAsync && annotation is ArrowTypeClauseSyntax annotatedReturn &&
+            (!IsValidAsyncReturnType(returnType) || returnType.TypeKind == TypeKind.Error) {
+            let display = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(compilation, returnType)
+            DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_diagnostics, display, suggestion, annotatedReturn.Type.GetLocation())
+            returnType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+            hasInvalidAsyncReturnType = true
+        }
+
+        method.SetReturnType(returnType)
+        if hasInvalidAsyncReturnType {
+            method.MarkAsyncReturnTypeError()
+        }
+
+        let hasBody = _syntax.Body is not null || _syntax.ExpressionBody is not null
+        if isExtern && hasBody {
+            DiagnosticBagExtensions.ReportExternMemberCannotHaveBody(_diagnostics, name, _syntax.Identifier.GetLocation())
+        }
+
+        let syntaxParameters = _syntax.ParameterList.Parameters
+        let parameters = List<SourceParameterSymbol>(syntaxParameters.Count)
+        var seenOptionalParameter = false
+        for p in syntaxParameters {
+            let parameterName = p.Identifier.ValueText
+            ParameterSyntaxUtilities.ValidatePatternContext(p, hasBody, _diagnostics)
+            let typeSyntax = ParameterSyntaxUtilities.GetDeclaredTypeSyntax(p)
+            if typeSyntax is ByRefTypeSyntax byRef &&
+                p.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword {
+                DiagnosticBagExtensions.ReportParameterModifierCannotBeCombinedWithByRefType(
+                    _diagnostics, parameterName, p.RefKindKeyword.Text, byRef.GetLocation())
+            }
+
+            let refKind = ParameterSyntaxUtilities.GetRefKind(p)
+            let parameterType: TypeSymbol = if let declared: TypeSyntax = typeSyntax {
+                let boundTypeSyntax = if RefKindFacts.IsByRef(refKind) && declared is ByRefTypeSyntax byRefType {
+                    byRefType.ElementType
+                } else {
+                    declared
+                }
+                let boundType = methodBinder.BindTypeSyntaxAndReport(boundTypeSyntax)
+                methodBinder.EnsureTypeValidForStorageLocation(boundType, boundTypeSyntax.GetLocation())
+            } else {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_diagnostics, parameterName, p.Identifier.GetLocation())
+                compilation.ErrorTypeSymbol
+            }
+
+            if p.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(
+                    _diagnostics, p.BindingKeyword.Text, parameterName, p.BindingKeyword.GetLocation())
+            }
+
+            let isMutable = refKind is RefKind.Ref or RefKind.Out
+            let defaultResult = ParameterDefaults.Process(p, parameterType, parameterName,
+                _diagnostics, ref seenOptionalParameter, context: self)
+            let normalized = VariadicParameters.Normalize(compilation, p, parameterType,
+                parameterName, _diagnostics, out let isVarParams)
+
+            parameters.Add(SourceParameterSymbol(ParameterSyntaxUtilities.GetParameterName(p, parameters.Count),
+                normalized, method, container, container.ContainingNamespace,
+                [p.Pattern?.GetLocation() ?? p.Identifier.GetLocation()], [p.GetReference()],
+                refKind, defaultResult.HasExplicitDefaultValue, defaultResult.ExplicitDefaultValue,
+                isMutable, isVarParams, ParameterSyntaxUtilities.GetScopedKind(p, normalized, _diagnostics),
+                hasImplicitName: p.Pattern is not null))
+        }
+
+        method.SetParameters(parameters)
+        ValidateNamespaceFunctionAccessibility(method)
+        method.MarkSignatureBindingComplete()
+        compilation.RegisterMethodSymbol(_syntax, method)
+        if isNamespaceMember && isFilePrivate {
+            method.MarkFileScoped(_syntax.SyntaxTree?.FilePath)
+        }
+        return method
+    }
+
+    private func FindDeclaredMethod(container: NamedTypeSymbol, name: string) -> SourceMethodSymbol? {
+        for member in container.GetMembers(name) {
+            let method: SourceMethodSymbol = member else {
+                continue
+            }
+            for reference in method.DeclaringSyntaxReferences {
+                if reference.GetSyntax() == _syntax {
+                    return method
+                }
+            }
+        }
+        return null
+    }
+
+    private func ValidateNamespaceFunctionAccessibility(method: SourceMethodSymbol) {
+        if !IsNamespaceLevelFunctionMember(_syntax) || method.IsSignatureSkeleton {
+            return
+        }
+
+        EnsureTypeParameterConstraintTypesResolved(method.TypeParameters)
+        TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
+            method.TypeParameters, method.DeclaredAccessibility, null, "function", method.Name, _diagnostics)
+        TypeMemberBinder.ValidateTypeAccessibility(method.ReturnType, method.DeclaredAccessibility, null,
+            "function", method.Name, "return", _diagnostics,
+            _syntax.ReturnType?.Type.GetLocation() ?? _syntax.Identifier.GetLocation())
+
+        // Enumerate parameter nodes so recovery tokens do not shift parameter positions.
+        let parameters = method.Parameters
+        var index = 0
+        for parameterSyntax in _syntax.ParameterList.Parameters {
+            if index >= parameters.Length {
+                break
+            }
+            let parameter = parameters[index]
+            index++
+            TypeMemberBinder.ValidateTypeAccessibility(parameter.Type, method.DeclaredAccessibility, null,
+                "function", method.Name, "parameter '${parameter.Name}'", _diagnostics,
+                parameterSyntax.TypeAnnotation?.Type.GetLocation() ?? parameterSyntax.Identifier.GetLocation())
+        }
+    }
+
+    private func ResolveContainingType() -> NamedTypeSymbol? {
+        if let container: NamedTypeSymbol = TryResolveNamespaceMembersContainer() {
+            return container
+        }
+
+        // Local functions belong to the enclosing type even without a synthesized Program.
+        var current = ParentBinder
+        while let binder: Binder = current {
+            match binder.ContainingSymbol {
+                NamedTypeSymbol namedType => {
+                    return namedType
+                }
+                MethodSymbol { ContainingType: NamedTypeSymbol owner } => {
+                    return owner
+                }
+                _ => {}
+            }
+            current = binder.ParentBinder
+        }
+
+        return TryResolveTopLevelProgramContainer() ?? (Compilation!.SourceGlobalNamespace.LookupType("Program") as NamedTypeSymbol)
+    }
+
+    private func TryResolveNamespaceMembersContainer() -> NamedTypeSymbol? {
+        if !IsNamespaceLevelFunctionMember(_syntax) {
+            return null
+        }
+        let targetNamespace: SourceNamespaceSymbol = ResolveNamespaceMemberNamespace(_syntax) else {
+            return null
+        }
+        return Compilation!.GetOrCreateNamespaceMembersContainer(targetNamespace, _syntax)
+    }
+
+    private func TryResolveTopLevelProgramContainer() -> NamedTypeSymbol? {
+        let compilationUnit: CompilationUnitSyntax = _syntax.SyntaxTree?.GetRoot() else {
+            return null
+        }
+        let compilation = Compilation!
+        let bindableGlobals = compilation.GetBindableGlobalStatements(compilationUnit)
+        if bindableGlobals.Count == 0 {
+            return null
+        }
+
+        let fileScoped = compilationUnit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()
+        let targetNamespace = if let declaration: FileScopedNamespaceDeclarationSyntax = fileScoped {
+            compilation.GetOrCreateNamespaceSymbol(declaration.Name.ToValueString())
+        } else {
+            compilation.SourceGlobalNamespace
+        }
+        return compilation.GetOrCreateTopLevelProgram(compilationUnit, targetNamespace, bindableGlobals).Program
+    }
+
+    private func ResolveNamespaceMemberNamespace(syntax: SyntaxNode) -> SourceNamespaceSymbol? {
+        if syntax.Parent is not GlobalStatementSyntax {
+            return null
+        }
+
+        let names = syntax.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+            .Select(declaration => declaration.Name.ToValueString())
+        return Compilation!.GetOrCreateNamespaceSymbol(string.Join(".", names))
+    }
+
+    private func IsNamespaceLevelFunctionMember(syntax: FunctionStatementSyntax) -> bool =>
+        syntax.Parent is GlobalStatementSyntax globalStatement &&
+            Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(globalStatement) &&
+            !Compilation!.IsFileScopeLocalFunction(globalStatement)
+
+    private static func CreateParentBinder(parent: Binder, syntax: FunctionStatementSyntax) -> Binder {
+        let compilation = parent.Compilation!
+        if !compilation.IsSubmission {
+            return parent
+        }
+        let globalStatement: GlobalStatementSyntax = syntax.Parent else {
+            return parent
+        }
+        if !Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(globalStatement) {
+            return parent
+        }
+
+        var current: Binder? = parent
+        while let binder: Binder = current {
+            if binder is SubmissionBinder {
+                return parent
+            }
+            current = binder.ParentBinder
+        }
+
+        return SubmissionBinder(parent, compilation)
+    }
+
+    func GetMethodBodyBinder() -> MethodBinder {
+        if let existing: MethodBinder = _methodBodyBinder {
+            return existing
+        }
+
+        let method = if Compilation!.TryGetMethodSymbol(_syntax, out let cachedMethod) &&
+            cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false } completed {
+            completed
+        } else {
+            GetMethodSymbol()
+        }
+        let binder = _methodBodyBinder ?? MethodBinder(method, self)
+        _methodBodyBinder = binder
+        return binder
+    }
+}

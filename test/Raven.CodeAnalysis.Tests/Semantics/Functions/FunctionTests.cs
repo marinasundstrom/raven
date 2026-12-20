@@ -11,6 +11,33 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class FunctionTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("func F(value: int) -> int => value", false)]
+    [InlineData("func F(value: int) -> int => value", true)]
+    [InlineData("let n = F(1)\nfunc F(value: int) -> int => value", false)]
+    [InlineData("let n = F(1)\nfunc F(value: int) -> int => value", true)]
+    [InlineData("class C { func M() { func F(value: int) -> int => value } }", false)]
+    [InlineData("class C { func M() { func F(value: int) -> int => value } }", true)]
+    [InlineData("class C { class D { func M() { func F(value: int) -> int => value } } }", false)]
+    [InlineData("class C { class D { func M() { func F(value: int) -> int => value } } }", true)]
+    public void FunctionParameterSharesMethodContainer(string source, bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        var parameter = Assert.Single(method.Parameters);
+        Assert.NotNull(method.ContainingType);
+        Assert.Same(method, parameter.ContainingSymbol);
+        Assert.Same(method.ContainingType, parameter.ContainingType);
+        Assert.Same(method.ContainingNamespace, parameter.ContainingNamespace);
+        Assert.Same(parameter, model.GetDeclaredSymbol(declaration.ParameterList.Parameters[0]));
+    }
+
     [Fact]
     public void Function_WithDiscardParameters_BindsParameterSlots()
     {

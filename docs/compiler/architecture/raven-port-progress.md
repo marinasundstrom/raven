@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port function binding and preserve parameter ownership (2026-12-20)
+
+Both implementations bind function signatures, constraints, defaults and
+submission scopes. They pass the method’s containing type to parameter
+construction, scan modifiers together, reuse the body binder, and walk
+parameter nodes during accessibility checks without copying them to an
+array. Enumerating nodes preserves recovery when separators are missing.
+
+The .NET 11 baseline passed 331 cases. Six of eight new ownership cases
+failed before the fix. C# and the IL-verified hybrid passed identical sets
+of 339 focused and 7,452 parity cases. The hybrid ran Raven function and
+top-level binders, top-level statement binding and result inference with
+the C# block binder. Coverage included local and nested functions, namespace
+members, scripts, async signatures and parameter patterns. No standalone
+self-build or native neoCLR execution was performed.
+
 ## Port top-level binding and respect parameter shadowing at each use (2026-12-20)
 
 Both implementations use primary constructors, avoid capturing predicates

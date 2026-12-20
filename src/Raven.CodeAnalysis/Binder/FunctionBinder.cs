@@ -7,27 +7,15 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class FunctionBinder : Binder
+internal sealed class FunctionBinder(Binder parent, FunctionStatementSyntax syntax)
+    : Binder(CreateParentBinder(parent, syntax))
 {
-    private readonly FunctionStatementSyntax _syntax;
+    private readonly FunctionStatementSyntax _syntax = syntax;
     private MethodBinder? _methodBodyBinder;
     private SourceMethodSymbol? _methodSymbol;
 
-    public FunctionBinder(Binder parent, FunctionStatementSyntax syntax)
-        : base(CreateParentBinder(parent, syntax))
-    {
-        _syntax = syntax;
-    }
-
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
-    {
-        if (node == _syntax)
-        {
-            return GetMethodSymbol();
-        }
-
-        return base.BindDeclaredSymbol(node);
-    }
+        => node == _syntax ? GetMethodSymbol() : base.BindDeclaredSymbol(node);
 
     public MethodSymbol GetMethodSymbol()
     {
@@ -37,9 +25,8 @@ class FunctionBinder : Binder
             return _methodSymbol;
         }
 
-        var isNamespaceMember = IsNamespaceLevelFunctionMember(_syntax);
-
-        if (Compilation.TryGetMethodSymbol(_syntax, out var cachedMethod) &&
+        var compilation = Compilation;
+        if (compilation.TryGetMethodSymbol(_syntax, out var cachedMethod) &&
             cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false } cachedCompletedMethod)
         {
             _methodSymbol = cachedCompletedMethod;
@@ -52,37 +39,42 @@ class FunctionBinder : Binder
         if (container is null)
             throw new InvalidOperationException("Unable to resolve containing type for function declaration.");
 
-        var existingMethod = container
-            .GetMembers(_syntax.Identifier.ValueText)
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(m => m.DeclaringSyntaxReferences.Any(r => r.GetSyntax() == _syntax));
-
-        if (existingMethod is SourceMethodSymbol existingSource && !existingSource.IsSignatureSkeleton)
+        var name = _syntax.Identifier.ValueText;
+        var existingMethod = FindDeclaredMethod(container, name);
+        if (existingMethod is { IsSignatureSkeleton: false } existingSource)
         {
             _methodSymbol = existingSource;
-            Compilation.RegisterMethodSymbol(_syntax, _methodSymbol);
+            compilation.RegisterMethodSymbol(_syntax, _methodSymbol);
             ValidateNamespaceFunctionAccessibility(_methodSymbol);
             return _methodSymbol;
         }
 
-        var isAsync = _syntax.Modifiers.Any(m => m.Kind == SyntaxKind.AsyncKeyword);
-        var isExtern = _syntax.Modifiers.Any(m => m.Kind == SyntaxKind.ExternKeyword);
+        var isNamespaceMember = IsNamespaceLevelFunctionMember(_syntax);
+        var modifiers = _syntax.Modifiers;
+        var isAsync = false;
+        var isExtern = false;
+        var isFilePrivate = false;
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            var kind = modifiers[i].Kind;
+            isAsync |= kind == SyntaxKind.AsyncKeyword;
+            isExtern |= kind == SyntaxKind.ExternKeyword;
+            isFilePrivate |= kind == SyntaxKind.FileprivateKeyword;
+        }
 
         var inferredReturnType = isAsync
-            ? Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
-            : Compilation.GetSpecialType(SpecialType.System_Unit);
+            ? compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+            : compilation.GetSpecialType(SpecialType.System_Unit);
 
-        var isSubmissionFunction = Compilation.IsSubmission && _syntax.Parent is GlobalStatementSyntax;
+        var isSubmissionFunction = compilation.IsSubmission && _syntax.Parent is GlobalStatementSyntax;
         var accessibility = isSubmissionFunction
-            ? AccessibilityUtilities.DetermineAccessibility(_syntax.Modifiers, Accessibility.Public)
+            ? AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
             : isNamespaceMember
-                ? AccessibilityUtilities.DetermineAccessibility(_syntax.Modifiers, Accessibility.Internal)
+                ? AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal)
                 : Accessibility.Internal;
 
-        _methodSymbol = existingMethod is SourceMethodSymbol existingSkeleton
-            ? existingSkeleton
-            : new SourceMethodSymbol(
-                _syntax.Identifier.ValueText,
+        _methodSymbol = existingMethod ?? new SourceMethodSymbol(
+                name,
                 inferredReturnType,
                 [],
                 container,
@@ -97,7 +89,7 @@ class FunctionBinder : Binder
 
         TypeParameterInitializer.InitializeMethodTypeParameters(
             _methodSymbol,
-            (NamedTypeSymbol)container,
+            container,
             _syntax.TypeParameterList,
             _syntax.ConstraintClauses,
             _syntax.SyntaxTree,
@@ -119,9 +111,9 @@ class FunctionBinder : Binder
             (!IsValidAsyncReturnType(returnType) || returnType.TypeKind == TypeKind.Error))
         {
             var display = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            var suggestedReturnType = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, returnType);
+            var suggestedReturnType = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(compilation, returnType);
             _diagnostics.ReportAsyncReturnTypeMustBeTaskLike(display, suggestedReturnType, annotatedReturn.Type.GetLocation());
-            returnType = Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task);
+            returnType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task);
             hasInvalidAsyncReturnType = true;
         }
 
@@ -130,22 +122,25 @@ class FunctionBinder : Binder
         if (hasInvalidAsyncReturnType)
             _methodSymbol.MarkAsyncReturnTypeError();
 
-        if (isExtern && (_syntax.Body is not null || _syntax.ExpressionBody is not null))
+        var hasBody = _syntax.Body is not null || _syntax.ExpressionBody is not null;
+        if (isExtern && hasBody)
         {
-            _diagnostics.ReportExternMemberCannotHaveBody(_syntax.Identifier.ValueText, _syntax.Identifier.GetLocation());
+            _diagnostics.ReportExternMemberCannotHaveBody(name, _syntax.Identifier.GetLocation());
         }
 
-        var parameters = new List<SourceParameterSymbol>();
+        var syntaxParameters = _syntax.ParameterList.Parameters;
+        var parameters = new List<SourceParameterSymbol>(syntaxParameters.Count);
         var seenOptionalParameter = false;
-        foreach (var p in _syntax.ParameterList.Parameters)
+        foreach (var p in syntaxParameters)
         {
-            ParameterSyntaxUtilities.ValidatePatternContext(p, _syntax.Body is not null || _syntax.ExpressionBody is not null, _diagnostics);
+            var parameterName = p.Identifier.ValueText;
+            ParameterSyntaxUtilities.ValidatePatternContext(p, hasBody, _diagnostics);
             var typeSyntax = ParameterSyntaxUtilities.GetDeclaredTypeSyntax(p);
             if (typeSyntax is ByRefTypeSyntax &&
                 p.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword)
             {
                 _diagnostics.ReportParameterModifierCannotBeCombinedWithByRefType(
-                    p.Identifier.ValueText,
+                    parameterName,
                     p.RefKindKeyword.Text,
                     typeSyntax.GetLocation());
             }
@@ -156,9 +151,9 @@ class FunctionBinder : Binder
             if (typeSyntax is null)
             {
                 _diagnostics.ReportParameterTypeAnnotationRequired(
-                    p.Identifier.ValueText,
+                    parameterName,
                     p.Identifier.GetLocation());
-                type = Compilation.ErrorTypeSymbol;
+                type = compilation.ErrorTypeSymbol;
             }
             else
             {
@@ -173,7 +168,7 @@ class FunctionBinder : Binder
             {
                 _diagnostics.ReportParameterBindingKeywordNotAllowed(
                     p.BindingKeyword.Text,
-                    p.Identifier.ValueText,
+                    parameterName,
                     p.BindingKeyword.GetLocation());
             }
 
@@ -182,15 +177,15 @@ class FunctionBinder : Binder
             var defaultResult = ParameterDefaults.Process(
                 p,
                 type,
-                p.Identifier.ValueText,
+                parameterName,
                 _diagnostics,
                 ref seenOptionalParameter, context: this);
 
             type = VariadicParameters.Normalize(
-                Compilation,
+                compilation,
                 p,
                 type,
-                p.Identifier.ValueText,
+                parameterName,
                 _diagnostics,
                 out var isVarParams);
 
@@ -198,7 +193,7 @@ class FunctionBinder : Binder
                 ParameterSyntaxUtilities.GetParameterName(p, parameters.Count),
                 type,
                 _methodSymbol,
-                container.ContainingType,
+                container,
                 container.ContainingNamespace,
                 [p.Pattern?.GetLocation() ?? p.Identifier.GetLocation()],
                 [p.GetReference()],
@@ -216,12 +211,29 @@ class FunctionBinder : Binder
         ValidateNamespaceFunctionAccessibility(_methodSymbol);
 
         _methodSymbol.MarkSignatureBindingComplete();
-        Compilation.RegisterMethodSymbol(_syntax, _methodSymbol);
+        compilation.RegisterMethodSymbol(_syntax, _methodSymbol);
 
-        if (isNamespaceMember && _methodSymbol is SymbolBase sourceSymbol && _syntax.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.FileprivateKeyword))
-            sourceSymbol.MarkFileScoped(_syntax.SyntaxTree?.FilePath);
+        if (isNamespaceMember && isFilePrivate)
+            _methodSymbol.MarkFileScoped(_syntax.SyntaxTree?.FilePath);
 
         return _methodSymbol;
+    }
+
+    private SourceMethodSymbol? FindDeclaredMethod(NamedTypeSymbol container, string name)
+    {
+        foreach (var member in container.GetMembers(name))
+        {
+            if (member is not SourceMethodSymbol method)
+                continue;
+
+            foreach (var reference in method.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() == _syntax)
+                    return method;
+            }
+        }
+
+        return null;
     }
 
     private void ValidateNamespaceFunctionAccessibility(SourceMethodSymbol method)
@@ -250,11 +262,13 @@ class FunctionBinder : Binder
 
         // Match signature construction, which enumerates parameter nodes and
         // ignores recovery tokens that need not occupy separator slots.
-        var parameterSyntaxes = _syntax.ParameterList.Parameters.ToArray();
-        for (var i = 0; i < method.Parameters.Length; i++)
+        var parameters = method.Parameters;
+        var index = 0;
+        foreach (var parameterSyntax in _syntax.ParameterList.Parameters)
         {
-            var parameter = method.Parameters[i];
-            var parameterSyntax = parameterSyntaxes[i];
+            if (index >= parameters.Length)
+                break;
+            var parameter = parameters[index++];
             TypeMemberBinder.ValidateTypeAccessibility(
                 parameter.Type,
                 method.DeclaredAccessibility,
@@ -304,7 +318,7 @@ class FunctionBinder : Binder
 
     private NamedTypeSymbol? TryResolveTopLevelProgramContainer()
     {
-        if (_syntax.SyntaxTree.GetRoot() is not CompilationUnitSyntax compilationUnit)
+        if (_syntax.SyntaxTree?.GetRoot() is not CompilationUnitSyntax compilationUnit)
             return null;
 
         var bindableGlobals = Compilation.GetBindableGlobalStatements(compilationUnit);
@@ -370,6 +384,9 @@ class FunctionBinder : Binder
 
     public MethodBinder GetMethodBodyBinder()
     {
+        if (_methodBodyBinder is not null)
+            return _methodBodyBinder;
+
         var methodSymbol = Compilation.TryGetMethodSymbol(_syntax, out var cachedMethod) &&
             cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false }
                 ? cachedMethod

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Parameters of local functions now report the same `ContainingType` as
+  their declaring method, including functions inside nested types and
+  functions declared alongside top-level statements.
+
 - A top-level local named `args` now shadows the implicit command-line
   parameter after the declaration. Later references use the local’s type,
   and the compiler still reports the shadowing warning `RAV0168`.

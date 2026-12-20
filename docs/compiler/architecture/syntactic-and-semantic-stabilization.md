@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Function parameter ownership (2026-12-20)
+
+When the function binder completed a local function signature it passed
+the enclosing type’s parent as the parameter owner. A function inside
+`C.D` therefore reported `D` as its containing type but exposed `C` on
+its parameters. At top level the parameter could lose its type owner
+entirely.
+
+In both implementations the parameter’s `ContainingSymbol` is the declaring
+method. Its `ContainingType` and `ContainingNamespace` agree with that
+method. The same parameter instance is available through the method’s
+parameter list and `SemanticModel.GetDeclaredSymbol`, regardless of whether
+diagnostics have run.
+
 ## Top-level parameter shadowing (2026-12-20)
 
 After `let args = 42`, a type query could return `int` while a symbol query
