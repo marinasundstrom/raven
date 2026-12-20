@@ -2810,7 +2810,7 @@ public partial class SemanticModel
                             break;
 
                         var interfaceBinder = new InterfaceDeclarationBinder(parentBinder, interfaceSymbol, interfaceDecl);
-                        var interfaceList = ResolveInterfaceBaseTypes(interfaceDecl, interfaceSymbol, interfaceBinder);
+                        var interfaceList = ResolveInterfaceBaseTypes(interfaceDecl, interfaceBinder);
 
                         if (!interfaceList.IsDefaultOrEmpty)
                             interfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(interfaceSymbol.Interfaces, interfaceList));
@@ -3841,7 +3841,7 @@ public partial class SemanticModel
 
             var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
             var nestedInterfaceBinder = new InterfaceDeclarationBinder(classBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
+            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceBinder);
             if (!parentInterfaces.IsDefaultOrEmpty)
                 nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
 
@@ -4227,6 +4227,7 @@ public partial class SemanticModel
         var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
         var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
+        // SyntaxList creates red nodes on access. Reuse them across both binding passes.
         var members = interfaceDecl.Members.ToArray();
 
         foreach (var member in members)
@@ -4236,7 +4237,7 @@ public partial class SemanticModel
 
             var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
             var nestedInterfaceBinder = new InterfaceDeclarationBinder(interfaceBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
+            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceBinder);
 
             if (!parentInterfaces.IsDefaultOrEmpty)
                 nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
@@ -4254,54 +4255,6 @@ public partial class SemanticModel
         {
             switch (member)
             {
-                case MethodDeclarationSyntax methodDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                        CacheBinder(methodDecl, methodBinder);
-                        break;
-                    }
-                case OperatorDeclarationSyntax operatorDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var operatorBinder = memberBinder.BindOperatorDeclaration(operatorDecl);
-                        CacheBinder(operatorDecl, operatorBinder);
-                        break;
-                    }
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var conversionBinder = memberBinder.BindConversionOperatorDeclaration(conversionDecl);
-                        CacheBinder(conversionDecl, conversionBinder);
-                        break;
-                    }
-                case PropertyDeclarationSyntax propertyDecl:
-                    {
-                        var propertyBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = propertyBinder.BindPropertyDeclaration(propertyDecl);
-                        CacheBinder(propertyDecl, propertyBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case EventDeclarationSyntax eventDecl:
-                    {
-                        var eventBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = eventBinder.BindEventDeclaration(eventDecl);
-                        CacheBinder(eventDecl, eventBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case IndexerDeclarationSyntax indexerDecl:
-                    {
-                        var indexerBinder = new TypeMemberBinder(interfaceBinder, (NamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = indexerBinder.BindIndexerDeclaration(indexerDecl);
-                        CacheBinder(indexerDecl, indexerBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
                 case TypeDeclarationSyntax nestedType when nestedType is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
                     {
                         var nestedSymbol = GetDeclaredTypeSymbol(nestedType);
@@ -4334,6 +4287,9 @@ public partial class SemanticModel
                     }
                 case InterfaceDeclarationSyntax:
                     break;
+                default:
+                    RegisterInterfaceOrExtensionMember(member, interfaceBinder, null);
+                    break;
             }
         }
 
@@ -4345,104 +4301,72 @@ public partial class SemanticModel
     }
 
     private ImmutableArray<NamedTypeSymbol> ResolveInterfaceBaseTypes(
-        InterfaceDeclarationSyntax interfaceDecl,
-        NamedTypeSymbol interfaceSymbol,
-        Binder binder)
+        InterfaceDeclarationSyntax declaration, InterfaceDeclarationBinder binder)
     {
-        if (interfaceDecl.BaseList is null)
+        if (declaration.BaseList is not { } bases)
             return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        foreach (var t in interfaceDecl.BaseList.Types)
+        var symbol = binder.ContainingSymbol;
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>(bases.Types.Count);
+        foreach (var item in bases.Types)
         {
-            if (binder.TryBindNamedTypeFromTypeSyntax(t.Type, out var resolved, reportDiagnostics: true) &&
-                resolved is not null &&
-                resolved.TypeKind == TypeKind.Interface)
-            {
-                TypeMemberBinder.ValidateTypeAccessibility(
-                    resolved,
-                    interfaceSymbol.DeclaredAccessibility,
-                    interfaceSymbol.ContainingType,
-                    "type",
-                    interfaceSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    "base interface",
-                    binder.Diagnostics,
-                    t.Type.GetLocation());
+            if (!binder.TryBindNamedTypeFromTypeSyntax(item.Type, out var resolved, reportDiagnostics: true) ||
+                resolved is not { TypeKind: TypeKind.Interface })
+                continue;
 
-                if (binder is TypeDeclarationBinder typeDeclarationBinder)
-                    typeDeclarationBinder.ReportInvalidInheritedInterfaceType(interfaceDecl, t, resolved);
-                builder.Add(resolved);
-            }
+            TypeMemberBinder.ValidateTypeAccessibility(resolved, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "type", symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                "base interface", binder.Diagnostics, item.Type.GetLocation());
+            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved);
+            builder.Add(resolved);
         }
 
-        return builder.Count > 0
-            ? builder.ToImmutable()
-            : ImmutableArray<NamedTypeSymbol>.Empty;
+        return builder.DrainToImmutable();
     }
 
-    private void RegisterExtensionMembers(ExtensionDeclarationSyntax extensionDecl, ExtensionDeclarationBinder extensionBinder)
+    private void RegisterExtensionMembers(ExtensionDeclarationSyntax declaration, ExtensionDeclarationBinder binder)
     {
-        if (extensionBinder.ContainingSymbol is SourceNamedTypeSymbol extensionSymbol)
+        var receiver = declaration.ReceiverType;
+        if (binder.ContainingSymbol is SourceNamedTypeSymbol symbol)
+            symbol.SetExtensionReceiverType(binder.BindTypeSyntaxAndReport(receiver));
+
+        foreach (var member in declaration.Members)
+            RegisterInterfaceOrExtensionMember(member, binder, receiver);
+    }
+
+    private void RegisterInterfaceOrExtensionMember(MemberDeclarationSyntax member, TypeDeclarationBinder parent,
+        TypeSyntax? receiver)
+    {
+        var scope = new TypeMemberBinder(parent, parent.ContainingSymbol, receiver);
+        switch (member)
         {
-            var receiverType = extensionBinder.BindTypeSyntaxAndReport(extensionDecl.ReceiverType);
-            extensionSymbol.SetExtensionReceiverType(receiverType);
-        }
-
-        foreach (var member in extensionDecl.Members)
-        {
-            switch (member)
-            {
-                case MethodDeclarationSyntax methodDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                        CacheBinder(methodDecl, methodBinder);
-                        break;
-                    }
-
-                case OperatorDeclarationSyntax operatorDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var operatorBinder = memberBinder.BindOperatorDeclaration(operatorDecl);
-                        CacheBinder(operatorDecl, operatorBinder);
-                        break;
-                    }
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var conversionBinder = memberBinder.BindConversionOperatorDeclaration(conversionDecl);
-                        CacheBinder(conversionDecl, conversionBinder);
-                        break;
-                    }
-
-                case PropertyDeclarationSyntax propertyDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindPropertyDeclaration(propertyDecl);
-                        CacheBinder(propertyDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case IndexerDeclarationSyntax indexerDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindIndexerDeclaration(indexerDecl);
-                        CacheBinder(indexerDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case EventDeclarationSyntax eventDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (NamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindEventDeclaration(eventDecl);
-                        CacheBinder(eventDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-            }
+            case MethodDeclarationSyntax method:
+                CacheBinder(method, scope.BindMethodDeclaration(method));
+                break;
+            case OperatorDeclarationSyntax op:
+                CacheBinder(op, scope.BindOperatorDeclaration(op));
+                break;
+            case ConversionOperatorDeclarationSyntax conversion:
+                CacheBinder(conversion, scope.BindConversionOperatorDeclaration(conversion));
+                break;
+            case PropertyDeclarationSyntax property:
+                var propertyBinders = scope.BindPropertyDeclaration(property);
+                CacheBinder(property, scope);
+                foreach (var pair in propertyBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
+            case IndexerDeclarationSyntax indexer:
+                var indexerBinders = scope.BindIndexerDeclaration(indexer);
+                CacheBinder(indexer, scope);
+                foreach (var pair in indexerBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
+            case EventDeclarationSyntax evt:
+                var eventBinders = scope.BindEventDeclaration(evt);
+                CacheBinder(evt, scope);
+                foreach (var pair in eventBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
         }
     }
 

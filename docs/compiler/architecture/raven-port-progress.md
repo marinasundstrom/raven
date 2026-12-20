@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port extension member registration and interface base resolution (2026-12-20)
+
+Interface and extension declarations share the dispatch for methods,
+operators, conversions, properties, indexers and events. Each member keeps
+its own binder. Only extensions pass receiver syntax. Interface base lookup
+uses the declaration binder for the containing symbol and validates inherited
+types before publishing them. The C# interface traversal still owns nested
+type registration and materializes members once for both passes.
+
+On .NET 11 the baseline, updated C# compiler and IL-verified Raven hybrid
+passed identical sets of 153 extension and 125 adjacent cases. The two
+updated builds also matched on 7,494 parity cases. The hybrid routed all
+three ported methods. This does not establish standalone or native neoCLR
+execution.
+
 ## Port partial member diagnostics and check nested declarations (2026-12-20)
 
 The port includes main through f614afb2f. Both sources now check partial

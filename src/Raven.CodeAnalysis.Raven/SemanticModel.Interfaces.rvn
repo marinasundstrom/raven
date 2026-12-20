@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -98,5 +99,34 @@ public open partial class SemanticModel {
         }
 
         return null
+    }
+
+    private func ResolveInterfaceBaseTypes(declaration: InterfaceDeclarationSyntax,
+        binder: InterfaceDeclarationBinder) -> ImmutableArray<NamedTypeSymbol> {
+        let bases: BaseListSyntax = declaration.BaseList else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let symbol = binder.ContainingSymbol
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>(bases.Types.Count)
+        for item in bases.Types {
+            if !binder.TryBindNamedTypeFromTypeSyntax(item.Type, out let candidate, reportDiagnostics: true) {
+                continue
+            }
+            let resolved: NamedTypeSymbol = candidate else {
+                continue
+            }
+            if resolved.TypeKind != TypeKind.Interface {
+                continue
+            }
+
+            TypeMemberBinder.ValidateTypeAccessibility(resolved, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "type", symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                "base interface", binder.Diagnostics, item.Type.GetLocation())
+            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved)
+            builder.Add(resolved)
+        }
+
+        return builder.DrainToImmutable()
     }
 }
