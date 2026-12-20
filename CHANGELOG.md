@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed shorthand property overrides bypassing checks for missing, nonvirtual
+  or final accessors. The semantic model now links implicit overrides to their
+  base accessors and preserves shorthand interface accessor identity on rebind.
+
 - Fixed partial properties allocating an extra backing field. The implementation
   now determines storage in either declaration order.
 

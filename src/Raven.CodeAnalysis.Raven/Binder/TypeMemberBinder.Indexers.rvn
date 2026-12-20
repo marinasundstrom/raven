@@ -204,20 +204,7 @@ internal open partial class TypeMemberBinder {
 
         var overridden: PropertySymbol? = null
         if isOverride {
-            let candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
-                isStatic, true, signature, readOnlyOverride: hasGetter && !hasSetter)
-            if candidate is null || hasGetter && candidate is not PropertySymbol { GetMethod: { IsVirtual: true } } {
-                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, "Item", "indexer", location)
-            } else if hasGetter && candidate is PropertySymbol { GetMethod: { IsFinal: true } } sealedGetter {
-                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, "Item", sealedGetter.Name, location)
-            } else if hasSetter && candidate is not PropertySymbol { SetMethod: { IsVirtual: true } } {
-                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, "Item", "indexer", location)
-            } else if hasSetter && candidate is PropertySymbol { SetMethod: { IsFinal: true } } sealedSetter {
-                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, "Item", sealedSetter.Name, location)
-            } else {
-                overridden = candidate
-            }
-
+            overridden = ResolvePropertyOverride("Item", propertyType, isStatic, true, signature, hasGetter, hasSetter, location)
             isVirtual = overridden is not null
             isSealed = isSealed && isVirtual
         } else if explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier {

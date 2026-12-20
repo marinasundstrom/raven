@@ -334,87 +334,34 @@ internal partial class TypeMemberBinder : Binder
         };
 
         var hasAutoAccessorList = !isPartial && !hasBody && propertyDecl.AccessorList is { IsMissing: false };
-        var usesFieldKeyword = PropertyDeclarationFacts.UsesField(propertyDecl);
-        var hasNoDeclaredAccessorList = propertyDecl.AccessorList is null || propertyDecl.AccessorList.IsMissing;
-        var isPrivateInitializerOnlyStoredProperty =
-            sourcePropertySymbol is not null &&
-            propertyAccessibility == Accessibility.Private &&
-            propertyDecl.ExpressionBody is null &&
-            hasNoDeclaredAccessorList &&
-            !isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface;
-
-        // Non-private property with no accessor list and no expression body: treat as implicit auto-property.
-        // Synthesizes a backing field + getter (and setter for var) so that init/constructor assignments work.
-        var isImplicitAutoProperty =
-            sourcePropertySymbol is not null &&
-            hasNoDeclaredAccessorList &&
-            propertyDecl.ExpressionBody is null &&
-            !isPrivateInitializerOnlyStoredProperty &&
-            !isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface;
-        var isImplicitInterfaceContractProperty =
-            sourcePropertySymbol is not null &&
-            hasNoDeclaredAccessorList &&
-            propertyDecl.ExpressionBody is null &&
-            _containingType.TypeKind == TypeKind.Interface;
-
-        // Abstract accessors declare a contract; they never own instance storage.
-        if (!isAbstract && !isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface &&
-            sourcePropertySymbol is not null &&
-            (hasAutoAccessorList || usesFieldKeyword || isPrivateInitializerOnlyStoredProperty || isImplicitAutoProperty))
+        var shorthand = sourcePropertySymbol is not null && !isExtensionContainer &&
+            propertyDecl.ExpressionBody is null && propertyDecl.AccessorList is null or { IsMissing: true };
+        var isImplicitInterfaceContractProperty = shorthand && _containingType.TypeKind == TypeKind.Interface;
+        var implicitStorage = shorthand && !isImplicitInterfaceContractProperty;
+        var fieldOnly = implicitStorage && propertyAccessibility == Accessibility.Private;
+        var hasGetter = propertyDecl.ExpressionBody is not null || shorthand && !fieldOnly;
+        var hasSetAccessor = false;
+        var hasInitAccessor = false;
+        if (propertyDecl.AccessorList is { } list)
         {
-            propertyType = EnsureTypeValidForField(propertyType, propertyTypeSyntax.GetLocation());
-
-            var isMutableBackingField = (isPrivateInitializerOnlyStoredProperty || isImplicitAutoProperty)
-                ? declaredMutable != false
-                // Get-only and init-only auto-properties have readonly storage,
-                // matching C# metadata. Accessor bodies using `field` may mutate
-                // their storage even without an ordinary setter.
-                : !hasAutoAccessorList || propertyDecl.AccessorList!.Accessors.Any(
-                    accessor => accessor.Kind == SyntaxKind.SetAccessorDeclaration);
-            var fieldName = isPrivateInitializerOnlyStoredProperty
-                ? propertySymbol.Name
-                : $"<{propertySymbol.Name}>k__BackingField";
-
-            // Stored properties keep one field identity across repeated binding, including private storage.
-            var backingField = sourcePropertySymbol.BackingField ?? new SourceFieldSymbol(
-                fieldName,
-                propertyType,
-                isStatic: isStatic,
-                isMutable: isMutableBackingField,
-                isConst: false,
-                constantValue: null,
-                _containingType,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [propertyDecl.GetLocation()],
-                [propertyDecl.GetReference()],
-                initializer: initializer,
-                declaredAccessibility: Accessibility.Private);
-
-            // Preserve field identity while completing the initializer after forward members bind.
-            // A provisional error from an earlier declaration pass must not become emitted storage.
-            backingField.SetInitializer(initializer);
-            sourcePropertySymbol?.SetBackingField(backingField);
-
-            if (isPrivateInitializerOnlyStoredProperty)
+            foreach (var accessor in list.Accessors)
             {
-                sourcePropertySymbol.MarkEmitAsFieldOnly();
-            }
-            else if (hasAutoAccessorList || isImplicitAutoProperty)
-            {
-                sourcePropertySymbol.MarkSynthesizedBackingFieldAccessors();
+                hasGetter |= accessor.Kind == SyntaxKind.GetAccessorDeclaration;
+                hasSetAccessor |= accessor.Kind == SyntaxKind.SetAccessorDeclaration;
+                hasInitAccessor |= accessor.Kind == SyntaxKind.InitAccessorDeclaration;
             }
         }
 
-        var hasExpressionBody = propertyDecl.ExpressionBody is not null;
-        var hasGetter = propertyDecl.AccessorList?.Accessors.Any(a => a.Kind == SyntaxKind.GetAccessorDeclaration) ?? hasExpressionBody;
-        var hasSetter = propertyDecl.AccessorList?.Accessors.Any(a =>
-            a.Kind == SyntaxKind.SetAccessorDeclaration ||
-            a.Kind == SyntaxKind.InitAccessorDeclaration) ?? false;
-        var hasStorageInitializer = propertyDecl.Initializer is not null;
+        var hasSetter = hasSetAccessor || hasInitAccessor || shorthand && declaredMutable == true;
+        if (!isAbstract && !isExtensionContainer && _containingType.TypeKind != TypeKind.Interface &&
+            sourcePropertySymbol is not null &&
+            (hasAutoAccessorList || implicitStorage || PropertyDeclarationFacts.UsesField(propertyDecl)))
+        {
+            propertyType = BindPropertyStorage(sourcePropertySymbol, propertyDecl, propertyType, initializer,
+                fieldOnly, implicitStorage, hasAutoAccessorList, declaredMutable != false, hasSetAccessor);
+            hasGetter = true;
+        }
+
         if (propertyDecl.BindingKeyword.Kind == SyntaxKind.None)
         {
             _diagnostics.ReportPropertyDeclarationRequiresBindingKeyword(
@@ -422,88 +369,32 @@ internal partial class TypeMemberBinder : Binder
                 propertyDecl.Identifier.GetLocation());
         }
 
-        if (declaredMutable == true && !hasSetter && !hasStorageInitializer &&
-            !isImplicitAutoProperty && !isPrivateInitializerOnlyStoredProperty)
+        if (declaredMutable == true && !hasSetter && propertyDecl.Initializer is null)
         {
             _diagnostics.ReportVarPropertyRequiresWritableShape(
                 propertyName,
                 propertyDecl.BindingKeyword.GetLocation());
         }
 
-        MethodSymbol? overriddenGetter = null;
-        MethodSymbol? overriddenSetter = null;
-
+        PropertySymbol? overridden = null;
         if (isOverride)
         {
-            var candidate = FindPropertyOverrideCandidate(
-                SemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
-                parameters: [], readOnlyOverride: hasGetter && !hasSetter);
-            bool overrideValid = true;
-
-            if (candidate is null)
-            {
-                _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                overrideValid = false;
-            }
-            else
-            {
-                if (hasGetter)
-                {
-                    if (candidate.GetMethod is null || !candidate.GetMethod.IsVirtual)
-                    {
-                        _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else if (candidate.GetMethod.IsFinal)
-                    {
-                        _diagnostics.ReportCannotOverrideSealedMember(propertyName, candidate.Name, identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else
-                    {
-                        overriddenGetter = candidate.GetMethod;
-                    }
-                }
-
-                if (overrideValid && hasSetter)
-                {
-                    if (candidate.SetMethod is null || !candidate.SetMethod.IsVirtual)
-                    {
-                        _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else if (candidate.SetMethod.IsFinal)
-                    {
-                        _diagnostics.ReportCannotOverrideSealedMember(propertyName, candidate.Name, identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else
-                    {
-                        overriddenSetter = candidate.SetMethod;
-                    }
-                }
-            }
-
-            if (!overrideValid)
-            {
-                isOverride = false;
-                isVirtual = false;
-                isSealed = false;
-            }
-            else
-            {
-                isVirtual = true;
-            }
+            overridden = ResolvePropertyOverride(propertyName, propertyType, isStatic, false, [],
+                hasGetter, hasSetter, identifierToken.GetLocation());
+            isOverride = isVirtual = overridden is not null;
+            isSealed &= isOverride;
         }
-
-        if (explicitInterfaceType is null && !isOverride && !isExtensionContainer)
+        else if (explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier)
         {
-            var hiddenMember = FindPropertyOverrideCandidate(
+            var hidden = FindPropertyOverrideCandidate(
                 SemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
                 parameters: []);
-            ReportMemberHidingIfNeeded(hiddenMember, propertyName, hasNewModifier, identifierToken.GetLocation());
+            if (hidden is not null && AccessibilityUtilities.IsAccessible(hidden, _containingType))
+                ReportMemberHidingIfNeeded(hidden, propertyName, hasNewModifier, identifierToken.GetLocation());
         }
 
+        var overriddenGetter = overridden?.GetMethod;
+        var overriddenSetter = overridden?.SetMethod;
         var duplicateProperty = _containingType.GetMembers(propertyName)
             .OfType<PropertySymbol>()
             .FirstOrDefault(p =>
@@ -780,25 +671,8 @@ internal partial class TypeMemberBinder : Binder
                 explicitInterfaceType is null)
             {
                 // Preserve property contract defaults when explicit accessors only declare writable access.
-                var implicitGetter = new SourceMethodSymbol(
-                    "get_" + propertyName,
-                    propertyType,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    [],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertyGet,
-                    isAsync: false,
-                    isVirtual: isVirtual,
-                    isOverride: isOverride,
-                    isSealed: isSealed,
-                    isAbstract: false,
-                    declaredAccessibility: propertyAccessibility);
-                implicitGetter.SetParameters([]);
-                getMethod = implicitGetter;
+                getMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertyGet, propertyType,
+                    null, overriddenGetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
                 getterAccessibility ??= propertyAccessibility;
             }
 
@@ -952,128 +826,15 @@ internal partial class TypeMemberBinder : Binder
 
             getMethod = methodSymbol;
         }
-        else if (isImplicitAutoProperty && sourcePropertySymbol is
-        { GetMethod: SourceMethodSymbol { IsSignatureSkeleton: false } existingGetter } &&
-            existingGetter.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            sourcePropertySymbol.SetMethod is null or SourceMethodSymbol { IsSignatureSkeleton: false })
+        else if (shorthand && !fieldOnly && sourcePropertySymbol is not null)
         {
-            // A declaration may be revisited for diagnostics, semantic queries and emission.
-            // Keep its completed accessor/parameter identities: recreating a setter registers
-            // an empty signature before SetParameters and leaks another member into the type.
-            getMethod = existingGetter;
-            setMethod = (SourceMethodSymbol?)sourcePropertySymbol.SetMethod;
-        }
-        else if (isImplicitAutoProperty)
-        {
-            // Synthesize getter (and setter for var) with no declaring syntax references.
-            // MethodBodyGenerator detects BackingField and emits ldarg.0/ldfld/ret (or stfld/ret) automatically.
-            var getterName = "get_" + propertyName;
-            var getterSymbol = new SourceMethodSymbol(
-                getterName,
-                propertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                propertySymbol,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [],
-                [],
-                isStatic: isStatic,
-                methodKind: MethodKind.PropertyGet,
-                isAsync: false,
-                isVirtual: isVirtual,
-                isOverride: isOverride,
-                isSealed: isSealed,
-                isAbstract: isAbstract,
-                declaredAccessibility: propertyAccessibility);
-            getterSymbol.SetParameters([]);
-            getMethod = getterSymbol;
-
+            var contract = isImplicitInterfaceContractProperty ? propertyDecl : null;
+            getMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertyGet, propertyType,
+                contract, overriddenGetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
             if (declaredMutable == true)
             {
-                var setterName = "set_" + propertyName;
-                var setterSymbol = new SourceMethodSymbol(
-                    setterName,
-                    Compilation.GetSpecialType(SpecialType.System_Unit),
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    [],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertySet,
-                    isAsync: false,
-                    isVirtual: isVirtual,
-                    isOverride: isOverride,
-                    isSealed: isSealed,
-                    isAbstract: isAbstract,
-                    declaredAccessibility: propertyAccessibility);
-                var valueParam = new SourceParameterSymbol(
-                    "value",
-                    propertyType,
-                    setterSymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    []);
-                setterSymbol.SetParameters([valueParam]);
-                setMethod = setterSymbol;
-            }
-        }
-        else if (isImplicitInterfaceContractProperty)
-        {
-            // A shorthand interface property is a contract, not a stored property.
-            // Preserve that contract in metadata by synthesizing abstract accessors.
-            var getterSymbol = new SourceMethodSymbol(
-                "get_" + propertyName,
-                propertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                propertySymbol,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [propertyDecl.GetLocation()],
-                [propertyDecl.GetReference()],
-                isStatic: isStatic,
-                methodKind: MethodKind.PropertyGet,
-                isAsync: false,
-                isVirtual: true,
-                isOverride: false,
-                isSealed: false,
-                isAbstract: true,
-                declaredAccessibility: propertyAccessibility);
-            getterSymbol.SetParameters([]);
-            getMethod = getterSymbol;
-
-            if (declaredMutable == true)
-            {
-                var setterSymbol = new SourceMethodSymbol(
-                    "set_" + propertyName,
-                    Compilation.GetSpecialType(SpecialType.System_Unit),
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [propertyDecl.GetLocation()],
-                    [propertyDecl.GetReference()],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertySet,
-                    isAsync: false,
-                    isVirtual: true,
-                    isOverride: false,
-                    isSealed: false,
-                    isAbstract: true,
-                    declaredAccessibility: propertyAccessibility);
-                setterSymbol.SetParameters([
-                    new SourceParameterSymbol(
-                        "value",
-                        propertyType,
-                        setterSymbol,
-                        _containingType,
-                        CurrentNamespace!.AsSourceNamespace(),
-                        [propertyDecl.GetLocation()],
-                        [propertyDecl.GetReference()])
-                ]);
-                setMethod = setterSymbol;
+                setMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertySet, propertyType,
+                    contract, overriddenSetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
             }
         }
 

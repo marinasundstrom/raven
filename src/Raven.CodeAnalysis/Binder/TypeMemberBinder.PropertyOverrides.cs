@@ -4,6 +4,26 @@ namespace Raven.CodeAnalysis;
 
 internal partial class TypeMemberBinder
 {
+    private PropertySymbol? ResolvePropertyOverride(string name, TypeSymbol propertyType, bool isStatic,
+        bool isIndexer, (TypeSymbol type, RefKind refKind)[] signature, bool hasGetter, bool hasSetter, Location location)
+    {
+        var kind = isIndexer ? "indexer" : "property";
+        var candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, name, propertyType,
+            isStatic, isIndexer, signature, readOnlyOverride: hasGetter && !hasSetter);
+        if (candidate is null || hasGetter && candidate.GetMethod is not { IsVirtual: true })
+            _diagnostics.ReportOverrideMemberNotFound(name, kind, location);
+        else if (hasGetter && candidate.GetMethod is { IsFinal: true })
+            _diagnostics.ReportCannotOverrideSealedMember(name, candidate.Name, location);
+        else if (hasSetter && candidate.SetMethod is not { IsVirtual: true })
+            _diagnostics.ReportOverrideMemberNotFound(name, kind, location);
+        else if (hasSetter && candidate.SetMethod is { IsFinal: true })
+            _diagnostics.ReportCannotOverrideSealedMember(name, candidate.Name, location);
+        else
+            return candidate;
+
+        return null;
+    }
+
     internal static PropertySymbol? FindPropertyOverrideCandidate(
         SemanticModel model, NamedTypeSymbol? baseType, string name, TypeSymbol propertyType,
         bool isStatic, bool isIndexer, (TypeSymbol type, RefKind refKind)[] parameters, bool readOnlyOverride = false)

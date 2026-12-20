@@ -232,19 +232,7 @@ internal partial class TypeMemberBinder
         PropertySymbol? overridden = null;
         if (isOverride)
         {
-            var candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
-                isStatic, true, signature, readOnlyOverride: hasGetter && !hasSetter);
-            if (candidate is null || hasGetter && candidate.GetMethod is not { IsVirtual: true })
-                _diagnostics.ReportOverrideMemberNotFound("Item", "indexer", location);
-            else if (hasGetter && candidate.GetMethod is { IsFinal: true })
-                _diagnostics.ReportCannotOverrideSealedMember("Item", candidate.Name, location);
-            else if (hasSetter && candidate.SetMethod is not { IsVirtual: true })
-                _diagnostics.ReportOverrideMemberNotFound("Item", "indexer", location);
-            else if (hasSetter && candidate.SetMethod is { IsFinal: true })
-                _diagnostics.ReportCannotOverrideSealedMember("Item", candidate.Name, location);
-            else
-                overridden = candidate;
-
+            overridden = ResolvePropertyOverride("Item", propertyType, isStatic, true, signature, hasGetter, hasSetter, location);
             isVirtual = overridden is not null;
             isSealed &= isVirtual;
         }

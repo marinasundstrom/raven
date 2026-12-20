@@ -3,6 +3,27 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 
 internal open partial class TypeMemberBinder {
+    private func ResolvePropertyOverride(name: string, propertyType: TypeSymbol, isStatic: bool,
+        isIndexer: bool, signature: (type: TypeSymbol, refKind: RefKind)[], hasGetter: bool, hasSetter: bool,
+        location: Location) -> PropertySymbol? {
+        let kind = if isIndexer then "indexer" else "property"
+        let candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, name, propertyType,
+            isStatic, isIndexer, signature, readOnlyOverride: hasGetter && !hasSetter)
+        if candidate is null || hasGetter && candidate is not PropertySymbol { GetMethod: { IsVirtual: true } } {
+            DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, name, kind, location)
+        } else if hasGetter && candidate is PropertySymbol { GetMethod: { IsFinal: true } } sealedGetter {
+            DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, name, sealedGetter.Name, location)
+        } else if hasSetter && candidate is not PropertySymbol { SetMethod: { IsVirtual: true } } {
+            DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, name, kind, location)
+        } else if hasSetter && candidate is PropertySymbol { SetMethod: { IsFinal: true } } sealedSetter {
+            DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, name, sealedSetter.Name, location)
+        } else {
+            return candidate
+        }
+
+        return null
+    }
+
     internal static func FindPropertyOverrideCandidate(model: SemanticModel, baseType: NamedTypeSymbol?,
         name: string, propertyType: TypeSymbol, isStatic: bool, isIndexer: bool,
         parameters: (type: TypeSymbol, refKind: RefKind)[], readOnlyOverride: bool = false) -> PropertySymbol? {

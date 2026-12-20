@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port property storage, implicit accessors and override validation (2026-12-20)
+
+Both implementations preserve completed shorthand accessors on rebind
+and reuse the backing field while completing forward initializers. Properties
+and indexers share override validation. Shorthand getters and setters now
+require matching virtual slots and retain the overridden methods. Failed
+overrides skip hiding diagnostics. The main property declaration entry point
+and explicit accessor bodies still need translation.
+
+All 216 focused baseline cases passed. Six added tests failed before the
+fix. The C# and hybrid .NET 11 hosts passed the same 240 focused and 7,447
+parity cases. The hybrid host routed BindPropertyStorage,
+BindImplicitPropertyAccessor and ResolvePropertyOverride to IL-verified
+Raven code. Coverage includes .NET execution and neoCLR symbol checks.
+No native neoCLR execution or standalone self-build was performed.
+
 ## Port partial property binding helpers and fix duplicate storage (2026-12-20)
 
 C# and Raven now find the other part before binding accessors, reuse the

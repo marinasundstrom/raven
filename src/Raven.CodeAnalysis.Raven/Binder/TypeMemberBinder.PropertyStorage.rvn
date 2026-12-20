@@ -1,0 +1,75 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func BindImplicitPropertyAccessor(owner: SourcePropertySymbol, kind: MethodKind, propertyType: TypeSymbol,
+        contract: PropertyDeclarationSyntax?, inherited: MethodSymbol?, isVirtual: bool, isSealed: bool,
+        isAbstract: bool, accessibility: Accessibility) -> SourceMethodSymbol {
+        let getter = kind == MethodKind.PropertyGet
+        let previous = if getter then owner.GetMethod else owner.SetMethod
+        if let existing: SourceMethodSymbol = previous {
+            if !existing.IsSignatureSkeleton && existing.MethodKind == kind {
+                return existing
+            }
+        }
+
+        // Interface accessors refer to their declaration. Stored accessors have no syntax of their own.
+        let locations: Location[] = if let declaration: PropertyDeclarationSyntax = contract {
+            [declaration.GetLocation()]
+        } else {
+            []
+        }
+        let references: SyntaxReference[] = if let declaration: PropertyDeclarationSyntax = contract {
+            [declaration.GetReference()]
+        } else {
+            []
+        }
+        let sourceNamespace = NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace)
+        let method = SourceMethodSymbol((if getter then "get_" else "set_") + owner.Name,
+            if getter then propertyType else Compilation!.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, owner, _containingType, sourceNamespace, locations, references,
+            isStatic: owner.IsStatic, methodKind: kind, isVirtual: isVirtual || contract is not null,
+            isOverride: inherited is not null, isSealed: isSealed && contract is null,
+            isAbstract: isAbstract || contract is not null, declaredAccessibility: accessibility)
+        if !getter {
+            let value = SourceParameterSymbol("value", propertyType, method, _containingType,
+                sourceNamespace, locations, references)
+            method.SetParameters(ImmutableArray.Create<SourceParameterSymbol>(value))
+        }
+
+        if let parent: MethodSymbol = inherited {
+            method.SetOverriddenMethod(parent)
+        }
+
+        return method
+    }
+
+    private func BindPropertyStorage(owner: SourcePropertySymbol, declaration: PropertyDeclarationSyntax,
+        type: TypeSymbol, initializer: BoundExpression?, fieldOnly: bool, implicitStorage: bool, autoAccessors: bool,
+        mutable: bool, hasSetAccessor: bool) -> TypeSymbol {
+        let fieldType = EnsureTypeValidForField(type, declaration.Type.Type.GetLocation())
+        if let existing: SourceFieldSymbol = owner.BackingField {
+            // Rebinding can complete an initializer that referenced a later member.
+            existing.SetInitializer(initializer)
+        } else {
+            // Init-only and getter-only auto-properties use readonly storage. Custom bodies may write field.
+            let writable = if fieldOnly || implicitStorage then mutable else !autoAccessors || hasSetAccessor
+            let name = if fieldOnly then owner.Name else "<" + owner.Name + ">k__BackingField"
+            let backingField = SourceFieldSymbol(name, fieldType, owner.IsStatic, writable, false, null,
+                _containingType, _containingType, NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+                [declaration.GetLocation()], [declaration.GetReference()], initializer, Accessibility.Private)
+            owner.SetBackingField(backingField)
+        }
+
+        if fieldOnly {
+            owner.MarkEmitAsFieldOnly()
+        } else if autoAccessors || implicitStorage {
+            owner.MarkSynthesizedBackingFieldAccessors()
+        }
+
+        return fieldType
+    }
+}

@@ -10,6 +10,13 @@ contract, while storage is an implementation detail.
 * Accessors may be omitted when the declaration contract fully defines the
   intended surface.
 
+A shorthand interface property declares an abstract getter for `val` and
+abstract get and set accessors for `var`. It has no backing storage.
+A shorthand property marked `override` must match an overridable base
+accessor for each accessor it supplies. For example, `override var Value: int`
+requires both a virtual getter and a virtual setter. See
+[override rules](inheritance-and-partial-types.md) for getter-only covariance.
+
 `val` may declare `set`/`init` accessors. A `set` accessor on `val` must
 be less accessible than the getter; otherwise Raven reports `RAV0910`.
 Within a scope where that setter is accessible, assignment, compound assignment and
