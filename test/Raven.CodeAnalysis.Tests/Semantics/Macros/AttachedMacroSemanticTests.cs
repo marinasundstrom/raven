@@ -239,6 +239,7 @@ public sealed class AttachedMacroSemanticTests : CompilationTestBase
         var expansion = model.GetMacroExpansion(attribute);
 
         Assert.NotNull(expansion);
+        Assert.Same(expansion, model.GetMacroExpansion(attribute));
         var member = Assert.Single(expansion!.IntroducedMembers);
         Assert.IsType<MethodDeclarationSyntax>(member);
         Assert.Equal("GeneratedMarker", ((MethodDeclarationSyntax)member).Identifier.ValueText);

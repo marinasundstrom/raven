@@ -9,7 +9,10 @@ import System.Threading.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 
-public open partial class SemanticModel {
+public open partial class SemanticModel : NamespaceMacroModel {
+    private readonly field _macroExpansionCache =
+        ConcurrentDictionary<SyntaxNode, ImmutableDictionary<AttributeSyntax, MacroExpansionResult?>>()
+
     private readonly field _freestandingMacroExpansionCache = ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>()
 
     private readonly field _macroReplacementSyntaxMap = ConcurrentDictionary<SyntaxNode, SyntaxNode>()
@@ -21,6 +24,32 @@ public open partial class SemanticModel {
     private field _diagnostics: IImmutableList<Diagnostic>?
 
     private field _documentDiagnostics: IImmutableList<Diagnostic>?
+
+    func GetMacroExpansion(attribute: AttributeSyntax,
+        cancellationToken: CancellationToken = default) -> MacroExpansionResult? {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        ArgumentNullException.ThrowIfNull(attribute, nameof(attribute))
+        if !attribute.IsMacroAttribute() {
+            return null
+        }
+        let target: SyntaxNode = TryGetMacroTarget(attribute) else {
+            return null
+        }
+
+        let expansions = _macroExpansionCache.GetOrAdd(target, static func(syntax, state) =>
+            MacroExpansionService.ExpandAttachedMacros(
+                SemanticModelMacroExpansionServices(state.Model.Compilation, state.Model),
+                syntax, state.Model._declarationDiagnostics, state.Token),
+            (Model: self, Token: cancellationToken))
+        return if expansions.TryGetValue(attribute, out let expansion) then expansion else null
+    }
+
+    private static func TryGetMacroTarget(attribute: AttributeSyntax) -> SyntaxNode? =>
+        attribute.Parent?.Parent match {
+            AttributeListSyntax { Parent: SyntaxNode parent } => parent
+            SyntaxNode parent => parent
+            _ => null
+        }
 
     func GetMacroExpansion(expression: FreestandingMacroExpressionSyntax,
         cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? =>

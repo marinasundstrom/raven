@@ -1,12 +1,14 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 import System.Linq.*
+import System.Threading.*
 import Raven.CodeAnalysis.Syntax.*
 
-public open partial class Compilation {
+public open partial class Compilation : NamespaceExpansionSource {
     private readonly field _semanticModels: SemanticModelStore<SemanticModel>
 
     func GetSemanticModel(syntaxTree: SyntaxTree) -> SemanticModel {
@@ -83,6 +85,13 @@ public open partial class Compilation {
         ArgumentNullException.ThrowIfNull(semanticModel, nameof(semanticModel))
         _semanticModels.RegisterGenerated(syntaxTree, semanticModel)
     }
+
+    internal func GetEffectiveNamespaceMembers(containerNode: SyntaxNode,
+        cancellationToken: CancellationToken = default) -> IEnumerable<SyntaxNode> =>
+        NamespaceExpansion.Enumerate(self, containerNode, cancellationToken)
+
+    func NamespaceExpansionSource.GetNamespaceMacroModel(tree: SyntaxTree) -> NamespaceMacroModel =>
+        GetSemanticModel(tree)
 
     private func EnsureSemanticModelsCreated() =>
         _semanticModels.EnsureCreated(Options.PerformanceInstrumentation.Setup)

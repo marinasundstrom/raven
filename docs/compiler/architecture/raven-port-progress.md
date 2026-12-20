@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect attached macro queries and namespace expansion (2026-12-20)
+
+Use one expansion map per target declaration with a static factory and
+explicit state. Implement the namespace model and expansion source
+contracts so enumeration resolves through the owning compilation.
+The attached plugin test checks that repeated queries reuse the result.
+
+On .NET 11, 56 focused C# tests passed. A temporary hybrid with 19
+redirected methods passed IL verification and 193 macro and namespace
+tests. The strengthened attached cache assertion also passed in a
+separate hybrid run. The harness supplied C# storage and the namespace
+iterator. Macro context constructors, resolution services and compiler
+setup remain host dependencies. No native neoCLR execution.
+
 ## Port freestanding macro queries and dependency invalidation (2026-12-20)
 
 Port the three carrier overloads, speculative fragment handling, cache
