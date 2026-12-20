@@ -8,6 +8,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   orders now share the custom accessors. Event declarations no longer report
   hiding for inaccessible base events or alongside a failed override.
 
+- Array literals can propagate failures and unwrap values while building
+  nested call arguments. Elements execute once in source order. A failure skips
+  the remaining items and the enclosing call.
+
 - Fixed explicit interface implementations accepting an incompatible member
   solely because its name was unique. Generic methods now match by type
   parameter position even when the implementation uses different names.

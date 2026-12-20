@@ -25294,3 +25294,21 @@ owner, then emits a consumer. ImportedConversions, RecordCopy and Consumer
 each returned 42 with the debug neoCLR interpreter, the empty System seed
 and SourceCore as the explicit Object root. This verifies nongeneric imported
 conversions. Native generic extension execution, JIT and AOT remain untested.
+
+### Early exits in native array literals
+
+For an ordinary array literal whose items can exit the method, shared lowering
+evaluates each item into a typed local in source order before materializing
+the array. The enclosing call can then evaluate earlier arguments before the
+array without leaving them on the operand stack. A failed `?` returns its
+residual, and a failed `!` takes the terminal failure path. Neither evaluates
+later items. Existing array and local instructions suffice on both backends.
+Runtime Contract configuration and CLI bridge metadata are unchanged.
+
+The published bootstrap C# host compiled the nested XML contacts sample for
+neoCLR. Both native execution engines produced the expected XML. The matching
+Raven lowerer source group compiled against the preserved compiler reference,
+passed IL verification and passed 233 focused tests including the new array
+case. The separate aggregate Raven compiler-source build was stopped during
+binding after focused qualification. Whole-port integration remains unqualified
+by this slice.

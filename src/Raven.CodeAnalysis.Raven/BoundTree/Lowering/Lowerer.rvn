@@ -1,5 +1,7 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
 import System.Threading.*
 import Raven.CodeAnalysis.Symbols.*
 
@@ -41,6 +43,35 @@ internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
 
     override func VisitBinaryExpression(node: BoundBinaryExpression) -> BoundNode? =>
         NumericConstantLowering.Fold((BoundBinaryExpression)base.VisitBinaryExpression(node)!)
+
+    override func VisitCollectionExpression(node: BoundCollectionExpression) -> BoundNode? {
+        let collection = (BoundCollectionExpression)base.VisitCollectionExpression(node)!
+        let array: ArrayTypeSymbol = collection.Type else { return collection }
+        for element in collection.Elements {
+            if element is BoundSpreadElement or BoundCollectionComprehensionExpression { return collection }
+        }
+        let finder = ArrayInitializerExitFinder()
+        finder.VisitExpression(collection)
+        if !finder.Found { return collection }
+
+        let statements = List<BoundStatement>()
+        let values = List<BoundExpression>()
+        for element in collection.Elements {
+            let local = CreateTempLocal("arrayItem", array.ElementType, false)
+            statements.Add(BoundLocalDeclarationStatement(ImmutableArray.Create(BoundVariableDeclarator(local, element))))
+            values.Add(BoundLocalAccess(local))
+        }
+        statements.Add(BoundExpressionStatement(collection.Update(array, values, collection.CollectionSymbol, collection.Reason)))
+        return BoundBlockExpression(statements, _context.UnitTypeSymbol)
+    }
+
+    private class ArrayInitializerExitFinder : BoundTreeWalker {
+        internal val Found: bool { get; private set; } = false
+        override func VisitReturnStatement(node: BoundReturnStatement) { Found = true }
+        override func VisitReturnExpression(node: BoundReturnExpression) { Found = true }
+        override func VisitThrowStatement(node: BoundThrowStatement) { Found = true }
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+    }
 
     override func VisitDictionaryExpression(node: BoundDictionaryExpression) -> BoundNode? =>
         DictionaryLowering(self).Lower(node, visitSymbols: true)
