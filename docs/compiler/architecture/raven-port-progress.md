@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable tuple and object construction (2026-12-20)
+
+Moved tuple construction, synthesized value defaults and source and external
+constructor selection into matching C# and Raven `LinearConstruction` helpers.
+Reuse the operand emitter for recursive evaluation. Read the parameter list
+once during argument lowering and scan for nested parameter types only on
+rejection, without allocating a LINQ pipeline.
+
+On .NET 11 the 217-test baseline, 244 focused C# tests and 7,406 C# parity
+tests passed. The same six new C# tests passed against the isolated Raven
+component, covering unsupported tuples, argument count, enumeration, order,
+expected types and early exits. The hybrid compiler passed 238 focused tests
+with 116 references redirected across the ported components. Both Raven
+component assemblies passed IL verification. Native neoCLR execution and a
+complete self-rebuild remain unverified.
+
 ## Portable calls and function values (2026-12-20)
 
 Moved ordinary and constrained calls, delegate invocation and binding,

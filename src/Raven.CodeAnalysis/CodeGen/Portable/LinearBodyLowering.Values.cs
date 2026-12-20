@@ -130,39 +130,16 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return conditionalValues.Block(ref this, block, atStatementBoundary);
             case BoundIfExpression conditional:
                 return conditionalValues.Choose(ref this, conditional, Syntax(conditional), atStatementBoundary);
-            case BoundTupleExpression tuple when capabilities?.Allows(LinearInstructionKind.NewTuple) == true &&
-                TryType(tuple.Type, false, out var tupleType) && capabilities.Allows(tupleType):
-                foreach (var element in tuple.Elements)
-                    if (!LowerValue(element)) return false;
-                instructions.Add(new(LinearInstructionKind.NewTuple, Syntax(expression), Type: tuple.Type));
-                return true;
+            case BoundTupleExpression tuple:
+                return construction.Tuple(ref this, tuple, Syntax(expression));
             case BoundFieldAccess { Receiver: { Type: TupleTypeSymbol fieldOwner } receiver, Field: var tupleField }
                 when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
                 return LowerTupleRead(receiver, fieldOwner, tupleField, Syntax(expression));
             case BoundMemberAccessExpression { Receiver: { Type: TupleTypeSymbol memberOwner } tupleReceiver, Member: FieldSymbol tupleMember }
                 when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
                 return LowerTupleRead(tupleReceiver, memberOwner, tupleMember, Syntax(expression));
-            case BoundObjectCreationExpression { Initializer: null, Receiver: null } creation when
-                creation.Constructor.OriginalDefinition?.UnderlyingSymbol is Symbols.SynthesizedDefaultValueTypeConstructorSymbol &&
-                TryType(creation.Type, false, out var defaultCreationType) &&
-                (capabilities is null || capabilities.Allows(defaultCreationType) && capabilities.Allows(LinearInstructionKind.DefaultValue)):
-                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: creation.Type)); return true;
-            case BoundObjectCreationExpression creation when creation.Initializer is null && creation.Receiver is null &&
-                creation.Constructor.OriginalDefinition?.UnderlyingSymbol is not Symbols.SynthesizedDefaultValueTypeConstructorSymbol &&
-                (SourceTypePlan.TryCreate(creation.Constructor.ContainingType!, out var createdType, capabilities) && !createdType!.IsStatic ||
-                 capabilities?.AllowsExternalConstructors == true && (creation.Constructor.DeclaredAccessibility == Accessibility.Public || capabilities.AllowsInternalExternalSymbols && creation.Constructor.DeclaredAccessibility == Accessibility.Internal) &&
-                 creation.Constructor.ContainingType is { } externalOwner && (CallableSignature.IsExternalValue(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) || CallableSignature.IsExternalReference(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true))) &&
-                TrySignature(creation.Constructor, out var constructorSignature) && memberAccess.SupportsTypeArguments(creation.Constructor) &&
-                (capabilities is null || capabilities.Allows(constructorSignature)):
-                var constructorArguments = LinearOperands.Indexed(creation.Arguments);
-                if (constructorArguments.Count != creation.Constructor.Parameters.Length) return Reject("optional/expanded constructor arguments", Syntax(expression));
-                for (var i = 0; i < constructorArguments.Count; i++)
-                    if (!LowerValue(constructorArguments[i], creation.Constructor.Parameters[i].Type)) return false;
-                Add(LinearInstructionKind.NewObject, Syntax(expression), method: creation.Constructor); return true;
-            case BoundObjectCreationExpression unsupportedCreation:
-                var nestedParameter = unsupportedCreation.Constructor.Parameters.Select(p => p.Type).OfType<NamedTypeSymbol>().FirstOrDefault(t => t.ContainingType is not null);
-                return Reject("constructor " + unsupportedCreation.Constructor.ContainingType?.ToDisplayString() + "." + unsupportedCreation.Constructor.ToDisplayString() +
-                    (nestedParameter is null ? "" : " with nested parameter type " + nestedParameter.ContainingType!.ToDisplayString() + "." + nestedParameter.MetadataName), Syntax(expression));
+            case BoundObjectCreationExpression creation:
+                return construction.Create(ref this, creation, Syntax(expression));
             case BoundSelfExpression { Type: { } selfType } when frame.TryLoadSelf(selfType, instructions, Syntax(expression)):
                 return true;
             case BoundBaseExpression { Receiver: { } receiver } when capabilities?.AllowsClassVirtualSlots == true:
