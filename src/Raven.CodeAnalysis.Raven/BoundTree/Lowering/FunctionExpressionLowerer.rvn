@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FunctionExpressionLowerer {
+    internal static func Rewrite(lambda: BoundFunctionExpression, containingSymbol: Symbol,
+        lowerBlock: (Symbol, BoundBlockStatement) -> BoundBlockStatement,
+        lowerExpression: (Symbol, BoundExpression) -> BoundExpression) -> BoundFunctionExpression {
+        let owner = lambda.Symbol ?? containingSymbol
+        var body = lambda.Body
+        if lambda.Symbol is SourceLambdaSymbol { IsAsync: true, ContainsAwait: false } asyncLambda {
+            body = AsyncLowerer.RewriteAwaitlessLambdaBody(asyncLambda, body)
+        }
+
+        let loweredBody: BoundExpression = if let block: BoundBlockExpression = body {
+            let input = BoundBlockStatement(block.Statements, block.LocalsToDispose, block.IntroduceILScope)
+            let result = lowerBlock(owner, input)
+            if object.ReferenceEquals(input, result) {
+                block
+            } else {
+                BoundBlockExpression(result.Statements, block.UnitType, result.LocalsToDispose, result.IntroduceILScope)
+            }
+        } else {
+            lowerExpression(owner, body)
+        }
+
+        if object.ReferenceEquals(loweredBody, lambda.Body) {
+            return lambda
+        }
+
+        let lowered = BoundFunctionExpression(lambda.Parameters, lambda.ReturnType, loweredBody,
+            owner, lambda.DelegateType, lambda.CapturedVariables, lambda.CandidateDelegates)
+        if let unbound: BoundUnboundFunctionExpression = lambda.Unbound {
+            lowered.AttachUnbound(unbound)
+        }
+        return lowered
+    }
+}

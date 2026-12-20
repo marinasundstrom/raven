@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve a lambda block’s scope when lowering it as a statement and
+  converting it back to an expression.
+
 - When lowering matches and propagation in async code, retain each branch
   label’s owner or use the enclosing method or lambda if it was missing.
 

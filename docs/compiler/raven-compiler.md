@@ -267,6 +267,14 @@ parameter inference diagnostics. Replaying a candidate can use the original
 parameter defaults without repeating validation. If inference fails, RAV2200
 still identifies the original parameter and source location.
 
+## Function expression lowering
+
+Lower a lambda body under its own symbol when available. For block bodies,
+pass the scope flag and locals requiring disposal to statement lowering and
+use the returned block’s scope and disposal state when rebuilding the expression.
+Keep the original lambda if its body is unchanged. When replacing the body,
+retain the captures, candidate delegates and original binding inputs for replay.
+
 ## .NET 11 runtime-async
 
 When the project target framework is `net11.0` (or newer), Raven auto-enables runtime-async emission. The target framework's reference assemblies are the authority: Raven only uses runtime async when the target corlib exposes the complete `System.Runtime.CompilerServices.AsyncHelpers` contract, including the runtime entry-point handlers. Earlier frameworks may contain an experimental form of the type without that complete contract.

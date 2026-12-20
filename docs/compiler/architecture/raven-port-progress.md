@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Function expression lowering and replay attachment (2026-12-20)
+
+Port FunctionExpressionLowerer and the unbound replay attachment. Both
+implementations pass the original scope flag to block lowering and honor the
+returned scope and disposal state. Reuse unchanged block bodies and lambdas.
+The C# entry point passes Lowerer.LowerBlock and Lowerer.LowerExpression.
+Supply those functions from the Raven Lowerer when porting its visitor.
+
+On .NET 11, 7,105 C# parity cases and 128 focused tests passed. The isolated
+Raven build passed IL verification and the same five new cases. The probe
+renamed the function node and used default visitor dispatch to coexist with
+the older snapshot, alongside the async probe adaptations. Full visitor
+integration and native neoCLR execution remain unverified.
+
 ## Destructured iterator lambda binding (2026-12-20)
 
 Bind parameter patterns before the body so their names are in scope. Attach

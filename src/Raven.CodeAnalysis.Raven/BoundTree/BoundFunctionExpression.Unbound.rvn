@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+internal partial class BoundFunctionExpression {
+    var Unbound: BoundUnboundFunctionExpression? { get; private set; }
+
+    internal func AttachUnbound(unbound: BoundUnboundFunctionExpression) {
+        Unbound = unbound
+    }
+}
