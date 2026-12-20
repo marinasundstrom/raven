@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed extension method lookup to count the implicit `self` parameter only
+  on instance methods. Generic method type parameters now resolve to their
+  own symbols inside generic extensions.
+
 - Fixed `GetDeclaredSymbol` for operators and conversions in generic extensions
   so parameter queries preserve the declaring method regardless of query order.
 

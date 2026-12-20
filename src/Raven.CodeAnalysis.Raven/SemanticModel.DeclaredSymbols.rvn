@@ -26,9 +26,15 @@ public open partial class SemanticModel {
                 MethodSymbol method => method.TypeParameters
                 _ => ImmutableArray<TypeParameterSymbol>.Empty
             }
-            if ordinal < syntaxParameters.Count && ordinal < parameters.Length {
-                StoreSymbolInfo(node, parameters[ordinal])
-                return parameters[ordinal]
+            let prefix = if declaration is MethodDeclarationSyntax { Parent: ExtensionDeclarationSyntax } {
+                parameters.Length - syntaxParameters.Count
+            } else {
+                0
+            }
+            if prefix >= 0 && ordinal < syntaxParameters.Count && prefix + ordinal < parameters.Length {
+                let parameter = parameters[prefix + ordinal]
+                StoreSymbolInfo(node, parameter)
+                return parameter
             }
         }
 

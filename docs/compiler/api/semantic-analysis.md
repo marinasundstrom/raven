@@ -431,7 +431,11 @@ when matching the method. Querying an operand first returns the same
 parameter instance exposed by the method’s `Parameters` collection.
 
 For a generic type or method, `GetDeclaredSymbol` on a type parameter
-returns the symbol at that position in the owner's `TypeParameters`.
+returns the corresponding symbol in the owner's `TypeParameters`.
+For example, the method `Map<U>` in an extension of `Box<T>` has type
+parameters `[T, U]`. Querying the declaration of `U` returns the second
+symbol. Both static and instance methods carry the receiver type
+parameters. Only instance methods have a synthetic `self` value parameter.
 A query can start with the last parameter before requesting the owner or
 running diagnostics. The semantic model records the same symbol for
 subsequent queries.

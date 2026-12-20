@@ -419,9 +419,14 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
     {
         var parameterCount = declaration.ParameterList?.Parameters.Count ?? 0;
         var arity = declaration is MethodDeclarationSyntax ordinary ? ordinary.TypeParameterList?.Parameters.Count ?? 0 : 0;
-        // Generic extensions project their receiver parameters onto each method.
+        // Every extension method carries the receiver type parameters, but only
+        // instance methods have a synthetic self parameter.
         if (declaration.Parent is ExtensionDeclarationSyntax)
+        {
             arity += containingType.TypeParameters.Length;
+            if (declaration is MethodDeclarationSyntax && !declaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword))
+                parameterCount++;
+        }
 
         MethodSymbol? skeleton = null;
         foreach (var member in containingType.GetMembers(name))

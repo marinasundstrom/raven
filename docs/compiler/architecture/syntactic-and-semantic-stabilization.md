@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Extension method receiver and type parameter offsets (2026-12-20)
+
+The method symbol includes receiver type parameters before its own declared
+type parameters. Early queries used the syntax ordinal directly and could
+return a receiver type parameter instead. Method recovery also missed the
+extra value parameter on instance extensions. The shared
+`SourceDeclarationLookupTests.OrdinaryExtensionMethod*` cases cover both
+static and instance methods, including queries before and after diagnostics.
+These are semantic model corrections with no metadata layout changes.
+
 ## Generic extension operator parameter identity (2026-12-20)
 
 Operator and conversion declarations have no explicit method type parameter

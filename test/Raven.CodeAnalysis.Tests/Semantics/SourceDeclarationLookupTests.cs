@@ -221,6 +221,53 @@ public sealed class SourceDeclarationLookupTests
         Assert.Same(method.Parameters[^1], parameter);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("")]
+    [InlineData("static ")]
+    public void OrdinaryExtensionMethodRecoveryCountsOnlyInstanceReceivers(string modifier)
+    {
+        var (model, declaration) = ExtensionMethod(modifier);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(method.ContainingType);
+
+        Assert.Equal(modifier.Length == 0 ? 2 : 1, method.Parameters.Length);
+        Assert.Same(method, DeclaredSymbolLookup.LookupMethod(owner, declaration, "Map"));
+        Assert.Same(method.Parameters[^1], model.GetDeclaredSymbol(declaration.ParameterList.Parameters.Single()));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("static ", false)]
+    [InlineData("static ", true)]
+    public void OrdinaryExtensionMethodTypeParameterSkipsReceiverPrefix(string modifier, bool diagnosticsFirst)
+    {
+        var (model, declaration) = ExtensionMethod(modifier);
+        if (diagnosticsFirst)
+            model.GetDiagnostics();
+
+        var syntax = Assert.Single(declaration.TypeParameterList!.Parameters);
+        var parameter = Assert.IsAssignableFrom<TypeParameterSymbol>(model.GetDeclaredSymbol(syntax));
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+
+        Assert.Equal("U", parameter.Name);
+        Assert.Same(method.TypeParameters[1], parameter);
+        Assert.Same(method, parameter.ContainingSymbol);
+    }
+
+    private static (SemanticModel, MethodDeclarationSyntax) ExtensionMethod(string modifier)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Box<T> {}
+            extension BoxOps<T> for Box<T> {
+                {{modifier}}func Map<U>(value: U) -> U => value
+            }
+            """);
+        var compilation = Compilation.Create("Test", [tree]);
+        var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>());
+        return (compilation.GetSemanticModel(tree), declaration);
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

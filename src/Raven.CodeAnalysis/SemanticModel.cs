@@ -9012,10 +9012,14 @@ public partial class SemanticModel : MacroLoweringServices
                 MethodSymbol method => method.TypeParameters,
                 _ => ImmutableArray<TypeParameterSymbol>.Empty
             };
-            if (ordinal < syntaxParameters.Count && ordinal < parameters.Length)
+            var prefix = declaration is MethodDeclarationSyntax { Parent: ExtensionDeclarationSyntax }
+                ? parameters.Length - syntaxParameters.Count
+                : 0;
+            if (prefix >= 0 && ordinal < syntaxParameters.Count && prefix + ordinal < parameters.Length)
             {
-                StoreSymbolInfo(node, parameters[ordinal]);
-                return parameters[ordinal];
+                var parameter = parameters[prefix + ordinal];
+                StoreSymbolInfo(node, parameter);
+                return parameter;
             }
         }
 
@@ -11185,7 +11189,7 @@ public partial class SemanticModel : MacroLoweringServices
         return symbol is not null;
     }
 
-    private bool TryResolveAvailableParameterSymbol(ParameterSyntax parameterSyntax, out ParameterSymbol? parameterSymbol)
+    private bool TryResolveAvailableParameterSymbol(ParameterSyntax parameterSyntax, [NotNullWhen(true)] out ParameterSymbol? parameterSymbol)
     {
         parameterSymbol = null;
 
@@ -11205,13 +11209,6 @@ public partial class SemanticModel : MacroLoweringServices
                 : TryGetAvailableContainingSymbol(parameterSyntax) ?? Compilation.GlobalNamespace;
         var containingType = containingSymbol as NamedTypeSymbol ?? containingSymbol.ContainingType as NamedTypeSymbol;
         var containingNamespace = containingSymbol as NamespaceSymbol ?? containingSymbol.ContainingNamespace;
-        var refKind = parameterSyntax.RefKindKeyword.Kind switch
-        {
-            SyntaxKind.RefKeyword => RefKind.Ref,
-            SyntaxKind.OutKeyword => RefKind.Out,
-            SyntaxKind.InKeyword => RefKind.In,
-            _ => RefKind.None
-        };
 
         parameterSymbol = new SourceParameterSymbol(
             parameterSyntax.Identifier.ValueText,
@@ -11221,7 +11218,7 @@ public partial class SemanticModel : MacroLoweringServices
             containingNamespace,
             [parameterSyntax.Identifier.GetLocation()],
             [parameterSyntax.GetReference()],
-            refKind,
+            ParameterSyntaxUtilities.GetRefKind(parameterSyntax),
             hasExplicitDefaultValue: false,
             explicitDefaultValue: null,
             isMutable: parameterSyntax.BindingKeyword.Kind == SyntaxKind.VarKeyword,

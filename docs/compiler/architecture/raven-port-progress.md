@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port available parameter recovery and correct extension method offsets (2026-12-20)
+
+Both compilers use ParameterSyntaxUtilities.GetRefKind for provisional
+parameters. The Raven port now retrieves available containing symbols and
+constructs provisional parameters. Extension method lookup counts the
+synthetic instance receiver separately from the generic receiver prefix.
+
+The .NET 11 baseline passed 506 focused cases. Five of six new cases failed
+before the fixes. C# and the IL-verified hybrid passed identical sets of
+512 focused and 7,478 parity cases. The hybrid routed LookupMethod directly
+to Raven to exercise recovery independently of registered symbols. These
+runs did not execute native neoCLR or a standalone bootstrap.
+
 ## Port method declaration recovery and fast parameter lookup (2026-12-20)
 
 Both compilers use one scan for the declaring tree, span and signature.
