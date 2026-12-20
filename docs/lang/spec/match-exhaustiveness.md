@@ -141,6 +141,10 @@ An intermediate sealed branch can be covered through all of its concrete
 descendants. An open intermediate branch must instead be matched by its own base
 type because further runtime subtypes may exist.
 
+A partial pattern can precede a broader arm for the same leaf. For example,
+`Lit(0)` followed by `Lit` covers every literal. Raven checks partial coverage
+after considering all arms that contribute to exhaustiveness.
+
 A type parameter constrained to a sealed hierarchy uses the constraint as its
 closed domain. Covering every permitted leaf is sufficient even though the
 scrutinee's static type is a type parameter.

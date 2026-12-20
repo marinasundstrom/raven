@@ -499,6 +499,11 @@ complement of that singleton within the scrutinee domain.
 Missing interval patterns use `..=` for a closed upper bound and `low..` for an
 open end. Character endpoints use Raven literal escaping.
 
+For sealed hierarchies, `GetDiagnostics()` reports RAV2110 only for leaves
+that remain partially covered after considering all arms. A later total
+pattern for the same leaf suppresses that warning even if another leaf
+is missing. RAV2100 still identifies the missing case.
+
 Match exhaustiveness queries retain the language's declared-member completeness
 rule for enums. Even with `IgnoreCatchAllPatterns`, an exhaustive result does not
 prove that removing a defensive enum fallback preserves behavior for unnamed

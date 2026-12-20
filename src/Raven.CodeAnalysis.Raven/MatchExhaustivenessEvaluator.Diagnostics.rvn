@@ -11,13 +11,13 @@ internal partial class MatchExhaustivenessEvaluator {
     internal func ReportDiagnostics(matchSyntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
         scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, scrutineeType: TypeSymbol,
         catchAllIndex: int, diagnostics: DiagnosticBag) -> unit {
-        if catchAllIndex < 0 {
-            ReportPartialCoverage(armSyntaxes, arms, scrutineeType, diagnostics)
-        }
-
         let options = MatchExhaustivenessOptions(false)
         let result = Evaluate(matchSyntax, scrutinee, arms, options)
         if !result.IsExhaustive {
+            if catchAllIndex < 0 {
+                ReportPartialCoverage(armSyntaxes, arms, scrutineeType, diagnostics)
+            }
+
             let location = match matchSyntax {
                 MatchExpressionSyntax expression => expression.MatchKeyword.GetLocation()
                 PostfixMatchExpressionSyntax postfix => postfix.MatchKeyword.GetLocation()
@@ -57,11 +57,15 @@ internal partial class MatchExhaustivenessEvaluator {
         }
         let leaves = TypeCoverageHelper.GetSealedHierarchyCoverageTypes(root, projected)
         let remaining = HashSet<TypeSymbol>(leaves.Cast<TypeSymbol>(), TypeSymbolReferenceComparer.Instance)
+        // A later arm can complete an earlier partial pattern for the same leaf.
+        for arm in arms {
+            if BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                RemoveCoveredUnionMembers(remaining, arm.Pattern)
+            }
+        }
+
         var reported: HashSet<string>? = null
         for i in 0..arms.Length {
-            if remaining.Count == 0 {
-                break
-            }
             let arm = arms[i]
             if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
                 continue
@@ -73,7 +77,6 @@ internal partial class MatchExhaustivenessEvaluator {
                     DiagnosticBagExtensions.ReportMatchArmPatternNotFullyCovered(diagnostics, name, armSyntaxes[i].Pattern.GetLocation())
                 }
             }
-            RemoveCoveredUnionMembers(remaining, arm.Pattern)
         }
     }
 

@@ -415,6 +415,33 @@ public sealed class MatchExhaustivenessContractTests
         Assert.Empty(Report(earlier, type, 1, yes, discard, no));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LaterTotalArmCompletesPartialLeafCoverage(bool includeOtherLeaf)
+    {
+        var root = Named("Root", TypeKind.Class);
+        var leaf = Named("Leaf", TypeKind.Class);
+        var other = Named("Other", TypeKind.Class);
+        Set(root, "get_IsAbstract", true);
+        Set(root, "get_IsSealedHierarchy", true);
+        Set(root, "get_PermittedDirectSubtypes", ImmutableArray.Create(leaf, other));
+        var boolean = Plain(SpecialType.System_Boolean);
+        var property = Make<PropertySymbol>(SymbolKind.Property, "Flag");
+        var partial = new BoundPropertyPattern(root, leaf, null, null,
+            [new BoundPropertySubpattern(property, boolean, Constant(boolean, true))]);
+        var total = new BoundDeclarationPattern(leaf, new BoundDiscardDesignator(leaf));
+        var match = ParseMatch("Leaf { Flag: true } => 1\nLeaf => 2" + (includeOtherLeaf ? "\nOther => 3" : ""));
+        var diagnostics = includeOtherLeaf
+            ? Report(match, root, -1, partial, total, new BoundDeclarationPattern(other, new BoundDiscardDesignator(other)))
+            : Report(match, root, -1, partial, total);
+
+        if (includeOtherLeaf)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal("RAV2100", Assert.Single(diagnostics).Id);
+    }
+
     [Fact]
     public void PartialLeafCoverageIsReportedOnceAlongsideMissingCases()
     {

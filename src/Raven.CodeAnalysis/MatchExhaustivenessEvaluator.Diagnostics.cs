@@ -14,12 +14,12 @@ internal sealed partial class MatchExhaustivenessEvaluator
         BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType,
         int catchAllIndex, DiagnosticBag diagnostics)
     {
-        if (catchAllIndex < 0)
-            ReportPartialCoverage(armSyntaxes, arms, scrutineeType, diagnostics);
-
         var result = Evaluate(matchSyntax, scrutinee, arms, default);
         if (!result.IsExhaustive)
         {
+            if (catchAllIndex < 0)
+                ReportPartialCoverage(armSyntaxes, arms, scrutineeType, diagnostics);
+
             var location = matchSyntax switch
             {
                 MatchExpressionSyntax expression => expression.MatchKeyword.GetLocation(),
@@ -56,8 +56,15 @@ internal sealed partial class MatchExhaustivenessEvaluator
 
         var leaves = TypeCoverageHelper.GetSealedHierarchyCoverageTypes(root, projected);
         var remaining = new HashSet<TypeSymbol>(leaves.Cast<TypeSymbol>(), TypeSymbolReferenceComparer.Instance);
+        // A later arm can complete an earlier partial pattern for the same leaf.
+        foreach (var arm in arms)
+        {
+            if (BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
+                RemoveCoveredUnionMembers(remaining, arm.Pattern);
+        }
+
         HashSet<string>? reported = null;
-        for (var i = 0; i < arms.Length && remaining.Count > 0; i++)
+        for (var i = 0; i < arms.Length; i++)
         {
             var arm = arms[i];
             if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
@@ -66,8 +73,6 @@ internal sealed partial class MatchExhaustivenessEvaluator
             if (GetPartialTypeName(remaining, arm.Pattern) is { } name &&
                 (reported ??= new(StringComparer.Ordinal)).Add(name))
                 diagnostics.ReportMatchArmPatternNotFullyCovered(name, armSyntaxes[i].Pattern.GetLocation());
-
-            RemoveCoveredUnionMembers(remaining, arm.Pattern);
         }
     }
 

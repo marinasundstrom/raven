@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Check partial leaf diagnostics against the entire match (2026-12-20)
+
+The constraint analyzer uses a narrow notnull pattern followed by a general
+type constraint arm. Both evaluators now skip partial coverage analysis for
+exhaustive matches. When a case is missing, they remove all fully covered
+leaves before identifying partial patterns. This preserves the missing case
+diagnostic without warning on a different leaf completed by a later arm.
+
+Both added cases failed before repair. All 7,431 C# parity cases passed.
+The same 83 focused cases passed on C# and a temporary .NET 11 host routing
+match diagnostics through the Raven evaluator. The combined Raven probe
+passed IL verification and no longer reported RAV2110 on the analyzer.
+These tests did not run on native neoCLR.
+
 ## Port type parameter constraint analysis (2026-12-20)
 
 The Raven initializer can now call the Raven analyzer for inline bounds
