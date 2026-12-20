@@ -6,6 +6,45 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class DeclarationCapabilityTests
 {
     [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void MissingBodyTreePreservesDeclarationLocationAndAdmissionOrder(bool admitted, bool detached)
+    {
+        var compilation = Create();
+        var tree = compilation.SyntaxTrees[0];
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan));
+        var declaration = plan! with { Body = detached ? SyntaxFactory.IdentifierName("detached") : null };
+        var capabilities = new EmissionCapabilities([EmissionPrimitiveType.Int32], Enum.GetValues<LinearInstructionKind>(),
+            admitted ? [EmissionDeclarationKind.StaticMethod] : [], methodVisibilities: [Accessibility.Public]);
+
+        Assert.False(declaration.TryLowerBody(compilation, _ => false, out var body, out var failure, capabilities));
+        Assert.Null(body);
+        Assert.Same(declaration.Syntax, failure!.Syntax);
+        Assert.Equal(admitted ? "source callable body unavailable" : "target does not support declaration StaticMethod or its signature",
+            failure.Detail);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void BodyFromAnotherCompilationReportsUnavailable()
+    {
+        var compilation = Create();
+        var tree = compilation.SyntaxTrees[0];
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, ReflectionEmitCapabilities.Shared));
+        Assert.False(plan!.TryLowerBody(Create(), _ => false, out var body, out var failure, ReflectionEmitCapabilities.Shared));
+        Assert.Null(body);
+        Assert.Same(plan.Syntax, failure!.Syntax);
+        Assert.Equal("source callable body unavailable", failure.Detail);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void CallableCategoriesDistinguishLogicalOwnership(bool allowFunction)

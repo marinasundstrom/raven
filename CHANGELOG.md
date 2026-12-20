@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed portable lowering throwing on detached bodies. Missing bodies
+  and trees outside the compilation now produce a planning failure.
+
 - Fixed nested lambdas losing outer variables when they call a local
   function or convert it to a delegate. This could produce incorrect
   results or invalid .NET assemblies.

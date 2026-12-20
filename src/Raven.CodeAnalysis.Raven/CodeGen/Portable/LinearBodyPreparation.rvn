@@ -4,9 +4,9 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal readonly record struct LinearBodyPreparation(val BeforeBase: BoundBlockStatement?, val Body: BoundBlockStatement?) {
-    internal static func Create(provider: LinearBodySource, source: MethodSymbol, syntax: SyntaxNode,
-        prepared: BoundBlockStatement?, function: BoundFunctionExpression?, capabilities: EmissionCapabilities?) -> LinearBodyPreparation {
-        let resolved: BoundBlockStatement = prepared ?? Resolve(provider, source, syntax, function) else {
+    internal static func Create<TSource>(provider: TSource, source: MethodSymbol, syntax: SyntaxNode,
+        prepared: BoundBlockStatement?, function: BoundFunctionExpression?, capabilities: EmissionCapabilities?) -> LinearBodyPreparation where TSource: LinearBodySource {
+        let resolved: BoundBlockStatement = prepared ?? Resolve<TSource>(provider, source, syntax, function) else {
             return default
         }
 
@@ -34,8 +34,8 @@ internal readonly record struct LinearBodyPreparation(val BeforeBase: BoundBlock
         return LinearBodyPreparation(beforeBase, body)
     }
 
-    private static func Resolve(provider: LinearBodySource, source: MethodSymbol, syntax: SyntaxNode,
-        function: BoundFunctionExpression?) -> BoundBlockStatement? {
+    private static func Resolve<TSource>(provider: TSource, source: MethodSymbol, syntax: SyntaxNode,
+        function: BoundFunctionExpression?) -> BoundBlockStatement? where TSource: LinearBodySource {
         if let nested: BoundFunctionExpression = function {
             return LinearBodyFrame.FunctionBlock(nested)
         }

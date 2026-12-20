@@ -4,8 +4,9 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 
 internal readonly record struct LinearBodyPreparation(BoundBlockStatement? BeforeBase, BoundBlockStatement? Body)
 {
-    internal static LinearBodyPreparation Create(LinearBodySource provider, MethodSymbol source, SyntaxNode syntax,
+    internal static LinearBodyPreparation Create<TSource>(TSource provider, MethodSymbol source, SyntaxNode syntax,
         BoundBlockStatement? prepared, BoundFunctionExpression? function, EmissionCapabilities? capabilities)
+        where TSource : LinearBodySource
     {
         var body = prepared ?? Resolve(provider, source, syntax, function);
         if (body is null)
@@ -31,8 +32,9 @@ internal readonly record struct LinearBodyPreparation(BoundBlockStatement? Befor
         return new(beforeBase, body);
     }
 
-    private static BoundBlockStatement? Resolve(LinearBodySource provider, MethodSymbol source, SyntaxNode syntax,
+    private static BoundBlockStatement? Resolve<TSource>(TSource provider, MethodSymbol source, SyntaxNode syntax,
         BoundFunctionExpression? function)
+        where TSource : LinearBodySource
     {
         if (function is not null)
             return LinearBodyFrame.FunctionBlock(function);

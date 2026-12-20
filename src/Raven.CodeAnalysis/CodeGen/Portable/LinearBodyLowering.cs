@@ -69,7 +69,7 @@ internal partial struct LinearBodyLowering
 
     internal bool TryBuild(BoundBlockStatement? preparedBody, out LinearMethodBody? lowered, out LinearBodyFailure? failure)
     {
-        var preparation = LinearBodyPreparation.Create(model, source, bodySyntax, preparedBody, functionBody, capabilities);
+        var preparation = LinearBodyPreparation.Create(new SemanticModelBodySource(model), source, bodySyntax, preparedBody, functionBody, capabilities);
         var success = preparation.Body is { } body
             ? (preparation.BeforeBase is not { } before || LowerStatements(before)) && LowerBaseInitializer() && LowerBody(body)
             : Reject("lowered block body unavailable", bodySyntax);

@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct SemanticModelBodySource(private val model: SemanticModel) : LinearBodySource {
+    val UnitType: TypeSymbol => model.Compilation.GetSpecialType(SpecialType.System_Unit)
+
+    func SynthesizedBody(method: MethodSymbol) -> BoundBlockStatement? =>
+        model.Compilation.GetSynthesizedMethodBody(model.Compilation, method, BoundTreeView.Lowered)
+
+    func Block(syntax: SyntaxNode, view: BoundTreeView) -> BoundBlockStatement? =>
+        model.GetBoundNode(syntax, view) as BoundBlockStatement
+}

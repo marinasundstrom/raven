@@ -88,7 +88,7 @@ internal partial struct LinearBodyLowering {
     }
 
     internal func TryBuild(preparedBody: BoundBlockStatement?, out lowered: LinearMethodBody?, out failure: LinearBodyFailure?) -> bool {
-        let preparation = LinearBodyPreparation.Create(model, source, bodySyntax, preparedBody, functionBody, capabilities)
+        let preparation = LinearBodyPreparation.Create(SemanticModelBodySource(model), source, bodySyntax, preparedBody, functionBody, capabilities)
         let success = if let body: BoundBlockStatement = preparation.Body {
             (preparation.BeforeBase is not {} before || LowerStatements(before)) && LowerBaseInitializer() && LowerBody(body)
         } else {

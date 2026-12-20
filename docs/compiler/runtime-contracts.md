@@ -1,3 +1,9 @@
+> **Source callable plans, 2026-12-20.** Check target admission before
+> looking up the body. A missing body, detached node or tree outside the
+> compilation returns a failure at the declaration. For admitted bodies
+> the portable adapter selects original, lowered or synthesized nodes
+> through the semantic model. The model itself has no emission interface.
+
 > **Nested lambda captures, 2026-12-20.** Capture analysis follows calls
 > and selected method groups to local functions. A lambda retains the
 > outer variables those functions need, including through forward and

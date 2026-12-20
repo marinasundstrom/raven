@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-// Unported compilation/lowering adapter; declaration admission lives in the shared plan.
+// Recheck admission because a plan may have been collected without a target.
 internal sealed partial record SourceCallablePlan
 {
     internal bool TryLowerBody(Compilation compilation, Func<BoundInvocationExpression, bool> permitsConsoleWrite,
@@ -12,13 +12,13 @@ internal sealed partial record SourceCallablePlan
             failure = new("target does not support declaration " + DeclarationKind + " or its signature", Syntax);
             return false;
         }
-        if (Body is null)
+        if (Body is not { SyntaxTree: { } tree } source || !compilation.TryGetSemanticModel(tree, out var model))
         {
             body = null;
             failure = new("source callable body unavailable", Syntax);
             return false;
         }
-        return LinearMethodBody.TryLower(Symbol, compilation.GetSemanticModel(Body.SyntaxTree), Body,
+        return LinearMethodBody.TryLower(Symbol, model, source,
             permitsConsoleWrite, out body, out failure, capabilities, preparedBody: PreparedBody);
     }
 }

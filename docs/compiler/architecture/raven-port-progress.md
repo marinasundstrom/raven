@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port source callable lowering and semantic model access (2026-12-20)
+
+Port the declaration check and body lookup into the Raven callable plan.
+Use a readonly semantic model adapter in both compilers and a generic
+body source parameter to avoid boxing it. A detached body previously
+threw during lookup. Exercise missing, detached and foreign bodies and
+ensure capability rejection takes precedence.
+
+On .NET 11, 244 focused C# tests and 7,426 C# parity tests passed.
+A temporary build of all 81 Raven portable sources plus
+`ErasedValueConversion.rvn` against the bootstrap host passed IL verification
+and 79 direct C# tests. It reported 57 RAV0403 null assertion warnings.
+This verifies the component, not a self-rebuild or native neoCLR execution.
+
 ## Forward local function captures through lambdas (2026-12-20)
 
 Compiling the portable signature checks exposed invalid .NET IL in a
