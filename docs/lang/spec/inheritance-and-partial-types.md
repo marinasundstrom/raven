@@ -310,6 +310,9 @@ names. The body uses the implementation’s names.
 
 A partial property must likewise have a declaration part and an implementation part. The declaration part uses accessor
 signatures without bodies, while the implementation part must provide at least one accessor body.
+Both parts declare one property and share its accessors, regardless of source order.
+The declaration alone creates no storage. If the implementation uses `field`, its accessors
+share one backing field.
 
 ```raven
 partial class Person {

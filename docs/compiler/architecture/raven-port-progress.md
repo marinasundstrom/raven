@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port partial property binding helpers and fix duplicate storage (2026-12-20)
+
+C# and Raven now find the other part before binding accessors, reuse the
+property and its methods, and put the implementation syntax first. Only the
+implementation can request backing storage. The binder checks for bodies
+once and avoids creating and discarding a second set of member symbols.
+The surrounding BindPropertyDeclaration entry point remains in C#.
+
+All 164 baseline tests passed. Four strengthened cases exposed an extra
+field in both declaration orders, with and without explicit field use.
+The .NET 11 C# and hybrid hosts passed identical sets of 167 focused,
+49 adjacent and 7,447 parity cases. The hybrid host routed property lookup,
+accessor reuse and body detection through the IL-verified Raven helpers.
+Cross-file execution verified both custom accessor bodies and one emitted
+field in either order. No native neoCLR execution or self-build was run.
+
 ## Reconcile main through 45a30f5dc (2026-12-20)
 
 The port already carried all six incoming compiler changes. The merge

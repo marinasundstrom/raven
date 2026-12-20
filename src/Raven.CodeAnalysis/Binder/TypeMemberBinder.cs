@@ -49,15 +49,4 @@ internal partial class TypeMemberBinder : Binder
 
         return false;
     }
-
-    private SourcePropertySymbol? TryGetExistingEffectivePropertySymbol(
-        string propertyName,
-        bool isStatic,
-        PropertyDeclarationSyntax propertyDeclaration)
-        => _containingType.GetMembers(propertyName)
-            .OfType<SourcePropertySymbol>()
-            .FirstOrDefault(property =>
-                property.IsStatic == isStatic &&
-                !property.IsIndexer &&
-                IsSameEffectiveDeclaration(property, propertyDeclaration));
 }
