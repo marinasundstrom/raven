@@ -1,7 +1,9 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.CodeGen;
+using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -97,6 +99,62 @@ public sealed class FieldInitializationPlanContractTests
         Assert.Same(initializer, Assert.Single(plan).Expression.Right);
         field.SetInitializer(null);
         Assert.Empty(plan);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ClassEvaluatesBeforeBaseAndDefersOnlyStoresWhenRequired(bool deferStores)
+    {
+        var owner = Owner();
+        Set(owner, "get_IsReferenceType", true);
+        var constructor = Method(owner);
+        var value = new BoundDefaultValueExpression(owner);
+        var field = Field(owner, "Value", false, value);
+        Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(field));
+        var syntax = SyntaxTree.ParseText("class Owner {}").GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        Assert.True(LinearBodyInitialization.IsDeclarationConstructor(constructor, syntax));
+
+        var plan = LinearBodyInitialization.Create(constructor, syntax, owner, deferStores);
+        var evaluation = Assert.Single(plan.BeforeBase!.Statements);
+        if (deferStores)
+        {
+            var local = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(evaluation).Declarators);
+            Assert.Same(value, local.Initializer);
+            var store = Assert.IsType<BoundAssignmentStatement>(Assert.Single(plan.AfterBase!.Statements));
+            var assignment = Assert.IsType<BoundFieldAssignmentExpression>(store.Expression);
+            Assert.Same(field, assignment.Field);
+            Assert.Same(local.Local, Assert.IsType<BoundLocalAccess>(assignment.Right).Local);
+        }
+        else
+        {
+            Assert.Null(plan.AfterBase);
+            Assert.Same(value, Assert.IsType<BoundAssignmentStatement>(evaluation).Expression.Right);
+        }
+    }
+
+    [Fact]
+    public void ValueConstructorClearsInstanceStorageBeforeDeclaredInitializers()
+    {
+        var owner = Owner();
+        Set(owner, "get_IsReferenceType", false);
+        var constructor = Method(owner);
+        var value = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 42, owner);
+        var first = Field(owner, "First", false, value);
+        var other = Field(owner, "Other", true, value);
+        var last = Field(owner, "Last", false, null);
+        Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(first, other, last));
+        var syntax = SyntaxTree.ParseText("struct Owner {}").GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single();
+        Assert.True(LinearBodyInitialization.IsDeclarationConstructor(constructor, syntax));
+
+        var plan = LinearBodyInitialization.Create(constructor, syntax, owner, true);
+        Assert.Null(plan.BeforeBase);
+        var assignments = plan.AfterBase!.Statements.Cast<BoundAssignmentStatement>()
+            .Select(statement => Assert.IsType<BoundFieldAssignmentExpression>(statement.Expression)).ToArray();
+        Assert.Equal([first, last, first], assignments.Select(a => a.Field));
+        Assert.IsType<BoundDefaultValueExpression>(assignments[0].Right);
+        Assert.IsType<BoundDefaultValueExpression>(assignments[1].Right);
+        Assert.Same(value, assignments[2].Right);
     }
 
     private static NamedTypeSymbol Owner()

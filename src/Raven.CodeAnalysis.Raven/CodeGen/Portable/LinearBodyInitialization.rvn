@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct LinearBodyInitialization(
+    val BeforeBase: BoundBlockStatement?,
+    val AfterBase: BoundBlockStatement?) {
+    // A synthesized value constructor has no syntax reference. Its declaration
+    // anchors field initialization, not an executable block.
+    internal static func IsDeclarationConstructor(source: MethodSymbol, syntax: SyntaxNode) -> bool =>
+        source.MethodKind == MethodKind.Constructor &&
+            (syntax is ClassDeclarationSyntax or StructDeclarationSyntax ||
+                syntax is RecordDeclarationSyntax &&
+                    (!source.DeclaringSyntaxReferences.IsEmpty || source is SynthesizedDefaultValueTypeConstructorSymbol))
+
+    internal static func Create(source: MethodSymbol, syntax: SyntaxNode, unitType: TypeSymbol,
+        requiresBaseBeforeFieldStores: bool) -> LinearBodyInitialization {
+        var initializers = FieldInitializationPlan.Create(source, unitType)
+        if syntax is StructDeclarationSyntax || syntax is RecordDeclarationSyntax && source.Parameters.IsEmpty {
+            initializers = ZeroFields(source, unitType).Concat(initializers)
+        }
+
+        let beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(source)
+        if beforeBase && requiresBaseBeforeFieldStores {
+            let deferred = DeferredFieldStores.Create(source, initializers)
+            return LinearBodyInitialization(deferred.Evaluation, deferred.Stores)
+        }
+
+        let block = BoundBlockStatement(initializers)
+        return if beforeBase {
+            LinearBodyInitialization(block, null)
+        } else {
+            LinearBodyInitialization(null, block)
+        }
+    }
+
+    // Both synthesized value constructors and self() initialize instance storage.
+    internal static func ZeroFields(source: MethodSymbol, unitType: TypeSymbol) -> IEnumerable<BoundAssignmentStatement> {
+        let owner = source.ContainingType!
+        for member in owner.GetMembers() {
+            if member is FieldSymbol { IsStatic: false } instanceField {
+                yield BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                    BoundSelfExpression(owner), instanceField, BoundDefaultValueExpression(instanceField.Type), unitType))
+            }
+        }
+    }
+}

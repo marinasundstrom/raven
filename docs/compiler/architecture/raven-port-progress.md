@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable constructor initialization (2026-12-20)
+
+Extract declaration-constructor recognition and field initialization into
+LinearBodyInitialization. Both implementations preserve initializer evaluation
+before a class base call, deferring stores when required by the target.
+Synthesized value constructors and self() share instance-field zeroing.
+Reuse the unit type across fields and pass initializers directly to the
+immutable block constructor to avoid an intermediate array.
+
+On .NET 11 the C# build, 7,154 parity cases and 298 focused cases passed.
+All 39 isolated Raven cases passed. The older Raven dependency snapshot
+lacks RequiresBaseBeforeFieldStores, so the caller passes the policy flag
+from EmissionCapabilities. A temporary current C# compiler copy using
+the Raven helpers at 84 call sites passed 294 cases including implicit
+struct delegation, record storage and neoCLR binding. Both component
+builds passed IL verification. Native neoCLR execution remains untested.
+
 ## Portable function bodies, captures and argument slots (2026-12-20)
 
 Move function block preparation, capture lookup and argument numbering into

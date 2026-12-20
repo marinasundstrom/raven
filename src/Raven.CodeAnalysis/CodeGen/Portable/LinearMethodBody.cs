@@ -96,12 +96,7 @@ internal sealed class LinearMethodBody(
         // and Unit expression statements instead of synthesizing backend returns. Extension
         // accessor blocks also need lowering with their callable owner (including
         // method-level generic parameters), rather than the container binding scope.
-        // A synthesized default value constructor has no syntax reference. Its
-        // declaration anchors field initialization, not an executable block.
-        var declarationConstructor = source.MethodKind == MethodKind.Constructor &&
-            (bodySyntax is ClassDeclarationSyntax or StructDeclarationSyntax ||
-             bodySyntax is RecordDeclarationSyntax &&
-                (!source.DeclaringSyntaxReferences.IsEmpty || source is SynthesizedDefaultValueTypeConstructorSymbol));
+        var declarationConstructor = LinearBodyInitialization.IsDeclarationConstructor(source, bodySyntax);
         var body = preparedBody ?? (functionBody is not null ? LinearBodyFrame.FunctionBlock(functionBody) : declarationConstructor
             ? new BoundBlockStatement([]) : model.Compilation.TryGetSynthesizedMethodBody(source, BoundTreeView.Lowered, out var synthesized) && synthesized is not null
             ? synthesized : bodySyntax is ArrowExpressionClauseSyntax
@@ -114,30 +109,12 @@ internal sealed class LinearMethodBody(
         BoundBlockStatement? beforeBaseInitialization = null;
         if (body is not null && source.MethodKind == MethodKind.Constructor)
         {
-            var initializers = FieldInitializationPlan.Create(source, model.Compilation.GetSpecialType(SpecialType.System_Unit));
-            // A synthesized struct default constructor zero-initializes storage. Keep this
-            // semantic initialization in the shared body plan, before declared initializers.
-            if (bodySyntax is StructDeclarationSyntax || bodySyntax is RecordDeclarationSyntax && source.Parameters.IsEmpty)
-                initializers = source.ContainingType!.GetMembers().OfType<FieldSymbol>().Where(f => !f.IsStatic)
-                    .Select(field => new BoundAssignmentStatement(new BoundFieldAssignmentExpression(
-                        new BoundSelfExpression(source.ContainingType), field, new BoundDefaultValueExpression(field.Type),
-                        model.Compilation.GetSpecialType(SpecialType.System_Unit))))
-                    .Concat(initializers);
-            var beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(source);
-            if (beforeBase && capabilities?.RequiresBaseBeforeFieldStores == true)
-            {
-                var deferred = DeferredFieldStores.Create(source, initializers);
-                beforeBaseInitialization = Lowerer.LowerBlock(source, deferred.Evaluation);
-                body = new BoundBlockStatement([Lowerer.LowerBlock(source, deferred.Stores), body]);
-            }
-            else
-            {
-                var initialization = Lowerer.LowerBlock(source, new BoundBlockStatement(initializers.ToArray()));
-                if (beforeBase)
-                    beforeBaseInitialization = initialization;
-                else
-                    body = new BoundBlockStatement([initialization, body]);
-            }
+            var initialization = LinearBodyInitialization.Create(source, bodySyntax,
+                model.Compilation.GetSpecialType(SpecialType.System_Unit), capabilities?.RequiresBaseBeforeFieldStores == true);
+            if (initialization.BeforeBase is { } before)
+                beforeBaseInitialization = Lowerer.LowerBlock(source, before);
+            if (initialization.AfterBase is { } after)
+                body = new BoundBlockStatement([Lowerer.LowerBlock(source, after), body]);
         }
         if (body is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
             body = Lowerer.LowerPortableLoops(source, body, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);
@@ -154,13 +131,9 @@ internal sealed class LinearMethodBody(
                 {
                     // The implicit value constructor has no callable runtime method.
                     // Zero owned storage in the shared plan, before the constructor body.
-                    foreach (var field in source.ContainingType!.GetMembers().OfType<FieldSymbol>().Where(f => !f.IsStatic))
-                    {
-                        var assignment = new BoundAssignmentStatement(new BoundFieldAssignmentExpression(
-                            new BoundSelfExpression(source.ContainingType), field, new BoundDefaultValueExpression(field.Type),
-                            model.Compilation.GetSpecialType(SpecialType.System_Unit)));
+                    var unitType = model.Compilation.GetSpecialType(SpecialType.System_Unit);
+                    foreach (var assignment in LinearBodyInitialization.ZeroFields(source, unitType))
                         if (!LowerStatements(assignment)) return false;
-                    }
                     return true;
                 }
                 Add(LinearInstructionKind.Receiver, bodySyntax);
