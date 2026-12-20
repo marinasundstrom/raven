@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func FindReusableMethodSignatureSkeleton(metadataName: string, declaration: MethodDeclarationSyntax) -> SourceMethodSymbol? {
+        for member in _containingType.GetMembers(metadataName) {
+            if member is SourceMethodSymbol { IsSignatureSkeleton: true } method && OwnsMethodDeclaration(method, declaration) {
+                return method
+            }
+        }
+
+        return null
+    }
+
+    private func RemoveStaleMethodSignatureSkeletons(metadataName: string, declaration: MethodDeclarationSyntax,
+        completedMethod: SourceMethodSymbol) -> () {
+        let sourceType: SourceNamedTypeSymbol = _containingType else {
+            return
+        }
+
+        // GetMembers returns an immutable snapshot. Other parts may still need their own preliminary symbols.
+        for member in sourceType.GetMembers(metadataName) {
+            if member is SourceMethodSymbol { IsSignatureSkeleton: true, IsPartialMember: false } method &&
+                !ReferenceEquals(method, completedMethod) && OwnsMethodDeclaration(method, declaration) {
+                sourceType.RemoveMember(method)
+            }
+        }
+    }
+
+    private func OwnsMethodDeclaration(method: SourceMethodSymbol, declaration: MethodDeclarationSyntax) -> bool =>
+        SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration) || IsSameEffectiveDeclaration(method, declaration)
+}

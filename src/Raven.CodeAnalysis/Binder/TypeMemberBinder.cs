@@ -239,9 +239,8 @@ internal partial class TypeMemberBinder : Binder
 
         var methodSymbol = SemanticModel.GetOrCreateMethodSymbolForBinding(
             methodDecl,
-            () => TryFindReusableMethodSignatureSkeleton(metadataName, methodDecl, paramInfos.Count, isExtensionContainer && !hasStaticModifier, out var skeleton)
-                ? skeleton
-                : new SourceMethodSymbol(
+            () => FindReusableMethodSignatureSkeleton(metadataName, methodDecl)
+                ?? new SourceMethodSymbol(
                     metadataName,
                     defaultReturnType,
                     ImmutableArray<SourceParameterSymbol>.Empty,
@@ -508,7 +507,7 @@ internal partial class TypeMemberBinder : Binder
                 methodDecl.ParameterList?.Parameters ?? default,
                 _diagnostics);
         methodSymbol.MarkSignatureBindingComplete();
-        RemoveStaleMethodSignatureSkeletons(metadataName, methodSymbol);
+        RemoveStaleMethodSignatureSkeletons(metadataName, methodDecl, methodSymbol);
 
         if (isPartial)
         {
@@ -546,144 +545,6 @@ internal partial class TypeMemberBinder : Binder
             methodSymbol.MarkAsyncReturnTypeError();
         return methodBinder;
     }
-
-    private void RemoveStaleMethodSignatureSkeletons(
-        string metadataName,
-        SourceMethodSymbol completedMethod)
-    {
-        if (_containingType is not SourceNamedTypeSymbol sourceType)
-            return;
-
-        foreach (var method in _containingType.GetMembers(metadataName).OfType<SourceMethodSymbol>().ToArray())
-        {
-            if (ReferenceEquals(method, completedMethod) ||
-                !method.IsSignatureSkeleton ||
-                method.IsPartialMember ||
-                !MethodParameterSignaturesMatch(method, completedMethod))
-            {
-                continue;
-            }
-
-            sourceType.RemoveMember(method);
-        }
-    }
-
-    private bool TryFindReusableMethodSignatureSkeleton(
-        string metadataName,
-        MethodDeclarationSyntax methodDecl,
-        int declaredParameterCount,
-        bool isExtensionMember,
-        out SourceMethodSymbol skeleton)
-    {
-        var expectedParameterCount = declaredParameterCount + (isExtensionMember ? 1 : 0);
-        var expectedArity = (methodDecl.TypeParameterList?.Parameters.Count ?? 0)
-            + (IsExtensionContainer ? _containingType.TypeParameters.Length : 0);
-
-        SourceMethodSymbol? parameterMatch = null;
-        foreach (var method in _containingType.GetMembers(metadataName).OfType<SourceMethodSymbol>())
-        {
-            if (!method.IsSignatureSkeleton ||
-                method.TypeParameters.Length != expectedArity ||
-                method.Parameters.Length != expectedParameterCount)
-            {
-                continue;
-            }
-
-            foreach (var reference in method.DeclaringSyntaxReferences)
-            {
-                if (reference.GetSyntax() is not MethodDeclarationSyntax skeletonDeclaration)
-                    continue;
-
-                if (skeletonDeclaration.Identifier.ValueText == methodDecl.Identifier.ValueText &&
-                    skeletonDeclaration.Identifier.Span == methodDecl.Identifier.Span)
-                {
-                    skeleton = method;
-                    return true;
-                }
-            }
-
-            if (ParameterSyntaxMatchesSkeleton(methodDecl, method, isExtensionMember))
-            {
-                if (parameterMatch is not null)
-                {
-                    parameterMatch = null;
-                    break;
-                }
-
-                parameterMatch = method;
-            }
-        }
-
-        if (parameterMatch is not null)
-        {
-            skeleton = parameterMatch;
-            return true;
-        }
-
-        skeleton = null!;
-        return false;
-    }
-
-    private bool ParameterSyntaxMatchesSkeleton(
-        MethodDeclarationSyntax methodDecl,
-        SourceMethodSymbol skeleton,
-        bool isExtensionMember)
-    {
-        using var _ = _diagnostics.CreateNonReportingScope();
-        var parameterOffset = isExtensionMember ? 1 : 0;
-        if (skeleton.Parameters.Length != methodDecl.ParameterList.Parameters.Count + parameterOffset)
-            return false;
-
-        for (var i = 0; i < methodDecl.ParameterList.Parameters.Count; i++)
-        {
-            var parameterSyntax = methodDecl.ParameterList.Parameters[i];
-            var skeletonParameter = skeleton.Parameters[i + parameterOffset];
-            if (ParameterSyntaxUtilities.GetDeclaredTypeSyntax(parameterSyntax) is not { } typeSyntax)
-                return false;
-
-            var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
-            var parameterType = ResolveParameterTypeSyntaxForSignature(
-                this,
-                typeSyntax,
-                refKind);
-
-            parameterType = VariadicParameters.Normalize(Compilation, parameterSyntax, parameterType,
-                parameterSyntax.Identifier.ValueText, null, out var isVarParams);
-            if (skeletonParameter.RefKind != refKind ||
-                skeletonParameter.IsVarParams != isVarParams ||
-                !SignatureTypesMatch(skeletonParameter.Type, parameterType))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool MethodParameterSignaturesMatch(MethodSymbol left, MethodSymbol right)
-    {
-        if (left.Arity != right.Arity || left.Parameters.Length != right.Parameters.Length)
-            return false;
-
-        for (var i = 0; i < left.Parameters.Length; i++)
-        {
-            var leftParameter = left.Parameters[i];
-            var rightParameter = right.Parameters[i];
-            if (leftParameter.RefKind != rightParameter.RefKind ||
-                leftParameter.IsVarParams != rightParameter.IsVarParams ||
-                !SignatureTypesMatch(leftParameter.Type, rightParameter.Type))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool SignatureTypesMatch(TypeSymbol left, TypeSymbol right)
-        => left.MetadataIdentityEquals(right) ||
-           SymbolEqualityComparer.Default.Equals(left, right) ||
-           string.Equals(left.ToDisplayString(), right.ToDisplayString(), StringComparison.Ordinal);
 
     private bool ImplementsInterface(NamedTypeSymbol interfaceType)
     {

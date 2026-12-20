@@ -344,6 +344,13 @@ For an enum parameter initialized with `default`, the parameter symbol’s
 For example, a byte-backed enum produces a boxed `byte` for both `default`
 and a named member whose value is zero. The parameter type remains the enum.
 
+Full binding reuses and retires preliminary method symbols by source
+declaration, including the syntax tree and span or the corresponding macro
+replacement. An overload in another part of a type keeps its own symbol even
+when the identifiers have identical offsets. Matching signatures alone do
+not establish identity. Duplicate diagnostics and merging a partial method
+definition with its implementation are separate steps.
+
 Before a method body is bound, the preliminary member signature resolves
 function types through the target’s function type factory. It also exposes
 the same collector type and `IsVarParams` flag as the bound declaration.

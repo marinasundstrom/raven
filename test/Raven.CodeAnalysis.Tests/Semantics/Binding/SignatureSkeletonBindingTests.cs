@@ -12,6 +12,41 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Binding;
 
 public sealed class SignatureSkeletonBindingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("partial class C { func Run(value: string) {} }")]
+    [InlineData("partial class C { private func Run(value: int) {} }")]
+    [InlineData("partial class C { private func Run(value: int) {} }", true)]
+    public void BindingAnotherPartDoesNotClaimOrRemoveAPreliminaryMethod(string otherPart, bool predeclareBoth = false)
+    {
+        var first = SyntaxTree.ParseText("partial class C { func Run(value: int) {} }");
+        var second = SyntaxTree.ParseText(otherPart);
+        var compilation = Compilation.Create("MethodOwnership", [first, second], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var original = first.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var other = second.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareMethodSignature(compilation.GetSemanticModel(first), original);
+        Assert.True(compilation.TryGetMethodSymbol(original, out var preliminary));
+        if (predeclareBoth)
+            MemberSignatureDeclarationPass.DeclareMethodSignature(compilation.GetSemanticModel(second), other);
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(preliminary.ContainingType);
+        var root = new GlobalBinder(compilation);
+        MethodSymbol Bind(MethodDeclarationSyntax declaration)
+        {
+            var model = compilation.GetSemanticModel(declaration.SyntaxTree!);
+            var binder = new TypeMemberBinder(new CompilationUnitBinder(root, model), owner);
+            return Assert.IsAssignableFrom<MethodSymbol>(binder.BindMethodDeclaration(declaration).ContainingSymbol);
+        }
+
+        var bound = Bind(other);
+        Assert.NotSame(preliminary, bound);
+        Assert.Same(second, Assert.Single(bound.DeclaringSyntaxReferences).SyntaxTree);
+        Assert.Contains(owner.GetMembers("Run"), member => ReferenceEquals(member, preliminary));
+        Assert.Same(preliminary, Bind(original));
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(preliminary.Parameters).Type.SpecialType);
+        Assert.Equal(2, owner.GetMembers("Run").Length);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void PreliminaryField_RepeatedDeclarationPreservesIdentityAndModifiers()
     {

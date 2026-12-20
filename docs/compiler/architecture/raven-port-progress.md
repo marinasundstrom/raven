@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port preliminary method reuse and cleanup by declaration (2026-12-20)
+
+Both implementations check the declaration tree and span or the effective
+macro declaration before reusing or retiring a preliminary symbol. This
+removes speculative parameter binding, display-string comparisons and a
+redundant copy of the immutable member snapshot. Two cross-file regressions
+reproduced symbol theft before the fix. A third exercises cleanup with both
+methods predeclared.
+
+The .NET 11 baseline passed 146 cases. The expanded C# and hybrid runs
+passed identical sets of 240 focused and 7,444 parity tests. The hybrid
+routed all three ownership helpers through IL-verified Raven code, with
+method declaration orchestration still in C#. Includes neoCLR semantic
+queries on .NET. No native execution or self-build.
+
 ## Port storage validation and reject nested arrays of ref-like elements (2026-12-20)
 
 Both binders now check array elements while walking storage components
