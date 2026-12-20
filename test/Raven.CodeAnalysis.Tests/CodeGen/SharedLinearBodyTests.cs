@@ -67,6 +67,41 @@ public class SharedLinearBodyTests
     }
 
     [Fact]
+    public void ArrayInitializerCanReturnBeforeLaterElementsAndTheEnclosingCall()
+    {
+        var compilation = Create("""
+            public static class Arrays {
+                public static var Trace: int = 0
+                public static func Mark(n: int) -> int {
+                    Trace = Trace * 10 + n
+                    return n
+                }
+                public static func Consume(first: int, items: int[]) -> int {
+                    return first + items[0] + items[1] + items[2]
+                }
+                public static func Run(exit: bool) -> int {
+                    return Consume(Mark(1), [Mark(2), if exit { return 42; 0 } else { Mark(3) }, Mark(4)])
+                }
+            }
+            """, OptimizationLevel.Release);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(compilation.SyntaxTrees[0]);
+        var method = compilation.SyntaxTrees[0].GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Last();
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(),
+            Enum.GetValues<LinearInstructionKind>(), allowsArrays: true);
+        Assert.True(LinearMethodBody.TryLower((MethodSymbol)model.GetDeclaredSymbol(method)!, model, method.Body!,
+            _ => false, out _, out var failure, capabilities), failure?.Detail);
+        var type = Emit(compilation).GetType("Arrays")!;
+        var run = type.GetMethod("Run")!;
+        var trace = type.GetProperty("Trace")!;
+        Assert.Equal(42, run.Invoke(null, [true]));
+        Assert.Equal(12, trace.GetValue(null));
+        trace.SetValue(null, 0);
+        Assert.Equal(10, run.Invoke(null, [false]));
+        Assert.Equal(1234, trace.GetValue(null));
+    }
+
+    [Fact]
     public void ValueBlockReturnRejectsTheSharedPlan()
     {
         var compilation = Create("""
