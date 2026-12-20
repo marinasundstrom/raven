@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Restore nonempty Span and ReadOnlySpan literals on neoCLR
+  after the borrowed type rename. The portable emitter uses an array and
+  the library's implicit conversion. Empty literals still use default.
+
 - 2026-12-20: Preserve initializer order and fixed storage information when classic .NET async lowering splits a declaration between locals and state-machine fields.
 
 - 2026-12-20: Report invalid arguments inside nested constructor calls. Previously a suppressed conversion error could allow the compiler to emit a null argument.

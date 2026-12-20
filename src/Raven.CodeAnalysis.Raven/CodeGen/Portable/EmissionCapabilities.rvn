@@ -84,7 +84,7 @@ internal class EmissionCapabilities(
     allowsParameterDefaults: bool = false,
     allowsRefLikeType: ((NamedTypeSymbol) -> bool)? = null,
     allowsValueCapture: ((NamedTypeSymbol) -> bool)? = null,
-    allowsDefaultEmptyCollection: ((NamedTypeSymbol) -> bool)? = null,
+    allowsSpanLiteral: ((NamedTypeSymbol) -> bool)? = null,
     allowsArrayReferenceEquality: bool = false,
     requiresBaseBeforeFieldStores: bool = false) {
     internal val RequiresBaseBeforeFieldStores: bool { get; } = requiresBaseBeforeFieldStores
@@ -204,7 +204,7 @@ internal class EmissionCapabilities(
 
     internal func AllowsValueCapture(type: NamedTypeSymbol) -> bool => type.IsValueType && !type.IsRefLikeType && allowsValueCapture?.Invoke(type) == true
 
-    internal func AllowsDefaultEmptyCollection(type: NamedTypeSymbol) -> bool => allowsDefaultEmptyCollection?.Invoke(type) == true
+    internal func AllowsSpanLiteral(type: NamedTypeSymbol) -> bool => allowsSpanLiteral?.Invoke(type) == true
 
     internal func AllowsRefLikeType(type: NamedTypeSymbol) -> bool => allowsRefLikeType?.Invoke(type) == true
 

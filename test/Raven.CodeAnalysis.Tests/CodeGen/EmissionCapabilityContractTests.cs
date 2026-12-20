@@ -86,9 +86,9 @@ public sealed class EmissionCapabilityContractTests
         var type = MetadataSymbolFixture.Named("Owner", "Example.Value");
         var empty = new EmissionCapabilities([], []);
         Assert.False(empty.AllowsRefLikeType(type));
-        Assert.False(empty.AllowsDefaultEmptyCollection(type));
-        var configured = new EmissionCapabilities([], [], allowsRefLikeType: argument => ReferenceEquals(type, argument), allowsDefaultEmptyCollection: argument => ReferenceEquals(type, argument));
+        Assert.False(empty.AllowsSpanLiteral(type));
+        var configured = new EmissionCapabilities([], [], allowsRefLikeType: argument => ReferenceEquals(type, argument), allowsSpanLiteral: argument => ReferenceEquals(type, argument));
         Assert.True(configured.AllowsRefLikeType(type));
-        Assert.True(configured.AllowsDefaultEmptyCollection(type));
+        Assert.True(configured.AllowsSpanLiteral(type));
     }
 }
