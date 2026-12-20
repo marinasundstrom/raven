@@ -1,0 +1,325 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func RegisterPrimaryConstructor(classDecl: TypeDeclarationSyntax, classBinder: ClassDeclarationBinder) {
+        let owner = (SourceNamedTypeSymbol)classBinder.ContainingSymbol
+        let ns = NamespaceSymbolExtensions.AsSourceNamespace(classBinder.CurrentNamespace)
+        let unitType = Compilation.GetSpecialType(SpecialType.System_Unit)
+        let isRecord = owner.IsRecord
+        let parameterList = classDecl.ParameterList!
+        let diagnostics = classBinder.Diagnostics
+        let display = owner.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        if owner.IsStatic {
+            DiagnosticBagExtensions.ReportStaticClassCannotContainInstanceMember(diagnostics, display,
+                "init", parameterList.GetLocation())
+            owner.MarkPrimaryConstructorMembersDeclared()
+            return
+        }
+
+        let keyword = classDecl.PrimaryConstructorAccessibilityKeyword
+        let access = GetPrimaryConstructorAccessibility(keyword.Kind)
+        if access == Accessibility.ProtectedAndProtected && owner.TypeKind == TypeKind.Struct {
+            DiagnosticBagExtensions.ReportModifierNotValidOnMember(diagnostics, keyword.Text, "constructor",
+                owner.Name, keyword.GetLocation())
+        }
+
+        // Repeated declaration passes complete the already published constructor.
+        let constructor = FindPrimaryConstructor(owner, classDecl) ??
+            SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [classDecl.GetLocation()], [classDecl.GetReference()],
+                isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: access)
+
+        var constructorOnly: HashSet<string>? = null
+        if !isRecord {
+            for parameter in parameterList.Parameters {
+                if parameter.BindingKeyword.Kind is not (SyntaxKind.ValKeyword or SyntaxKind.VarKeyword) &&
+                    ParameterSyntaxUtilities.GetRefKind(parameter) == RefKind.None {
+                    let names = constructorOnly ?? HashSet<string>(StringComparer.Ordinal)
+                    constructorOnly = names
+                    names.Add(parameter.Identifier.ValueText)
+                }
+            }
+        }
+
+        let declaredNames: HashSet<string>? = if let names: HashSet<string> = constructorOnly {
+            InspectPrimaryConstructorMembers(owner, names)
+        } else {
+            null
+        }
+        let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(parameterList.Parameters.Count)
+        let deconstructProperties = ImmutableArray.CreateBuilder<SourcePropertySymbol>()
+        var seenOptional = false
+        for syntax in parameterList.Parameters {
+            let identifier = syntax.Identifier
+            let name = identifier.ValueText
+            let location = identifier.GetLocation()
+            let typeSyntax = syntax.TypeAnnotation?.Type
+            let refKind = ParameterSyntaxUtilities.GetRefKind(syntax)
+            let declared: TypeSymbol = if let annotation: TypeSyntax = typeSyntax {
+                let bound = if RefKindFacts.IsByRef(refKind) && annotation is ByRefTypeSyntax byRef {
+                    byRef.ElementType
+                } else {
+                    annotation
+                }
+                let resolved = classBinder.BindTypeSyntaxAndReport(bound)
+                classBinder.EnsureTypeValidForStorageLocation(resolved, bound.GetLocation())
+            } else {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(diagnostics, name, location)
+                Compilation.ErrorTypeSymbol
+            }
+
+            let type = VariadicParameters.Normalize(Compilation, syntax, declared, name, diagnostics, out let variadic)
+            let typeLocation = typeSyntax?.GetLocation() ?? location
+            TypeMemberBinder.ValidateTypeAccessibility(type, access, owner, "constructor", "${display}..ctor",
+                "parameter '${name}'", diagnostics, typeLocation)
+            let value = ParameterDefaults.Process(syntax, type, name, diagnostics, ref seenOptional, context: classBinder)
+            let binding = syntax.BindingKeyword.Kind
+            let modifier = syntax.AccessibilityKeyword
+            let parameter = SourceParameterSymbol(name, type, constructor, owner, ns, [location], [syntax.GetReference()],
+                refKind, value.HasExplicitDefaultValue, value.ExplicitDefaultValue, binding == SyntaxKind.VarKeyword,
+                variadic, ParameterSyntaxUtilities.GetScopedKind(syntax, type, diagnostics))
+            parameters.Add(parameter)
+
+            let promote = refKind == RefKind.None && (isRecord || binding is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
+            if !promote && modifier.Kind != SyntaxKind.None {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(diagnostics, modifier.Text,
+                    "parameter", name, modifier.GetLocation())
+            }
+            if refKind != RefKind.None {
+                continue
+            }
+
+            if promote {
+                if string.Equals(name, owner.Name, StringComparison.Ordinal) {
+                    DiagnosticBagExtensions.ReportMemberNameCannotMatchContainingType(diagnostics,
+                        name, owner.Name, location)
+                    continue
+                }
+
+                let propertyAccess = GetPrimaryConstructorAccessibility(modifier.Kind)
+                TypeMemberBinder.ValidateTypeAccessibility(type, propertyAccess, owner, "property",
+                    "${display}.${name}", "property", diagnostics, typeLocation)
+                let property: SourcePropertySymbol = CreatePrimaryConstructorProperty(owner, parameter, syntax,
+                    type, ns, classBinder, propertyAccess) else {
+                    continue
+                }
+                if isRecord || propertyAccess == Accessibility.Public {
+                    deconstructProperties.Add(property)
+                }
+            } else if declaredNames?.Contains(name) == false && constructorOnly?.Contains(name) == false {
+                // Only references that outlive initialization need storage.
+                SourceFieldSymbol(name, type, false, parameter.IsMutable, false, null, owner, owner, ns,
+                    [syntax.GetLocation()], [syntax.GetReference()], BoundParameterAccess(parameter), Accessibility.Private)
+            }
+        }
+
+        let signature = parameters.MoveToImmutable()
+        constructor.SetParameters(signature)
+        if isRecord && owner.IsReferenceType && signature.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(signature[0].Type.GetNonNullableType(), owner) {
+            DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(diagnostics, owner.Name, ".ctor", parameterList.GetLocation())
+        }
+
+        let properties = deconstructProperties.DrainToImmutable()
+        if isRecord {
+            owner.SetRecordProperties(properties)
+        }
+        owner.SetDeconstructProperties(properties)
+        if !properties.IsEmpty && !HasDeconstruct(owner, properties) {
+            SynthesizeDeconstructMethod(classDecl, classBinder, owner, properties)
+        }
+
+        let bases: BaseListSyntax? = if IsStructLikeNominalType(classDecl) {
+            null
+        } else {
+            classDecl match {
+                RecordDeclarationSyntax recordDecl => recordDecl.BaseList
+                ClassDeclarationSyntax nominal => nominal.BaseList
+                _ => null
+            }
+        }
+        if let baseList: BaseListSyntax = bases {
+            if let call: PrimaryConstructorBaseTypeSyntax = baseList.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault() {
+                constructor.MarkConstructorInitializerSyntax()
+                let method = MethodBinder(constructor, classBinder)
+                let initializer = ConstructorInitializerBinder(constructor, method)
+                let result = initializer.BindFromPrimaryConstructorBase(call.ArgumentList)
+                for diagnostic in initializer.Diagnostics.AsEnumerable() {
+                    diagnostics.Report(diagnostic)
+                }
+                if let bound: BoundObjectCreationExpression = result {
+                    constructor.SetConstructorInitializer(bound)
+                }
+            }
+        }
+        owner.MarkPrimaryConstructorMembersDeclared()
+    }
+
+    private static func FindPrimaryConstructor(owner: SourceNamedTypeSymbol,
+        declaration: TypeDeclarationSyntax) -> SourceMethodSymbol? {
+        for member in owner.GetDeclaredMembersWithoutEnsuring(".ctor") {
+            if member is SourceMethodSymbol { IsPrimaryConstructorSymbol: true } method &&
+                SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration) {
+                return method
+            }
+        }
+        return null
+    }
+
+    private func InspectPrimaryConstructorMembers(owner: SourceNamedTypeSymbol,
+        constructorOnly: HashSet<string>) -> HashSet<string> {
+        let declaredNames = HashSet<string>(StringComparer.Ordinal)
+        for reference in owner.DeclaringSyntaxReferences {
+            let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            let declaringModel = Compilation.GetSemanticModel(reference.SyntaxTree)
+            for item in declaringModel.GetEffectiveTypeMembers(declaration) {
+                let member = item.EffectiveSyntax
+                if constructorOnly.Count > 0 {
+                    PrimaryConstructorCaptureAnalysis.InspectMember(member.Green, constructorOnly)
+                }
+
+                let storage: VariableDeclarationSyntax? = member match {
+                    FieldDeclarationSyntax @field => @field.Declaration
+                    ConstDeclarationSyntax constant => constant.Declaration
+                    _ => null
+                }
+                if let variables: VariableDeclarationSyntax = storage {
+                    for variable in variables.Declarators {
+                        declaredNames.Add(variable.Identifier.ValueText)
+                    }
+                    continue
+                }
+
+                let name: string? = member match {
+                    PropertyDeclarationSyntax property => property.Identifier.ValueText
+                    EventDeclarationSyntax evt => evt.Identifier.ValueText
+                    MethodDeclarationSyntax method => method.Identifier.ValueText
+                    BaseTypeDeclarationSyntax type => type.Identifier.ValueText
+                    DelegateDeclarationSyntax callback => callback.Identifier.ValueText
+                    _ => null
+                }
+                if let declared: string = name {
+                    declaredNames.Add(declared)
+                }
+            }
+        }
+        return declaredNames
+    }
+
+    private func CreatePrimaryConstructorProperty(owner: SourceNamedTypeSymbol, parameter: SourceParameterSymbol,
+        syntax: ParameterSyntax, type: TypeSymbol, ns: SourceNamespaceSymbol?, binder: ClassDeclarationBinder,
+        access: Accessibility) -> SourcePropertySymbol? {
+        let identifier = syntax.Identifier
+        let name = identifier.ValueText
+        if owner.IsReadOnly && parameter.IsMutable {
+            DiagnosticBagExtensions.ReportReadonlyStructMemberMustBeReadonly(_declarationDiagnostics, name, identifier.GetLocation())
+        }
+
+        // A matching inherited instance member suppresses synthesis. Only source
+        // properties can participate directly in the positional property list.
+        if owner.IsRecord {
+            var current = owner.BaseType
+            while let baseType: NamedTypeSymbol = current {
+                for inherited in baseType.GetMembers(name) {
+                    if !inherited.IsStatic {
+                        return inherited as SourcePropertySymbol
+                    }
+                }
+                current = baseType.BaseType
+            }
+        }
+
+        if let existing: Symbol = owner.GetDeclaredMembersWithoutEnsuring(name).FirstOrDefault() {
+            if existing is SourcePropertySymbol existingProperty && SymbolDeclarationUtilities.HasDeclaringSyntax(existingProperty, syntax) {
+                return existingProperty
+            }
+            DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(binder.Diagnostics, owner.Name, name, identifier.GetLocation())
+            return null
+        }
+
+        let location = syntax.GetLocation()
+        let references: SyntaxReference[] = [syntax.GetReference()]
+        let property = SourcePropertySymbol(name, type, owner, owner, ns, [location], references,
+            isStatic: false, declaredAccessibility: access)
+        let fieldOnly = access is Accessibility.Private or Accessibility.ProtectedAndProtected
+        let fieldName = if fieldOnly then name else "<${name}>k__BackingField"
+        let backing = SourceFieldSymbol(fieldName, type, false, parameter.IsMutable, false, null,
+            owner, owner, ns, [location], references, BoundParameterAccess(parameter), Accessibility.Private)
+        property.SetBackingField(backing)
+        if fieldOnly {
+            property.MarkEmitAsFieldOnly()
+        } else {
+            property.MarkSynthesizedBackingFieldAccessors()
+        }
+
+        let getter = SourceMethodSymbol("get_" + name, type, ImmutableArray<SourceParameterSymbol>.Empty,
+            property, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.PropertyGet,
+            declaredAccessibility: access)
+        let kind = if parameter.IsMutable then MethodKind.PropertySet else MethodKind.InitOnly
+        let setter = SourceMethodSymbol("set_" + name, Compilation.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, property, owner, ns, [location], references,
+            isStatic: false, methodKind: kind, declaredAccessibility: access)
+        let value = SourceParameterSymbol("value", type, setter, owner, ns, [location], references)
+        setter.SetParameters(ImmutableArray.Create<SourceParameterSymbol>(value))
+        property.SetAccessors(getter, setter)
+        return property
+    }
+
+    private static func GetPrimaryConstructorAccessibility(kind: SyntaxKind) -> Accessibility =>
+        kind match {
+            SyntaxKind.PrivateKeyword => Accessibility.Private
+            SyntaxKind.InternalKeyword => Accessibility.Internal
+            SyntaxKind.ProtectedKeyword => Accessibility.ProtectedAndProtected
+            _ => Accessibility.Public
+        }
+
+    private static func HasDeconstruct(owner: SourceNamedTypeSymbol,
+        deconstructProperties: ImmutableArray<SourcePropertySymbol>? = null) -> bool {
+        let properties = deconstructProperties ?? GetPublicDeconstructProperties(owner)
+        for method in owner.GetDeclaredMembersWithoutEnsuring("Deconstruct").OfType<MethodSymbol>() {
+            if method.MethodKind != MethodKind.Ordinary || method.IsStatic ||
+                method.ReturnType.SpecialType != SpecialType.System_Unit {
+                continue
+            }
+            if method.Parameters.Length == properties.Length &&
+                !method.Parameters.Any(static func(parameter) => parameter.RefKind != RefKind.Out) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GetPublicDeconstructProperties(owner: SourceNamedTypeSymbol) -> ImmutableArray<SourcePropertySymbol> =>
+        if owner.DeconstructProperties.IsDefaultOrEmpty then GetRecordValueProperties(owner) else owner.DeconstructProperties
+
+    private static func GetRecordValueProperties(owner: SourceNamedTypeSymbol) -> ImmutableArray<SourcePropertySymbol> =>
+        if owner.RecordProperties.IsDefaultOrEmpty then ImmutableArray<SourcePropertySymbol>.Empty else owner.RecordProperties
+
+    private func SynthesizeDeconstructMethod(declaration: TypeDeclarationSyntax, binder: ClassDeclarationBinder,
+        owner: SourceNamedTypeSymbol, properties: ImmutableArray<SourcePropertySymbol>) {
+        let unitType: NamedTypeSymbol = Compilation.GetSpecialType(SpecialType.System_Unit) else {
+            return
+        }
+        let ns = NamespaceSymbolExtensions.AsSourceNamespace(binder.CurrentNamespace)
+        let location = declaration.GetLocation()
+        let references = Array.Empty<SyntaxReference>()
+        let method = SourceMethodSymbol("Deconstruct", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Ordinary,
+            declaredAccessibility: Accessibility.Public)
+        let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(properties.Length)
+        for property in properties {
+            parameters.Add(SourceParameterSymbol(property.Name, property.Type, method, owner, ns,
+                [location], references, refKind: RefKind.Out))
+        }
+        method.SetParameters(parameters.MoveToImmutable())
+    }
+}

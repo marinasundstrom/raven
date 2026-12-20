@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port primary constructors, promoted properties and deconstruction (2026-12-20)
+
+Both sources reuse the constructor declared at the same syntax tree and span.
+They inspect expanded members across partial declarations only when ordinary
+parameters may need storage. Positional records publish one immutable list
+for record properties and deconstruction. Explicit source members still take
+precedence over capture fields, and inherited properties retain their owner.
+
+The baseline passed 128 cases. Two new query-order cases check that a derived
+record reuses the inherited property without declaring a duplicate and retains
+the positional order in Deconstruct. On .NET 11 the C# and IL-verified hybrid
+compilers passed identical sets of 130 focused, 256 adjacent and 7,494 parity
+cases. The adapter routed nine methods through Raven. Record equality, copying
+and display synthesis still depend on C#. Native neoCLR execution and a
+standalone bootstrap remain unverified.
+
 ## Port class member registration and primary constructor scope lookup (2026-12-20)
 
 Class, interface and extension declarations share the member dispatcher.

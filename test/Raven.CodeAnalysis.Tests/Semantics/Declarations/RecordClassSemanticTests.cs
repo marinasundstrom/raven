@@ -10,6 +10,32 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class RecordClassSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DerivedRecordReusesInheritedPropertyInPositionalOrder(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            open record Entity(Id: int)
+            record Item(Id: int, Name: string) : Entity(Id)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var declarations = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().ToArray();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        var entity = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var id = Assert.Single(entity.GetMembers("Id").OfType<PropertySymbol>());
+        var name = Assert.Single(item.GetMembers("Name").OfType<PropertySymbol>());
+        Assert.Empty(item.GetMembers("Id").OfType<PropertySymbol>());
+        Assert.Collection(item.RecordProperties, p => Assert.Same(id, p), p => Assert.Same(name, p));
+        Assert.Collection(item.DeconstructProperties, p => Assert.Same(id, p), p => Assert.Same(name, p));
+        var method = Assert.Single(item.GetMembers("Deconstruct").OfType<MethodSymbol>());
+        Assert.Equal(new[] { "Id", "Name" }, method.Parameters.Select(p => p.Name));
+    }
+
     [Theory]
     [InlineData("class")]
     [InlineData("struct")]

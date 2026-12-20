@@ -4276,14 +4276,7 @@ public partial class SemanticModel
             return;
         }
 
-        var constructorAccessibility = classDecl.PrimaryConstructorAccessibilityKeyword.Kind switch
-        {
-            SyntaxKind.PrivateKeyword => Accessibility.Private,
-            SyntaxKind.InternalKeyword => Accessibility.Internal,
-            SyntaxKind.ProtectedKeyword => Accessibility.ProtectedAndProtected,
-            _ => Accessibility.Public,
-        };
-
+        var constructorAccessibility = GetPrimaryConstructorAccessibility(classDecl.PrimaryConstructorAccessibilityKeyword.Kind);
         if (constructorAccessibility == Accessibility.ProtectedAndProtected &&
             classSymbol.TypeKind == TypeKind.Struct)
         {
@@ -4296,11 +4289,7 @@ public partial class SemanticModel
 
         // Repeated declaration passes must complete the constructor already
         // published on the type, rather than populate an ignored duplicate.
-        var constructorSymbol = classSymbol.GetDeclaredMembersWithoutEnsuring(".ctor")
-            .OfType<SourceMethodSymbol>()
-            .FirstOrDefault(method => method.IsPrimaryConstructorSymbol &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == classDecl.SyntaxTree && reference.Span == classDecl.Span))
+        var constructorSymbol = FindPrimaryConstructor(classSymbol, classDecl)
             ?? new SourceMethodSymbol(
             ".ctor",
             unitType,
@@ -4329,53 +4318,17 @@ public partial class SemanticModel
 
         // An explicitly declared member hides a primary parameter in ordinary
         // member bodies. Do not synthesize competing capture storage under its name.
-        var declaredMemberNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var declaration in classSymbol.DeclaringSyntaxReferences
-                     .Select(static reference => reference.GetSyntax()).OfType<TypeDeclarationSyntax>())
-        {
-            var declaringModel = Compilation.GetSemanticModel(declaration.SyntaxTree);
-            foreach (var effectiveMember in declaringModel.GetEffectiveTypeMembers(declaration))
-            {
-                var member = effectiveMember.EffectiveSyntax;
-                if (constructorOnly is { Count: > 0 })
-                    PrimaryConstructorCaptureAnalysis.InspectMember(member.Green, constructorOnly);
-
-                var storageDeclaration = member switch
-                {
-                    FieldDeclarationSyntax field => field.Declaration,
-                    ConstDeclarationSyntax constant => constant.Declaration,
-                    _ => null
-                };
-                if (storageDeclaration is not null)
-                {
-                    foreach (var variable in storageDeclaration.Declarators)
-                        declaredMemberNames.Add(variable.Identifier.ValueText);
-                    continue;
-                }
-
-                var name = member switch
-                {
-                    PropertyDeclarationSyntax property => property.Identifier.ValueText,
-                    EventDeclarationSyntax @event => @event.Identifier.ValueText,
-                    MethodDeclarationSyntax method => method.Identifier.ValueText,
-                    BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
-                    DelegateDeclarationSyntax @delegate => @delegate.Identifier.ValueText,
-                    _ => null
-                };
-                if (name is not null)
-                    declaredMemberNames.Add(name);
-            }
-        }
-
-        var parameters = new List<SourceParameterSymbol>();
-        var recordProperties = isRecord
-            ? ImmutableArray.CreateBuilder<SourcePropertySymbol>()
-            : null;
+        var declaredMemberNames = constructorOnly is null ? null : InspectPrimaryConstructorMembers(classSymbol, constructorOnly);
+        var parameterList = classDecl.ParameterList!;
+        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(parameterList.Parameters.Count);
         var deconstructProperties = ImmutableArray.CreateBuilder<SourcePropertySymbol>();
+        var display = classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
 
         var seenOptionalParameter = false;
-        foreach (var parameterSyntax in classDecl.ParameterList!.Parameters)
+        foreach (var parameterSyntax in parameterList.Parameters)
         {
+            var identifier = parameterSyntax.Identifier;
+            var name = identifier.ValueText;
             var typeSyntax = parameterSyntax.TypeAnnotation?.Type;
             var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
 
@@ -4383,8 +4336,8 @@ public partial class SemanticModel
             if (typeSyntax is null)
             {
                 classBinder.Diagnostics.ReportParameterTypeAnnotationRequired(
-                    parameterSyntax.Identifier.ValueText,
-                    parameterSyntax.Identifier.GetLocation());
+                    name,
+                    identifier.GetLocation());
                 parameterType = Compilation.ErrorTypeSymbol;
             }
             else
@@ -4400,37 +4353,37 @@ public partial class SemanticModel
                 Compilation,
                 parameterSyntax,
                 parameterType,
-                parameterSyntax.Identifier.ValueText,
+                name,
                 classBinder.Diagnostics,
                 out var isVarParams);
 
-            var parameterTypeLocation = typeSyntax?.GetLocation() ?? parameterSyntax.Identifier.GetLocation();
+            var parameterTypeLocation = typeSyntax?.GetLocation() ?? identifier.GetLocation();
             TypeMemberBinder.ValidateTypeAccessibility(
                 parameterType,
                 constructorAccessibility,
                 classSymbol,
                 "constructor",
-                $"{classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}..ctor",
-                $"parameter '{parameterSyntax.Identifier.ValueText}'",
+                $"{display}..ctor",
+                $"parameter '{name}'",
                 classBinder.Diagnostics,
                 parameterTypeLocation);
 
             var defaultResult = ParameterDefaults.Process(
                 parameterSyntax,
                 parameterType,
-                parameterSyntax.Identifier.ValueText,
+                name,
                 classBinder.Diagnostics,
                 ref seenOptionalParameter, context: classBinder);
             var bindingKeywordKind = parameterSyntax.BindingKeyword.Kind;
             var isMutable = bindingKeywordKind == SyntaxKind.VarKeyword;
             var accessibilityKeywordKind = parameterSyntax.AccessibilityKeyword.Kind;
             var parameterSymbol = new SourceParameterSymbol(
-                parameterSyntax.Identifier.ValueText,
+                name,
                 parameterType,
                 constructorSymbol,
                 classSymbol,
                 namespaceSymbol,
-                [parameterSyntax.Identifier.GetLocation()],
+                [identifier.GetLocation()],
                 [parameterSyntax.GetReference()],
                 refKind,
                 defaultResult.HasExplicitDefaultValue,
@@ -4452,7 +4405,7 @@ public partial class SemanticModel
                 classBinder.Diagnostics.ReportModifierNotValidOnMember(
                     keywordText,
                     "parameter",
-                    parameterSyntax.Identifier.ValueText,
+                    name,
                     parameterSyntax.AccessibilityKeyword.GetLocation());
             }
 
@@ -4467,17 +4420,17 @@ public partial class SemanticModel
                         classBinder.Diagnostics.ReportMemberNameCannotMatchContainingType(
                             parameterSymbol.Name,
                             classSymbol.Name,
-                            parameterSyntax.Identifier.GetLocation());
+                            identifier.GetLocation());
                         continue;
                     }
 
-                    var promotedPropertyAccessibility = GetPrimaryConstructorPropertyAccessibility(accessibilityKeywordKind);
+                    var promotedPropertyAccessibility = GetPrimaryConstructorAccessibility(accessibilityKeywordKind);
                     TypeMemberBinder.ValidateTypeAccessibility(
                         parameterType,
                         promotedPropertyAccessibility,
                         classSymbol,
                         "property",
-                        $"{classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{parameterSymbol.Name}",
+                        $"{display}.{parameterSymbol.Name}",
                         "property",
                         classBinder.Diagnostics,
                         parameterTypeLocation);
@@ -4488,14 +4441,7 @@ public partial class SemanticModel
                         parameterType,
                         namespaceSymbol,
                         classBinder,
-                        promotedPropertyAccessibility,
-                        applyRecordInheritanceSemantics: isRecord,
-                        markRequired: false);
-
-                    if (isRecord && propertySymbol is not null)
-                    {
-                        recordProperties?.Add(propertySymbol);
-                    }
+                        promotedPropertyAccessibility);
 
                     if (propertySymbol is not null &&
                         (isRecord || promotedPropertyAccessibility == Accessibility.Public))
@@ -4503,11 +4449,11 @@ public partial class SemanticModel
                         deconstructProperties.Add(propertySymbol);
                     }
                 }
-                else if (!declaredMemberNames.Contains(parameterSymbol.Name) && constructorOnly?.Contains(parameterSymbol.Name) != true)
+                else if (declaredMemberNames is not null && !declaredMemberNames.Contains(name) && !constructorOnly!.Contains(name))
                 {
                     // Only parameter references that can outlive initialization need storage.
                     _ = new SourceFieldSymbol(
-                        parameterSyntax.Identifier.ValueText,
+                        name,
                         parameterType,
                         isStatic: false,
                         isMutable: parameterSymbol.IsMutable,
@@ -4524,27 +4470,25 @@ public partial class SemanticModel
             }
         }
 
-        constructorSymbol.SetParameters(parameters);
+        var signature = parameters.MoveToImmutable();
+        constructorSymbol.SetParameters(signature);
 
         // Nullable reference annotations do not distinguish constructor signatures.
         // A positional self parameter would replace the record copy operation.
-        if (isRecord && classSymbol.IsReferenceType && parameters.Count == 1 &&
-            SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), classSymbol))
+        if (isRecord && classSymbol.IsReferenceType && signature.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(signature[0].Type.GetNonNullableType(), classSymbol))
         {
             classBinder.Diagnostics.ReportTypeAlreadyDefinesMember(
                 classSymbol.Name, ".ctor", classDecl.ParameterList!.GetLocation());
         }
 
-        if (recordProperties is not null)
-            classSymbol.SetRecordProperties(recordProperties.ToImmutable());
+        var properties = deconstructProperties.DrainToImmutable();
+        if (isRecord)
+            classSymbol.SetRecordProperties(properties);
+        classSymbol.SetDeconstructProperties(properties);
 
-        classSymbol.SetDeconstructProperties(deconstructProperties.ToImmutable());
-
-        if (deconstructProperties.Count > 0 &&
-            !HasDeconstruct(classSymbol, deconstructProperties.ToImmutable()))
-        {
-            SynthesizeDeconstructMethod(classDecl, classBinder, classSymbol, deconstructProperties.ToImmutable());
-        }
+        if (!properties.IsEmpty && !HasDeconstruct(classSymbol, properties))
+            SynthesizeDeconstructMethod(classDecl, classBinder, classSymbol, properties);
 
         // For records with a primary constructor that inherit from another record,
         // bind the base constructor call from the PrimaryConstructorBaseTypeSyntax in the base list.
@@ -4584,9 +4528,61 @@ public partial class SemanticModel
         classSymbol.MarkPrimaryConstructorMembersDeclared();
     }
 
-    private string ToCamelCase(string valueText)
+    private static SourceMethodSymbol? FindPrimaryConstructor(SourceNamedTypeSymbol owner, TypeDeclarationSyntax declaration)
     {
-        return char.ToLowerInvariant(valueText[0]) + valueText[1..];
+        foreach (var member in owner.GetDeclaredMembersWithoutEnsuring(".ctor"))
+        {
+            if (member is SourceMethodSymbol { IsPrimaryConstructorSymbol: true } method &&
+                SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration))
+                return method;
+        }
+
+        return null;
+    }
+
+    private HashSet<string> InspectPrimaryConstructorMembers(SourceNamedTypeSymbol classSymbol, HashSet<string> constructorOnly)
+    {
+        var declaredMemberNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in classSymbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration)
+                continue;
+
+            var declaringModel = Compilation.GetSemanticModel(reference.SyntaxTree);
+            foreach (var effectiveMember in declaringModel.GetEffectiveTypeMembers(declaration))
+            {
+                var member = effectiveMember.EffectiveSyntax;
+                if (constructorOnly.Count > 0)
+                    PrimaryConstructorCaptureAnalysis.InspectMember(member.Green, constructorOnly);
+
+                var storageDeclaration = member switch
+                {
+                    FieldDeclarationSyntax field => field.Declaration,
+                    ConstDeclarationSyntax constant => constant.Declaration,
+                    _ => null
+                };
+                if (storageDeclaration is not null)
+                {
+                    foreach (var variable in storageDeclaration.Declarators)
+                        declaredMemberNames.Add(variable.Identifier.ValueText);
+                    continue;
+                }
+
+                var name = member switch
+                {
+                    PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                    EventDeclarationSyntax @event => @event.Identifier.ValueText,
+                    MethodDeclarationSyntax method => method.Identifier.ValueText,
+                    BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
+                    DelegateDeclarationSyntax @delegate => @delegate.Identifier.ValueText,
+                    _ => null
+                };
+                if (name is not null)
+                    declaredMemberNames.Add(name);
+            }
+        }
+
+        return declaredMemberNames;
     }
 
     private SourcePropertySymbol? CreatePrimaryConstructorProperty(
@@ -4596,39 +4592,26 @@ public partial class SemanticModel
         TypeSymbol parameterType,
         SourceNamespaceSymbol? namespaceSymbol,
         ClassDeclarationBinder classBinder,
-        Accessibility declaredAccessibility,
-        bool applyRecordInheritanceSemantics,
-        bool markRequired)
+        Accessibility declaredAccessibility)
     {
         var propertyName = parameterSyntax.Identifier.ValueText;
         if (classSymbol.IsReadOnly && parameterSymbol.IsMutable)
             _declarationDiagnostics.ReportReadonlyStructMemberMustBeReadonly(propertyName, parameterSyntax.Identifier.GetLocation());
 
-        // C#-compatible record inheritance semantics for primary-constructor properties:
-        // if a derived record redeclares a parameter matching an inherited instance member,
-        // reuse the inherited property to avoid shadowing.
-        if (applyRecordInheritanceSemantics && classSymbol.BaseType is NamedTypeSymbol baseType)
+        // A matching inherited instance member suppresses synthesis. Only source
+        // properties can participate directly in the positional property list.
+        if (classSymbol.IsRecord)
         {
-            for (var current = baseType; current is not null; current = current.BaseType)
+            for (var current = classSymbol.BaseType; current is not null; current = current.BaseType)
             {
-                // Only consider inherited instance members.
-                var inherited = current.GetMembers(propertyName).FirstOrDefault(static m => !m.IsStatic);
-                if (inherited is null)
-                    continue;
-
-                // Reuse the inherited property if it is a source property symbol.
-                // This avoids creating a new property on the derived record while preserving the
-                // record’s positional parameter/property list used by downstream logic.
-                if (inherited is SourcePropertySymbol sourceProperty)
-                    return sourceProperty;
-
-                if (inherited is PropertySymbol)
-                    return null;
-
-                // Inherited non-property instance member with the same name: do not synthesize.
-                return null;
+                foreach (var inherited in current.GetMembers(propertyName))
+                {
+                    if (!inherited.IsStatic)
+                        return inherited as SourcePropertySymbol;
+                }
             }
         }
+
         var existingMember = classSymbol.GetDeclaredMembersWithoutEnsuring(propertyName).FirstOrDefault();
         if (existingMember is not null)
         {
@@ -4658,9 +4641,6 @@ public partial class SemanticModel
             references,
             isStatic: false,
             declaredAccessibility: declaredAccessibility);
-
-        if (markRequired)
-            propertySymbol.MarkAsRequired();
 
         var lowerAsFieldOnly = declaredAccessibility is Accessibility.Private or Accessibility.ProtectedAndProtected;
         var backingField = new SourceFieldSymbol(
@@ -4729,14 +4709,13 @@ public partial class SemanticModel
         return propertySymbol;
     }
 
-    private static Accessibility GetPrimaryConstructorPropertyAccessibility(SyntaxKind accessibilityKeywordKind)
+    private static Accessibility GetPrimaryConstructorAccessibility(SyntaxKind accessibilityKeywordKind)
     {
         return accessibilityKeywordKind switch
         {
             SyntaxKind.PrivateKeyword => Accessibility.Private,
             SyntaxKind.InternalKeyword => Accessibility.Internal,
             SyntaxKind.ProtectedKeyword => Accessibility.ProtectedAndProtected,
-            SyntaxKind.PublicKeyword => Accessibility.Public,
             _ => Accessibility.Public,
         };
     }
