@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port authored union member binding and storage diagnostics (2026-12-20)
+
+The C# switch and Raven match handle authored and macro-introduced members
+in order. Both implementations cache member and accessor binders and rely
+on source symbol registration instead of scanning the union members again.
+Both reject mixed automatic and computed accessors with RAV2115.
+
+The .NET 11 baseline passed 301 tests. Both mixed-accessor regressions
+failed before the fix. The C# and IL-verified Raven hybrid runs passed
+identical sets of 305 focused tests, 65 adjacent macro, property and indexer
+tests, 87 emission and interop tests and 7,494 parity tests. The hybrid
+routed all five member binding and validation methods through Raven.
+Macro expansion itself remains in C#. Native neoCLR execution and a
+standalone self-build were not run.
+
 ## Port named union case construction and payload binding (2026-12-20)
 
 Both implementations bind positional and field payloads, project generic

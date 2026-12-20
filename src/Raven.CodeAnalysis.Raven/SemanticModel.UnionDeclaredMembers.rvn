@@ -1,0 +1,149 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func RegisterUnionDeclaredMembers(declaration: UnionDeclarationSyntax, binder: UnionDeclarationBinder,
+        symbol: SourceUnionSymbol, introducedMembers: ImmutableArray<MemberDeclarationSyntax> = default) {
+        for member in declaration.Members {
+            RegisterUnionDeclaredMember(member, binder, symbol)
+        }
+
+        if !introducedMembers.IsDefaultOrEmpty {
+            for member in introducedMembers {
+                RegisterUnionDeclaredMember(member, binder, symbol)
+            }
+        }
+    }
+
+    private func RegisterUnionDeclaredMember(member: MemberDeclarationSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol) {
+        if member is CaseDeclarationSyntax {
+            return
+        }
+
+        let diagnostics = binder.Diagnostics
+        let kind: string? = match member {
+            PropertyDeclarationSyntax or IndexerDeclarationSyntax or MethodDeclarationSyntax => null
+            FieldDeclarationSyntax => "field declarations"
+            ConstDeclarationSyntax => "constant declarations"
+            EventDeclarationSyntax => "event declarations"
+            ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax => "constructors"
+            InitializerBlockDeclarationSyntax => "initializer blocks"
+            FinallyDeclarationSyntax => "finalizers"
+            OperatorDeclarationSyntax => "operator declarations"
+            ConversionOperatorDeclarationSyntax => "conversion operator declarations"
+            DelegateDeclarationSyntax => "nested delegate declarations"
+            TypeDeclarationSyntax => "nested type declarations"
+            _ => "this member kind"
+        }
+        if let invalid: string = kind {
+            DiagnosticBagExtensions.ReportUnionMemberKindNotAllowed(diagnostics, symbol.Name, invalid, member.GetLocation())
+        }
+
+        // Bind invalid members too so semantic queries can still resolve their declarations.
+        let scope = TypeMemberBinder(binder, symbol)
+        match member {
+            FieldDeclarationSyntax @field => {
+                scope.BindFieldDeclaration(@field)
+                CacheUnionVariables(symbol, @field, @field.Declaration, scope, diagnostics)
+            }
+            ConstDeclarationSyntax constant => {
+                scope.BindConstDeclaration(constant)
+                CacheUnionVariables(symbol, constant, constant.Declaration, scope, diagnostics)
+            }
+            MethodDeclarationSyntax method => {
+                let methodBinder = scope.BindMethodDeclaration(method)
+                CacheBinder(method, methodBinder)
+                if let declared: MethodSymbol = methodBinder.ContainingSymbol {
+                    RegisterMethodSymbol(method, declared)
+                    ValidateUnionMemberName(symbol, method.Identifier, diagnostics)
+                    if declared.MethodKind == MethodKind.Ordinary && declared.Name is "Equals" or "GetHashCode" {
+                        DiagnosticBagExtensions.ReportUnionSpecialMemberNotSupported(diagnostics, symbol.Name, declared.Name, method.Identifier.GetLocation())
+                    }
+                }
+            }
+            OperatorDeclarationSyntax op => {
+                let operatorBinder = scope.BindOperatorDeclaration(op)
+                CacheBinder(op, operatorBinder)
+                let token = op.OperatorToken
+                if operatorBinder.ContainingSymbol is MethodSymbol { MethodKind: MethodKind.UserDefinedOperator } &&
+                    token.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken {
+                    let display = "operator ${OperatorFacts.GetDisplayText(token.Kind)}"
+                    DiagnosticBagExtensions.ReportUnionSpecialMemberNotSupported(diagnostics, symbol.Name, display, token.GetLocation())
+                }
+            }
+            ConversionOperatorDeclarationSyntax conversion => CacheBinder(conversion, scope.BindConversionOperatorDeclaration(conversion))
+            PropertyDeclarationSyntax property => {
+                let accessors = scope.BindPropertyDeclaration(property)
+                CacheBinder(property, scope)
+                ValidateUnionMemberName(symbol, property.Identifier, diagnostics)
+                if RequiresUnionPropertyStorage(property) {
+                    DiagnosticBagExtensions.ReportUnionStoragePropertyNotAllowed(diagnostics, symbol.Name, property.Identifier.ValueText, property.Identifier.GetLocation())
+                }
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            EventDeclarationSyntax evt => {
+                let accessors = scope.BindEventDeclaration(evt)
+                CacheBinder(evt, scope)
+                ValidateUnionMemberName(symbol, evt.Identifier, diagnostics)
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            IndexerDeclarationSyntax indexer => {
+                let accessors = scope.BindIndexerDeclaration(indexer)
+                CacheBinder(indexer, scope)
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            ConstructorDeclarationSyntax constructor => CacheBinder(constructor, scope.BindConstructorDeclaration(constructor))
+            ParameterlessConstructorDeclarationSyntax initializer => CacheBinder(initializer, scope.BindInitDeclaration(initializer))
+            InitializerBlockDeclarationSyntax block => CacheBinder(block, scope.BindInitBlockDeclaration(block))
+            FinallyDeclarationSyntax finalizer => CacheBinder(finalizer, scope.BindFinallyDeclaration(finalizer))
+            _ => ()
+        }
+    }
+
+    private func CacheUnionVariables(symbol: SourceUnionSymbol, member: MemberDeclarationSyntax,
+        declaration: VariableDeclarationSyntax, scope: TypeMemberBinder, diagnostics: DiagnosticBag) {
+        CacheBinder(member, scope)
+        for variable in declaration.Declarators {
+            CacheBinder(variable, scope)
+            ValidateUnionMemberName(symbol, variable.Identifier, diagnostics)
+        }
+    }
+
+    private static func ValidateUnionMemberName(symbol: SourceUnionSymbol, identifier: SyntaxToken, diagnostics: DiagnosticBag) {
+        if identifier.ValueText is "Value" or "HasValue" {
+            DiagnosticBagExtensions.ReportUnionMemberNameReserved(diagnostics, symbol.Name, identifier.ValueText, identifier.GetLocation())
+        }
+    }
+
+    private static func RequiresUnionPropertyStorage(property: PropertyDeclarationSyntax) -> bool {
+        if property.Initializer is not null {
+            return true
+        }
+        if property.ExpressionBody is not null {
+            return false
+        }
+        let list: AccessorListSyntax = property.AccessorList else {
+            return true
+        }
+        if list.IsMissing || list.Accessors.Count == 0 {
+            return true
+        }
+
+        for accessor in list.Accessors {
+            if accessor.Body is null && accessor.ExpressionBody is null {
+                return true
+            }
+        }
+
+        return PropertyDeclarationFacts.UsesField(property)
+    }
+}

@@ -333,6 +333,51 @@ union Result {
         Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("get; set { }")]
+    [InlineData("get => 1; set;")]
+    public void Union_MixedAutoAndComputedAccessorsRequireStorage(string accessors)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            union Result {
+                case Ok
+                var Count: int { {{accessors}} }
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.UnionStoragePropertyNotAllowed);
+        Assert.Contains("Count", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Union_ComputedPropertyAndAccessorsAreRegisteredOnce(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union Result {
+                case Ok
+                var Count: int {
+                    get => 1
+                    set { }
+                }
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var property = Assert.IsAssignableFrom<PropertySymbol>(
+            model.GetDeclaredSymbol(declaration.Members.OfType<PropertyDeclarationSyntax>().Single()));
+        var owner = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Same(property, Assert.Single(owner.GetMembers("Count")));
+        Assert.Same(property.GetMethod, Assert.Single(owner.GetMembers("get_Count")));
+        Assert.Same(property.SetMethod, Assert.Single(owner.GetMembers("set_Count")));
+    }
+
     [Fact]
     public void Union_StorageProperties_ReportDiagnostics()
     {

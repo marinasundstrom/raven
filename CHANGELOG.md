@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV2115` missing a union property with one automatic accessor and
+  one computed accessor. Both accessors must supply implementations.
+
 - Fixed union cases with only by-reference inputs generating an empty
   `Deconstruct()` method. Only stored payloads contribute outputs.
 

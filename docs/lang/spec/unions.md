@@ -191,7 +191,8 @@ let missing: LookupResult = Missing
   constants, events, constructors and initializer blocks, operators and
   conversions, finalizers, and nested types.
 * All authored properties must be computed and cannot declare initializers,
-  auto-accessors, or `field`-backed accessors.
+  auto-accessors, or `field`-backed accessors. A single automatic accessor
+  is enough to trigger `RAV2115`, even when the other accessor has a body.
 * These restrictions apply to Raven `union` declarations. A manually authored
   CLR type that implements the .NET union ABI owns its representation and may
   use other members and storage, provided it maintains that ABI's invariants.

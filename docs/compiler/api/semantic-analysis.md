@@ -92,6 +92,11 @@ declaration is queried first. They expose the non-null content types.
 `ContentMayBeNull` is true if any part allows null. Each payload field
 retains its declared storage type.
 
+For a computed union property, `GetDeclaredSymbol` returns the property
+listed by the union’s `GetMembers`. Its getter and setter each appear once,
+regardless of whether diagnostics were requested first. A bodyless accessor
+requires storage and triggers `RAV2115` even if the other accessor has a body.
+
 `UnionCaseTypeSymbol.ConstructorParameters` includes by-reference inputs.
 Only stored inputs produce getter-only properties and corresponding
 `Deconstruct` outputs. A case with no stored inputs has no synthesized

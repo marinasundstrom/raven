@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Union property accessors (2026-12-20)
+
+Union property validation checked whether every accessor lacked a body.
+This missed a single automatic getter or setter paired with a computed
+accessor. Both compilers now report `RAV2115` for either combination.
+Member binding relies on source symbol construction to register the
+property and its accessors once, then caches their binders for subsequent
+queries.
+
+`UnionSemanticTests` checks both mixed forms and the identity of computed
+properties and their accessors with diagnostics requested first or last.
+
 ## Union case deconstruction (2026-12-20)
 
 Constructing a method symbol registers it on the case immediately. Checking
