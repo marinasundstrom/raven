@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now accepts an early return in the left operand of a
+  shift when evaluation starts with an empty stack. A return in the shift
+  count still requires handling the pending left operand.
+
 - Portable lowering now recognizes a return wrapped in parentheses inside a
   conversion and preserves conversions that still need to run.
 

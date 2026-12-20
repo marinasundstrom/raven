@@ -1342,57 +1342,18 @@ internal sealed class LinearMethodBody(
             return true;
         }
 
-        static bool IsUnsigned(SpecialType type) => type is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr;
-        static bool IsNumeric(SpecialType type) => type is SpecialType.System_SByte or SpecialType.System_Byte or
-            SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
-            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Single or SpecialType.System_Double;
-
         void ConvertNumeric(SpecialType source, SpecialType target, SyntaxNode syntax, bool isChecked = false)
-        {
-            if (isChecked && target is not (SpecialType.System_Single or SpecialType.System_Double))
-            {
-                instructions.Add(new(LinearInstructionKind.CheckedConvert, syntax, Integer: (int)source,
-                    Type: model.Compilation.GetSpecialType(target)));
-                return;
-            }
-            if (IsUnsigned(source) && target is SpecialType.System_Single or SpecialType.System_Double)
-            {
-                Add(LinearInstructionKind.UnsignedConvertDouble, syntax);
-                if (target == SpecialType.System_Single) Add(LinearInstructionKind.ConvertSingle, syntax);
-                return;
-            }
-            // Native integer storage has a distinct signed/unsigned category. Widen
-            // the source first when its interpretation differs from the target opcode.
-            if (target == SpecialType.System_IntPtr && source == SpecialType.System_UInt32)
-                Add(LinearInstructionKind.ConvertUInt64, syntax);
-            else if (target == SpecialType.System_UIntPtr && source is SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32)
-                Add(LinearInstructionKind.Convert64, syntax);
-            Add(target switch
-            {
-                SpecialType.System_IntPtr => LinearInstructionKind.ConvertNativeInt,
-                SpecialType.System_UIntPtr => LinearInstructionKind.ConvertNativeUInt,
-                SpecialType.System_SByte => LinearInstructionKind.ConvertSByte,
-                SpecialType.System_Byte => LinearInstructionKind.ConvertByte,
-                SpecialType.System_Int16 => LinearInstructionKind.ConvertInt16,
-                SpecialType.System_UInt16 => LinearInstructionKind.ConvertUInt16,
-                SpecialType.System_UInt32 => LinearInstructionKind.ConvertUInt32,
-                SpecialType.System_UInt64 when source is SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32 or SpecialType.System_IntPtr => LinearInstructionKind.Convert64,
-                SpecialType.System_UInt64 => LinearInstructionKind.ConvertUInt64,
-                SpecialType.System_Int64 when source is SpecialType.System_UInt32 or SpecialType.System_UIntPtr => LinearInstructionKind.ConvertUInt64,
-                SpecialType.System_Int64 => LinearInstructionKind.Convert64,
-                SpecialType.System_Single => LinearInstructionKind.ConvertSingle,
-                SpecialType.System_Double => LinearInstructionKind.ConvertDouble,
-                _ => LinearInstructionKind.Convert32
-            }, syntax);
-        }
+            => LinearNumeric.EmitConversion(instructions, model.Compilation, source, target, syntax, isChecked);
 
         bool LowerBinaryOperand(BoundExpression operand, TypeSymbol expectedType, bool atStatementBoundary = false)
         {
             if (!LowerValue(operand, atStatementBoundary: atStatementBoundary)) return false;
             // Built-in operators retain their promoted operand types even when the
             // bound operand has no explicit conversion node.
-            if (expectedType.SpecialType != operand.Type.SpecialType && IsNumeric(expectedType.SpecialType) && IsNumeric(operand.Type.SpecialType))
-                ConvertNumeric(operand.Type.SpecialType, expectedType.SpecialType, Syntax(operand));
+            var expected = expectedType.SpecialType;
+            var actual = operand.Type.SpecialType;
+            if (expected != actual && LinearNumeric.IsNumeric(expected) && LinearNumeric.IsNumeric(actual))
+                ConvertNumeric(actual, expected, Syntax(operand));
             return true;
         }
 
@@ -1981,8 +1942,8 @@ internal sealed class LinearMethodBody(
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: conversion.Expression.Type)); return true;
                 case BoundConversionExpression conversion when conversion.Conversion.IsPointer &&
-                    (conversion.Expression.Type is PointerTypeSymbol && IsNumeric(conversion.Type.SpecialType) ||
-                     conversion.Type is PointerTypeSymbol && IsNumeric(conversion.Expression.Type.SpecialType)) &&
+                    (conversion.Expression.Type is PointerTypeSymbol && LinearNumeric.IsNumeric(conversion.Type.SpecialType) ||
+                     conversion.Type is PointerTypeSymbol && LinearNumeric.IsNumeric(conversion.Expression.Type.SpecialType)) &&
                     TryType(conversion.Expression.Type, false, out var addressSource) &&
                     TryType(conversion.Type, false, out var addressTarget) &&
                     capabilities?.Allows(addressSource) == true && capabilities.Allows(addressTarget):
@@ -2014,7 +1975,7 @@ internal sealed class LinearMethodBody(
                 case BoundConversionExpression { IsIdentity: true } conversion:
                     return LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary);
                 case BoundConversionExpression conversion when conversion.Conversion.IsNumeric && !conversion.IsUserDefined &&
-                    IsNumeric(conversion.Expression.Type.SpecialType) && IsNumeric(conversion.Type.SpecialType):
+                    LinearNumeric.IsNumeric(conversion.Expression.Type.SpecialType) && LinearNumeric.IsNumeric(conversion.Type.SpecialType):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     ConvertNumeric(conversion.Expression.Type.SpecialType, conversion.Type.SpecialType, Syntax(expression), conversion.IsChecked);
                     return true;
@@ -2130,55 +2091,18 @@ internal sealed class LinearMethodBody(
                     if (enumComparison.Operator.OperatorKind is OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual)
                         Add(LinearInstructionKind.Not, Syntax(expression));
                     return true;
-                case BoundBinaryExpression shift when shift.Operator.MethodSymbol is null &&
-                    shift.Operator.LeftType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64 &&
-                    shift.Operator.RightType.SpecialType == SpecialType.System_Int32 &&
-                    shift.Operator.OperatorKind is OperatorKind.ShiftLeft or OperatorKind.ShiftRight or OperatorKind.UnsignedShiftRight:
-                    if (!LowerBinaryOperand(shift.Left, shift.Operator.LeftType) || !LowerBinaryOperand(shift.Right, shift.Operator.RightType)) return false;
-                    Add(shift.Operator.OperatorKind == OperatorKind.ShiftLeft ? LinearInstructionKind.ShiftLeft : shift.Operator.OperatorKind == OperatorKind.UnsignedShiftRight || IsUnsigned(shift.Operator.LeftType.SpecialType) ? LinearInstructionKind.UnsignedShiftRight : LinearInstructionKind.ShiftRight, Syntax(expression));
-                    return true;
                 case BoundBinaryExpression binary when binary.Operator.MethodSymbol is null &&
-                    ((IsNumeric(binary.Operator.LeftType.SpecialType) &&
-                      binary.Operator.RightType.SpecialType == binary.Operator.LeftType.SpecialType) ||
-                     (binary.Operator.LeftType.SpecialType == SpecialType.System_Boolean &&
-                      binary.Operator.RightType.SpecialType == SpecialType.System_Boolean &&
-                      binary.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality or
-                          OperatorKind.BitwiseAnd or OperatorKind.BitwiseOr or OperatorKind.BitwiseXor)):
-                    var binaryKind = binary.Operator.OperatorKind & ~OperatorKind.Checked;
-                    var checkedArithmetic = (binary.Operator.OperatorKind & OperatorKind.Checked) != 0;
-                    var unsignedArithmetic = IsUnsigned(binary.Operator.LeftType.SpecialType);
-                    if (binaryKind is not (OperatorKind.Addition or OperatorKind.Subtraction or OperatorKind.Multiplication or OperatorKind.Division or OperatorKind.Modulo or
-                        OperatorKind.BitwiseAnd or OperatorKind.BitwiseOr or OperatorKind.BitwiseXor or
-                        OperatorKind.Equality or OperatorKind.LessThan or OperatorKind.GreaterThan or
-                        OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual))
-                        return Reject("binary operator " + binary.Operator.OperatorKind, Syntax(expression));
-                    if (!LowerBinaryOperand(binary.Left, binary.Operator.LeftType, atStatementBoundary) || !LowerBinaryOperand(binary.Right, binary.Operator.RightType)) return false;
-                    Add(binaryKind switch
-                    {
-                        OperatorKind.Addition when checkedArithmetic => unsignedArithmetic ? LinearInstructionKind.UnsignedCheckedAdd : LinearInstructionKind.CheckedAdd,
-                        OperatorKind.Addition => LinearInstructionKind.Add,
-                        OperatorKind.Subtraction when checkedArithmetic => unsignedArithmetic ? LinearInstructionKind.UnsignedCheckedSubtract : LinearInstructionKind.CheckedSubtract,
-                        OperatorKind.Subtraction => LinearInstructionKind.Subtract,
-                        OperatorKind.Multiplication when checkedArithmetic => unsignedArithmetic ? LinearInstructionKind.UnsignedCheckedMultiply : LinearInstructionKind.CheckedMultiply,
-                        OperatorKind.Multiplication => LinearInstructionKind.Multiply,
-                        OperatorKind.Division when IsUnsigned(binary.Operator.LeftType.SpecialType) => LinearInstructionKind.UnsignedDivide,
-                        OperatorKind.Division => LinearInstructionKind.Divide,
-                        OperatorKind.Modulo when IsUnsigned(binary.Operator.LeftType.SpecialType) => LinearInstructionKind.UnsignedRemainder,
-                        OperatorKind.Modulo => LinearInstructionKind.Remainder,
-                        OperatorKind.BitwiseAnd => LinearInstructionKind.BitwiseAnd,
-                        OperatorKind.BitwiseOr => LinearInstructionKind.BitwiseOr,
-                        OperatorKind.BitwiseXor => LinearInstructionKind.BitwiseXor,
-                        OperatorKind.Equality or OperatorKind.Inequality => LinearInstructionKind.Equal,
-                        OperatorKind.GreaterThanOrEqual when binary.Operator.LeftType.SpecialType is SpecialType.System_Single or SpecialType.System_Double => LinearInstructionKind.LessOrUnordered,
-                        OperatorKind.LessThanOrEqual when binary.Operator.LeftType.SpecialType is SpecialType.System_Single or SpecialType.System_Double => LinearInstructionKind.GreaterOrUnordered,
-                        OperatorKind.LessThan or OperatorKind.GreaterThanOrEqual when IsUnsigned(binary.Operator.LeftType.SpecialType) => LinearInstructionKind.UnsignedLess,
-                        OperatorKind.GreaterThan or OperatorKind.LessThanOrEqual when IsUnsigned(binary.Operator.LeftType.SpecialType) => LinearInstructionKind.UnsignedGreater,
-                        OperatorKind.LessThan or OperatorKind.GreaterThanOrEqual => LinearInstructionKind.Less,
-                        _ => LinearInstructionKind.Greater
-                    }, Syntax(expression));
-                    if (binary.Operator.OperatorKind is OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual)
-                        Add(LinearInstructionKind.Not, Syntax(expression));
+                    LinearNumeric.TryCreate(binary.Operator.LeftType.SpecialType, binary.Operator.RightType.SpecialType,
+                        binary.Operator.OperatorKind, out var numeric):
+                    // Only the first operand can inherit an empty evaluation stack.
+                    if (!LowerBinaryOperand(binary.Left, binary.Operator.LeftType, atStatementBoundary) ||
+                        !LowerBinaryOperand(binary.Right, binary.Operator.RightType)) return false;
+                    numeric.Emit(instructions, Syntax(expression));
                     return true;
+                case BoundBinaryExpression unsupported when unsupported.Operator.MethodSymbol is null &&
+                    LinearNumeric.IsNumeric(unsupported.Operator.LeftType.SpecialType) &&
+                    unsupported.Operator.RightType.SpecialType == unsupported.Operator.LeftType.SpecialType:
+                    return Reject("binary operator " + unsupported.Operator.OperatorKind, Syntax(expression));
                 case BoundFunctionExpression function when capabilities?.AllowsFunctionValues == true &&
                     function.Symbol is SourceLambdaSymbol { IsAsync: false, IsIterator: false, IsExpressionTreeLambda: false, IsGenericMethod: false } lambda &&
                     (lambda.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericFunctionCaptures) &&

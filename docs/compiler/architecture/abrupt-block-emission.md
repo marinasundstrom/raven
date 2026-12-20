@@ -35,3 +35,12 @@ Evidence is recorded in `artifacts/compiler-port/record-value-copy-20261210`.
 Validation: 79 combined focused/adjacent checks and 4,623 C# parity checks pass;
 core builds pass for net10.0 and net11.0. The nine Raven normalizer contracts and
 selected-method IL verification pass. Full-library Raven integration is pending.
+
+## Portable binary operands
+
+The portable planner passes the enclosing statement boundary to the left
+operand of a binary expression, including a shift. A block there can return
+early when evaluation starts with an empty stack. The right operand cannot
+inherit that boundary because the left value is already pending. The planner
+declines such an early exit so each backend can apply its own fallback policy.
+This restriction concerns portable lowering, not source-language validity.

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable numeric operations and shift boundaries (2026-12-20)
+
+Extracted numeric conversions and binary operation selection into matching
+C# and Raven `LinearNumeric` helpers. The C# driver still evaluates operands.
+A regression reproduced rejection of an early return in the left operand
+of a shift. Shifts now inherit the same empty-stack boundary as other binary
+operations. The shift count still has a pending value and cannot inherit it.
+
+On .NET 11, 572 focused C# tests and 7,199 C# parity tests passed. The
+isolated Raven component passed 88 tests. A temporary compiler copy with
+265 calls redirected to Raven helpers passed 484 tests, including both
+shift boundary cases. Both Raven component assemblies passed ILVerify.
+This exercise did not run native neoCLR or a full Raven self-build.
+
 ## Portable member access and dispatch (2026-12-20)
 
 Extract LinearBodyMembers from TryLower and port field, accessor, instance,

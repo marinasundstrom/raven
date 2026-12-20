@@ -5,6 +5,36 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public sealed class PortablePreparedExpressionTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ShiftAllowsEarlyReturnOnlyBeforeTheFirstOperandIsOnTheStack(bool inLeftOperand)
+    {
+        var tree = SyntaxTree.ParseText("public static class Consumer { static func Read() -> int => 0 }");
+        var compilation = Compilation.Create("PreparedShift", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var method = (MethodSymbol)model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single())!;
+        var integer = compilation.GetSpecialType(SpecialType.System_Int32);
+        var unit = compilation.GetSpecialType(SpecialType.System_Unit);
+        BoundExpression Constant(int value) => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, integer);
+        var block = new BoundBlockExpression([
+            new BoundReturnStatement(Constant(42)),
+            new BoundExpressionStatement(Constant(2))
+        ], unit);
+        Assert.True(BoundBinaryOperator.TryLookup(compilation, SyntaxKind.LessThanLessThanToken, integer, integer, out var shift));
+        var expression = new BoundBinaryExpression(inLeftOperand ? block : Constant(1), shift, inLeftOperand ? Constant(1) : block);
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>());
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, capabilities));
+        plan = plan! with { PreparedBody = new BoundBlockStatement([new BoundReturnStatement(expression)]) };
+
+        var admitted = plan.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities);
+        Assert.Equal(inLeftOperand, admitted);
+        Assert.Equal(inLeftOperand ? null : "value block cannot exit its enclosing expression", failure?.Detail);
+    }
+
     [Fact]
     public void LateLoweredArrayAssignmentValueCanReturnAtStatementBoundary()
     {

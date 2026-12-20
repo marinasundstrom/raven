@@ -40,7 +40,7 @@ From lowest to highest precedence:
 7. Bitwise XOR and AND: `^  &`
 8. Equality and relational: `==  !=  <  >  <=  >=`
 9. Type tests: `is  as`
-10. Range and shifts: `..  ..=  <<  >>`
+10. Range and shifts: `..  ..=  <<  >>  >>>`
 11. Additive: `+  -`
 12. Multiplicative: `*  /  %`
 13. Cast: `(T)expression`
@@ -175,12 +175,13 @@ using checked arithmetic. Inclusive `^0` and negative distances are invalid;
 ## Bitwise operators
 
 Raven supports bitwise complement `~`, bitwise `&`, `|`, and `^`, and shifts
-`<<` and `>>`.
+`<<`, `>>`, and `>>>`.
 
 * `~` is defined for `int` and `long`.
 * `&`, `|`, and `^` are defined for `int`, `long`, `bool`, and matching enum
   operands.
-* `<<` and `>>` accept an `int` or `long` left operand and an `int` shift count.
+* After promotion, `<<`, `>>`, and `>>>` accept an `int`, `uint`, `long`, or
+  `ulong` left operand and an `int` shift count.
 
 Smaller integral operands are promoted to `int` before applying a numeric
 bitwise operator. Convert the result explicitly when a byte-sized value is
