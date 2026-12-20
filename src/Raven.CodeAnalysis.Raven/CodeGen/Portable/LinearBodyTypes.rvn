@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct LinearBodyTypes(
+    private val context: LoweringContext,
+    private val capabilities: EmissionCapabilities?) {
+    internal static func HasGenericValueReturn(method: MethodSymbol) -> bool =>
+        method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
+            (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol
+
+    internal func ReturnsValue(method: MethodSymbol) -> bool {
+        if capabilities is { AllowsFunctionReturnProjection: true } projection {
+            if let dependent: StructuralFunctionTypeSymbol = method.DeclaredFunctionType {
+                return CallableSignature.TryFunction(dependent, out let shape, projection) && shape is { ReturnsValue: true }
+            }
+            if method.OriginalDefinition is { DeclaredFunctionType: null, ReturnType: FunctionReturnTypeSymbol } {
+                return true
+            }
+        }
+
+        if method.ContainingType is { TypeKind: TypeKind.Delegate } callable && capabilities is {} target &&
+            CallableSignature.TryFunction(callable, out let callableShape, target) {
+            return callableShape is { ReturnsValue: true }
+        }
+
+        return HasGenericValueReturn(method) ||
+            TryType(method.ReturnType, true, out let result) && result.Primitive != EmissionPrimitiveType.NoResult ||
+            capabilities?.AllowsImportedCompositionCalls == true && method.ReturnType is (IntersectionTypeSymbol or StructuralUnionTypeSymbol) &&
+                TrySignature(method, out let signature) && signature is { ReturnsValue: true }
+    }
+
+    internal func TryType(type: TypeSymbol, result: bool, out value: EmissionType) -> bool {
+        if let address: AddressTypeSymbol = type {
+            value = default
+            if result || capabilities?.AllowsManagedReferences != true ||
+                !TryType(address.ReferencedType, false, out let element) || element.IsByReference {
+                return false
+            }
+            value = element with { IsByReference = true }
+            return true
+        }
+
+        // Fixed lengths constrain source values, not vector storage inside a body.
+        let storage = if type is ArrayTypeSymbol { Rank: 1, FixedLength: not null } array {
+            context.CreateArrayTypeSymbol(array.ElementType, 1, null)
+        } else {
+            type
+        }
+        return CallableSignature.TryType(storage, result, out value, capabilities)
+    }
+
+    internal func TrySignature(method: MethodSymbol, [NotNullWhen(true)] out signature: CallableSignature?) -> bool =>
+        CallableSignature.TryCreate(method, out signature, capabilities)
+}

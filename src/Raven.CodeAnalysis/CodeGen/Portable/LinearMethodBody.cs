@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
@@ -34,12 +35,8 @@ internal sealed class LinearMethodBody(
     internal static bool HasSupportedSignature(MethodSymbol method)
         => CallableSignature.TryCreate(method, out _);
 
-    private static bool HasGenericValueReturn(MethodSymbol method)
-        => method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
-            (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol;
-
     internal static bool ReturnsValue(MethodSymbol method)
-        => HasGenericValueReturn(method) ||
+        => LinearBodyTypes.HasGenericValueReturn(method) ||
             CallableSignature.TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult;
 
     // Lowered match/conditional bodies can retain jumps after a terminating arm.
@@ -83,36 +80,12 @@ internal sealed class LinearMethodBody(
     {
         var captures = functionBody?.CapturedVariables.ToArray() ?? [];
         var isStaticBody = functionBody is not null ? captures.Length == 0 && !forceFunctionInstance : source.IsStatic;
-        bool ReturnsValue(MethodSymbol method) =>
-            capabilities?.AllowsFunctionReturnProjection == true && method.DeclaredFunctionType is StructuralFunctionTypeSymbol dependent
-                ? CallableSignature.TryFunction(dependent, out var dependentShape, capabilities) && dependentShape.ReturnsValue :
-            capabilities?.AllowsFunctionReturnProjection == true && method.OriginalDefinition is { DeclaredFunctionType: null, ReturnType: FunctionReturnTypeSymbol } ? true :
-            method.ContainingType is { TypeKind: TypeKind.Delegate } callable && capabilities is not null &&
-                CallableSignature.TryFunction(callable, out var callableShape, capabilities) ? callableShape.ReturnsValue :
-            HasGenericValueReturn(method) ||
-            TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult ||
-            capabilities?.AllowsImportedCompositionCalls == true && method.ReturnType is (IntersectionTypeSymbol or StructuralUnionTypeSymbol) &&
-                TrySignature(method, out var signature) && signature.ReturnsValue;
-        bool TryType(TypeSymbol type, bool result, out EmissionType value)
-        {
-            if (type is AddressTypeSymbol address)
-            {
-                value = default;
-                if (result || capabilities?.AllowsManagedReferences != true ||
-                    !TryType(address.ReferencedType, false, out var element) || element.IsByReference)
-                    return false;
-                value = element with { IsByReference = true };
-                return true;
-            }
+        var bodyTypes = new LinearBodyTypes(model.Compilation, capabilities);
+        bool ReturnsValue(MethodSymbol method) => bodyTypes.ReturnsValue(method);
+        bool TryType(TypeSymbol type, bool result, out EmissionType value) => bodyTypes.TryType(type, result, out value);
+        bool TrySignature(MethodSymbol method, [NotNullWhen(true)] out CallableSignature? signature)
+            => bodyTypes.TrySignature(method, out signature);
 
-            // Fixed lengths constrain source values, not vector storage inside a body.
-            // Keep signature admission separate: a backend must preserve public length
-            // contracts before accepting fixed-length callable signatures.
-            if (type is ArrayTypeSymbol { Rank: 1, FixedLength: not null } array)
-                type = model.Compilation.CreateArrayTypeSymbol(array.ElementType);
-            return CallableSignature.TryType(type, result, out value, capabilities);
-        }
-        bool TrySignature(MethodSymbol method, out CallableSignature signature) => CallableSignature.TryCreate(method, out signature, capabilities);
         var functions = ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>();
         var instructions = ImmutableArray.CreateBuilder<LinearInstruction>();
         var localTypes = ImmutableArray.CreateBuilder<EmissionType>();

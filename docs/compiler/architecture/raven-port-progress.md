@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable body type and result admission (2026-12-20)
+
+Extract LinearBodyTypes from TryLower in C# and port it to Raven. Use
+LoweringContext for array construction and keep backend policy in
+EmissionCapabilities. A fixed-length vector uses ordinary local storage while
+signature admission retains the length restriction. Reject nested managed
+references and managed-reference returns. Preserve dependent function,
+delegate and imported composition result handling.
+
+On .NET 11 the C# build, 7,140 parity cases and 144 focused cases passed.
+All 11 method-body contract cases passed against isolated Raven sources
+with the dependency snapshot. IL verification passed. These checks cover
+shared logic and do not establish native neoCLR execution.
+
 ## Portable method-body plans and reachability (2026-12-20)
 
 Port the immutable method-body plan, signature checks and backend replay.

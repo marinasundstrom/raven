@@ -94,6 +94,85 @@ public sealed class LinearMethodBodyContractTests
         Assert.Equal(returnsValue, LinearMethodBody.ReturnsValue(method));
     }
 
+    [Fact]
+    public void FixedLengthLocalUsesVectorStorageWithoutRelaxingSignatureAdmission()
+    {
+        var context = Make<LoweringContext>(SymbolKind.Assembly, "Context");
+        var element = Integer();
+        var vector = ArrayOf(element, null);
+        var fixedArray = ArrayOf(element, 4);
+        Set(context, "CreateArrayTypeSymbol", new Func<object?[]?, object?>(args =>
+        {
+            Assert.Same(element, args![0]);
+            Assert.Equal(1, args[1]);
+            Assert.Null(args[2]);
+            return vector;
+        }));
+        var capabilities = new EmissionCapabilities([], [], allowsArrays: true);
+        var types = new LinearBodyTypes(context, capabilities);
+
+        Assert.True(types.TryType(fixedArray, false, out var storage));
+        Assert.Same(vector, storage.Array);
+        Assert.False(CallableSignature.TryType(fixedArray, false, out _, capabilities));
+        Assert.Equal(4, fixedArray.FixedLength);
+    }
+
+    [Fact]
+    public void ManagedReferencesRequireCapabilityAndRejectReturnsAndNestedReferences()
+    {
+        var context = Make<LoweringContext>(SymbolKind.Assembly, "Context");
+        var address = new AddressTypeSymbolImplementation(Integer());
+        var types = new LinearBodyTypes(context, new EmissionCapabilities([], [], allowsManagedReferences: true));
+
+        Assert.False(new LinearBodyTypes(context, null).TryType(address, false, out _));
+        Assert.True(types.TryType(address, false, out var storage));
+        Assert.True(storage.IsByReference);
+        Assert.Equal(EmissionPrimitiveType.Int32, storage.Primitive);
+        Assert.False(types.TryType(address, true, out var rejected));
+        Assert.Equal(default, rejected);
+        Assert.False(types.TryType(new AddressTypeSymbolImplementation(address), false, out rejected));
+        Assert.Equal(default, rejected);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FunctionReturnProjectionIsCapabilityDependent(bool enabled)
+    {
+        var context = Make<LoweringContext>(SymbolKind.Assembly, "Context");
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Invoke");
+        var original = Make<MethodSymbol>(SymbolKind.Method, "Invoke");
+        Set(original, "get_DeclaredFunctionType", null);
+        Set(original, "get_ReturnType", Make<FunctionReturnTypeSymbol>(SymbolKind.Type, "Result"));
+        Set(method, "get_DeclaredFunctionType", null);
+        Set(method, "get_OriginalDefinition", original);
+        var result = Named("Core", "System.Void");
+        Set(result, "get_IsNullable", false);
+        Set(result, "get_SpecialType", SpecialType.System_Void);
+        Set(method, "get_ReturnType", result);
+        var types = new LinearBodyTypes(context, new EmissionCapabilities([], [], allowsFunctionReturnProjection: enabled));
+
+        Assert.Equal(enabled, types.ReturnsValue(method));
+    }
+
+    private static NamedTypeSymbol Integer()
+    {
+        var type = Named("Core", "System.Int32");
+        Set(type, "get_IsNullable", false);
+        Set(type, "get_SpecialType", SpecialType.System_Int32);
+        return type;
+    }
+
+    private static ArrayTypeSymbol ArrayOf(TypeSymbol element, int? length)
+    {
+        var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "int[]", TypeKind.Array);
+        Set(array, "get_IsNullable", false);
+        Set(array, "get_ElementType", element);
+        Set(array, "get_Rank", 1);
+        Set(array, "get_FixedLength", length);
+        return array;
+    }
+
     private sealed class CoverageBuilder : ILinearMethodBuilder
     {
         internal HashSet<SyntaxNode> Sources { get; } = new(ReferenceEqualityComparer.Instance);

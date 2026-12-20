@@ -28,12 +28,8 @@ internal partial class LinearMethodBody(
     internal static func HasSupportedSignature(method: MethodSymbol) -> bool =>
         CallableSignature.TryCreate(method, out _)
 
-    private static func HasGenericValueReturn(method: MethodSymbol) -> bool =>
-        method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
-            (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol
-
     internal static func ReturnsValue(method: MethodSymbol) -> bool =>
-        HasGenericValueReturn(method) ||
+        LinearBodyTypes.HasGenericValueReturn(method) ||
         CallableSignature.TryType(method.ReturnType, true, out let result) && result.Primitive != EmissionPrimitiveType.NoResult
 
     // Keep every label identity, including labels in unreachable arms.
