@@ -1,3 +1,11 @@
+> **Portable pattern equality, 2026-12-20.** Runtime value patterns
+> evaluate the candidate once, even for a null subject. A non-null subject
+> dispatches through the supported virtual `Object.Equals(object)` slot.
+> String constant patterns fail on a null subject before calling the
+> core string equality operator. Both lookups require one matching method.
+> Missing or ambiguous contracts cause a source-located planning failure.
+> No Runtime Contract setting or metadata format changes are required.
+
 > **Conditional access on unchanged carriers, 2026-12-20.** No new
 > Runtime Contract setting. Targets with case patterns and compatible
 > callable signatures can lower a chain returning the receiver's Result

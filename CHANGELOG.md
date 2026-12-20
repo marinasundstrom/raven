@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable pattern lowering now declines ambiguous object or string equality
+  contracts instead of throwing when metadata supplies multiple matches.
+
 - Portable lowering now rejects tuple reads with no matching element before
   handing the plan to a backend. Tuple writes already enforced this check.
 

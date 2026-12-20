@@ -7,6 +7,44 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class PortablePatternBodyTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("== expected", true, false, false, true)]
+    [InlineData("!= expected", false, true, true, false)]
+    [InlineData("\"same\"", true, false, false, false)]
+    public void DotNetStringPatternsPreserveContentAndNullSemantics(string pattern, bool equal, bool different,
+        bool nullSubject, bool bothNull)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public static class Consumer {
+                public static func Read(input: string, expected: string) -> bool {
+                    if input is {{pattern}} { return true }
+                    return false
+                }
+            }
+            """);
+        var compilation = Compilation.Create("PatternComparison", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsExternalReferenceSignatures: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var read = loaded.Assembly.GetType("Consumer")!.GetMethod("Read")!.CreateDelegate<Func<string?, string?, bool>>();
+        Assert.Equal(equal, read(new string("same".AsSpan()), "same"));
+        Assert.Equal(different, read("other", "same"));
+        Assert.Equal(nullSubject, read(null, "same"));
+        Assert.Equal(bothNull, read(null, null));
+    }
+
     [Fact]
     [Trait("Target", "NeoCLR")]
     public void NeoClrDeconstructionStoresUseSharedLocationAndConversionLowering()

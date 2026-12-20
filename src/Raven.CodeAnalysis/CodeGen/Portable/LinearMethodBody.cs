@@ -88,6 +88,7 @@ internal sealed class LinearMethodBody(
         var instructions = new LinearBodyBuilder(capabilities);
         var locals = new LinearBodyLocals();
         var patternBindings = new LinearPatternBindings(bodyTypes, locals, instructions);
+        var comparisons = new LinearPatternComparisons(bodyTypes, locals, instructions);
         LinearBodyFailure? rejected = null;
         // Arrow clauses expose their bound statement block in the original view, as
         // consumed by the general generator. Reuse compiler lowering for conversions
@@ -288,20 +289,10 @@ internal sealed class LinearMethodBody(
                 return PatternValue(input, conjunction.Right, fail, syntax);
             }
             if (pattern is BoundComparisonPattern comparison &&
-                input.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
-                CallableSignature.SameStorageType(input, comparison.InputType) &&
-                CallableSignature.SameStorageType(input, comparison.Value.Type))
+                LinearPatternComparisons.TryInteger(input, comparison, out var integerTest))
             {
                 if (!LowerValue(comparison.Value)) return false;
-                Add(comparison.Operator switch
-                {
-                    BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals => LinearInstructionKind.Equal,
-                    BoundComparisonPatternOperator.LessThan or BoundComparisonPatternOperator.GreaterThanOrEqual => LinearInstructionKind.Less,
-                    _ => LinearInstructionKind.Greater
-                }, syntax);
-                if (comparison.Operator is BoundComparisonPatternOperator.NotEquals or
-                    BoundComparisonPatternOperator.GreaterThanOrEqual or BoundComparisonPatternOperator.LessThanOrEqual)
-                    Add(LinearInstructionKind.Not, syntax);
+                integerTest.Emit(instructions, syntax);
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
                 return true;
             }
@@ -309,33 +300,12 @@ internal sealed class LinearMethodBody(
                 TryType(input, false, out var equalityInput) && capabilities?.Allows(equalityInput) == true)
             {
                 var objectType = model.Compilation.GetSpecialType(SpecialType.System_Object);
-                var objectEquals = objectType.GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
-                    memberAccess.SupportsObjectEqualsCall(m));
-                if (objectEquals is null || !TryType(objectType, false, out var objectStorage) ||
-                    !capabilities.Allows(LinearInstructionKind.ReferenceIsNull) || !capabilities.Allows(LinearInstructionKind.BoxToObject))
+                if (equality.Value.Type is not { } valueType ||
+                    comparisons.BeginObject(objectType, memberAccess, input, syntax, out var storage, out var left) is not { } objectEquals)
                     return Reject("runtime value pattern requires Object equality", syntax);
-                var left = locals.Reserve(objectStorage);
-                if (input.IsValueType) instructions.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: input));
-                Add(LinearInstructionKind.StoreLocal, syntax, left);
                 if (!LowerValue(equality.Value)) return false;
-                if (equality.Value.Type.IsValueType) instructions.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: equality.Value.Type));
-                var right = locals.Reserve(objectStorage);
-                Add(LinearInstructionKind.StoreLocal, syntax, right);
-                var nonNull = instructions.DefineLabel();
-                var compared = instructions.DefineLabel();
-                Add(LinearInstructionKind.LoadLocal, syntax, left);
-                Add(LinearInstructionKind.ReferenceIsNull, syntax);
-                Add(LinearInstructionKind.BranchFalse, syntax, nonNull);
-                Add(LinearInstructionKind.LoadLocal, syntax, right);
-                Add(LinearInstructionKind.ReferenceIsNull, syntax);
-                Add(LinearInstructionKind.Branch, syntax, compared);
-                Add(LinearInstructionKind.Label, syntax, nonNull);
-                Add(LinearInstructionKind.LoadLocal, syntax, left);
-                Add(LinearInstructionKind.LoadLocal, syntax, right);
-                Add(LinearBodyMembers.InstanceCallKind(objectEquals), syntax, method: objectEquals);
-                Add(LinearInstructionKind.Label, syntax, compared);
-                if (equality.Operator == BoundComparisonPatternOperator.NotEquals) Add(LinearInstructionKind.Not, syntax);
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
+                comparisons.FinishObject(objectEquals, storage, left, valueType,
+                    equality.Operator == BoundComparisonPatternOperator.NotEquals, syntax, fail);
                 return true;
             }
             if (pattern is BoundNotPattern negated && !negated.GetDesignators().Any())
@@ -488,22 +458,8 @@ internal sealed class LinearMethodBody(
                 textPattern.Designator is null or BoundDiscardDesignator)
             {
                 var textOwner = model.Compilation.GetSpecialType(SpecialType.System_String);
-                var equals = textOwner.GetMembers().OfType<MethodSymbol>().SingleOrDefault(m =>
-                    m.IsStatic && m.MetadataName == "op_Equality" && m.Arity == 0 && m.Parameters.Length == 2 &&
-                    m.Parameters.All(p => p.RefKind == RefKind.None && p.Type.GetNonNullableType().SpecialType == SpecialType.System_String) &&
-                    m.ReturnType.SpecialType == SpecialType.System_Boolean);
-                if (equals is null || !TrySignature(equals, out var textEquality) ||
-                    capabilities?.Allows(textEquality) != true || !capabilities.Allows(LinearInstructionKind.ReferenceIsNull) ||
-                    !capabilities.Allows(LinearInstructionKind.Call) || !TryType(textOwner, false, out var textStorage))
+                if (comparisons.BeginText(textOwner, syntax, fail) is not { } equals)
                     return Reject("string constant pattern requires text equality", syntax);
-                // Pattern matching a null reference fails without calling the
-                // target's non-null text service. Equality must compare contents.
-                var textSlot = locals.Reserve(textStorage);
-                Add(LinearInstructionKind.StoreLocal, syntax, textSlot);
-                Add(LinearInstructionKind.LoadLocal, syntax, textSlot);
-                Add(LinearInstructionKind.ReferenceIsNull, syntax);
-                Add(LinearInstructionKind.BranchTrue, syntax, fail);
-                Add(LinearInstructionKind.LoadLocal, syntax, textSlot);
                 if (!LowerValue(textExpression)) return false;
                 Add(LinearInstructionKind.Call, syntax, method: equals);
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);

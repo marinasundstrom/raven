@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable signed comparisons and runtime pattern equality (2026-12-20)
+
+Signed comparison patterns now reuse the numeric operation planner. The
+C# and Raven helpers resolve object and text equality without throwing on
+ambiguous contracts. A runtime candidate is evaluated once even for a null
+subject, while a string constant skips the text service on a null subject.
+The C# driver still evaluates the expressions between these steps.
+
+On .NET 11, 533 focused tests and 7,236 C# parity cases passed. The isolated
+Raven component passed 125 tests. A compiler copy with 250 calls redirected
+to Raven helpers passed 432 tests, including non-interned text and null
+operands. Both assemblies passed ILVerify. No native neoCLR execution.
+
 ## Portable pattern bindings and deconstruction (2026-12-20)
 
 Ported discard and variable binding and the deconstruction call plan.

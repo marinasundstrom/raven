@@ -1,0 +1,145 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearPatternComparisons(private val types: LinearBodyTypes, private val locals: LinearBodyLocals,
+    private val builder: LinearBodyBuilder) {
+    internal static func TryInteger(input: TypeSymbol, pattern: BoundComparisonPattern, out comparison: LinearNumeric) -> bool {
+        comparison = default
+        let width = input.SpecialType
+        let valueType: TypeSymbol = pattern.Value.Type else {
+            return false
+        }
+        if width is not (SpecialType.System_Int32 or SpecialType.System_Int64) ||
+            !CallableSignature.SameStorageType(input, pattern.InputType) ||
+            !CallableSignature.SameStorageType(input, valueType) {
+            return false
+        }
+
+        let kind = pattern.Operator match {
+            BoundComparisonPatternOperator.Equals => BinaryOperatorKind.Equality
+            BoundComparisonPatternOperator.NotEquals => BinaryOperatorKind.Inequality
+            BoundComparisonPatternOperator.LessThan => BinaryOperatorKind.LessThan
+            BoundComparisonPatternOperator.LessThanOrEqual => BinaryOperatorKind.LessThanOrEqual
+            BoundComparisonPatternOperator.GreaterThan => BinaryOperatorKind.GreaterThan
+            BoundComparisonPatternOperator.GreaterThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual
+            _ => BinaryOperatorKind.None
+        }
+        return LinearNumeric.TryCreate(width, width, kind, out comparison)
+    }
+
+    // Ambiguous runtime contracts are unavailable to the portable planner.
+    internal static func ObjectEquality(owner: NamedTypeSymbol, members: LinearBodyMembers) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for symbol in owner.GetMembers("Equals") {
+            let method: MethodSymbol = symbol else {
+                continue
+            }
+            if !members.SupportsObjectEqualsCall(method) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    internal static func TextEquality(owner: NamedTypeSymbol) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for symbol in owner.GetMembers() {
+            if symbol is not MethodSymbol { IsStatic: true, MetadataName: "op_Equality", Arity: 0 } method {
+                continue
+            }
+            let parameters = method.Parameters
+            if parameters.Length != 2 || !IsText(parameters[0]) || !IsText(parameters[1]) ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    private static func IsText(parameter: ParameterSymbol) -> bool =>
+        parameter.RefKind == RefKind.None && parameter.Type.GetNonNullableType().SpecialType == SpecialType.System_String
+
+    internal func BeginText(owner: NamedTypeSymbol, syntax: SyntaxNode, fail: int) -> MethodSymbol? {
+        let equals: MethodSymbol = TextEquality(owner) else {
+            return null
+        }
+        let target: EmissionCapabilities = types.Capabilities else {
+            return null
+        }
+        if !types.TrySignature(equals, out let result) || result is not {} signature ||
+            !target.Allows(signature) || !target.Allows(LinearInstructionKind.ReferenceIsNull) ||
+            !target.Allows(LinearInstructionKind.Call) || !types.TryType(owner, false, out let storage) {
+            return null
+        }
+
+        // A null subject fails without calling the target's non-null text service.
+        let slot = LinearOperands.Store(builder, locals, storage, syntax)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot)
+        builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+        builder.Emit(LinearInstructionKind.BranchTrue, syntax, fail)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot)
+        return equals
+    }
+
+    internal func BeginObject(owner: NamedTypeSymbol, members: LinearBodyMembers, input: TypeSymbol,
+        syntax: SyntaxNode, out storage: EmissionType, out left: int) -> MethodSymbol? {
+        storage = default
+        left = default
+        let target: EmissionCapabilities = types.Capabilities else {
+            return null
+        }
+        if !target.Allows(LinearInstructionKind.ReferenceIsNull) ||
+            !target.Allows(LinearInstructionKind.BoxToObject) || !types.TryType(owner, false, out storage) {
+            return null
+        }
+        let equals: MethodSymbol = ObjectEquality(owner, members) else {
+            return null
+        }
+
+        left = StoreObject(input, storage, syntax)
+        return equals
+    }
+
+    private func StoreObject(type: TypeSymbol, storage: EmissionType, syntax: SyntaxNode) -> int {
+        if type.IsValueType {
+            builder.Add(LinearInstruction(LinearInstructionKind.BoxToObject, syntax, Type: type))
+        }
+        return LinearOperands.Store(builder, locals, storage, syntax)
+    }
+
+    internal func FinishObject(equals: MethodSymbol, storage: EmissionType, left: int, valueType: TypeSymbol,
+        negate: bool, syntax: SyntaxNode, fail: int) -> unit {
+        // Evaluate both operands once even when the subject is null.
+        let right = StoreObject(valueType, storage, syntax)
+        let nonNull = builder.DefineLabel()
+        let compared = builder.DefineLabel()
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, left)
+        builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, nonNull)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, right)
+        builder.Emit(LinearInstructionKind.ReferenceIsNull, syntax)
+        builder.Emit(LinearInstructionKind.Branch, syntax, compared)
+        builder.Emit(LinearInstructionKind.Label, syntax, nonNull)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, left)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, right)
+        builder.Emit(LinearBodyMembers.InstanceCallKind(equals), syntax, method: equals)
+        builder.Emit(LinearInstructionKind.Label, syntax, compared)
+        if negate {
+            builder.Emit(LinearInstructionKind.Not, syntax)
+        }
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+    }
+}
