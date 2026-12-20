@@ -1,3 +1,8 @@
+> **Token-tree fragment queries, 2026-12-20.** Parsed fragments can be
+> detached from the source tree. Nested identifiers resolve in the scope
+> of the invocation through the same fragment binder as editor queries.
+> Ordinary macro arguments still must belong to the semantic model's tree.
+
 > **Incremental visible declarations, 2026-12-20.** Store each declaration
 > relative to its scope so cached positions survive an edit before the
 > enclosing method. Offsets can be negative for a pattern declared before

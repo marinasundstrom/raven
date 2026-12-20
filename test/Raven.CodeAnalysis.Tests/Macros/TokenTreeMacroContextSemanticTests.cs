@@ -33,6 +33,30 @@ public sealed partial class TokenTreeMacroContextTests
         Assert.Equal(SpecialType.System_Int32, local.Type.SpecialType);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void ParsedCompoundExpressionBindsAtInvocationAndKeepsArgumentValidation()
+    {
+        var context = CreateContextWithLocal("count + 1");
+        var expression = context.ParseExpression();
+        var info = context.GetTypeInfo(expression);
+        Assert.NotEqual(TypeKind.Error, info.Type?.TypeKind);
+        Assert.Equal(SpecialType.System_Int32, info.Type?.SpecialType);
+        Assert.Same(info.Type, info.ConvertedType);
+
+        var error = Assert.Throws<ArgumentException>(() => context.SemanticModel.GetMacroArgumentType(expression));
+        Assert.Equal("expression", error.ParamName);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void ParsedCompoundExpressionResolvesMemberOnCallerLocal()
+    {
+        var context = CreateContextWithLocal("count.ToString()");
+        var expression = context.ParseExpression();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(context.GetSymbolInfo(expression).Symbol);
+        Assert.Equal("ToString", method.Name);
+        Assert.Equal(SpecialType.System_String, context.GetTypeInfo(expression).Type?.SpecialType);
+    }
+
     private static TokenTreeMacroContext CreateContextWithLocal(string body)
     {
         var tree = SyntaxTree.ParseText($$"""

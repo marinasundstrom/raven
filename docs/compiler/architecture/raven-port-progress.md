@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro argument and fragment semantic queries (2026-12-20)
+
+Ported argument validation and fragment type and symbol queries. The new
+tests reproduced an error type for `count + 1` and a missing method for
+`count.ToString()` when `count` was a caller local. Both implementations
+now bind compound expressions with the invocation's visible symbols.
+Simple names retain direct lookup. Ordinary argument queries still reject
+detached syntax.
+
+On .NET, all 323 focused tests passed on C# and again with 14 lookup and
+query methods routed through the temporary Raven assembly. IL verification
+passed. The fragment binder itself still runs in C#. All 7,426 C# parity
+tests passed. Native neoCLR execution remains untested.
+
 ## Port visible value lookup and enumeration (2026-12-20)
 
 Centralize the per-model scope cache for single-name, enumeration and

@@ -1,0 +1,59 @@
+namespace Raven.CodeAnalysis
+
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func GetMacroArgumentType(expression: ExpressionSyntax) -> TypeSymbol? {
+        ValidateSyntaxNode(expression, nameof(expression))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        let binder = GetBinder(expression)
+        return binder.BindExpression(expression).Type
+    }
+
+    internal func GetMacroFragmentExpressionType(invocation: SyntaxNode, expression: ExpressionSyntax) -> TypeSymbol? {
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+        if let visibleSymbol: Symbol = LookupMacroFragmentValue(invocation, expression) {
+            return visibleSymbol match {
+                LocalSymbol local => local.Type
+                ParameterSymbol parameter => parameter.Type
+                FieldSymbol fieldSymbol => fieldSymbol.Type
+                PropertySymbol property => property.Type
+                EventSymbol eventSymbol => eventSymbol.Type
+                _ => null
+            }
+        }
+
+        return BindMacroFragmentExpression(invocation, expression).Type
+    }
+
+    internal func GetMacroFragmentTypeInfo(invocation: SyntaxNode, expression: ExpressionSyntax) -> TypeInfo {
+        let type = GetMacroFragmentExpressionType(invocation, expression)
+        return TypeInfo(type, type)
+    }
+
+    internal func GetMacroFragmentSymbolInfo(invocation: SyntaxNode, expression: ExpressionSyntax) -> SymbolInfo {
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+        if let visibleSymbol: Symbol = LookupMacroFragmentValue(invocation, expression) {
+            return SymbolInfo(visibleSymbol)
+        }
+
+        return BindMacroFragmentExpression(invocation, expression).GetSymbolInfo()
+    }
+
+    private func LookupMacroFragmentValue(invocation: SyntaxNode, expression: ExpressionSyntax) -> Symbol? {
+        let identifier: IdentifierNameSyntax = expression else {
+            return null
+        }
+        return TryLookupVisibleValueSymbol(invocation, identifier.Identifier.ValueText, allowBindingFallback: true)
+    }
+
+    private func BindMacroFragmentExpression(invocation: SyntaxNode, expression: ExpressionSyntax) -> BoundExpression {
+        let parent = GetBinder(invocation)
+        // Parsed syntax has no caller ancestry. Give its nested identifiers
+        // the same invocation scope as fragments queried by editor tooling.
+        let symbols = MacroFragmentBinder.CreateVisibleSymbols(GetVisibleValueSymbols(invocation, allowBindingFallback: true))
+        let binder = MacroFragmentBinder(parent, [], symbols, SyntaxTree)
+        return binder.BindExpression(expression)
+    }
+}

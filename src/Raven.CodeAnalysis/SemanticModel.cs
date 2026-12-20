@@ -10238,15 +10238,6 @@ public partial class SemanticModel : MacroLoweringServices
         return Cache(new TypeInfo(naturalType, convertedType, conversion));
     }
 
-    internal TypeSymbol? GetMacroArgumentType(ExpressionSyntax expression)
-    {
-        ValidateSyntaxNode(expression, nameof(expression));
-
-        using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
-        var binder = GetBinder(expression);
-        return binder.BindExpression(expression).Type;
-    }
-
     private bool TryGetContextualConvertedType(
         ExpressionSyntax expression,
         TypeSymbol? naturalType,
@@ -11559,58 +11550,6 @@ public partial class SemanticModel : MacroLoweringServices
 
         resolvedType = type;
         return true;
-    }
-
-    internal TypeSymbol? GetMacroFragmentExpressionType(
-        SyntaxNode invocation,
-        ExpressionSyntax expression)
-    {
-        using var semanticQueryBinding = EnterSemanticQueryBinding();
-
-        if (expression is IdentifierNameSyntax identifier &&
-            TryLookupVisibleValueSymbol(
-                invocation,
-                identifier.Identifier.ValueText,
-                allowBindingFallback: true) is { } visibleSymbol)
-        {
-            return visibleSymbol switch
-            {
-                LocalSymbol local => local.Type,
-                ParameterSymbol parameter => parameter.Type,
-                FieldSymbol field => field.Type,
-                PropertySymbol property => property.Type,
-                EventSymbol @event => @event.Type,
-                _ => null,
-            };
-        }
-
-        return GetBinder(invocation).BindExpression(expression).Type;
-    }
-
-    internal TypeInfo GetMacroFragmentTypeInfo(
-        SyntaxNode invocation,
-        ExpressionSyntax expression)
-    {
-        var type = GetMacroFragmentExpressionType(invocation, expression);
-        return new TypeInfo(type, type);
-    }
-
-    internal SymbolInfo GetMacroFragmentSymbolInfo(
-        SyntaxNode invocation,
-        ExpressionSyntax expression)
-    {
-        using var semanticQueryBinding = EnterSemanticQueryBinding();
-
-        if (expression is IdentifierNameSyntax identifier &&
-            TryLookupVisibleValueSymbol(
-                invocation,
-                identifier.Identifier.ValueText,
-                allowBindingFallback: true) is { } visibleSymbol)
-        {
-            return new SymbolInfo(visibleSymbol);
-        }
-
-        return GetBinder(invocation).BindExpression(expression).GetSymbolInfo();
     }
 
     private Symbol? TryResolveInterestLocalSymbol(ExpressionSyntax expression)

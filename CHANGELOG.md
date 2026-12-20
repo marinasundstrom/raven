@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed token-tree macro type and symbol queries missing caller locals
+  inside compound expressions such as `count + 1` and `count.ToString()`.
+
 - Fixed incremental semantic queries losing locals when an edit moved
   an unchanged method. Reused declarations now point into the updated
   syntax tree at their new positions.
