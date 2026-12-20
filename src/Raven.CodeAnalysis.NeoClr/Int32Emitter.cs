@@ -1045,7 +1045,7 @@ internal static class Int32Emitter
                     definition.SetImplementationFlags((System.Reflection.MethodImplAttributes)flags);
                 }
             }
-            if (foreignImports.TryGetValue(plan.Symbol, out var foreignImport)) nativeCallbacks.SetImport(definition, foreignImport);
+            if (foreignImports.TryGetValue(plan.Symbol, out var foreignImport)) nativeCallbacks.SetImport(definition, foreignImport, plan.Symbol, Import);
             if (plan.Symbol.DeclaredFunctionType is null)
                 definition.SetNullableAnnotation(-1, NullableAnnotationEmitter.Create(plan.Symbol.ReturnType));
             for (var i = 0; plan.Symbol.DeclaredFunctionType is null && i < plan.Symbol.Parameters.Length; i++)

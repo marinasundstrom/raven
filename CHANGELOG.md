@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: Pass and return System.Ptr<T> directly in neoCLR native
+  imports. Raven emits a managed adapter around a raw pointer import.
+  This is qualified for the development interpreter.
+
 - 2026-12-20: Restore nonempty Span and ReadOnlySpan literals on neoCLR
   after the borrowed type rename. The portable emitter uses an array and
   the library's implicit conversion. Empty literals still use default.
