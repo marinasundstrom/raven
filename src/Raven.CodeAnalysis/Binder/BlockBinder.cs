@@ -2365,7 +2365,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
         }
 
-        if (conversion.IsImplicit)
+        if (conversion.IsImplicit && (conversion.IsIdentity ||
+            !conversion.IsUserDefined && HasMatchingCastContext(castExpression, targetType)))
         {
             _diagnostics.ReportRedundantExplicitCast(
                 expression.Type!.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -2374,6 +2375,33 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         }
 
         return new BoundConversionExpression(expression, targetType, conversion, isChecked: isChecked);
+    }
+
+    private bool HasMatchingCastContext(CastExpressionSyntax cast, TypeSymbol targetType)
+    {
+        // Removing a widening cast can change inference, overload resolution or
+        // arithmetic before the outer conversion. Only cross parentheses.
+        ExpressionSyntax value = cast;
+        while (value.Parent is ParenthesizedExpressionSyntax parent)
+            value = parent;
+
+        if (value.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { TypeAnnotation: not null } })
+            return SymbolEqualityComparer.Default.Equals(GetTargetType(cast), targetType);
+
+        if (value.Parent is not (ReturnStatementSyntax or ArrowExpressionClauseSyntax))
+            return false;
+
+        // An inferred return type may itself come from this cast.
+        for (var owner = value.Parent.Parent; owner is not null; owner = owner.Parent)
+        {
+            if (owner is FunctionExpressionSyntax)
+                return false;
+            if (owner is FunctionStatementSyntax or MethodDeclarationSyntax)
+                return owner is (FunctionStatementSyntax { ReturnType: not null } or MethodDeclarationSyntax { ReturnType: not null }) &&
+                    SymbolEqualityComparer.Default.Equals(GetContainingReturnTargetType(), targetType);
+        }
+
+        return false;
     }
 
     private BoundExpression BindTypeOfExpression(TypeOfExpressionSyntax typeOfExpression)

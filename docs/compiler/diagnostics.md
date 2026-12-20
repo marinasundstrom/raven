@@ -7,6 +7,19 @@ For configurable guidance reported by the analyzers bundled with Raven, see
 [Built-in analyzers](analyzers/built-in.md). Compiler diagnostics define
 language validity; analyzer diagnostics define project-selectable policy.
 
+## RAV1508 — redundant explicit cast
+
+The remove-cast fix needs more than an implicit conversion. For example,
+`let x: double = (double)1` still declares a double after removing the cast.
+In `let x = (double)1`, removing it changes the inferred type. Likewise,
+`(long)last - first` widens before subtraction even if the final result
+already has a `long` destination.
+
+The binder reports identity casts. For other implicit conversions it checks
+that a typed initializer or explicit return type supplies the same destination,
+looking through parentheses only. It skips user-defined conversions. The
+diagnostic is advisory and does not change binding or emission.
+
 ## How to inspect diagnostics from a sample
 
 From `samples/`:

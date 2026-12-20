@@ -594,6 +594,11 @@ let narrowed = (int)3.14
 let text = value as string
 ```
 
+A widening cast can determine an inferred type or the type used by an
+operator. For example, with two `int` operands, `(long)last - first` performs
+the subtraction in `long`. Assigning `last - first` to a `long` variable
+widens the result after the subtraction.
+
 `(T)expression` performs the requested conversion and throws
 `InvalidCastException` when a runtime reference conversion fails. Nullable
 reference operands use the same underlying reference conversion as in C#:

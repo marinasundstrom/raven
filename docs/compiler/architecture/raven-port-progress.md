@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve widening casts that affect the expression type (2026-12-20)
+
+The range port exposed an unsafe RAV1508 code fix. Removing the cast from
+`(long)last - first` can overflow before the result is widened. Four cases
+reproduced the diagnostic before the fix. The shared C# binder now checks
+the destination and context before recommending removal of a nonidentity
+cast. This part of BlockBinder has no Raven implementation yet. Preserve
+the check during translation. No target-specific code changes were needed.
+
+On .NET 11, 89 focused tests and 7,209 C# parity cases passed. Recompiling
+the Raven component removed RAV1508 from LinearRangeArray without editing
+the cast. ILVerify and all 98 isolated component tests passed. Native
+neoCLR was not run.
+
 ## Portable array range comprehensions (2026-12-20)
 
 C# and Raven now share the same design for range length checks and one

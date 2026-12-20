@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- RAV1508 no longer suggests removing widening casts that determine an
+  inferred variable type or the arithmetic performed before assignment.
+
 - Portable lowering now accepts an early return in the left operand of a
   shift when evaluation starts with an empty stack. A return in the shift
   count still requires handling the pending left operand.
