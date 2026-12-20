@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+// State needed across recursive lowering of the selector.
+internal readonly record struct LinearRangeArray(val Array: int, val Position: int, val Begin: int, val Done: int) {
+    internal static func TryLength(first: int, last: int, upperExclusive: bool, out length: int) -> bool {
+        let count: long = (long)last - first + (if upperExclusive { 0 } else { 1 })
+        length = 0
+        if count > int.MaxValue {
+            return false
+        }
+        if count > 0 {
+            length = (int)count
+        }
+        return true
+    }
+
+    // The end value is on the stack. Subtract in Int64 before checking the array length.
+    internal static func EmitLength(builder: LinearBodyBuilder, locals: LinearBodyLocals, services: IntrinsicTypeServices,
+        syntax: SyntaxNode, first: int, upperExclusive: bool) -> int {
+        let length = locals.Reserve(EmissionType(Primitive: EmissionPrimitiveType.Int32))
+        let wideLength = locals.Reserve(EmissionType(Primitive: EmissionPrimitiveType.Int64))
+        builder.Emit(LinearInstructionKind.Convert64, syntax)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, first)
+        builder.Emit(LinearInstructionKind.Convert64, syntax)
+        builder.Emit(LinearInstructionKind.Subtract, syntax)
+        if !upperExclusive {
+            builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: 1))
+            builder.Emit(LinearInstructionKind.Add, syntax)
+        }
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, wideLength)
+        let nonempty = builder.DefineLabel()
+        let allocate = builder.DefineLabel()
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, wideLength)
+        builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: 0))
+        builder.Emit(LinearInstructionKind.Greater, syntax)
+        builder.Emit(LinearInstructionKind.BranchTrue, syntax, nonempty)
+        builder.Emit(LinearInstructionKind.Constant, syntax, 0)
+        builder.Emit(LinearInstructionKind.Branch, syntax, allocate)
+        builder.Emit(LinearInstructionKind.Label, syntax, nonempty)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, wideLength)
+        LinearNumeric.EmitConversion(builder, services, SpecialType.System_Int64, SpecialType.System_Int32, syntax, isChecked: true)
+        builder.Emit(LinearInstructionKind.Label, syntax, allocate)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, length)
+        return length
+    }
+
+    // First and length are either immediate values or local slots.
+    internal static func Start(builder: LinearBodyBuilder, locals: LinearBodyLocals, syntax: SyntaxNode,
+        arrayType: EmissionType, elementType: TypeSymbol, iterationLocal: LocalSymbol, first: int, length: int, fromLocals: bool) -> LinearRangeArray {
+        let source = if fromLocals { LinearInstructionKind.LoadLocal } else { LinearInstructionKind.Constant }
+        let position = locals.Reserve(EmissionType(Primitive: EmissionPrimitiveType.Int32))
+        let iteration = locals.Reserve(EmissionType(Primitive: EmissionPrimitiveType.Int32))
+        let array = locals.Reserve(arrayType)
+        builder.Emit(source, syntax, length)
+        builder.Add(LinearInstruction(LinearInstructionKind.NewArray, syntax, Type: elementType))
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, array)
+        builder.Emit(LinearInstructionKind.Constant, syntax, 0)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, position)
+        locals.Bind(iterationLocal, iteration)
+        let begin = builder.DefineLabel()
+        let done = builder.DefineLabel()
+        builder.Emit(LinearInstructionKind.Label, syntax, begin)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, position)
+        builder.Emit(source, syntax, length)
+        builder.Emit(LinearInstructionKind.Less, syntax)
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, done)
+        // Derive the value from position so an inclusive Int32.MaxValue is never incremented.
+        builder.Emit(source, syntax, first)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, position)
+        builder.Emit(LinearInstructionKind.Add, syntax)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, iteration)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, array)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, position)
+        return LinearRangeArray(array, position, begin, done)
+    }
+
+    internal func Finish(builder: LinearBodyBuilder, syntax: SyntaxNode, elementType: TypeSymbol) -> unit {
+        builder.Add(LinearInstruction(LinearInstructionKind.StoreElement, syntax, Type: elementType))
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, Position)
+        builder.Emit(LinearInstructionKind.Constant, syntax, 1)
+        builder.Emit(LinearInstructionKind.Add, syntax)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, Position)
+        builder.Emit(LinearInstructionKind.Branch, syntax, Begin)
+        builder.Emit(LinearInstructionKind.Label, syntax, Done)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, Array)
+    }
+}

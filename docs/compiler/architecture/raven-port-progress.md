@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable array range comprehensions (2026-12-20)
+
+C# and Raven now share the same design for range length checks and one
+array loop for constant and dynamic endpoints. The C# driver still evaluates
+endpoints and selectors. It removes the iteration binding even on rejection.
+Ten shared cases check the full Int32 endpoint range without large allocations.
+
+On .NET 11, 326 focused tests and 7,209 C# parity tests passed. The isolated
+Raven component passed 98 cases. A temporary compiler copy redirecting 246
+calls to Raven helpers passed 237 tests, including constant and dynamic
+ranges. Both components passed ILVerify. No native neoCLR execution.
+RAV1508 incorrectly suggests removing the widening cast before subtraction.
+Keep the cast and correct the diagnostic separately.
+
 ## Portable numeric operations and shift boundaries (2026-12-20)
 
 Extracted numeric conversions and binary operation selection into matching

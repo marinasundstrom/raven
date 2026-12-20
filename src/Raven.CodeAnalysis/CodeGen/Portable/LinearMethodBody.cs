@@ -1144,45 +1144,11 @@ internal sealed class LinearMethodBody(
                     Right: { IsFromEnd: false, Value: BoundLiteralExpression { Value: int end } }
                 } range || !TryType(type, false, out var arrayType))
                 return Reject("array comprehension requires an unfiltered constant Int32 range", syntax);
-            long length = Math.Max(0L, (long)end - start + (range.IsUpperExclusive ? 0 : 1));
-            if (length > int.MaxValue)
+            if (!LinearRangeArray.TryLength(start, end, range.IsUpperExclusive, out var length))
                 return Reject("array comprehension cardinality exceeds Int32", syntax);
-            var array = locals.Reserve(arrayType);
-            var position = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            var iteration = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            locals.Bind(comprehension.IterationLocal, iteration);
-            var begin = instructions.DefineLabel();
-            var done = instructions.DefineLabel();
-            Add(LinearInstructionKind.Constant, syntax, (int)length);
-            instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: type.ElementType));
-            Add(LinearInstructionKind.StoreLocal, syntax, array);
-            Add(LinearInstructionKind.Constant, syntax, 0);
-            Add(LinearInstructionKind.StoreLocal, syntax, position);
-            Add(LinearInstructionKind.Label, syntax, begin);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.Constant, syntax, (int)length);
-            Add(LinearInstructionKind.Less, syntax);
-            Add(LinearInstructionKind.BranchFalse, syntax, done);
-            // Derive the value from the bounded output position. In particular,
-            // an inclusive Int32.MaxValue endpoint is never incremented.
-            Add(LinearInstructionKind.Constant, syntax, start);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.Add, syntax);
-            Add(LinearInstructionKind.StoreLocal, syntax, iteration);
-            Add(LinearInstructionKind.LoadLocal, syntax, array);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            if (!LowerValue(comprehension.Selector, type.ElementType)) return false;
-            instructions.Add(new(LinearInstructionKind.StoreElement, syntax, Type: type.ElementType));
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.Constant, syntax, 1);
-            Add(LinearInstructionKind.Add, syntax);
-            Add(LinearInstructionKind.StoreLocal, syntax, position);
-            Add(LinearInstructionKind.Branch, syntax, begin);
-            Add(LinearInstructionKind.Label, syntax, done);
-            Add(LinearInstructionKind.LoadLocal, syntax, array);
-            locals.Unbind(comprehension.IterationLocal);
-            return true;
+            return RangeSelector(type, comprehension, syntax, arrayType, start, length, fromLocals: false);
         }
+
         bool DynamicRangeArray(ArrayTypeSymbol type, BoundCollectionComprehensionExpression comprehension, BoundRangeExpression range, SyntaxNode syntax)
         {
             if (capabilities?.AllowsArrays != true || capabilities.AllowsRangeEnumeration != true ||
@@ -1193,70 +1159,26 @@ internal sealed class LinearMethodBody(
                 !TryType(type, false, out var arrayType))
                 return Reject("array comprehension requires an unfiltered Int32 range", syntax);
             var first = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            var length = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            var wideLength = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int64));
-            var position = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            var iteration = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
-            var array = locals.Reserve(arrayType);
-            // Evaluate both endpoints once, left-to-right, before allocating or
-            // running the selector. Int64 arithmetic avoids Int32 subtraction overflow.
+            // Evaluate both endpoints once, left-to-right, before allocating the array.
             if (!LowerValue(start)) return false;
             Add(LinearInstructionKind.StoreLocal, syntax, first);
             if (!LowerValue(end)) return false;
-            Add(LinearInstructionKind.Convert64, syntax);
-            Add(LinearInstructionKind.LoadLocal, syntax, first);
-            Add(LinearInstructionKind.Convert64, syntax);
-            Add(LinearInstructionKind.Subtract, syntax);
-            if (!range.IsUpperExclusive)
-            {
-                instructions.Add(new(LinearInstructionKind.Constant64, syntax, Long: 1));
-                Add(LinearInstructionKind.Add, syntax);
-            }
-            Add(LinearInstructionKind.StoreLocal, syntax, wideLength);
-            var nonempty = instructions.DefineLabel();
-            var allocate = instructions.DefineLabel();
-            Add(LinearInstructionKind.LoadLocal, syntax, wideLength);
-            instructions.Add(new(LinearInstructionKind.Constant64, syntax, Long: 0));
-            Add(LinearInstructionKind.Greater, syntax);
-            Add(LinearInstructionKind.BranchTrue, syntax, nonempty);
-            Add(LinearInstructionKind.Constant, syntax, 0);
-            Add(LinearInstructionKind.Branch, syntax, allocate);
-            Add(LinearInstructionKind.Label, syntax, nonempty);
-            Add(LinearInstructionKind.LoadLocal, syntax, wideLength);
-            ConvertNumeric(SpecialType.System_Int64, SpecialType.System_Int32, syntax, isChecked: true);
-            Add(LinearInstructionKind.Label, syntax, allocate);
-            Add(LinearInstructionKind.StoreLocal, syntax, length);
-            Add(LinearInstructionKind.LoadLocal, syntax, length);
-            instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: type.ElementType));
-            Add(LinearInstructionKind.StoreLocal, syntax, array);
-            Add(LinearInstructionKind.Constant, syntax, 0);
-            Add(LinearInstructionKind.StoreLocal, syntax, position);
-            locals.Bind(comprehension.IterationLocal, iteration);
-            var begin = instructions.DefineLabel();
-            var done = instructions.DefineLabel();
-            Add(LinearInstructionKind.Label, syntax, begin);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.LoadLocal, syntax, length);
-            Add(LinearInstructionKind.Less, syntax);
-            Add(LinearInstructionKind.BranchFalse, syntax, done);
-            Add(LinearInstructionKind.LoadLocal, syntax, first);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.Add, syntax);
-            Add(LinearInstructionKind.StoreLocal, syntax, iteration);
-            Add(LinearInstructionKind.LoadLocal, syntax, array);
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            if (!LowerValue(comprehension.Selector, type.ElementType)) return false;
-            instructions.Add(new(LinearInstructionKind.StoreElement, syntax, Type: type.ElementType));
-            Add(LinearInstructionKind.LoadLocal, syntax, position);
-            Add(LinearInstructionKind.Constant, syntax, 1);
-            Add(LinearInstructionKind.Add, syntax);
-            Add(LinearInstructionKind.StoreLocal, syntax, position);
-            Add(LinearInstructionKind.Branch, syntax, begin);
-            Add(LinearInstructionKind.Label, syntax, done);
-            Add(LinearInstructionKind.LoadLocal, syntax, array);
-            locals.Unbind(comprehension.IterationLocal);
-            return true;
+            var length = LinearRangeArray.EmitLength(instructions, locals, model.Compilation, syntax, first, range.IsUpperExclusive);
+            return RangeSelector(type, comprehension, syntax, arrayType, first, length, fromLocals: true);
         }
+
+        bool RangeSelector(ArrayTypeSymbol type, BoundCollectionComprehensionExpression comprehension,
+            SyntaxNode syntax, EmissionType arrayType, int first, int length, bool fromLocals)
+        {
+            var loop = LinearRangeArray.Start(instructions, locals, syntax, arrayType, type.ElementType,
+                comprehension.IterationLocal, first, length, fromLocals);
+            var success = LowerValue(comprehension.Selector, type.ElementType);
+            locals.Unbind(comprehension.IterationLocal);
+            if (success)
+                loop.Finish(instructions, syntax, type.ElementType);
+            return success;
+        }
+
         bool FieldAddress(BoundExpression? receiver, FieldSymbol field, SyntaxNode syntax)
         {
             if (capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || field.IsReadOnly ||
