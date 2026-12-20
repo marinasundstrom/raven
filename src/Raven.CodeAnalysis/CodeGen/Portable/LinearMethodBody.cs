@@ -87,6 +87,7 @@ internal sealed class LinearMethodBody(
 
         var instructions = new LinearBodyBuilder(capabilities);
         var locals = new LinearBodyLocals();
+        var patternReceiver = new LinearPatternReceiver(bodyTypes, locals, instructions);
         var patternBindings = new LinearPatternBindings(bodyTypes, locals, instructions);
         var comparisons = new LinearPatternComparisons(bodyTypes, locals, instructions);
         LinearBodyFailure? rejected = null;
@@ -242,11 +243,6 @@ internal sealed class LinearMethodBody(
             return true;
         }
 
-        // A structural union is semantically a value type. Its current native
-        // payload representation supports checked reference tests and extraction.
-        bool UsesReferenceStorage(TypeSymbol type) => type.IsReferenceType ||
-            type is StructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true;
-
         bool PatternPayload(TypeSymbol input, BoundPattern pattern, int fail, SyntaxNode syntax)
         {
             // A successfully extracted payload already has its declared type.
@@ -303,38 +299,10 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.Label, syntax, accepted);
                 return true;
             }
-            if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator } referencePattern &&
-                UsesReferenceStorage(input) && referencePattern.DeclaredType.IsReferenceType &&
-                (referencePattern.DeclaredType.TypeKind != TypeKind.Delegate || capabilities?.AllowsFunctionValues == true) &&
-                capabilities?.Allows(LinearInstructionKind.TypeTest) == true && capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
-                TryType(input, false, out var inputReferenceType) && capabilities.Allows(inputReferenceType) &&
-                TryType(referencePattern.DeclaredType, false, out var referenceType) && capabilities.Allows(referenceType))
-            {
-                var extractedReference = locals.Reserve(inputReferenceType);
-                Add(LinearInstructionKind.StoreLocal, syntax, extractedReference);
-                Add(LinearInstructionKind.LoadLocal, syntax, extractedReference);
-                instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: referencePattern.DeclaredType));
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                Add(LinearInstructionKind.LoadLocal, syntax, extractedReference);
-                instructions.Add(new(LinearInstructionKind.ReferenceConvert, syntax, Type: referencePattern.DeclaredType));
-                return PatternDesignator(referencePattern.Designator, referencePattern.DeclaredType, syntax);
-            }
-            if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator } valuePattern &&
-                UsesReferenceStorage(input) && (valuePattern.DeclaredType.IsValueType || valuePattern.DeclaredType is TypeParameterSymbol) &&
-                capabilities?.Allows(LinearInstructionKind.TypeTest) == true && capabilities.Allows(LinearInstructionKind.UnboxAny) &&
-                TryType(input, false, out var boxedInputType) && capabilities.Allows(boxedInputType) &&
-                TryType(valuePattern.DeclaredType, false, out var unboxedPatternType) && capabilities.Allows(unboxedPatternType))
-            {
-                var boxedInput = locals.Reserve(boxedInputType);
-                Add(LinearInstructionKind.StoreLocal, syntax, boxedInput);
-                Add(LinearInstructionKind.LoadLocal, syntax, boxedInput);
-                instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: valuePattern.DeclaredType));
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                Add(LinearInstructionKind.LoadLocal, syntax, boxedInput);
-                instructions.Add(new(LinearInstructionKind.UnboxAny, syntax, Type: valuePattern.DeclaredType));
-                return PatternDesignator(valuePattern.Designator, valuePattern.DeclaredType, syntax);
-            }
-            if (pattern is BoundConstantPattern constant && UsesReferenceStorage(input) &&
+            if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator } capture &&
+                patternReceiver.TryCapture(input, capture.DeclaredType, syntax, fail))
+                return PatternDesignator(capture.Designator, capture.DeclaredType, syntax);
+            if (pattern is BoundConstantPattern constant && patternReceiver.UsesReferenceStorage(input) &&
                 (constant.LiteralType is { ConstantValue: null } || constant.Expression is { } value && IsNullLiteral(value)) &&
                 constant.Designator is null or BoundDiscardDesignator && capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true)
             {
@@ -357,8 +325,7 @@ internal sealed class LinearMethodBody(
                 return true;
             }
             if (pattern is BoundDeclarationPattern { Designator: BoundDiscardDesignator } tested &&
-                capabilities?.Allows(LinearInstructionKind.TypeTest) == true && UsesReferenceStorage(input) &&
-                TryType(tested.DeclaredType, false, out var testedType) && capabilities.Allows(testedType))
+                patternReceiver.CanTest(input, tested.DeclaredType))
             {
                 instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: tested.DeclaredType));
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
@@ -366,23 +333,8 @@ internal sealed class LinearMethodBody(
             }
             if (pattern is BoundDeconstructPattern { Designator: null or BoundDiscardDesignator } deconstruct)
             {
-                var receiverType = deconstruct.ReceiverType;
-                if (UsesReferenceStorage(input) && TryType(input, false, out var patternInput) &&
-                    capabilities?.Allows(patternInput) == true && capabilities.Allows(LinearInstructionKind.TypeTest))
-                {
-                    var original = locals.Reserve(patternInput);
-                    Add(LinearInstructionKind.StoreLocal, syntax, original);
-                    Add(LinearInstructionKind.LoadLocal, syntax, original);
-                    instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: deconstruct.NarrowedType ?? receiverType));
-                    Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                    Add(LinearInstructionKind.LoadLocal, syntax, original);
-                    var convert = receiverType.IsValueType ? LinearInstructionKind.UnboxAny : LinearInstructionKind.ReferenceConvert;
-                    if (!capabilities.Allows(convert)) return Reject("unsupported deconstruction receiver conversion", syntax);
-                    instructions.Add(new(convert, syntax, Type: receiverType));
-                }
-                else if (!input.IsValueType || !CallableSignature.SameStorageType(input, receiverType) ||
-                    deconstruct.NarrowedType is { } narrowed && !CallableSignature.SameStorageType(input, narrowed))
-                    return Reject("unsupported deconstruction pattern receiver", syntax);
+                if (patternReceiver.Deconstruction(input, deconstruct.ReceiverType, deconstruct.NarrowedType, syntax, fail) is { } receiverError)
+                    return Reject(receiverError, syntax);
                 if (patternBindings.Deconstruct(deconstruct, memberAccess, syntax, out var firstOutput) is { } error)
                     return Reject(error, syntax);
                 for (var index = 0; index < deconstruct.Arguments.Length; index++)
@@ -394,28 +346,15 @@ internal sealed class LinearMethodBody(
             }
             if (pattern is BoundDeclarationPattern declaration && CallableSignature.SameStorageType(input, declaration.DeclaredType))
                 return PatternDesignator(declaration.Designator, input, syntax);
-            if (pattern is BoundPropertyPattern propertyPattern && UsesReferenceStorage(input) &&
-                (propertyPattern.ReceiverType.IsReferenceType || input is StructuralUnionTypeSymbol && propertyPattern.ReceiverType.IsValueType) &&
-                TryType(input, false, out var propertyInputType) && capabilities?.Allows(propertyInputType) == true &&
-                TryType(propertyPattern.ReceiverType, false, out var propertyReceiverType) && capabilities.Allows(propertyReceiverType) &&
-                capabilities.Allows(LinearInstructionKind.TypeTest) &&
-                capabilities.Allows(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.UnboxAny : LinearInstructionKind.ReferenceConvert))
+            if (pattern is BoundPropertyPattern propertyPattern &&
+                patternReceiver.TryProperty(input, propertyPattern.ReceiverType, syntax, fail, out var receiverSlot))
             {
-                var original = locals.Reserve(propertyInputType);
-                Add(LinearInstructionKind.StoreLocal, syntax, original);
-                Add(LinearInstructionKind.LoadLocal, syntax, original);
-                instructions.Add(new(LinearInstructionKind.TypeTest, syntax, Type: propertyPattern.ReceiverType));
-                Add(LinearInstructionKind.BranchFalse, syntax, fail);
-                var receiverSlot = locals.Reserve(propertyReceiverType);
-                Add(LinearInstructionKind.LoadLocal, syntax, original);
-                instructions.Add(new(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.UnboxAny : LinearInstructionKind.ReferenceConvert, syntax, Type: propertyPattern.ReceiverType));
-                Add(LinearInstructionKind.StoreLocal, syntax, receiverSlot);
                 foreach (var propertyMember in propertyPattern.Properties)
                 {
                     if (propertyPattern.ReceiverType is ArrayTypeSymbol &&
                         propertyMember.Member is PropertySymbol { ContainingType.SpecialType: SpecialType.System_Array, Name: "Length" })
                     {
-                        if (!capabilities.Allows(LinearInstructionKind.ArrayLength))
+                        if (capabilities?.Allows(LinearInstructionKind.ArrayLength) != true)
                             return Reject("target does not support array length patterns", syntax);
                         Add(LinearInstructionKind.LoadLocal, syntax, receiverSlot);
                         Add(LinearInstructionKind.ArrayLength, syntax);
@@ -1498,7 +1437,7 @@ internal sealed class LinearMethodBody(
                 case BoundAsExpression safeCast when
                     capabilities?.Allows(LinearInstructionKind.TypeTest) == true &&
                     capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
-                    UsesReferenceStorage(safeCast.Expression.Type) &&
+                    patternReceiver.UsesReferenceStorage(safeCast.Expression.Type) &&
                     TryType(safeCast.Type, false, out var safeCastType) && capabilities.Allows(safeCastType):
                     // Retain the single evaluated operand across the test. A failed
                     // test (including null) produces the nullable default, not a throw.
@@ -1516,8 +1455,7 @@ internal sealed class LinearMethodBody(
                     Add(LinearInstructionKind.Label, Syntax(expression), castComplete);
                     return true;
                 case BoundIsPatternExpression { Pattern: BoundDeclarationPattern { Designator: BoundDiscardDesignator } tested } typeTest when
-                    capabilities?.Allows(LinearInstructionKind.TypeTest) == true && UsesReferenceStorage(typeTest.Expression.Type) &&
-                    TryType(tested.DeclaredType, false, out var testedType) && capabilities.Allows(testedType):
+                    patternReceiver.CanTest(typeTest.Expression.Type, tested.DeclaredType):
                     if (!LowerValue(typeTest.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: tested.DeclaredType));
                     return true;

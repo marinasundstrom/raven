@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable pattern receiver narrowing (2026-12-20)
+
+Moved reference storage checks, type-test admission and receiver narrowing
+into `LinearPatternReceiver` in C# and Raven. Captures, property patterns
+and deconstruction share one evaluation and conversion sequence. Check the
+conversion capability before reserving a local. Exact value deconstruction
+still avoids a runtime type test. Recursive subpatterns stay in the C# driver.
+
+On .NET 11, 143 focused C# tests, 7,248 C# parity tests and 137 isolated
+Raven component tests passed. A temporary hybrid compiler redirected 250
+helper calls to Raven and passed 130 focused tests. Both Raven component
+assemblies passed IL verification. The focused runs covered neoCLR union
+property and deconstruction planning, without native neoCLR execution.
+
 ## Portable union pattern extraction and payload access (2026-12-20)
 
 Ported extractor selection, payload storage and case property access to
