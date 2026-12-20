@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a compiler crash when an ordinary or extension indexer parameter
+  lacks a type annotation. Diagnostics now point to the parameter name.
 - Fixed early semantic queries losing init-only accessors, restricted setter
   visibility, implicit getters, async getters and interface dispatch flags.
   Event queries now retain accessor modifiers and the backing field created

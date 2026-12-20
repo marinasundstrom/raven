@@ -33,6 +33,28 @@ public sealed class SignatureSkeletonBindingTests : CompilationTestBase
     }
 
     [Theory, Trait("Target", "Shared")]
+    [InlineData("class Container { val self[val index]: int => 0 }")]
+    [InlineData("class Container { val self[val index]: int { get => 0 } }")]
+    [InlineData("extension Items<T> for T[] { val self[val index]: int => 0 }")]
+    [InlineData("extension Items<T> for T[] { val self[val index]: int { get => 0 } }")]
+    public void PreliminaryIndexer_ParameterDiagnosticsAreReportedOnce(string source)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("IndexerContract", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<IndexerDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareIndexerSignature(model, declaration);
+        var diagnostics = model.GetDiagnostics();
+        var parameter = Assert.Single(declaration.ParameterList.Parameters);
+        Assert.Equal(parameter.Identifier.Span, Assert.Single(diagnostics,
+            d => d.Id == CompilerDiagnostics.ParameterTypeAnnotationRequired.Id).Location.SourceSpan);
+        Assert.Equal(parameter.BindingKeyword.Span, Assert.Single(diagnostics,
+            d => d.Id == CompilerDiagnostics.ParameterBindingKeywordNotAllowed.Id).Location.SourceSpan);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("class Container { val Value: int { get; init; } }")]
     [InlineData("class Container { val Value: int { private set; } }")]
     [InlineData("class Container { val Value: int { get; private set; } }")]

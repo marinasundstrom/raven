@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recover missing indexer parameter types (2026-12-20)
+
+Four ordinary and generic extension indexer cases crashed in full binding
+after a preliminary query. The C# binder now retains an error type when the
+annotation is absent, including when binding explicit and expression-bodied
+accessors. Both preliminary implementations already diagnose the omission.
+Tests check that the missing annotation and invalid binding keyword each
+produce one diagnostic at the appropriate span.
+
+The .NET 11 build and 7,429 C# parity cases passed. The same 162 focused
+cases passed on C# and on the temporary .NET host with verified Raven
+declaration code. Both use the C# full binder. Native neoCLR was not run.
+
 ## Complete the preliminary member signature pass (2026-12-20)
 
 Ported property, indexer, field and event declarations. Both sources now

@@ -3659,11 +3659,16 @@ internal partial class TypeMemberBinder : Binder
         var seenOptionalParameter = false;
         foreach (var p in indexerDecl.ParameterList.Parameters)
         {
-            var typeSyntax = p.TypeAnnotation!.Type;
+            var typeSyntax = p.TypeAnnotation?.Type;
+            if (typeSyntax is null)
+                _diagnostics.ReportParameterTypeAnnotationRequired(p.Identifier.ValueText, p.Identifier.GetLocation());
+
             ReportParameterModifierByRefTypeConflictIfNeeded(p);
             var refKind = ParameterSyntaxUtilities.GetRefKind(p);
 
-            var type = ResolveParameterTypeSyntaxForSignature(this, typeSyntax, refKind);
+            var type = typeSyntax is null
+                ? Compilation.ErrorTypeSymbol
+                : ResolveParameterTypeSyntaxForSignature(this, typeSyntax, refKind);
             type = VariadicParameters.Normalize(
                 Compilation,
                 p,
@@ -3825,7 +3830,7 @@ internal partial class TypeMemberBinder : Binder
                 "indexer",
                 GetMemberDisplayName("Item"),
                 $"parameter '{parameter.Syntax.Identifier.ValueText}'",
-                parameter.Syntax.TypeAnnotation!.Type.GetLocation());
+                parameter.Syntax.TypeAnnotation?.Type.GetLocation() ?? parameter.Syntax.Identifier.GetLocation());
         }
 
         PropertySymbol propertySymbol = isExtensionMember
@@ -4068,7 +4073,9 @@ internal partial class TypeMemberBinder : Binder
                 {
                     parameters.Add(new SourceParameterSymbol(
                         param.Syntax.Identifier.ValueText,
-                        extensionBinder is null ? param.Type : ResolveTypeSyntaxForSignature(extensionBinder, param.Syntax.TypeAnnotation!.Type, param.RefKind, extensionOptions),
+                        extensionBinder is not null && param.Syntax.TypeAnnotation is { } annotation
+                            ? ResolveTypeSyntaxForSignature(extensionBinder, annotation.Type, param.RefKind, extensionOptions)
+                            : param.Type,
                         methodSymbol,
                         _containingType,
                         CurrentNamespace!.AsSourceNamespace(),
@@ -4233,7 +4240,9 @@ internal partial class TypeMemberBinder : Binder
             {
                 parameters.Add(new SourceParameterSymbol(
                     param.Syntax.Identifier.ValueText,
-                    binder is null ? param.Type : ResolveTypeSyntaxForSignature(binder, param.Syntax.TypeAnnotation!.Type, param.RefKind, extensionOptions),
+                    binder is not null && param.Syntax.TypeAnnotation is { } annotation
+                        ? ResolveTypeSyntaxForSignature(binder, annotation.Type, param.RefKind, extensionOptions)
+                        : param.Type,
                     methodSymbol,
                     _containingType,
                     CurrentNamespace!.AsSourceNamespace(),

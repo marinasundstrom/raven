@@ -977,6 +977,14 @@ local function body retains its own control-flow analysis and diagnostics.
 This is shared .NET/neoCLR compiler behavior; no target encoding changes.
 
 
+### Missing indexer parameter types
+
+Preliminary declaration flags a missing indexer parameter type annotation.
+Full binding uses the error type for that parameter. This also applies to
+extension indexers with expression bodies or explicit accessors.
+`SemanticModel.GetDiagnostics()` reports the missing type once at the parameter
+name and independently flags a disallowed binding keyword at its own span.
+
 ### Explicit interface indexer symbols
 
 Source explicit-interface indexers record `ExplicitInterfaceImplementations` on
