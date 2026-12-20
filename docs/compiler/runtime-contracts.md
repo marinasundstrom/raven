@@ -5705,7 +5705,11 @@ They consume the selected core's explicit MethodImpl marker and do not change or
 The shared linear adapter now carries statement-boundary context through nested
 blocks, branches, conversions and transparent wrappers. Returns from a match arm
 at an empty evaluation stack are admitted; returns across pending outer operands
-remain unsupported and ordinary .NET can retain its general emitter fallback.
+remain unsupported by the shared plan. For ordinary eager binary operators
+the general .NET emitter saves the converted left operand when the right
+operand can transfer control. It restores both values in source order only
+if evaluation continues. This keeps the stack empty for a right-side return
+without replaying side effects or changing short-circuit evaluation.
 No Runtime Contract option, binding rule or instruction/metadata extension changes.
 The unchanged native storage sources and artifact-only storage sample compile and
 execute. Module-function references returning external value types additionally

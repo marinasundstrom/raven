@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when the right operand of an eager binary
+  expression returns early. The left operand still runs exactly once.
+
 - Fixed invalid .NET code when a checked integer negation operand returns
   from its enclosing method. Negating the minimum signed value still overflows.
 

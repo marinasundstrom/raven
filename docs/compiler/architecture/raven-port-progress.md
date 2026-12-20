@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Binary operand returns in the general .NET emitter (2026-12-20)
+
+Reproduced InvalidProgramException when a return in a right operand
+left a preceding operand on the stack. The general .NET emitter now
+saves the converted left operand when the right can transfer control.
+A regression checks both early exit and normal subtraction with a
+side-effecting left operand. All 47 focused checked-expression and
+unary value-block cases passed on .NET 11.
+
 ## Checked negation in the .NET emitter (2026-12-20)
 
 Reproduced InvalidProgramException when a checked negation operand

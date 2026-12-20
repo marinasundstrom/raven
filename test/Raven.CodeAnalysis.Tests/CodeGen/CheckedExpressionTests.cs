@@ -162,6 +162,32 @@ public class CheckedExpressionTests
         Assert.True(Assert.IsAssignableFrom<UnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void BinaryOperandReturnPreservesLeftSideEffectsAndOrder()
+    {
+        using var image = Emit(Create("""
+            class Runner {
+                public var Visits: int = 0
+                func Left() -> int {
+                    Visits += 1
+                    return 20
+                }
+                func Run(stop: bool) -> int {
+                    return Left() - (if stop { if stop { return 42 }; 1 } else { Visits + 3 })
+                }
+            }
+            """));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var type = loaded.Assembly.GetType("Runner")!;
+        var runner = Activator.CreateInstance(type)!;
+        var method = type.GetMethod("Run")!;
+        Assert.Equal(42, method.Invoke(runner, [true]));
+        Assert.Equal(1, type.GetProperty("Visits")!.GetValue(runner));
+        Assert.Equal(15, method.Invoke(runner, [false]));
+        Assert.Equal(2, type.GetProperty("Visits")!.GetValue(runner));
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("int", int.MinValue, 42, 7, -7)]

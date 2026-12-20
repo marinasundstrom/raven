@@ -6134,8 +6134,25 @@ internal partial class ExpressionGenerator : Generator
         EmitPreservedValue(binaryExpression.Left);
         EmitBinaryOperandConversionIfNeeded(binaryExpression.Left.Type, op.LeftType);
 
+        // A return in the right operand must leave only its own result on the stack.
+        // Save the converted left value rather than evaluating its side effects again.
+        IILocal? left = null;
+        if (binaryExpression.Right is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
+            BoundNodeFacts.ContainsControlTransfer(binaryExpression.Right))
+        {
+            left = ILGenerator.DeclareLocal(ResolveClrType(op.LeftType));
+            ILGenerator.Emit(OpCodes.Stloc, left);
+        }
+
         EmitPreservedValue(binaryExpression.Right);
         EmitBinaryOperandConversionIfNeeded(binaryExpression.Right.Type, op.RightType);
+        if (left is not null)
+        {
+            var right = ILGenerator.DeclareLocal(ResolveClrType(op.RightType));
+            ILGenerator.Emit(OpCodes.Stloc, right);
+            ILGenerator.Emit(OpCodes.Ldloc, left);
+            ILGenerator.Emit(OpCodes.Ldloc, right);
+        }
 
         EmitBinaryOperation(op);
     }
