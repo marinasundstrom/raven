@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Runtime failure lookup for inclusive ranges (2026-12-20)
+
+Unified neoCLR runtime contract validation and inclusive range lowering
+behind `RuntimeFailureLookup` in both sources. Ambiguous namespace segments
+and distinct matching functions fail resolution. Repeated references to
+one function retain their identity. Lookup skips ordinary type members.
+
+On .NET 11 the 54 contract baseline cases and 70 focused C# cases passed.
+All four failure policy cases passed against the isolated Raven lookup,
+which passed IL verification. Native neoCLR execution remains unverified.
+
 ## Portable conditional values (2026-12-20)
 
 Ported value blocks, conditional expressions, reference coalescing and

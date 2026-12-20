@@ -105,13 +105,7 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
 
         if (Options.RuntimeFailureContract is { } failure)
         {
-            NamespaceSymbol? ns = compilation.GlobalNamespace;
-            foreach (var part in failure.NamespaceName.Split('.'))
-                ns = ns?.GetMembers(part).OfType<NamespaceSymbol>().SingleOrDefault();
-            var members = ns?.GetMembers() ?? [];
-            var methods = members.OfType<MethodSymbol>().Concat(members.OfType<NamedTypeSymbol>()
-                .SelectMany(type => type.GetMembers().OfType<MethodSymbol>()));
-            if (methods.Where(failure.Matches).Distinct(SymbolEqualityComparer.Default).Count() != 1)
+            if (RuntimeFailureLookup.Resolve(failure, compilation.GlobalNamespace) is null)
                 return "the failure contract requires one public namespace function with the configured owner and string-to-unit signature";
         }
 

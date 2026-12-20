@@ -6056,6 +6056,11 @@ Configure it with `CompilationOptions.WithRuntimeFailureContract(contract)`; nul
 existing behavior unchanged. The native bootstrap manifest accepts an optional `failure`
 object with these fields. Its assembly must appear in the source-library catalog.
 
+Configuration validation and inclusive range lowering share
+`RuntimeFailureLookup.Resolve`. Each namespace segment must resolve uniquely.
+Multiple appearances of the same function count once. Missing or distinct
+matching functions fail resolution without throwing.
+
 This contract is NeoCLR-only. The resolved function must be a public static non-generic
 namespace function with one by-value string parameter and void/unit result. Source
 namespace containers and native module functions qualify; arbitrary type members and

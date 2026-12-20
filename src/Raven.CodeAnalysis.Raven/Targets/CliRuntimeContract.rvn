@@ -99,13 +99,7 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
             return "source core requires native metadata, source Object ownership, a matching library identity and no imported core"
         }
         if Options.RuntimeFailureContract is { } failure {
-            var ns: NamespaceSymbol? = compilation.GlobalNamespace
-            for part in failure.NamespaceName.Split('.') {
-                ns = ns?.GetMembers(part).OfType<NamespaceSymbol>().SingleOrDefault()
-            }
-            let members = ns?.GetMembers() ?? []
-            let methods = members.OfType<MethodSymbol>().Concat(members.OfType<NamedTypeSymbol>().SelectMany(func(type) => type.GetMembers().OfType<MethodSymbol>()))
-            if methods.Where(failure.Matches).Distinct(SymbolEqualityComparer.Default).Count() != 1 {
+            if RuntimeFailureLookup.Resolve(failure, compilation.GlobalNamespace) is null {
                 return "the failure contract requires one public namespace function with the configured owner and string-to-unit signature"
             }
         }

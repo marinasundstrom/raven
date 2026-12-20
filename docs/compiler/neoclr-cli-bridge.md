@@ -13666,6 +13666,12 @@ Int32.MaxValue and from-end zero reject. A valid translated Index is constructed
 through the existing factory. No receiver length or new metadata representation
 is required. Range.End exposes the translated exclusive boundary, not source spelling.
 
+Both contract validation and portable range lowering use the same namespace
+lookup. Ambiguous namespace paths and distinct matching functions fail
+planning. Repeated references to one symbol are accepted. The shared
+runtime failure policy tests exercise those cases without encoding a CLI
+exception or changing the native call contract.
+
 The configured RuntimeFailureContract selects the native terminal failure function.
 Invalid conversion calls it through the ordinary call ABI so pending enclosing
 expression operands are safe. Impossible-return guards remain at empty-stack

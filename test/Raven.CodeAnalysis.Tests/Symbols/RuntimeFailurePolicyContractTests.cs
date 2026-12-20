@@ -41,6 +41,38 @@ public sealed class RuntimeFailurePolicyContractTests
         Assert.False(contract.Matches(method));
     }
 
+    [Fact]
+    public void ResolutionRejectsMissingAndAmbiguousNamespaces()
+    {
+        var root = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "root");
+        var contract = new RuntimeFailureContract("Runtime");
+        MetadataSymbolFixture.Set(root, "GetMembers", ImmutableArray<Symbol>.Empty);
+        Assert.Null(RuntimeFailureLookup.Resolve(contract, root));
+
+        var first = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
+        var second = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
+        MetadataSymbolFixture.Set(root, "GetMembers", ImmutableArray.Create<Symbol>(first, second));
+        Assert.Null(RuntimeFailureLookup.Resolve(contract, root));
+    }
+
+    [Fact]
+    public void ResolutionAcceptsRepeatedIdentityAndRejectsDistinctMatches()
+    {
+        var root = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "root");
+        var ns = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
+        MetadataSymbolFixture.Set(root, "GetMembers", ImmutableArray.Create<Symbol>(ns));
+        var contract = new RuntimeFailureContract("Runtime");
+        var method = CreateMethod();
+        var unrelated = MetadataSymbolFixture.Named("Runtime", "Other");
+        MetadataSymbolFixture.Set(ns, "GetMembers", ImmutableArray.Create<Symbol>(unrelated, method, method));
+        Assert.Same(method, RuntimeFailureLookup.Resolve(contract, root));
+
+        var other = CreateMethod();
+        MetadataSymbolFixture.Set(other, "get_MetadataName", "OtherPanic");
+        MetadataSymbolFixture.Set(ns, "GetMembers", ImmutableArray.Create<Symbol>(method, other));
+        Assert.Null(RuntimeFailureLookup.Resolve(contract, root));
+    }
+
     private static MethodSymbol CreateMethod()
     {
         var method = MetadataSymbolFixture.Make<MethodSymbol>(SymbolKind.Method, "Panic");

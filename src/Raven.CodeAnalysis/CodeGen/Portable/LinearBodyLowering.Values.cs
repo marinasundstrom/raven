@@ -70,13 +70,7 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter
                     BoundStatement invalidEnd = new BoundThrowStatement(new BoundDefaultValueExpression(intType), compilerFailure: failureMessage);
                     if (model.Compilation.Options.RuntimeFailureContract is { } failureContract)
                     {
-                        NamespaceSymbol? failureNamespace = model.Compilation.GlobalNamespace;
-                        foreach (var part in failureContract.NamespaceName.Split('.'))
-                            failureNamespace = failureNamespace?.GetMembers(part).OfType<NamespaceSymbol>().SingleOrDefault();
-                        var members = failureNamespace?.GetMembers() ?? [];
-                        var failMethod = members.OfType<MethodSymbol>().Concat(members.OfType<NamedTypeSymbol>()
-                            .SelectMany(t => t.GetMembers().OfType<MethodSymbol>()))
-                            .Where(failureContract.Matches).Distinct(SymbolEqualityComparer.Default).OfType<MethodSymbol>().SingleOrDefault();
+                        var failMethod = RuntimeFailureLookup.Resolve(failureContract, model.Compilation.GlobalNamespace);
                         if (failMethod is null) return Reject("inclusive Index conversion requires the configured runtime failure function", Syntax(expression));
                         // A call propagates terminal faults through the normal ABI,
                         // even when an enclosing expression has pending operands.

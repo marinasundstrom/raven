@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed neoCLR failure-function lookup so ambiguous namespaces or
+  functions report an unsupported runtime contract instead of throwing.
+
 - Fixed portable lowering of early returns inside the operands of `??`
   and conditional access on `Optional` and `Result`. A failed member
   evaluation also releases its temporary payload binding.
