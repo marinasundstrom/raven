@@ -10,6 +10,33 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class EnumDeclarationSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("sbyte", typeof(sbyte), "127")]
+    [InlineData("byte", typeof(byte), "255")]
+    [InlineData("short", typeof(short), "32767")]
+    [InlineData("ushort", typeof(ushort), "65535")]
+    [InlineData("int", typeof(int), "2147483647")]
+    [InlineData("uint", typeof(uint), "4294967295")]
+    [InlineData("long", typeof(long), "9223372036854775807")]
+    [InlineData("ulong", typeof(ulong), "18446744073709551615")]
+    [InlineData("char", typeof(char), "65535")]
+    public void ImplicitEnumValuesPreserveStorage(string underlying, Type storage, string maximum)
+    {
+        var source = $"enum Codes : {underlying} {{ Zero, One, Max = {underlying}.MaxValue, Reset = One, Two }}";
+        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var type = compilation.GetTypeByMetadataName("Codes")!;
+        foreach (var (name, value) in new[] { ("Zero", "0"), ("One", "1"), ("Max", maximum), ("Reset", "1"), ("Two", "2") })
+        {
+            var member = Assert.IsAssignableFrom<FieldSymbol>(Assert.Single(type.GetMembers(name)));
+            Assert.Same(type, member.Type);
+            var constant = member.GetConstantValue();
+            Assert.IsType(storage, constant);
+            Assert.Equal(ulong.Parse(value, System.Globalization.CultureInfo.InvariantCulture), Convert.ToUInt64(constant));
+        }
+    }
+
     [Theory]
     [InlineData("byte", "byte.MaxValue", "255")]
     [InlineData("uint", "uint.MaxValue", "4294967295")]

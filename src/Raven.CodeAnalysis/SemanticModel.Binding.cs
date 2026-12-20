@@ -5521,80 +5521,56 @@ public partial class SemanticModel
         SourceNamedTypeSymbol enumSymbol,
         SourceNamespaceSymbol? containingNamespace)
     {
-        // C#-like enum member semantics:
-        // - If no initializer is present, the value is previous + 1 (first defaults to 0).
-        // - If an initializer is present, it must be a constant expression.
-        // - Previous enum members must be in scope while binding later initializers.
-        var underlyingType = enumSymbol.EnumUnderlyingType
-            ?? Compilation.GetSpecialType(SpecialType.System_Int32);
-        object? nextValue = GetDefaultEnumMemberValue(underlyingType);
-        // Initializers need the ordinary member lookup scope for earlier constants.
+        var underlyingType = enumSymbol.EnumUnderlyingType ?? Compilation.GetSpecialType(SpecialType.System_Int32);
         var initializerScope = new TypeMemberBinder(enumBinder, enumSymbol);
-
-        foreach (var enumMember in enumDecl.Members)
+        object? previous = null;
+        foreach (var member in enumDecl.Members)
         {
-            var memberValue = nextValue ?? GetDefaultEnumMemberValue(underlyingType);
-            var equalsValue = enumMember.EqualsValue;
-            if (equalsValue is not null)
+            var name = member.Identifier.ValueText;
+            var expression = member.EqualsValue?.Value;
+            object? value = null;
+            if (expression is not null)
             {
-                var exprBinder = new BlockBinder(enumSymbol, initializerScope);
-                var bound = exprBinder.BindExpression(equalsValue.Value);
-                foreach (var diagnostic in exprBinder.Diagnostics.AsEnumerable())
+                var binder = new BlockBinder(enumSymbol, initializerScope);
+                var bound = binder.BindExpression(expression);
+                foreach (var diagnostic in binder.Diagnostics.AsEnumerable())
                     enumBinder.Diagnostics.Report(diagnostic);
 
-                CacheBoundNode(equalsValue.Value, bound, exprBinder);
-
-                var isConstant = exprBinder.TryEvaluateConstant(bound, equalsValue.Value, out var constant);
-                if (!isConstant || !TryConvertEnumMemberValue(underlyingType, constant, out memberValue))
+                CacheBoundNode(expression, bound, binder);
+                if (!binder.TryEvaluateConstant(bound, expression, out var constant))
                 {
-                    var typeDisplay = underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                    if (!isConstant)
-                    {
-                        enumBinder.Diagnostics.ReportEnumMemberValueMustBeConstant(
-                            enumMember.Identifier.ValueText,
-                            equalsValue.Value.GetLocation());
-                    }
-                    else
-                    {
-                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(
-                            enumMember.Identifier.ValueText,
-                            typeDisplay,
-                            equalsValue.Value.GetLocation());
-                    }
-
-                    memberValue = nextValue ?? GetDefaultEnumMemberValue(underlyingType);
+                    enumBinder.Diagnostics.ReportEnumMemberValueMustBeConstant(name, expression.GetLocation());
+                }
+                else if (constant is null || !ConstantValueEvaluator.TryConvert(underlyingType, constant, out value))
+                {
+                    enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
+                        underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        expression.GetLocation());
                 }
             }
-            else if (nextValue is null)
+
+            // Only implicit values and error recovery need a successor. An explicit reset may follow the maximum.
+            if (value is null)
             {
-                enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(
-                    enumMember.Identifier.ValueText,
-                    underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    enumMember.Identifier.GetLocation());
+                if (previous is not null)
+                {
+                    value = IncrementEnumValue(previous);
+                    if (value is null && expression is null)
+                    {
+                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
+                            underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                            member.Identifier.GetLocation());
+                    }
+                }
+
+                value ??= GetDefaultEnumMemberValue(underlyingType);
             }
 
-            // An enum may end at the underlying maximum or explicitly reset after it.
-            // Overflow is an error only when a later member needs the implicit value.
-            TryIncrementEnumValue(memberValue, underlyingType, out nextValue);
-
-            var fieldSymbol = new SourceFieldSymbol(
-                enumMember.Identifier.ValueText,
-                enumSymbol,
-                isStatic: true,
-                isMutable: false,
-                isConst: true,
-                constantValue: memberValue,
-                enumSymbol,
-                enumSymbol,
-                containingNamespace,
-                new[] { enumMember.GetLocation() },
-                new[] { enumMember.GetReference() },
-                null,
-                declaredAccessibility: Accessibility.Public);
-
-            // Ensure later member initializers can resolve earlier members.
-            if (!enumSymbol.GetMembers().Any(m => SymbolEqualityComparer.Default.Equals(m, fieldSymbol)))
-                enumSymbol.AddMember(fieldSymbol);
+            // Construction registers the field before the next initializer binds.
+            _ = new SourceFieldSymbol(name, enumSymbol, isStatic: true, isMutable: false, isConst: true,
+                constantValue: value, enumSymbol, enumSymbol, containingNamespace,
+                [member.GetLocation()], [member.GetReference()], declaredAccessibility: Accessibility.Public);
+            previous = value;
         }
     }
 
@@ -5677,77 +5653,19 @@ public partial class SemanticModel
         };
     }
 
-    private bool TryConvertEnumMemberValue(TypeSymbol underlyingType, object? value, out object? converted)
+    private static object? IncrementEnumValue(object value) => value switch
     {
-        if (value is null)
-        {
-            converted = null;
-            return false;
-        }
-
-        underlyingType = UnwrapAliasType(underlyingType);
-
-        if (underlyingType.SpecialType == SpecialType.System_Char)
-        {
-            if (value is char ch)
-            {
-                converted = ch;
-                return true;
-            }
-
-            if (ConstantValueEvaluator.TryConvert(
-                    Compilation.GetSpecialType(SpecialType.System_UInt16),
-                    value,
-                    out var ushortValue) &&
-                ushortValue is ushort u16)
-            {
-                converted = (char)u16;
-                return true;
-            }
-
-            converted = null;
-            return false;
-        }
-
-        return ConstantValueEvaluator.TryConvert(underlyingType, value, out converted);
-    }
-
-    private static bool TryIncrementEnumValue(object? value, TypeSymbol underlyingType, out object? incremented)
-    {
-        switch (underlyingType.SpecialType)
-        {
-            case SpecialType.System_SByte when value is sbyte sb && sb < sbyte.MaxValue:
-                incremented = (sbyte)(sb + 1);
-                return true;
-            case SpecialType.System_Byte when value is byte b && b < byte.MaxValue:
-                incremented = (byte)(b + 1);
-                return true;
-            case SpecialType.System_Int16 when value is short s && s < short.MaxValue:
-                incremented = (short)(s + 1);
-                return true;
-            case SpecialType.System_UInt16 when value is ushort us && us < ushort.MaxValue:
-                incremented = (ushort)(us + 1);
-                return true;
-            case SpecialType.System_Int32 when value is int i && i < int.MaxValue:
-                incremented = i + 1;
-                return true;
-            case SpecialType.System_UInt32 when value is uint ui && ui < uint.MaxValue:
-                incremented = ui + 1;
-                return true;
-            case SpecialType.System_Int64 when value is long l && l < long.MaxValue:
-                incremented = l + 1;
-                return true;
-            case SpecialType.System_UInt64 when value is ulong ul && ul < ulong.MaxValue:
-                incremented = ul + 1;
-                return true;
-            case SpecialType.System_Char when value is char ch && ch < char.MaxValue:
-                incremented = (char)(ch + 1);
-                return true;
-        }
-
-        incremented = null;
-        return false;
-    }
+        sbyte n when n < sbyte.MaxValue => (sbyte)(n + 1),
+        byte n when n < byte.MaxValue => (byte)(n + 1),
+        short n when n < short.MaxValue => (short)(n + 1),
+        ushort n when n < ushort.MaxValue => (ushort)(n + 1),
+        int n when n < int.MaxValue => n + 1,
+        uint n when n < uint.MaxValue => n + 1,
+        long n when n < long.MaxValue => n + 1,
+        ulong n when n < ulong.MaxValue => n + 1,
+        char n when n < char.MaxValue => (char)(n + 1),
+        _ => null
+    };
 
     private void RegisterInterfaceMembers(InterfaceDeclarationSyntax interfaceDecl, InterfaceDeclarationBinder interfaceBinder)
     {

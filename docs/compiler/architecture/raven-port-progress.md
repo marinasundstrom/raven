@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port enum member binding and implicit constants (2026-12-20)
+
+Both implementations register each field through its constructor so the next
+initializer can resolve it without scanning all preceding members. They use
+the common constant converter for every storage type, including char, and
+compute successors only for implicit members or recovery. An explicit reset
+can follow the maximum without overflow.
+
+The focused .NET 11 baseline passed 22 cases. Nine new tests check boxed
+storage, maximum values, earlier member references and implicit increments
+after a reset. The tests use metadata constants because unsuffixed integers
+stop at long.MaxValue under the current [integer literal rules](../../lang/spec/expressions-and-inference.md#integer-literals).
+A decimal spelling of ulong.MaxValue reports RAV2001. Revisit unsigned
+literal support separately from enum binding.
+
+C# and the IL-verified hybrid passed the same 239 focused cases, 37 enum
+code generation cases and 7,491 parity cases. The hybrid ran Raven member
+registration, default values and successor computation with the C# block
+binder and constant evaluator. No native neoCLR execution or self-build
+was run.
+
 ## Port enum declarations and underlying type resolution (2026-12-20)
 
 Nested and namespace-level enums share registration in both compilers.

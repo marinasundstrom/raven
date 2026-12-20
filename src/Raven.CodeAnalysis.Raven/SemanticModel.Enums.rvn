@@ -111,4 +111,80 @@ public open partial class SemanticModel {
 
         return current
     }
+
+    private func RegisterEnumMembers(enumDecl: EnumDeclarationSyntax, enumBinder: EnumDeclarationBinder,
+        enumSymbol: SourceNamedTypeSymbol, containingNamespace: SourceNamespaceSymbol?) {
+        let underlyingType = enumSymbol.EnumUnderlyingType ?? Compilation.GetSpecialType(SpecialType.System_Int32)
+        let initializerScope = TypeMemberBinder(enumBinder, enumSymbol)
+        var previous: object? = null
+        for member in enumDecl.Members {
+            let name = member.Identifier.ValueText
+            let expression = member.EqualsValue?.Value
+            var value: object? = null
+            if let initializer: ExpressionSyntax = expression {
+                let binder = BlockBinder(enumSymbol, initializerScope)
+                let bound = binder.BindExpression(initializer)
+                for diagnostic in binder.Diagnostics.AsEnumerable() {
+                    enumBinder.Diagnostics.Report(diagnostic)
+                }
+
+                CacheBoundNode(initializer, bound, binder)
+                if !binder.TryEvaluateConstant(bound, initializer, out let constant) {
+                    enumBinder.Diagnostics.ReportEnumMemberValueMustBeConstant(name, initializer.GetLocation())
+                } else if constant is null || !ConstantValueEvaluator.TryConvert(underlyingType, constant, out value) {
+                    enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
+                        underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                        initializer.GetLocation())
+                }
+            }
+
+            // Only implicit values and error recovery need a successor. An explicit reset may follow the maximum.
+            if value is null {
+                if let prior: object = previous {
+                    value = IncrementEnumValue(prior)
+                    if value is null && expression is null {
+                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
+                            underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                            member.Identifier.GetLocation())
+                    }
+                }
+
+                value ??= GetDefaultEnumMemberValue(underlyingType)
+            }
+
+            // Construction registers the field before the next initializer binds.
+            _ = SourceFieldSymbol(name, enumSymbol, isStatic: true, isMutable: false, isConst: true,
+                constantValue: value, enumSymbol, enumSymbol, containingNamespace,
+                [member.GetLocation()], [member.GetReference()], declaredAccessibility: Accessibility.Public)
+            previous = value
+        }
+    }
+
+    private static func GetDefaultEnumMemberValue(underlyingType: TypeSymbol) -> object =>
+        underlyingType.SpecialType match {
+            SpecialType.System_SByte => (sbyte)0
+            SpecialType.System_Byte => (byte)0
+            SpecialType.System_Int16 => (short)0
+            SpecialType.System_UInt16 => (ushort)0
+            SpecialType.System_Int32 => 0
+            SpecialType.System_UInt32 => (uint)0
+            SpecialType.System_Int64 => 0L
+            SpecialType.System_UInt64 => (ulong)0
+            SpecialType.System_Char => '\0'
+            _ => 0
+        }
+
+    private static func IncrementEnumValue(value: object) -> object? =>
+        value match {
+            sbyte n when n < sbyte.MaxValue => (sbyte)(n + 1)
+            byte n when n < byte.MaxValue => (byte)(n + 1)
+            short n when n < short.MaxValue => (short)(n + 1)
+            ushort n when n < ushort.MaxValue => (ushort)(n + 1)
+            int n when n < int.MaxValue => n + 1
+            uint n when n < uint.MaxValue => n + (uint)1
+            long n when n < long.MaxValue => n + 1L
+            ulong n when n < ulong.MaxValue => n + (ulong)1
+            char n when n < char.MaxValue => (char)(n + 1)
+            _ => null
+        }
 }
