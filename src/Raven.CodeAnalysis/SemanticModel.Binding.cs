@@ -1496,45 +1496,8 @@ public partial class SemanticModel
                     break;
 
                 case UnionDeclarationSyntax nestedUnion:
-                    {
-                        var nestedUnionPartial = nestedUnion.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedUnion,
-                            nestedUnion.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedUnionPartial,
-                            nestedUnion.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(nestedUnion, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedUnion, _declarationDiagnostics);
-                        var nestedUnionTypeKind = GetUnionTypeKind(nestedUnion);
-                        var nestedUnionBaseType = GetUnionBaseType(nestedUnionTypeKind);
-
-                        var unionSymbol = new SourceUnionSymbol(
-                            nestedUnion.Identifier.ValueText,
-                            nestedUnionBaseType,
-                            nestedUnionTypeKind,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [nestedUnion.GetLocation()],
-                            [nestedUnion.GetReference()],
-                            AccessibilityUtilities.DetermineAccessibility(
-                                nestedUnion.Modifiers,
-                                AccessibilityUtilities.GetDefaultTypeAccessibility(parentType)),
-                            metadataName: GetFileScopedMetadataName(nestedUnion, nestedUnion.Identifier.ValueText));
-
-                        if (HasFileScopeModifier(nestedUnion.Modifiers))
-                            unionSymbol.MarkFileScoped(nestedUnion.SyntaxTree.FilePath);
-
-                        TypeParameterInitializer.InitializeTypeParameters(unionSymbol, nestedUnion.TypeParameterList, nestedUnion.ConstraintClauses);
-                        RegisterDeclaredTypeSymbol(nestedUnion, unionSymbol);
-                        break;
-                    }
+                    DeclareUnionSymbol(nestedUnion, parentType);
+                    break;
 
                 case DelegateDeclarationSyntax callback:
                     DeclareDelegateSymbol(callback, parentType);
@@ -1721,97 +1684,64 @@ public partial class SemanticModel
         RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
-    private void DeclareUnionSymbol(UnionDeclarationSyntax unionDecl, NamespaceSymbol parentNamespace)
+    private void DeclareUnionSymbol(UnionDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
     {
-        var isPartial = unionDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            unionDecl,
-            unionDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            unionDecl.Identifier.GetLocation(),
-            out _))
-        {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out _))
             return;
-        }
 
-        ReportInvalidTypeModifiers(unionDecl, isNestedType: false, _declarationDiagnostics);
-
-        var declaringSymbol = (Symbol)(parentNamespace.AsSourceNamespace() ?? parentNamespace);
-        var namespaceSymbol = parentNamespace.AsSourceNamespace();
-        var unionTypeKind = GetUnionTypeKind(unionDecl);
-        var unionBaseType = GetUnionBaseType(unionTypeKind);
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            unionDecl.Identifier,
-            unionDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-        var isFileScoped = HasFileScopeModifier(unionDecl.Modifiers);
-        var unionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            unionDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var existingType = namespaceSymbol is not null
-            ? FindExistingDeclaredType(namespaceSymbol, unionDecl.Identifier.ValueText, unionTypeKind, unionDecl.TypeParameterList?.Parameters.Count ?? 0)
-            : null;
-
-        SourceUnionSymbol unionSymbol;
-        var isNewSymbol = true;
-
-        if (existingType is SourceUnionSymbol existingUnion)
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        var arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
         {
-            var hadPartial = existingUnion.HasPartialModifier;
-            var hadNonPartial = existingUnion.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    unionDecl.Identifier.ValueText,
-                    unionDecl.Identifier.GetLocation());
-            }
-            else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    unionDecl.Identifier.ValueText,
-                    unionDecl.Identifier.GetLocation());
-            }
-
-            existingUnion.AddDeclaration(unionDecl.GetLocation(), unionDecl.GetReference());
-            existingUnion.RegisterPartialModifier(isPartial);
-            ReportPartialTypeCompatibility(existingUnion, unionDecl, unionAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingUnion.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
-
-            unionSymbol = existingUnion;
-            isNewSymbol = false;
+            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics);
+            owner = ns.AsSourceNamespace() ?? ns;
         }
         else
         {
-            unionSymbol = new SourceUnionSymbol(
-                unionDecl.Identifier.ValueText,
-                unionBaseType,
-                unionTypeKind,
-                declaringSymbol,
-                null,
-                namespaceSymbol,
-                [unionDecl.GetLocation()],
-                [unionDecl.GetReference()],
-                unionAccessibility,
-                metadataName: GetFileScopedMetadataName(unionDecl, unionDecl.Identifier.ValueText));
-
-            unionSymbol.RegisterPartialModifier(isPartial);
-
-            if (isFileScoped)
-                unionSymbol.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
         }
 
-        if (isNewSymbol)
-            TypeParameterInitializer.InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
+        var kind = GetUnionTypeKind(declaration);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var existing = FindExistingDeclaredType(owner, name, kind, arity) as SourceUnionSymbol;
+        SourceUnionSymbol symbol;
+        if (existing is not null)
+        {
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
+            else if (hadNonPartial && !isPartial)
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
 
-        RegisterDeclaredTypeSymbol(unionDecl, unionSymbol);
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.RegisterPartialModifier(isPartial);
+            ReportPartialTypeCompatibility(existing, declaration, accessibility, isFileScoped, _declarationDiagnostics);
+            symbol = existing;
+        }
+        else
+        {
+            symbol = new SourceUnionSymbol(name, GetUnionBaseType(kind), kind, owner, parentType,
+                owner as NamespaceSymbol ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
+            symbol.RegisterPartialModifier(isPartial);
+        }
+
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+
+        RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
     private Binder BindCompilationUnit(
@@ -2863,18 +2793,9 @@ public partial class SemanticModel
                             break;
 
                         var expansion = GetEffectiveUnionDeclaration(unionDecl);
-                        var declaringSymbol = (Symbol)(parentNamespace.AsSourceNamespace() ?? parentNamespace);
-                        var namespaceSymbol = parentNamespace.AsSourceNamespace();
                         var unionSymbol = (SourceUnionSymbol)declaredUnionSymbol;
-                        var (unionBinder, resolvedSymbol) = RegisterUnionDeclaration(
-                            unionDecl,
-                            parentBinder,
-                            declaringSymbol,
-                            namespaceSymbol,
-                            unionSymbol,
-                            expansion.Shape,
-                            expansion.IntroducedMembers);
-                        unionBinders.Add((unionDecl, unionBinder, resolvedSymbol, expansion.IntroducedMembers));
+                        var unionBinder = RegisterUnionDeclaration(unionDecl, parentBinder, unionSymbol, expansion.Shape);
+                        unionBinders.Add((unionDecl, unionBinder, unionSymbol, expansion.IntroducedMembers));
                         break;
                     }
 
@@ -3856,12 +3777,13 @@ public partial class SemanticModel
             RegisterMember(unionSymbol, getter);
         }
 
-        void EnsureUnionToStringMethod(Location location, SyntaxReference reference)
+        void EnsureUnionToStringMethod(Location location)
         {
             if (!Compilation.Options.SynthesizeStructuralToString)
                 return;
 
-            if (HasDeclaredUnionToStringMethod(unionDecl, introducedMembers))
+            if (SynthesizedMemberSignatures.HasMethod(unionSymbol, "ToString", MethodKind.Ordinary) ||
+                HasDeclaredUnionToStringMethod(unionSymbol, unionDecl, introducedMembers))
                 return;
 
             var unionToString = new SourceMethodSymbol(
@@ -3872,17 +3794,16 @@ public partial class SemanticModel
                 unionSymbol,
                 namespaceSymbol,
                 [location],
-                [reference],
+                [],
                 isStatic: false,
                 methodKind: MethodKind.Ordinary,
                 isOverride: true,
                 declaredAccessibility: Accessibility.Public);
 
             unionToString.SetOverriddenMethod(objectToString);
-            RegisterMember(unionSymbol, unionToString);
         }
 
-        void EnsureUnionHelperMethods(Location location, SyntaxReference reference)
+        void EnsureUnionHelperMethods(Location location)
         {
             if (!Compilation.Options.SynthesizeStructuralToString)
                 return;
@@ -3897,7 +3818,7 @@ public partial class SemanticModel
                     unionSymbol,
                     namespaceSymbol,
                     [location],
-                    [reference],
+                    [],
                     isStatic: true,
                     methodKind: MethodKind.Ordinary,
                     declaredAccessibility: Accessibility.Private);
@@ -3909,9 +3830,8 @@ public partial class SemanticModel
                     unionSymbol,
                     namespaceSymbol,
                     [location],
-                    [reference]);
+                    []);
                 formatValueHelper.SetParameters([formatValueParameter]);
-                RegisterMember(unionSymbol, formatValueHelper);
             }
         }
 
@@ -4159,8 +4079,8 @@ public partial class SemanticModel
             {
                 EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
                 EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionToStringMethod(unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionHelperMethods(unionDecl.GetLocation(), unionDecl.GetReference());
+                EnsureUnionToStringMethod(unionDecl.GetLocation());
+                EnsureUnionHelperMethods(unionDecl.GetLocation());
             }
 
             return;
@@ -4170,8 +4090,8 @@ public partial class SemanticModel
         {
             EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
             EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionToStringMethod(unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionHelperMethods(unionDecl.GetLocation(), unionDecl.GetReference());
+            EnsureUnionToStringMethod(unionDecl.GetLocation());
+            EnsureUnionHelperMethods(unionDecl.GetLocation());
         }
 
         if (shouldRegisterCaseDeclarations)
@@ -4628,14 +4548,25 @@ public partial class SemanticModel
     }
 
     private static bool HasDeclaredUnionToStringMethod(
-        UnionDeclarationSyntax unionDeclaration,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
-        => unionDeclaration.Members
-               .Concat(introducedMembers.IsDefault
-                   ? ImmutableArray<MemberDeclarationSyntax>.Empty
-                   : introducedMembers)
-               .OfType<MethodDeclarationSyntax>()
-               .Any(IsUnionToStringDeclaration);
+        SourceUnionSymbol symbol,
+        UnionDeclarationSyntax declaration,
+        ImmutableArray<MemberDeclarationSyntax> introducedMembers)
+    {
+        if (!introducedMembers.IsDefaultOrEmpty && introducedMembers.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration))
+            return true;
+
+        if (symbol.DeclaringSyntaxReferences.Length == 1)
+            return declaration.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration);
+
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is UnionDeclarationSyntax part &&
+                part.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration))
+                return true;
+        }
+
+        return false;
+    }
 
     private static bool IsUnionToStringDeclaration(MethodDeclarationSyntax methodDecl)
         => methodDecl.Identifier.ValueText == "ToString" &&
@@ -4653,127 +4584,30 @@ public partial class SemanticModel
         // duplicates are still diagnosed by the normal declaration lookup below.
     }
 
-    private (UnionDeclarationBinder Binder, SourceUnionSymbol Symbol) RegisterUnionDeclaration(
-        UnionDeclarationSyntax unionDecl,
-        Binder parentBinder,
-        Symbol declaringSymbol,
-        SourceNamespaceSymbol? namespaceSymbol,
-        SourceUnionSymbol? existingSymbol = null,
-        UnionDeclarationSyntax? shapeDeclaration = null,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
+    private UnionDeclarationBinder RegisterUnionDeclaration(UnionDeclarationSyntax declaration, Binder parentBinder,
+        SourceUnionSymbol symbol, UnionDeclarationSyntax shape)
     {
-        var unionShape = shapeDeclaration ?? unionDecl;
-        var containingType = declaringSymbol as NamedTypeSymbol;
-        var containingNamespace = declaringSymbol switch
-        {
-            NamespaceSymbol ns => ns,
-            NamedTypeSymbol type => type.ContainingNamespace,
-            _ => namespaceSymbol
-        };
+        var binder = new UnionDeclarationBinder(parentBinder, symbol, declaration);
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "union", binder.Diagnostics);
+        CacheBinder(declaration, binder);
 
-        var unionTypeKind = GetUnionTypeKind(unionShape);
-        var baseTypeSymbol = GetUnionBaseType(unionTypeKind);
-        var unionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            unionDecl.Modifiers,
-            AccessibilityUtilities.GetDefaultTypeAccessibility(declaringSymbol));
-
-        var unionSymbol = existingSymbol ?? new SourceUnionSymbol(
-            unionDecl.Identifier.ValueText,
-            baseTypeSymbol!,
-            unionTypeKind,
-            declaringSymbol,
-            containingType,
-            containingNamespace,
-            [unionDecl.GetLocation()],
-            [unionDecl.GetReference()],
-            unionAccessibility,
-            metadataName: GetFileScopedMetadataName(unionDecl, unionDecl.Identifier.ValueText));
-
-        if (HasFileScopeModifier(unionDecl.Modifiers))
-            unionSymbol.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
-
-        if (unionSymbol.TypeParameters.IsDefaultOrEmpty)
-            TypeParameterInitializer.InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
-
-        var unionBinder = new UnionDeclarationBinder(parentBinder, unionSymbol, unionDecl);
-        unionBinder.EnsureTypeParameterConstraintTypesResolved(unionSymbol.TypeParameters);
-        ValidateTypeDeclarationConstraintAccessibility(unionSymbol, "union", unionBinder.Diagnostics);
-        CacheBinder(unionDecl, unionBinder);
-
-        var interfaces = ResolveUnionInterfaceTypes(unionShape, unionBinder);
+        var interfaces = ResolveUnionInterfaceTypes(shape, binder);
         if (!interfaces.IsDefaultOrEmpty)
-            unionSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(unionSymbol.Interfaces, interfaces));
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces));
 
-        namespaceSymbol ??= unionSymbol.ContainingNamespace?.AsSourceNamespace();
-
-        var discriminatorField = new SourceFieldSymbol(
-            UnionFieldUtilities.TagFieldName,
-            Compilation.GetSpecialType(SpecialType.System_Byte),
-            isStatic: false,
-            isMutable: false,
-            isConst: false,
-            constantValue: 0,
-            unionSymbol,
-            unionSymbol,
-            namespaceSymbol,
-            [unionDecl.GetLocation()],
-            [unionDecl.GetReference()],
-            null,
-            declaredAccessibility: Accessibility.Private);
-
-        if (Compilation.Options.SynthesizeStructuralToString)
+        // Each part has its own binder, but all cases share the same tag field.
+        if (symbol.DiscriminatorField is null)
         {
-            var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-            var objectToString = GetObjectToStringMethod();
-
-            SourceMethodSymbol? unionToString = null;
-            if (!HasDeclaredUnionToStringMethod(unionDecl, introducedMembers))
-            {
-                unionToString = new SourceMethodSymbol(
-                    "ToString",
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    new[] { unionDecl.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
-                    isStatic: false,
-                    methodKind: MethodKind.Ordinary,
-                    isOverride: true,
-                    declaredAccessibility: Accessibility.Public);
-            }
-
-            var formatValueHelper = new SourceMethodSymbol(
-                SynthesizedUnionMethodNames.FormatValueHelper,
-                stringType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                new[] { unionDecl.GetLocation() },
-                Array.Empty<SyntaxReference>(),
-                isStatic: true,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Private);
-
-            var formatValueParameter = new SourceParameterSymbol(
-                "value",
-                Compilation.GetSpecialType(SpecialType.System_Object)!,
-                formatValueHelper,
-                unionSymbol,
-                namespaceSymbol,
-                [unionDecl.GetLocation()],
-                Array.Empty<SyntaxReference>());
-            formatValueHelper.SetParameters([formatValueParameter]);
-
-            unionToString?.SetOverriddenMethod(objectToString);
+            var discriminator = new SourceFieldSymbol(UnionFieldUtilities.TagFieldName,
+                Compilation.GetSpecialType(SpecialType.System_Byte), isStatic: false, isMutable: false,
+                isConst: false, constantValue: 0, symbol, symbol, symbol.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], declaredAccessibility: Accessibility.Private);
+            symbol.SetDiscriminatorField(discriminator);
         }
-        unionSymbol.SetDiscriminatorField(discriminatorField);
 
-        RegisterUnionSymbol(unionDecl, unionSymbol);
-
-        return (unionBinder, unionSymbol);
+        RegisterUnionSymbol(declaration, symbol);
+        return binder;
     }
 
     private ImmutableArray<NamedTypeSymbol> ResolveUnionInterfaceTypes(
@@ -4810,22 +4644,11 @@ public partial class SemanticModel
             : builder.ToImmutable();
     }
 
-    private TypeKind GetUnionTypeKind(UnionDeclarationSyntax unionDecl)
-    {
-        return unionDecl.ClassOrStructKeyword.Kind switch
-        {
-            SyntaxKind.StructKeyword => TypeKind.Struct,
-            SyntaxKind.ClassKeyword => TypeKind.Class,
-            _ => TypeKind.Struct
-        };
-    }
+    private static TypeKind GetUnionTypeKind(UnionDeclarationSyntax declaration)
+        => declaration.ClassOrStructKeyword.Kind == SyntaxKind.ClassKeyword ? TypeKind.Class : TypeKind.Struct;
 
-    private NamedTypeSymbol GetUnionBaseType(TypeKind unionTypeKind)
-    {
-        return unionTypeKind == TypeKind.Struct
-            ? Compilation.GetSpecialType(SpecialType.System_ValueType)!
-            : Compilation.GetSpecialType(SpecialType.System_Object)!;
-    }
+    private NamedTypeSymbol GetUnionBaseType(TypeKind kind)
+        => Compilation.GetSpecialType(kind == TypeKind.Struct ? SpecialType.System_ValueType : SpecialType.System_Object);
 
     private static string GetUnionMemberMetadataName(TypeSymbol memberType)
     {
@@ -5064,21 +4887,12 @@ public partial class SemanticModel
                 case UnionDeclarationSyntax nestedUnion:
                     {
                         var expansion = GetEffectiveUnionDeclaration(nestedUnion);
-                        var declaringSymbol = (Symbol)classBinder.ContainingSymbol;
-                        var namespaceSymbol = classBinder.CurrentNamespace?.AsSourceNamespace();
                         var unionSymbol = (SourceUnionSymbol)GetDeclaredTypeSymbol(nestedUnion);
-                        var (unionBinder, resolvedSymbol) = RegisterUnionDeclaration(
-                            nestedUnion,
-                            classBinder,
-                            declaringSymbol,
-                            namespaceSymbol,
-                            unionSymbol,
-                            expansion.Shape,
-                            expansion.IntroducedMembers);
-                        RegisterUnionCases(nestedUnion, unionBinder, resolvedSymbol, synthesizeUnionSurface: false, expansion.IntroducedMembers);
-                        RegisterUnionDeclaredMembers(nestedUnion, unionBinder, resolvedSymbol, expansion.IntroducedMembers);
-                        RegisterUnionCases(nestedUnion, unionBinder, resolvedSymbol, synthesizeUnionSurface: true, expansion.IntroducedMembers);
-                        ReportMissingInterfaceMembers(resolvedSymbol, nestedUnion, unionBinder.Diagnostics);
+                        var unionBinder = RegisterUnionDeclaration(nestedUnion, classBinder, unionSymbol, expansion.Shape);
+                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol, synthesizeUnionSurface: false, expansion.IntroducedMembers);
+                        RegisterUnionDeclaredMembers(nestedUnion, unionBinder, unionSymbol, expansion.IntroducedMembers);
+                        RegisterUnionCases(nestedUnion, unionBinder, unionSymbol, synthesizeUnionSurface: true, expansion.IntroducedMembers);
+                        ReportMissingInterfaceMembers(unionSymbol, nestedUnion, unionBinder.Diagnostics);
                         break;
                     }
 

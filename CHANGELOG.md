@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed partial unions nested in classes so their declarations share one
+  union symbol. Partial unions now use one discriminator field, and a
+  `ToString` override in another part suppresses the generated method.
+
 - Fixed partial declarations so matching generic interfaces no longer
   report RAV0603 and partial unions no longer report RAV0332 for `partial`.
   A conflicting `ref` or `readonly` modifier no longer causes diagnostics

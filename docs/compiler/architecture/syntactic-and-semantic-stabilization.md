@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Partial union identity and synthesis (2026-12-20)
+
+Nested unions previously acquired a new symbol for each part. Namespace
+unions shared a symbol but created a discriminator for every declaration.
+Both paths now merge by container, name, carrier kind and arity. Each part
+binds its own base list and constraints against the shared symbol.
+
+`UnionSemanticTests.PartialUnionPartsShareCarrier` checks both query orders,
+nested and namespace scope, generic value and reference carriers, case
+ordinals and the single discriminator. `PartialUnionOverrideSuppressesSynthesisAcrossFiles`
+checks that an override in either file suppresses synthesis. Generated
+formatters have no declaring syntax references so the portable backend
+and bound tree printer recognize them as synthesized.
+
 ## Partial type compatibility (2026-12-20)
 
 The generic parameter lookup omitted interfaces, so matching parts reported

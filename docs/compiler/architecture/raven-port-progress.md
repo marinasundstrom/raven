@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port union registration and merge nested partial unions (2026-12-20)
+
+Both compilers use one declaration path for nested and namespace unions.
+Each part binds its own interfaces and constraints against a shared carrier.
+The carrier owns a single discriminator. Formatting methods are synthesized
+during member registration and respect overrides in other parts.
+
+The .NET 11 baseline passed 281 focused and 87 emission and interop cases.
+Eight new tests exposed distinct nested symbols and duplicate tag fields.
+Two more tests cover overrides across files. The portable declaration plan
+and bound tree tests caught a regression in synthesized method references
+during the refactor. Restoring empty references fixed all four failures.
+
+C# and the IL-verified hybrid passed identical sets of 291 focused tests,
+87 emission and interop tests and 7,494 parity tests. The hybrid ran Raven
+union registration, interface resolution, constraint accessibility and
+override detection. Case construction and member synthesis still use C#.
+No native neoCLR execution or standalone self-build was run.
+
 ## Port partial type compatibility and stabilize declaration order (2026-12-20)
 
 Both implementations check type modifiers without building a set per

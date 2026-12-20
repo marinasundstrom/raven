@@ -81,6 +81,11 @@ When source lookup declares an enclosing type, it also registers types
 inside nested interfaces. Completing source declarations preserves the
 original symbols, including their containing types and generic arity.
 
+For a partial union, `GetDeclaredSymbol` returns the same `UnionSymbol`
+for each declaration, including unions nested in partial classes.
+`DeclaredCaseTypes` combines the parts in compilation order. Each case
+points back to that union, which owns one `DiscriminatorField`.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

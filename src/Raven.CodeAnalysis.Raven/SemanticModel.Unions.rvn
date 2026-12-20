@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareUnionSymbol(declaration: UnionDeclarationSyntax, container: NamespaceOrTypeSymbol) {
+        let identifier = declaration.Identifier
+        let name = identifier.ValueText
+        let modifiers = declaration.Modifiers
+        let isPartial = modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword)
+        if TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out _) {
+            return
+        }
+
+        let parentType = container as NamedTypeSymbol
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics)
+        let arity = declaration.TypeParameterList?.Parameters.Count ?? 0
+        var owner: NamespaceOrTypeSymbol = container
+        if let ns: NamespaceSymbol = container {
+            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics)
+            owner = NamespaceSymbolExtensions.AsSourceNamespace(ns) ?? ns
+        } else {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics)
+        }
+
+        let kind = GetUnionTypeKind(declaration)
+        let defaultAccessibility = if Compilation.IsSubmission {
+            Accessibility.Public
+        } else {
+            AccessibilityUtilities.GetDefaultTypeAccessibility(container)
+        }
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility)
+        let isFileScoped = HasFileScopeModifier(modifiers)
+        let existing = FindExistingDeclaredType(owner, name, kind, arity) as SourceUnionSymbol
+        let symbol = if let prior: SourceUnionSymbol = existing {
+            let hadPartial = prior.HasPartialModifier
+            let hadNonPartial = prior.HasNonPartialDeclaration
+            if hadPartial != hadNonPartial && isPartial != hadPartial {
+                DiagnosticBagExtensions.ReportPartialTypeDeclarationMissingPartial(_declarationDiagnostics, name, identifier.GetLocation())
+            } else if hadNonPartial && !isPartial {
+                DiagnosticBagExtensions.ReportTypeAlreadyDefined(_declarationDiagnostics, name, identifier.GetLocation())
+            }
+
+            prior.AddDeclaration(declaration.GetLocation(), declaration.GetReference())
+            prior.RegisterPartialModifier(isPartial)
+            ReportPartialTypeCompatibility(prior, declaration, accessibility, isFileScoped, _declarationDiagnostics)
+            prior
+        } else {
+            let created = SourceUnionSymbol(name, GetUnionBaseType(kind), kind, owner, parentType,
+                (owner as NamespaceSymbol) ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name))
+            created.RegisterPartialModifier(isPartial)
+            created
+        }
+
+        if isFileScoped {
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath)
+        }
+        if existing is null {
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses)
+        }
+
+        RegisterDeclaredTypeSymbol(declaration, symbol)
+    }
+
+    private static func HasDeclaredUnionToStringMethod(symbol: SourceUnionSymbol, declaration: UnionDeclarationSyntax,
+        introducedMembers: ImmutableArray<MemberDeclarationSyntax>) -> bool {
+        if !introducedMembers.IsDefaultOrEmpty &&
+            introducedMembers.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration) {
+            return true
+        }
+
+        if symbol.DeclaringSyntaxReferences.Length == 1 {
+            return declaration.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration)
+        }
+
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is UnionDeclarationSyntax part &&
+                part.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func IsUnionToStringDeclaration(method: MethodDeclarationSyntax) -> bool =>
+        method.Identifier.ValueText == "ToString" && method.ParameterList.Parameters.Count == 0 &&
+            !method.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+
+    private func RegisterUnionDeclaration(declaration: UnionDeclarationSyntax, parentBinder: Binder,
+        symbol: SourceUnionSymbol, shape: UnionDeclarationSyntax) -> UnionDeclarationBinder {
+        let binder = UnionDeclarationBinder(parentBinder, symbol, declaration)
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "union", binder.Diagnostics)
+        CacheBinder(declaration, binder)
+
+        let interfaces = ResolveUnionInterfaceTypes(shape, binder)
+        if !interfaces.IsDefaultOrEmpty {
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces))
+        }
+
+        // Each part has its own binder, but all cases share the same tag field.
+        if symbol.DiscriminatorField is null {
+            let discriminator = SourceFieldSymbol(UnionFieldUtilities.TagFieldName,
+                Compilation.GetSpecialType(SpecialType.System_Byte), isStatic: false, isMutable: false,
+                isConst: false, constantValue: 0, symbol, symbol, symbol.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], declaredAccessibility: Accessibility.Private)
+            symbol.SetDiscriminatorField(discriminator)
+        }
+
+        RegisterUnionSymbol(declaration, symbol)
+        return binder
+    }
+
+    private func ResolveUnionInterfaceTypes(declaration: UnionDeclarationSyntax,
+        binder: UnionDeclarationBinder) -> ImmutableArray<NamedTypeSymbol> {
+        let bases: BaseListSyntax = declaration.BaseList else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for item in bases.Types {
+            if !binder.TryBindNamedTypeFromTypeSyntax(item.Type, out let candidate, reportDiagnostics: true) ||
+                candidate is not NamedTypeSymbol resolved {
+                continue
+            }
+
+            if resolved.TypeKind != TypeKind.Interface {
+                binder.Diagnostics.ReportUnionBaseTypeMustBeInterface(declaration.Identifier.ValueText,
+                    resolved.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    item.GetLocation())
+                continue
+            }
+
+            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved)
+            builder.Add(resolved)
+        }
+
+        return builder.DrainToImmutable()
+    }
+
+    private static func GetUnionTypeKind(declaration: UnionDeclarationSyntax) -> TypeKind =>
+        if declaration.ClassOrStructKeyword.Kind == SyntaxKind.ClassKeyword then TypeKind.Class else TypeKind.Struct
+
+    private func GetUnionBaseType(kind: TypeKind) -> NamedTypeSymbol =>
+        Compilation.GetSpecialType(if kind == TypeKind.Struct then SpecialType.System_ValueType else SpecialType.System_Object)
+
+    private static func ValidateTypeDeclarationConstraintAccessibility(typeSymbol: NamedTypeSymbol,
+        typeKind: string, diagnostics: DiagnosticBag) {
+        TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(typeSymbol.TypeParameters,
+            typeSymbol.DeclaredAccessibility, typeSymbol.ContainingType, typeKind,
+            typeSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), diagnostics)
+    }
+}

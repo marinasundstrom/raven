@@ -75,6 +75,69 @@ union Message(SubmitOrder | CancelOrder)
             static diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void PartialUnionPartsShareCarrier(bool nested, bool referenceCarrier, bool querySecondFirst)
+    {
+        SyntaxTree Part(string name, string payload)
+        {
+            var kind = referenceCarrier ? "union class" : "union";
+            var source = $"partial {kind} Message<T> {{ case {name}{payload} }}";
+            return SyntaxTree.ParseText(nested ? $"partial class Container {{ {source} }}" : source, path: name + ".rvn");
+        }
+
+        var first = Part("Data", "(value: T)");
+        var second = Part("End", "");
+        var compilation = CreateCompilation([first, second], new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        UnionSymbol Lookup(SyntaxTree tree)
+        {
+            var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>());
+            return Assert.IsAssignableFrom<UnionSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        }
+
+        var union = Lookup(querySecondFirst ? second : first);
+        Assert.Same(union, Lookup(querySecondFirst ? first : second));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(referenceCarrier ? TypeKind.Class : TypeKind.Struct, union.TypeKind);
+        Assert.Equal(nested ? "Container" : null, union.ContainingType?.Name);
+        Assert.Equal(2, union.DeclaringSyntaxReferences.Length);
+        Assert.Equal(new[] { "Data", "End" }, union.DeclaredCaseTypes.Select(c => c.Name));
+        Assert.Equal(new[] { 0, 1 }, union.DeclaredCaseTypes.Select(c => c.Ordinal));
+        Assert.All(union.DeclaredCaseTypes, c => Assert.Same(union, c.Union));
+        Assert.Same(union.DiscriminatorField, Assert.Single(union.GetMembers(union.DiscriminatorField.Name)));
+        var formatter = Assert.Single(union.GetMembers("ToString").OfType<MethodSymbol>());
+        Assert.Empty(formatter.DeclaringSyntaxReferences);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PartialUnionOverrideSuppressesSynthesisAcrossFiles(bool overrideFirst)
+    {
+        var cases = SyntaxTree.ParseText("partial union Message { case End }", path: "Cases.rvn");
+        var methods = SyntaxTree.ParseText("""
+            partial union Message {
+                override func ToString() -> string? {
+                    return "custom"
+                }
+            }
+            """, path: "Methods.rvn");
+        var trees = overrideFirst ? new[] { methods, cases } : [cases, methods];
+        var compilation = CreateCompilation(trees, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var union = Assert.IsAssignableFrom<UnionSymbol>(compilation.GetTypeByMetadataName("Message"));
+        var formatter = Assert.Single(union.GetMembers("ToString").OfType<MethodSymbol>());
+        Assert.Same(methods, Assert.Single(formatter.DeclaringSyntaxReferences).SyntaxTree);
+    }
+
     [Fact]
     public void PartialBodyUnion_WithCaseInAnotherFile_DoesNotReportVariantCardinalityDiagnostic()
     {
