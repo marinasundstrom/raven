@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- Array literals can propagate failures and unwrap values while building
+  nested call arguments. Elements execute once in source order. A failure skips
+  the remaining items and the enclosing call.
+
 - 2026-12-20: Add opt-in VS Code `raven.metadataPolling` for local workspaces
   that miss file events. Detect reference, project and documentation changes
   through periodic scans and reuse the language server's watched-file handling.

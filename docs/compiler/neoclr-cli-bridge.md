@@ -23414,3 +23414,13 @@ hashes, source inputs, commands and restrictions. The active bootstrap source tr
 and its running .NET build were left unchanged. That task uses frozen compiler
 inputs and does not consume this integration while its build runs. A dedicated
 neoCLR bootstrap worktree after integration remains a coordinated proposal.
+
+### Early exits in native array literals
+
+For an ordinary array literal whose items can exit the method, shared lowering
+evaluates each item into a typed local in source order before materializing
+the array. The enclosing call can then evaluate earlier arguments before the
+array without leaving them on the operand stack. A failed `?` returns its
+residual, and a failed `!` takes the terminal failure path. Neither evaluates
+later items. Existing array and local instructions suffice on both backends.
+Runtime Contract configuration and CLI bridge metadata are unchanged.
