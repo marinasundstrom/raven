@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing `RAV0330` diagnostics when a concrete type nested in an
+  interface omits a required abstract or interface member.
+
 - Fixed missing diagnostics for incomplete partial methods, properties and
   events in nested types, including classes declared inside interfaces.
 

@@ -3827,9 +3827,6 @@ public partial class SemanticModel
 
         var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
         var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        var parentType = (NamedTypeSymbol)classBinder.ContainingSymbol;
         var effectiveMembers = GetEffectiveTypeMembers(classDecl);
 
         foreach (var effectiveMember in effectiveMembers)
@@ -3839,20 +3836,7 @@ public partial class SemanticModel
             if (member is not InterfaceDeclarationSyntax nestedInterface)
                 continue;
 
-            var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
-            var nestedInterfaceBinder = new InterfaceDeclarationBinder(classBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceBinder);
-            if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
-
-            nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
-            ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
-            CacheBinder(nestedInterface, nestedInterfaceBinder);
-            if (originalSyntax is not null)
-                CacheBinder(originalSyntax, nestedInterfaceBinder);
-            if (nestedInterfaceSymbol.IsSealedHierarchy)
-                SealedHierarchyBinding.ResolvePermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder, _declarationDiagnostics);
-            RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
+            var nestedInterfaceBinder = RegisterNestedInterface(nestedInterface, classBinder, originalSyntax);
             nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
         }
 
@@ -3979,33 +3963,8 @@ public partial class SemanticModel
                         CacheBinder(originalSyntax, delBinder);
                     break;
 
-                case TypeDeclarationSyntax nestedClass when nestedClass is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    var nestedSymbol = GetDeclaredTypeSymbol(nestedClass);
-                    var nestedBinder = new ClassDeclarationBinder(classBinder, nestedSymbol, nestedClass);
-                    nestedBinder.EnsureTypeParameterConstraintTypesResolved(nestedSymbol.TypeParameters);
-                    var defaultNestedBaseType = GetDefaultBaseTypeForNominalDeclaration(nestedClass, objectType, valueType);
-                    var nestedDefaultInterfaces = GetDefaultNominalInterfaces(nestedSymbol);
-                    var shape = nestedBinder.BindNominalTypeShape(nestedClass, defaultNestedBaseType, nestedDefaultInterfaces);
-                    var nestedBaseType = shape.BaseType;
-                    var nestedInterfaces = shape.Interfaces;
-
-                    if (nestedBaseType is not null &&
-                        !SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, nestedBaseType) &&
-                        SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, defaultNestedBaseType))
-                    {
-                        nestedSymbol.SetBaseType(nestedBaseType);
-                    }
-
-                    if (!nestedInterfaces.IsDefaultOrEmpty)
-                        nestedSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
-                    CacheBinder(nestedClass, nestedBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, nestedBinder);
-                    RegisterClassSymbol(nestedClass, nestedSymbol);
-                    if (nestedSymbol.IsSealedHierarchy)
-                        SealedHierarchyBinding.ResolvePermits(nestedClass, nestedSymbol, nestedBinder, _declarationDiagnostics);
-                    RegisterClassMembers(nestedClass, nestedBinder);
-                    nestedBinder.EnsureDefaultConstructor();
+                case TypeDeclarationSyntax nestedClass when IsNominalTypeDeclaration(nestedClass):
+                    var nestedBinder = RegisterNestedNominalType(nestedClass, classBinder, originalSyntax);
                     nestedClassBinders.Add((nestedClass, nestedBinder));
                     break;
 
@@ -4042,22 +4001,7 @@ public partial class SemanticModel
             }
         }
 
-        MergeSameFileSealedHierarchySubtypes(
-            (SourceNamedTypeSymbol)classBinder.ContainingSymbol,
-            GetSealedHierarchyCandidates(nestedClassBinders, nestedInterfaceBinders));
-        DiscoverSameFileSealedHierarchySubtypes(nestedClassBinders, nestedInterfaceBinders);
-        QueuePermitsListValidation(nestedClassBinders, nestedInterfaceBinders);
-
-        var checkedNestedClasses = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (nestedSyntax, nestedBinder) in nestedClassBinders)
-        {
-            var nestedSymbol = (NamedTypeSymbol)nestedBinder.ContainingSymbol;
-            if (!checkedNestedClasses.Add(nestedSymbol))
-                continue;
-
-            ReportMissingAbstractBaseMembers(nestedSymbol, nestedSyntax, nestedBinder.Diagnostics);
-            ReportMissingInterfaceMembers(nestedSymbol, nestedSyntax, nestedBinder.Diagnostics);
-        }
+        CompleteNestedTypes(classBinder, nestedClassBinders, nestedInterfaceBinders);
 
         if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { IsRecord: true })
             RegisterRecordValueMembers(classDecl, classBinder);
@@ -4221,83 +4165,105 @@ public partial class SemanticModel
         _ => null
     };
 
-    private void RegisterInterfaceMembers(InterfaceDeclarationSyntax interfaceDecl, InterfaceDeclarationBinder interfaceBinder)
+    private InterfaceDeclarationBinder RegisterNestedInterface(InterfaceDeclarationSyntax declaration,
+        TypeDeclarationBinder parent, MemberDeclarationSyntax? original)
     {
-        var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
-        var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        // SyntaxList creates red nodes on access. Reuse them across both binding passes.
-        var members = interfaceDecl.Members.ToArray();
+        var symbol = GetDeclaredTypeSymbol(declaration);
+        var binder = new InterfaceDeclarationBinder(parent, symbol, declaration);
+        var interfaces = ResolveInterfaceBaseTypes(declaration, binder);
+        if (!interfaces.IsDefaultOrEmpty)
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces));
 
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "type", binder.Diagnostics);
+        CacheBinder(declaration, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
+        if (symbol.IsSealedHierarchy)
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics);
+        RegisterInterfaceMembers(declaration, binder);
+        return binder;
+    }
+
+    private ClassDeclarationBinder RegisterNestedNominalType(TypeDeclarationSyntax declaration,
+        TypeDeclarationBinder parent, MemberDeclarationSyntax? original)
+    {
+        var symbol = GetDeclaredTypeSymbol(declaration);
+        var binder = new ClassDeclarationBinder(parent, symbol, declaration);
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        var defaultBase = Compilation.GetSpecialType(IsStructLikeNominalType(declaration)
+            ? SpecialType.System_ValueType : SpecialType.System_Object);
+        var shape = binder.BindNominalTypeShape(declaration, defaultBase, GetDefaultNominalInterfaces(symbol));
+        if (shape.BaseType is { } baseType &&
+            !SymbolEqualityComparer.Default.Equals(symbol.BaseType, baseType) &&
+            SymbolEqualityComparer.Default.Equals(symbol.BaseType, defaultBase))
+            symbol.SetBaseType(baseType);
+
+        if (!shape.Interfaces.IsDefaultOrEmpty)
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, shape.Interfaces));
+
+        CacheBinder(declaration, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
+        RegisterClassSymbol(declaration, symbol);
+        if (symbol.IsSealedHierarchy)
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics);
+        RegisterClassMembers(declaration, binder);
+        return binder;
+    }
+
+    private void RegisterInterfaceMembers(InterfaceDeclarationSyntax declaration, InterfaceDeclarationBinder binder)
+    {
+        var classes = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
+        var interfaces = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
+        // SyntaxList creates red nodes on access. Reuse them across both binding passes.
+        var members = declaration.Members.ToArray();
         foreach (var member in members)
         {
-            if (member is not InterfaceDeclarationSyntax nestedInterface)
-                continue;
-
-            var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
-            var nestedInterfaceBinder = new InterfaceDeclarationBinder(interfaceBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceBinder);
-
-            if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
-
-            nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
-            ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
-            CacheBinder(nestedInterface, nestedInterfaceBinder);
-            if (nestedInterfaceSymbol.IsSealedHierarchy)
-                SealedHierarchyBinding.ResolvePermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder, _declarationDiagnostics);
-            RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
-            nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
+            if (member is InterfaceDeclarationSyntax nested)
+                interfaces.Add((nested, RegisterNestedInterface(nested, binder, null)));
         }
 
         foreach (var member in members)
         {
             switch (member)
             {
-                case TypeDeclarationSyntax nestedType when nestedType is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    {
-                        var nestedSymbol = GetDeclaredTypeSymbol(nestedType);
-                        var nestedBinder = new ClassDeclarationBinder(interfaceBinder, nestedSymbol, nestedType);
-                        nestedBinder.EnsureTypeParameterConstraintTypesResolved(nestedSymbol.TypeParameters);
-                        var defaultNestedBaseType = GetDefaultBaseTypeForNominalDeclaration(nestedType, objectType, valueType);
-                        var nestedDefaultInterfaces = GetDefaultNominalInterfaces(nestedSymbol);
-                        var shape = nestedBinder.BindNominalTypeShape(nestedType, defaultNestedBaseType, nestedDefaultInterfaces);
-                        var nestedBaseType = shape.BaseType;
-                        var nestedInterfaces = shape.Interfaces;
-
-                        if (nestedBaseType is not null &&
-                            !SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, nestedBaseType) &&
-                            SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, defaultNestedBaseType))
-                        {
-                            nestedSymbol.SetBaseType(nestedBaseType);
-                        }
-
-                        if (!nestedInterfaces.IsDefaultOrEmpty)
-                            nestedSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
-
-                        CacheBinder(nestedType, nestedBinder);
-                        RegisterClassSymbol(nestedType, nestedSymbol);
-                        if (nestedSymbol.IsSealedHierarchy)
-                            SealedHierarchyBinding.ResolvePermits(nestedType, nestedSymbol, nestedBinder, _declarationDiagnostics);
-                        RegisterClassMembers(nestedType, nestedBinder);
-                        nestedBinder.EnsureDefaultConstructor();
-                        nestedClassBinders.Add((nestedType, nestedBinder));
-                        break;
-                    }
+                case TypeDeclarationSyntax type when IsNominalTypeDeclaration(type):
+                    classes.Add((type, RegisterNestedNominalType(type, binder, null)));
+                    break;
                 case InterfaceDeclarationSyntax:
                     break;
                 default:
-                    RegisterInterfaceOrExtensionMember(member, interfaceBinder, null);
+                    RegisterInterfaceOrExtensionMember(member, binder, null);
                     break;
             }
         }
 
-        MergeSameFileSealedHierarchySubtypes(
-            (SourceNamedTypeSymbol)interfaceBinder.ContainingSymbol,
-            GetSealedHierarchyCandidates(nestedClassBinders, nestedInterfaceBinders));
-        DiscoverSameFileSealedHierarchySubtypes(nestedClassBinders, nestedInterfaceBinders);
-        QueuePermitsListValidation(nestedClassBinders, nestedInterfaceBinders);
+        CompleteNestedTypes(binder, classes, interfaces);
+    }
+
+    private void CompleteNestedTypes(TypeDeclarationBinder parent,
+        List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classes,
+        List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaces)
+    {
+        MergeSameFileSealedHierarchySubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
+            GetSealedHierarchyCandidates(classes, interfaces));
+        DiscoverSameFileSealedHierarchySubtypes(classes, interfaces);
+        QueuePermitsListValidation(classes, interfaces);
+
+        if (classes.Count == 0)
+            return;
+
+        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var (syntax, binder) in classes)
+        {
+            var symbol = binder.ContainingSymbol;
+            if (!seen.Add(symbol))
+                continue;
+
+            ReportMissingAbstractBaseMembers(symbol, syntax, binder.Diagnostics);
+            ReportMissingInterfaceMembers(symbol, syntax, binder.Diagnostics);
+        }
     }
 
     private ImmutableArray<NamedTypeSymbol> ResolveInterfaceBaseTypes(

@@ -8,6 +8,11 @@ Classes are sealed by default. Marking a class `open` permits inheritance.
 `abstract` classes are implicitly open and cannot be instantiated directly
 (`RAV0611`).
 
+A concrete type must implement the abstract members it inherits and the
+required members of its interfaces. This also applies to types nested in a
+class or interface. A missing implementation produces `RAV0330` on the
+concrete type's name.
+
 `open` is a type modifier, not an overridable-member modifier. On a method,
 property, indexer or event it reports `RAV0332`. Use `virtual` for a member that
 permits overriding, and `override` for its derived implementation.

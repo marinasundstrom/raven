@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func GetDefaultBaseTypeForNominalDeclaration(declaration: TypeDeclarationSyntax,
+        objectType: NamedTypeSymbol?, valueType: NamedTypeSymbol?) -> NamedTypeSymbol? =>
+        if IsStructLikeNominalType(declaration) then valueType else objectType
+
+    private static func IsStructLikeNominalType(declaration: TypeDeclarationSyntax) -> bool =>
+        declaration is StructDeclarationSyntax ||
+        declaration is RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword }
+
+    private func GetDefaultNominalInterfaces(typeSymbol: NamedTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
+        if typeSymbol is not SourceNamedTypeSymbol { IsRecord: true } {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let definition: NamedTypeSymbol = Compilation.GetTypeByMetadataName(Compilation.RuntimeRecordEquatableTypeName) else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let equatable = (NamedTypeSymbol)definition.Construct(typeSymbol)
+        return ImmutableArray.Create<NamedTypeSymbol>(equatable)
+    }
+
+    private func RegisterNestedInterface(declaration: InterfaceDeclarationSyntax, parent: TypeDeclarationBinder,
+        original: MemberDeclarationSyntax?) -> InterfaceDeclarationBinder {
+        let symbol = GetDeclaredTypeSymbol(declaration)
+        let binder = InterfaceDeclarationBinder(parent, symbol, declaration)
+        let interfaces = ResolveInterfaceBaseTypes(declaration, binder)
+        if !interfaces.IsDefaultOrEmpty {
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces))
+        }
+
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "type", binder.Diagnostics)
+        CacheBinder(declaration, binder)
+        if let syntax: MemberDeclarationSyntax = original {
+            CacheBinder(syntax, binder)
+        }
+        if symbol.IsSealedHierarchy {
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics)
+        }
+        RegisterInterfaceMembers(declaration, binder)
+        return binder
+    }
+
+    private func RegisterNestedNominalType(declaration: TypeDeclarationSyntax, parent: TypeDeclarationBinder,
+        original: MemberDeclarationSyntax?) -> ClassDeclarationBinder {
+        let symbol = GetDeclaredTypeSymbol(declaration)
+        let binder = ClassDeclarationBinder(parent, symbol, declaration)
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+        let defaultBase = Compilation.GetSpecialType(if IsStructLikeNominalType(declaration) then SpecialType.System_ValueType else SpecialType.System_Object)
+        let shape = binder.BindNominalTypeShape(declaration, defaultBase, GetDefaultNominalInterfaces(symbol))
+        if let baseType: NamedTypeSymbol = shape.BaseType {
+            if !SymbolEqualityComparer.Default.Equals(symbol.BaseType, baseType) &&
+                SymbolEqualityComparer.Default.Equals(symbol.BaseType, defaultBase) {
+                symbol.SetBaseType(baseType)
+            }
+        }
+
+        if !shape.Interfaces.IsDefaultOrEmpty {
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, shape.Interfaces))
+        }
+
+        CacheBinder(declaration, binder)
+        if let syntax: MemberDeclarationSyntax = original {
+            CacheBinder(syntax, binder)
+        }
+        RegisterClassSymbol(declaration, symbol)
+        if symbol.IsSealedHierarchy {
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics)
+        }
+        RegisterClassMembers(declaration, binder)
+        return binder
+    }
+
+    private func RegisterInterfaceMembers(declaration: InterfaceDeclarationSyntax, binder: InterfaceDeclarationBinder) {
+        let classes = List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>()
+        let interfaces = List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>()
+        // SyntaxList creates red nodes on access. Reuse them across both binding passes.
+        let members = declaration.Members.ToArray()
+        for member in members {
+            if let nested: InterfaceDeclarationSyntax = member {
+                interfaces.Add((nested, RegisterNestedInterface(nested, binder, null)))
+            }
+        }
+
+        for member in members {
+            match member {
+                TypeDeclarationSyntax type when IsNominalTypeDeclaration(type) => {
+                    classes.Add((type, RegisterNestedNominalType(type, binder, null)))
+                }
+                InterfaceDeclarationSyntax _ => ()
+                _ => RegisterInterfaceOrExtensionMember(member, binder, null)
+            }
+        }
+
+        CompleteNestedTypes(binder, classes, interfaces)
+    }
+
+    private func CompleteNestedTypes(parent: TypeDeclarationBinder,
+        classes: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>,
+        interfaces: List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>) {
+        MergeSameFileSealedHierarchySubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
+            GetSealedHierarchyCandidates(classes, interfaces))
+        DiscoverSameFileSealedHierarchySubtypes(classes, interfaces)
+        QueuePermitsListValidation(classes, interfaces)
+
+        if classes.Count == 0 {
+            return
+        }
+
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for (let syntax, let binder) in classes {
+            let symbol = binder.ContainingSymbol
+            if !seen.Add(symbol) {
+                continue
+            }
+
+            ReportMissingAbstractBaseMembers(symbol, syntax, binder.Diagnostics)
+            ReportMissingInterfaceMembers(symbol, syntax, binder.Diagnostics)
+        }
+    }
+}

@@ -8,6 +8,27 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class AbstractMemberImplementationTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class", "interface Contract { func Run() -> unit }")]
+    [InlineData("interface", "interface Contract { func Run() -> unit }")]
+    [InlineData("class", "abstract class Contract { abstract func Run() -> unit }")]
+    [InlineData("interface", "abstract class Contract { abstract func Run() -> unit }")]
+    public void NestedClassMustImplementRequiredMember(string container, string contract)
+    {
+        var source = $$"""
+            {{contract}}
+            {{container}} Outer {
+                class Inner : Contract { }
+            }
+            """;
+
+        CreateVerifier(source, [
+            new DiagnosticResult(CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id)
+                .WithSpan(3, 11, 3, 16)
+                .WithArguments("Inner", "Run()", "Contract")
+        ]).Verify();
+    }
+
     [Fact]
     public void DerivedClassWithoutAbstractMember_ReportsWarning()
     {

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nested type registration and complete interface members (2026-12-20)
+
+Class and interface containers now use the same nested declaration binders.
+Nested interfaces bind first. A macro replacement retains its original binder
+mapping. Nominal types resolve the default base only when needed and rely on
+class registration to ensure the default constructor once. Both containers
+check the completed nested types for missing implementations after hierarchy
+discovery. This restores RAV0330 for a concrete class inside an interface.
+
+The .NET 11 baseline passed 258 focused and 126 adjacent cases. Two of four
+new tests failed before the fix. All four now verify the diagnostic span and
+arguments in both containers. C# and the IL-verified hybrid passed identical
+sets of 258 focused, 130 adjacent and 7,494 parity tests. Seven methods ran
+through the Raven adapter. Class member registration and the underlying
+implementation checks still use C#. The neoCLR cases cover compiler behavior
+on a .NET host. Native execution and standalone self-hosting remain unverified.
+
 ## Port extension member registration and interface base resolution (2026-12-20)
 
 Interface and extension declarations share the dispatch for methods,
