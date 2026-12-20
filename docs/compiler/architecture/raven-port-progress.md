@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port interface declarations and register nested types on the first pass (2026-12-20)
+
+Namespace-level and nested interfaces now share symbol construction, partial
+declaration merging, accessibility and sealed hierarchy registration. Both
+compilers visit nested types on the first pass. Existing type lookup scans
+the named members directly and avoids forcing member completion.
+
+The .NET 11 baseline passed 404 cases. Both new first-pass queries initially
+failed to find the innermost interface. C# and the IL-verified hybrid passed
+identical sets of 406 focused tests and 7,493 parity tests, including both
+regressions. Focused checks covered .NET and neoCLR hierarchy semantics.
+The hybrid ran Raven interface registration and existing type lookup with
+the C# member traversal and partial compatibility checks. No native neoCLR
+execution or standalone self-build was run.
+
 ## Port enum member binding and implicit constants (2026-12-20)
 
 Both implementations register each field through its constructor so the next

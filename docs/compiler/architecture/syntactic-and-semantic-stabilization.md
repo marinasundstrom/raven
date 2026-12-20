@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## First lookup inside a nested interface (2026-12-20)
+
+The first declaration pass registered a nested interface but skipped its
+member types. A second visit could mask the omission. Both semantic models
+now visit members of new, merged and reused interfaces. The shared test
+`SourceDeclarationLookupTests.NestedInterfaceRegistersMemberTypesOnFirstPass`
+checks that `Outer.Contract<T>.Item` is registered before completion and
+retains its identity afterward for both class and interface containers.
+
 ## Enum declaration identity (2026-12-20)
 
 Member queries returned null even after diagnostics had populated the enum.

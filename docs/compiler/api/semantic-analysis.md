@@ -72,6 +72,10 @@ remains available. During suppressed declaration completion, namespace
 lookup can declare an indexed source member by name before enumeration
 and consults metadata without completing unrelated declarations.
 
+When source lookup declares an enclosing type, it also registers types
+inside nested interfaces. Completing source declarations preserves the
+original symbols, including their containing types and generic arity.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

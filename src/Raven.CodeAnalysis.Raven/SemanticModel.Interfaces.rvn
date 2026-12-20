@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareInterfaceSymbol(declaration: InterfaceDeclarationSyntax, container: NamespaceOrTypeSymbol,
+        objectType: NamedTypeSymbol?) {
+        let identifier = declaration.Identifier
+        let name = identifier.ValueText
+        let modifiers = declaration.Modifiers
+        let isPartial = modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword)
+        if TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out let declared) &&
+            declared is SourceNamedTypeSymbol reused {
+            DeclareClassMemberTypes(declaration, reused)
+            return
+        }
+
+        let parentType = container as NamedTypeSymbol
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics)
+        if parentType is not null {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics)
+        }
+
+        let isSealed = modifiers.Any(static func(m) => m.Kind == SyntaxKind.SealedKeyword)
+        let hasPermits = declaration.PermitsClause is not null
+        if hasPermits && !isSealed {
+            DiagnosticBagExtensions.ReportPermitsClauseRequiresSealed(_declarationDiagnostics, identifier.GetLocation())
+        }
+
+        let arity = declaration.TypeParameterList?.Parameters.Count ?? 0
+        var owner: NamespaceOrTypeSymbol = container
+        if let ns: NamespaceSymbol = container {
+            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics)
+            owner = NamespaceSymbolExtensions.AsSourceNamespace(ns) ??
+                throw InvalidOperationException("Interface declarations require a source namespace.")
+        }
+
+        let defaultAccessibility = if Compilation.IsSubmission {
+            Accessibility.Public
+        } else {
+            AccessibilityUtilities.GetDefaultTypeAccessibility(container)
+        }
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility)
+        let isFileScoped = HasFileScopeModifier(modifiers)
+        let existing = FindExistingDeclaredType(owner, name, TypeKind.Interface, arity)
+        let symbol = if let prior: SourceNamedTypeSymbol = existing {
+            let hadPartial = prior.HasPartialModifier
+            let hadNonPartial = prior.HasNonPartialDeclaration
+            if hadPartial != hadNonPartial && isPartial != hadPartial {
+                DiagnosticBagExtensions.ReportPartialTypeDeclarationMissingPartial(_declarationDiagnostics, name, identifier.GetLocation())
+            } else if hadNonPartial && !isPartial {
+                DiagnosticBagExtensions.ReportTypeAlreadyDefined(_declarationDiagnostics, name, identifier.GetLocation())
+            }
+
+            prior.AddDeclaration(declaration.GetLocation(), declaration.GetReference())
+            prior.RegisterPartialModifier(isPartial)
+            ReportPartialTypeCompatibility(prior, declaration, accessibility, isFileScoped, _declarationDiagnostics)
+            prior
+        } else {
+            let created = SourceNamedTypeSymbol(name, objectType, TypeKind.Interface,
+                owner, parentType, (owner as NamespaceSymbol) ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed: true, isAbstract: true, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name))
+            created.RegisterPartialModifier(isPartial)
+            created
+        }
+
+        if isFileScoped {
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath)
+        }
+        if isSealed {
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree?.FilePath ?? string.Empty, hasPermits)
+        }
+        if existing is null {
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses)
+        }
+
+        RegisterDeclaredTypeSymbol(declaration, symbol)
+        DeclareClassMemberTypes(declaration, symbol)
+    }
+
+    private static func FindExistingDeclaredType(container: NamespaceOrTypeSymbol, name: string,
+        typeKind: TypeKind, arity: int) -> SourceNamedTypeSymbol? {
+        let members = if let sourceType: SourceNamedTypeSymbol = container {
+            sourceType.GetDeclaredMembersWithoutEnsuring(name)
+        } else {
+            container.GetMembers(name)
+        }
+
+        for member in members {
+            if member is SourceNamedTypeSymbol candidate && candidate.TypeKind == typeKind && candidate.Arity == arity {
+                return candidate
+            }
+        }
+
+        return null
+    }
+}

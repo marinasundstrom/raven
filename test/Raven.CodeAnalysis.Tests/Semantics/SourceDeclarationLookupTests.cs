@@ -8,6 +8,30 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class SourceDeclarationLookupTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("class")]
+    [InlineData("interface")]
+    public void NestedInterfaceRegistersMemberTypesOnFirstPass(string outerKind)
+    {
+        var tree = SyntaxTree.ParseText($"{outerKind} Outer {{ interface Contract<T> {{ interface Item {{}} }} }}");
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var outer = Assert.IsAssignableFrom<TypeDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
+        var contract = Assert.IsType<InterfaceDeclarationSyntax>(Assert.Single(outer.Members));
+        var item = Assert.IsType<InterfaceDeclarationSyntax>(Assert.Single(contract.Members));
+
+        Assert.True(model.TryDeclareAvailableSourceTypeSymbol(outer, out var owner));
+        Assert.True(compilation.TryGetDeclaredTypeSymbol(contract, out var nested));
+        Assert.True(compilation.TryGetDeclaredTypeSymbol(item, out var early));
+        Assert.Same(owner, nested.ContainingType);
+        Assert.Equal(1, nested.Arity);
+        Assert.Same(nested, early.ContainingType);
+
+        compilation.EnsureSourceDeclarationsComplete();
+        Assert.Same(early, model.GetDeclaredSymbol(item));
+        Assert.Same(early, Assert.Single(nested.GetMembers("Item")));
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

@@ -1299,9 +1299,13 @@ public partial class SemanticModel
             ? sourceType.GetDeclaredMembersWithoutEnsuring(name)
             : container.GetMembers(name);
 
-        return members
-            .OfType<SourceNamedTypeSymbol>()
-            .FirstOrDefault(type => type.TypeKind == typeKind && type.Arity == arity);
+        foreach (var member in members)
+        {
+            if (member is SourceNamedTypeSymbol type && type.TypeKind == typeKind && type.Arity == arity)
+                return type;
+        }
+
+        return null;
     }
 
     private readonly record struct EffectiveMemberDeclaration(
@@ -1554,101 +1558,8 @@ public partial class SemanticModel
                     }
 
                 case InterfaceDeclarationSyntax nestedInterface:
-                    {
-                        var nestedPartial = nestedInterface.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedInterface,
-                            nestedInterface.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedPartial,
-                            nestedInterface.Identifier.GetLocation(),
-                            out var alreadyDeclaredNestedInterface))
-                        {
-                            DeclareClassMemberTypes(nestedInterface, alreadyDeclaredNestedInterface);
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(nestedInterface, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedInterface, _declarationDiagnostics);
-
-                        var nestedHasSealedModifier = nestedInterface.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-                        var nestedHasPermitsClause = nestedInterface.PermitsClause is not null;
-                        if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                        {
-                            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                nestedInterface.Identifier.GetLocation());
-                        }
-
-                        var nestedFileScoped = HasFileScopeModifier(nestedInterface.Modifiers);
-                        var nestedAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            nestedInterface.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-                        var existingNested = FindExistingDeclaredType(
-                            parentType,
-                            nestedInterface.Identifier.ValueText,
-                            TypeKind.Interface,
-                            GetDeclaredTypeParameterArity(nestedInterface));
-                        SourceNamedTypeSymbol nestedInterfaceSymbol;
-
-                        if (existingNested is not null)
-                        {
-                            var hadPartial = existingNested.HasPartialModifier;
-                            var hadNonPartial = existingNested.HasNonPartialDeclaration;
-                            var previouslyMixed = hadPartial && hadNonPartial;
-                            var willBeMixed = (hadPartial || nestedPartial) && (hadNonPartial || !nestedPartial);
-
-                            if (willBeMixed && !previouslyMixed)
-                            {
-                                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                                    nestedInterface.Identifier.ValueText,
-                                    nestedInterface.Identifier.GetLocation());
-                            }
-                            else if (hadNonPartial && !nestedPartial)
-                            {
-                                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                                    nestedInterface.Identifier.ValueText,
-                                    nestedInterface.Identifier.GetLocation());
-                            }
-
-                            existingNested.AddDeclaration(nestedInterface.GetLocation(), nestedInterface.GetReference());
-                            existingNested.RegisterPartialModifier(nestedPartial);
-                            ReportPartialTypeCompatibility(existingNested, nestedInterface, nestedAccessibility, nestedFileScoped, _declarationDiagnostics);
-
-                            if (nestedFileScoped)
-                                existingNested.MarkFileScoped(nestedInterface.SyntaxTree.FilePath);
-                            if (nestedHasSealedModifier)
-                                existingNested.MarkAsSealedHierarchy(nestedInterface.SyntaxTree.FilePath, nestedHasPermitsClause);
-                            nestedInterfaceSymbol = existingNested;
-                        }
-                        else
-                        {
-                            nestedInterfaceSymbol = new SourceNamedTypeSymbol(
-                                nestedInterface.Identifier.ValueText,
-                                objectType!,
-                                TypeKind.Interface,
-                                parentType,
-                                parentType,
-                                classSymbol.ContainingNamespace,
-                                [nestedInterface.GetLocation()],
-                                [nestedInterface.GetReference()],
-                                true,
-                                isAbstract: true,
-                                declaredAccessibility: nestedAccessibility,
-                                metadataName: GetFileScopedMetadataName(nestedInterface, nestedInterface.Identifier.ValueText)
-                            );
-
-                            nestedInterfaceSymbol.RegisterPartialModifier(nestedPartial);
-
-                            if (nestedFileScoped)
-                                nestedInterfaceSymbol.MarkFileScoped(nestedInterface.SyntaxTree.FilePath);
-                            if (nestedHasSealedModifier)
-                                nestedInterfaceSymbol.MarkAsSealedHierarchy(nestedInterface.SyntaxTree.FilePath, nestedHasPermitsClause);
-                            TypeParameterInitializer.InitializeTypeParameters(nestedInterfaceSymbol, nestedInterface.TypeParameterList, nestedInterface.ConstraintClauses);
-                        }
-
-                        RegisterDeclaredTypeSymbol(nestedInterface, nestedInterfaceSymbol);
-                        break;
-                    }
+                    DeclareInterfaceSymbol(nestedInterface, parentType, objectType);
+                    break;
 
                 case EnumDeclarationSyntax enumDecl:
                     DeclareEnumSymbol(enumDecl, parentType);
@@ -1739,103 +1650,74 @@ public partial class SemanticModel
         RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
-    private void DeclareInterfaceSymbol(InterfaceDeclarationSyntax interfaceDecl, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)
+    private void DeclareInterfaceSymbol(InterfaceDeclarationSyntax declaration, NamespaceOrTypeSymbol container, NamedTypeSymbol? objectType)
     {
-        var isPartial = interfaceDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            interfaceDecl,
-            interfaceDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            interfaceDecl.Identifier.GetLocation(),
-            out var alreadyDeclaredInterface))
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out var declared))
         {
-            DeclareClassMemberTypes(interfaceDecl, alreadyDeclaredInterface);
+            DeclareClassMemberTypes(declaration, declared);
             return;
         }
 
-        ReportInvalidTypeModifiers(interfaceDecl, isNestedType: false, _declarationDiagnostics);
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        if (parentType is not null)
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
 
-        var hasSealedModifier = interfaceDecl.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-        var hasPermitsClause = interfaceDecl.PermitsClause is not null;
-        if (hasPermitsClause && !hasSealedModifier)
+        var isSealed = modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
+        var hasPermits = declaration.PermitsClause is not null;
+        if (hasPermits && !isSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+
+        var arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
         {
-            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                interfaceDecl.Identifier.GetLocation());
+            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics);
+            owner = ns.AsSourceNamespace() ?? throw new InvalidOperationException("Interface declarations require a source namespace.");
         }
 
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            interfaceDecl.Identifier,
-            interfaceDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-
-        var isFileScoped = HasFileScopeModifier(interfaceDecl.Modifiers);
-        var interfaceAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            interfaceDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var parentSourceNamespace = parentNamespace.AsSourceNamespace();
-        var existingType = parentSourceNamespace is not null
-            ? FindExistingDeclaredType(parentSourceNamespace, interfaceDecl.Identifier.ValueText, TypeKind.Interface, GetDeclaredTypeParameterArity(interfaceDecl))
-            : null;
-
-        if (existingType is not null)
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var existing = FindExistingDeclaredType(owner, name, TypeKind.Interface, arity);
+        SourceNamedTypeSymbol symbol;
+        if (existing is not null)
         {
-            var hadPartial = existingType.HasPartialModifier;
-            var hadNonPartial = existingType.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    interfaceDecl.Identifier.ValueText,
-                    interfaceDecl.Identifier.GetLocation());
-            }
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
             else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    interfaceDecl.Identifier.ValueText,
-                    interfaceDecl.Identifier.GetLocation());
-            }
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
 
-            existingType.AddDeclaration(interfaceDecl.GetLocation(), interfaceDecl.GetReference());
-            existingType.RegisterPartialModifier(isPartial);
-            ReportPartialTypeCompatibility(existingType, interfaceDecl, interfaceAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingType.MarkFileScoped(interfaceDecl.SyntaxTree.FilePath);
-            if (hasSealedModifier)
-                existingType.MarkAsSealedHierarchy(interfaceDecl.SyntaxTree.FilePath, hasPermitsClause);
-            RegisterDeclaredTypeSymbol(interfaceDecl, existingType);
-            DeclareClassMemberTypes(interfaceDecl, existingType);
-            return;
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.RegisterPartialModifier(isPartial);
+            ReportPartialTypeCompatibility(existing, declaration, accessibility, isFileScoped, _declarationDiagnostics);
+            symbol = existing;
         }
-
-        var interfaceSymbol = new SourceNamedTypeSymbol(
-            interfaceDecl.Identifier.ValueText,
-            objectType!,
-            TypeKind.Interface,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { interfaceDecl.GetLocation() },
-            new[] { interfaceDecl.GetReference() },
-            true,
-            isAbstract: true,
-            declaredAccessibility: interfaceAccessibility,
-            metadataName: GetFileScopedMetadataName(interfaceDecl, interfaceDecl.Identifier.ValueText));
-
-        interfaceSymbol.RegisterPartialModifier(isPartial);
+        else
+        {
+            symbol = new SourceNamedTypeSymbol(name, objectType!, TypeKind.Interface,
+                owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed: true, isAbstract: true, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
+            symbol.RegisterPartialModifier(isPartial);
+        }
 
         if (isFileScoped)
-            interfaceSymbol.MarkFileScoped(interfaceDecl.SyntaxTree.FilePath);
-        if (hasSealedModifier)
-            interfaceSymbol.MarkAsSealedHierarchy(interfaceDecl.SyntaxTree.FilePath, hasPermitsClause);
-        TypeParameterInitializer.InitializeTypeParameters(interfaceSymbol, interfaceDecl.TypeParameterList, interfaceDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(interfaceDecl, interfaceSymbol);
-        DeclareClassMemberTypes(interfaceDecl, interfaceSymbol);
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (isSealed)
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree.FilePath, hasPermits);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+        DeclareClassMemberTypes(declaration, symbol);
     }
 
     private void DeclareExtensionSymbol(ExtensionDeclarationSyntax declaration, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)
