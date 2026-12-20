@@ -38,7 +38,7 @@ public sealed class IncrementalStateContractTests
         var anchor = new Compilation.BinderParentAnchorDescriptor(method.Span, method.Kind);
         var owner = new Compilation.ExecutableOwnerDescriptor(method.Span, method.Kind);
         ImmutableArray<Compilation.VisibleValueDeclarationDescriptor> declarations =
-            [new("x", node.Span.Start, new(node.Span, node.Kind))];
+            [new("x", 0, node.Span.Length, node.Kind)];
 
         compilation.StoreNodeInterestSymbolDescriptor(node, symbol);
         compilation.StoreInterestBindingRootDescriptor(node, root);

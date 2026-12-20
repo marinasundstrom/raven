@@ -14,9 +14,8 @@ public open partial class Compilation {
 
     internal readonly record struct VisibleValueScopeKey(Span: TextSpan, Kind: SyntaxKind)
 
-    internal readonly record struct VisibleValueDeclarationNodeDescriptor(Span: TextSpan, Kind: SyntaxKind)
-
-    internal readonly record struct VisibleValueDeclarationDescriptor(Name: string, Start: int, Declaration: VisibleValueDeclarationNodeDescriptor)
+    // A matched scope may move. Pattern declarations can precede their body.
+    internal readonly record struct VisibleValueDeclarationDescriptor(Name: string, RelativeStart: int, Length: int, Kind: SyntaxKind)
 
     internal readonly record struct VisibleValueDeclaration(Name: string, Start: int, DeclarationNode: SyntaxNode)
 

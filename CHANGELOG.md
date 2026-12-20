@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed incremental semantic queries losing locals when an edit moved
+  an unchanged method. Reused declarations now point into the updated
+  syntax tree at their new positions.
+
 - Fixed .NET IL verification for reference-constrained generic safe casts
   and null coalescing, including `value as T ?? fallback()`.
 

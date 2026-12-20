@@ -3228,6 +3228,35 @@ public sealed class IncrementalCompilationReuseTests
         updatedModel.GetSymbolInfo(updatedItemIdentifier).Symbol?.Name.ShouldBe("item");
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void VisibleValueScopeDeclarations_PreserveHeaderBindingsOnRepeatedLookup()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Example {
+                func Run(input: object) {
+                    if let text: string = input {
+                        let length = text.Length
+                    }
+                }
+            }
+            """);
+        var model = Compilation.Create("Scope", [tree], TestMetadataReferences.Default).GetSemanticModel(tree);
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var body = method.DescendantNodes().OfType<IfPatternStatementSyntax>().Single().ThenStatement;
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var parameter = Assert.Single(model.GetVisibleValueDeclarationsForTesting(method));
+            Assert.Equal("input", parameter.Name);
+            Assert.Equal(int.MinValue, parameter.Start);
+
+            var declarations = model.GetVisibleValueDeclarationsForTesting(body);
+            Assert.Equal(new[] { "length", "text" }, declarations.Select(static item => item.Name));
+            Assert.True(declarations[1].Start < body.Span.Start);
+            Assert.Equal(declarations[1].DeclarationNode.Span.Start, declarations[1].Start);
+        }
+    }
+
     [Fact]
     public void WorkspaceCompilation_TransfersVisibleValueScopeDeclarations_ForMatchedExecutableOwnersInChangedSyntaxTree()
     {
@@ -3280,7 +3309,7 @@ public sealed class IncrementalCompilationReuseTests
                 """
                 class Edited {
                     func Changed() -> int {
-                        3
+                        12345
                     }
 
                     func Stable(value: int) -> int {
@@ -3301,7 +3330,16 @@ public sealed class IncrementalCompilationReuseTests
             .Single(method => method.Identifier.ValueText == "Stable");
         var updatedBlock = updatedStableMethod.DescendantNodes().OfType<BlockStatementSyntax>().Single();
 
+        updatedBlock.Span.Start.ShouldNotBe(initialBlock.Span.Start);
         updatedCompilation.HasTransferredVisibleValueScopeDeclarationsForTesting(updatedBlock).ShouldBeTrue();
+        var updatedDeclarations = updatedCompilation.GetSemanticModel(updatedTree)
+            .GetVisibleValueDeclarationsForTesting(updatedBlock);
+        updatedDeclarations.Select(static declaration => declaration.Name).ShouldBe(["second", "first"]);
+        foreach (var declaration in updatedDeclarations)
+        {
+            declaration.DeclarationNode.SyntaxTree.ShouldBeSameAs(updatedTree);
+            declaration.Start.ShouldBe(declaration.DeclarationNode.Span.Start);
+        }
     }
 
     [Fact]

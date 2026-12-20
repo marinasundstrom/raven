@@ -1,3 +1,11 @@
+> **Incremental visible declarations, 2026-12-20.** Store each declaration
+> relative to its scope so cached positions survive an edit before the
+> enclosing method. Offsets can be negative for a pattern declared before
+> its body. Resolve the span and syntax kind against the current tree,
+> and keep parameters visible throughout the scope. A fresh query uses
+> the collected nodes directly. Only the reusable descriptors cross
+> compilation snapshots.
+
 > **Generic safe casts on .NET, 2026-12-20.** The .NET emitter restores
 > the generic result type after a reference-constrained safe cast. For
 > coalescing, only the copy used by the null test needs an object reference.

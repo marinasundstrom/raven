@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port visible declaration collection and rebase transferred locations (2026-12-20)
+
+A length-changing edit before an unchanged method moved the lookup key
+but left old absolute positions in its declarations. The regression
+returned no locals before this fix. Keep signed offsets from the scope,
+recover nodes from the new tree and preserve parameter visibility. A
+fresh query walks declarations and designations together and returns
+the collected nodes without resolving them through the tree again.
+
+On .NET 11, 132 focused tests and all 72 incremental compilation reuse
+tests passed on C# and again with four methods redirected to the
+IL-verified Raven scope component. The suites overlap. The host still
+provides compilation storage, syntax and binding. The C# parity suite
+passed 7,426 tests. No native neoCLR execution.
+
 ## Port macro context constructors and semantic services (2026-12-20)
 
 Port semantic-model construction for macro arguments and attached,

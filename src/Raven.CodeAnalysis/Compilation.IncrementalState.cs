@@ -10,8 +10,8 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation
 {
     internal readonly record struct VisibleValueScopeKey(TextSpan Span, SyntaxKind Kind);
-    internal readonly record struct VisibleValueDeclarationNodeDescriptor(TextSpan Span, SyntaxKind Kind);
-    internal readonly record struct VisibleValueDeclarationDescriptor(string Name, int Start, VisibleValueDeclarationNodeDescriptor Declaration);
+    // A matched scope may move. Pattern declarations can precede their body.
+    internal readonly record struct VisibleValueDeclarationDescriptor(string Name, int RelativeStart, int Length, SyntaxKind Kind);
     internal readonly record struct VisibleValueDeclaration(string Name, int Start, SyntaxNode DeclarationNode);
     internal readonly record struct NodeInterestSymbolKey(TextSpan Span, SyntaxKind Kind);
     internal readonly record struct ContextualBindingRootKey(TextSpan Span, SyntaxKind Kind);

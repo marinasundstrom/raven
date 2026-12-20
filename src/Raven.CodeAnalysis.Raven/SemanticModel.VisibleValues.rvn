@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private func EnumerateVisibleValueScopes(contextNode: SyntaxNode) -> IEnumerable<SyntaxNode> {
+        var current: SyntaxNode? = contextNode
+        while let node: SyntaxNode = current {
+            if node is CompilationUnitSyntax || IsNestedExecutableScope(node) {
+                yield node
+            }
+            current = node.Parent
+        }
+    }
+
+    private func GetOrCollectVisibleValueDeclarations(scopeNode: SyntaxNode)
+        -> ImmutableArray<Compilation.VisibleValueDeclaration> {
+        if !IsCollectingDiagnostics && Compilation.TryGetVisibleValueScopeDeclarations(scopeNode, out let descriptors) {
+            return ResolveVisibleValueDeclarations(scopeNode, descriptors)
+        }
+
+        let declarations = CollectVisibleValueDeclarations(scopeNode)
+        if scopeNode.SyntaxTree is not null {
+            let start = scopeNode.Span.Start
+            let builder = ImmutableArray.CreateBuilder<Compilation.VisibleValueDeclarationDescriptor>(declarations.Length)
+            for declaration in declarations {
+                let node = declaration.DeclarationNode
+                let span = node.Span
+                builder.Add(Compilation.VisibleValueDeclarationDescriptor(declaration.Name, span.Start - start, span.Length, node.Kind))
+            }
+            Compilation.StoreVisibleValueScopeDeclarations(scopeNode, builder.MoveToImmutable())
+        }
+
+        return declarations
+    }
+
+    private static func CollectVisibleValueDeclarations(scopeNode: SyntaxNode)
+        -> ImmutableArray<Compilation.VisibleValueDeclaration> {
+        let builder = ImmutableArray.CreateBuilder<Compilation.VisibleValueDeclaration>()
+
+        func AddSymbol(symbolName: string?, declarationNode: SyntaxNode) {
+            let name: string = symbolName else {
+                return
+            }
+            if !string.IsNullOrWhiteSpace(name) {
+                let start = if declarationNode is ParameterSyntax then int.MinValue else declarationNode.Span.Start
+                builder.Add(Compilation.VisibleValueDeclaration(name, start, declarationNode))
+            }
+        }
+
+        func AddParameters(parameters: IEnumerable<ParameterSyntax>) {
+            for parameter in parameters {
+                AddSymbol(parameter.Identifier.ValueText, parameter)
+            }
+        }
+
+        match scopeNode {
+            FunctionStatementSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            MacroDeclarationSyntax macro => AddParameters(macro.ParameterList.Parameters)
+            MethodDeclarationSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            ConstructorDeclarationSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            OperatorDeclarationSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            ConversionOperatorDeclarationSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            SimpleFunctionExpressionSyntax { Parameter: {} parameter } => AddSymbol(parameter.Identifier.ValueText, parameter)
+            ParenthesizedFunctionExpressionSyntax { ParameterList: {} list } => AddParameters(list.Parameters)
+            _ => {}
+        }
+
+        if scopeNode is (BlockStatementSyntax or CompilationUnitSyntax or ArrowExpressionClauseSyntax or FunctionExpressionSyntax) {
+            for node in DescendantNodesExcludingNestedScopes(scopeNode) {
+                match node {
+                    VariableDeclaratorSyntax declarator => AddSymbol(declarator.Identifier.ValueText, declarator)
+                    SingleVariableDesignationSyntax designation => AddSymbol(designation.Identifier.ValueText, designation)
+                    _ => {}
+                }
+            }
+        }
+
+        if scopeNode is (BlockStatementSyntax or BlockSyntax) {
+            if let owner: SyntaxNode = scopeNode.Parent {
+                if owner is (ForStatementSyntax or IfPatternStatementSyntax or IfPatternExpressionSyntax or WhilePatternStatementSyntax) {
+                    for designation in DescendantNodesExcludingNestedScopes(owner).OfType<SingleVariableDesignationSyntax>() {
+                        AddSymbol(designation.Identifier.ValueText, designation)
+                    }
+                }
+            }
+        }
+
+        return builder.OrderByDescending(static func(symbol) => symbol.Start).ToImmutableArray()
+    }
+
+    private static func ResolveVisibleValueDeclarations(scopeNode: SyntaxNode,
+        descriptors: ImmutableArray<Compilation.VisibleValueDeclarationDescriptor>)
+        -> ImmutableArray<Compilation.VisibleValueDeclaration> {
+        if descriptors.IsDefaultOrEmpty {
+            return ImmutableArray<Compilation.VisibleValueDeclaration>.Empty
+        }
+
+        let root = scopeNode.SyntaxTree?.GetRoot() ?? scopeNode.AncestorsAndSelf().Last()
+        let start = scopeNode.Span.Start
+        let builder = ImmutableArray.CreateBuilder<Compilation.VisibleValueDeclaration>(descriptors.Length)
+        for descriptor in descriptors {
+            let span = TextSpan(start + descriptor.RelativeStart, descriptor.Length)
+            var current: SyntaxNode? = root.FindNode(span, getInnermostNodeForTie: true)
+            while let node: SyntaxNode = current {
+                if node.Kind == descriptor.Kind && node.Span == span {
+                    let position = if node is ParameterSyntax then int.MinValue else span.Start
+                    builder.Add(Compilation.VisibleValueDeclaration(descriptor.Name, position, node))
+                    break
+                }
+                current = node.Parent
+            }
+        }
+        return builder.DrainToImmutable()
+    }
+
+    internal func GetVisibleValueDeclarationsForTesting(scopeNode: SyntaxNode)
+        -> ImmutableArray<Compilation.VisibleValueDeclaration> => GetOrCollectVisibleValueDeclarations(scopeNode)
+
+    private static func IsNestedExecutableScope(node: SyntaxNode) -> bool =>
+        node is (FunctionStatementSyntax or MacroDeclarationSyntax or MethodDeclarationSyntax
+            or ConstructorDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax
+            or FunctionExpressionSyntax or AccessorDeclarationSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax)
+
+    private static func DescendantNodesExcludingNestedScopes(scopeNode: SyntaxNode) -> IEnumerable<SyntaxNode> {
+        for child in scopeNode.ChildNodes() {
+            let isCurrentBlockBody = scopeNode is BlockStatementSyntax && child is BlockSyntax
+            let isCurrentFunctionExpressionBody = scopeNode is FunctionExpressionSyntax && child is BlockStatementSyntax
+            if !isCurrentBlockBody && !isCurrentFunctionExpressionBody && IsNestedExecutableScope(child) {
+                continue
+            }
+
+            yield child
+            for descendant in DescendantNodesExcludingNestedScopes(child) {
+                yield descendant
+            }
+        }
+    }
+}
