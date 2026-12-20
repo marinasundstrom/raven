@@ -85,11 +85,8 @@ internal sealed class LinearMethodBody(
         bool TrySignature(MethodSymbol method, [NotNullWhen(true)] out CallableSignature? signature)
             => bodyTypes.TrySignature(method, out signature);
 
-        var functions = ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>();
-        var instructions = ImmutableArray.CreateBuilder<LinearInstruction>();
+        var instructions = new LinearBodyBuilder(capabilities);
         var locals = new LinearBodyLocals();
-        var nextLabel = 0;
-        var labels = new Dictionary<LabelSymbol, int>(SymbolEqualityComparer.Default);
         LinearBodyFailure? rejected = null;
         // Arrow clauses expose their bound statement block in the original view, as
         // consumed by the general generator. Reuse compiler lowering for conversions
@@ -146,41 +143,22 @@ internal sealed class LinearMethodBody(
                 bodySyntax, method: target);
             return true;
         }
-        if (success && capabilities is not null)
-        {
-            foreach (var instruction in instructions)
-            {
-                if (!capabilities.Allows(instruction.Kind))
-                {
-                    success = Reject("target does not support instruction " + instruction.Kind, instruction.Syntax);
-                    break;
-                }
-            }
-        }
-        lowered = success ? new(instructions.ToImmutable(), locals.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
+        if (success)
+            return instructions.TryBuild(locals, out lowered, out failure);
+        lowered = null;
         failure = rejected;
-        return success;
+        return false;
 
         bool Reject(string detail, SyntaxNode syntax)
         {
             rejected = new(detail, syntax);
             return false;
         }
+
         void Add(LinearInstructionKind kind, SyntaxNode syntax, int integer = 0, MethodSymbol? method = null, string? text = null)
-        {
-            if (kind == LinearInstructionKind.Call && capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
-                method is NativeSelfMethodSymbol { IsStatic: true, ImplementingType: TypeParameterSymbol } self)
-                instructions.Add(new(LinearInstructionKind.ConstrainedCall, syntax, Method: self.AdapterMethod, Type: self.ImplementingType));
-            else instructions.Add(new(kind, syntax, integer, method, text));
-        }
+            => instructions.Emit(kind, syntax, integer, method, text);
 
         SyntaxNode Syntax(BoundNode node) => model.GetSyntax(node) ?? bodySyntax;
-
-        int Label(LabelSymbol symbol)
-        {
-            if (!labels.TryGetValue(symbol, out var index)) labels.Add(symbol, index = nextLabel++);
-            return index;
-        }
 
         bool LowerBody(BoundBlockStatement body)
         {
@@ -190,7 +168,7 @@ internal sealed class LinearMethodBody(
                 return Reject("target does not support callable signature types", bodySyntax);
             if (!body.LocalsToDispose.IsEmpty) return Reject("scope disposal", Syntax(body));
             if (!LowerStatements(body)) return false;
-            if (!ReturnsValue(source) && instructions.LastOrDefault().Kind is not (LinearInstructionKind.Return or LinearInstructionKind.CompilerFailure))
+            if (!ReturnsValue(source) && instructions.LastKind is not (LinearInstructionKind.Return or LinearInstructionKind.CompilerFailure))
                 Add(LinearInstructionKind.Return, Syntax(body));
             return true;
         }
@@ -236,7 +214,7 @@ internal sealed class LinearMethodBody(
                 bool shortCircuitOnTrue = logical.Operator.OperatorKind == OperatorKind.LogicalOr;
                 if (shortCircuitOnTrue == jumpIfTrue)
                     return LowerBranch(logical.Left, target, jumpIfTrue, syntax, atStatementBoundary) && LowerBranch(logical.Right, target, jumpIfTrue, syntax, atStatementBoundary);
-                var skipped = nextLabel++;
+                var skipped = instructions.DefineLabel();
                 if (!LowerBranch(logical.Left, skipped, shortCircuitOnTrue, syntax, atStatementBoundary) ||
                     !LowerBranch(logical.Right, target, jumpIfTrue, syntax, atStatementBoundary)) return false;
                 Add(LinearInstructionKind.Label, syntax, skipped);
@@ -264,7 +242,7 @@ internal sealed class LinearMethodBody(
             if (condition is BoundIsPatternExpression pattern && capabilities?.AllowsCasePatterns == true)
             {
                 if (!jumpIfTrue) return LowerPattern(pattern.Expression, pattern.Pattern, target, syntax, atStatementBoundary);
-                var failed = nextLabel++;
+                var failed = instructions.DefineLabel();
                 if (!LowerPattern(pattern.Expression, pattern.Pattern, failed, syntax, atStatementBoundary)) return false;
                 Add(LinearInstructionKind.Branch, syntax, target);
                 Add(LinearInstructionKind.Label, syntax, failed);
@@ -342,8 +320,8 @@ internal sealed class LinearMethodBody(
                 if (equality.Value.Type.IsValueType) instructions.Add(new(LinearInstructionKind.BoxToObject, syntax, Type: equality.Value.Type));
                 var right = locals.Reserve(objectStorage);
                 Add(LinearInstructionKind.StoreLocal, syntax, right);
-                var nonNull = nextLabel++;
-                var compared = nextLabel++;
+                var nonNull = instructions.DefineLabel();
+                var compared = instructions.DefineLabel();
                 Add(LinearInstructionKind.LoadLocal, syntax, left);
                 Add(LinearInstructionKind.ReferenceIsNull, syntax);
                 Add(LinearInstructionKind.BranchFalse, syntax, nonNull);
@@ -361,7 +339,7 @@ internal sealed class LinearMethodBody(
             }
             if (pattern is BoundNotPattern negated && !negated.GetDesignators().Any())
             {
-                var accepted = nextLabel++;
+                var accepted = instructions.DefineLabel();
                 if (!PatternValue(input, negated.Pattern, accepted, syntax)) return false;
                 Add(LinearInstructionKind.Branch, syntax, fail);
                 Add(LinearInstructionKind.Label, syntax, accepted);
@@ -676,10 +654,11 @@ internal sealed class LinearMethodBody(
                 }
                 if (statement is BoundIfStatement conditionalIf)
                 {
-                    var otherwise = nextLabel++; var end = nextLabel++;
+                    var otherwise = instructions.DefineLabel();
+                    var end = instructions.DefineLabel();
                     if (!LowerBranch(conditionalIf.Condition, otherwise, false, Syntax(statement), atStatementBoundary)) return false;
                     if (!LowerStatements(conditionalIf.ThenNode, atStatementBoundary)) return false;
-                    if (instructions.LastOrDefault().Kind is not (LinearInstructionKind.Return or LinearInstructionKind.Branch or LinearInstructionKind.CompilerFailure))
+                    if (instructions.LastKind is not (LinearInstructionKind.Return or LinearInstructionKind.Branch or LinearInstructionKind.CompilerFailure))
                         Add(LinearInstructionKind.Branch, Syntax(statement), end);
                     Add(LinearInstructionKind.Label, Syntax(statement), otherwise);
                     if (conditionalIf.ElseNode is { } alternative && !LowerStatements(alternative, atStatementBoundary)) return false;
@@ -688,17 +667,17 @@ internal sealed class LinearMethodBody(
                 }
                 if (statement is BoundLabeledStatement label)
                 {
-                    Add(LinearInstructionKind.Label, Syntax(statement), Label(label.Label));
+                    Add(LinearInstructionKind.Label, Syntax(statement), instructions.Label(label.Label));
                     continue;
                 }
                 if (statement is BoundGotoStatement jump)
                 {
-                    Add(LinearInstructionKind.Branch, Syntax(statement), Label(jump.Target));
+                    Add(LinearInstructionKind.Branch, Syntax(statement), instructions.Label(jump.Target));
                     continue;
                 }
                 if (statement is BoundConditionalGotoStatement conditional)
                 {
-                    if (!LowerBranch(conditional.Condition, Label(conditional.Target), conditional.JumpIfTrue, Syntax(statement), atStatementBoundary)) return false;
+                    if (!LowerBranch(conditional.Condition, instructions.Label(conditional.Target), conditional.JumpIfTrue, Syntax(statement), atStatementBoundary)) return false;
                     continue;
                 }
                 if (statement is BoundLocalDeclarationStatement declaration)
@@ -1230,8 +1209,8 @@ internal sealed class LinearMethodBody(
             var position = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
             var iteration = locals.Reserve(new(Primitive: EmissionPrimitiveType.Int32));
             locals.Bind(comprehension.IterationLocal, iteration);
-            var begin = nextLabel++;
-            var done = nextLabel++;
+            var begin = instructions.DefineLabel();
+            var done = instructions.DefineLabel();
             Add(LinearInstructionKind.Constant, syntax, (int)length);
             instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: type.ElementType));
             Add(LinearInstructionKind.StoreLocal, syntax, array);
@@ -1292,8 +1271,8 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.Add, syntax);
             }
             Add(LinearInstructionKind.StoreLocal, syntax, wideLength);
-            var nonempty = nextLabel++;
-            var allocate = nextLabel++;
+            var nonempty = instructions.DefineLabel();
+            var allocate = instructions.DefineLabel();
             Add(LinearInstructionKind.LoadLocal, syntax, wideLength);
             instructions.Add(new(LinearInstructionKind.Constant64, syntax, Long: 0));
             Add(LinearInstructionKind.Greater, syntax);
@@ -1311,8 +1290,8 @@ internal sealed class LinearMethodBody(
             Add(LinearInstructionKind.Constant, syntax, 0);
             Add(LinearInstructionKind.StoreLocal, syntax, position);
             locals.Bind(comprehension.IterationLocal, iteration);
-            var begin = nextLabel++;
-            var done = nextLabel++;
+            var begin = instructions.DefineLabel();
+            var done = instructions.DefineLabel();
             Add(LinearInstructionKind.Label, syntax, begin);
             Add(LinearInstructionKind.LoadLocal, syntax, position);
             Add(LinearInstructionKind.LoadLocal, syntax, length);
@@ -1572,7 +1551,7 @@ internal sealed class LinearMethodBody(
                     var carrierSlot = locals.Reserve(carrierType);
                     var presentSlot = locals.Reserve(presentType);
                     var payloadSlot = locals.Reserve(payloadType);
-                    var carrierJoin = nextLabel++;
+                    var carrierJoin = instructions.DefineLabel();
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
                     Add(access.ResultType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
                     Add(LinearInstructionKind.LocalAddress, Syntax(access), presentSlot);
@@ -1595,7 +1574,7 @@ internal sealed class LinearMethodBody(
                     // A return fallback is admitted only with no enclosing operands on the stack.
                     if (coalesce.Right is BoundReturnExpression && !atStatementBoundary)
                         return Reject("coalescing return requires a statement boundary", Syntax(expression));
-                    var coalesceJoin = nextLabel++;
+                    var coalesceJoin = instructions.DefineLabel();
                     if (!LowerValue(coalesce.Left)) return false;
                     Add(LinearInstructionKind.Duplicate, Syntax(expression));
                     Add(LinearInstructionKind.ReferenceIsNull, Syntax(expression));
@@ -1752,8 +1731,8 @@ internal sealed class LinearMethodBody(
                     (capabilities is null || capabilities.Allows(conditionalType)) &&
                     SymbolEqualityComparer.Default.Equals(conditional.ThenBranch.Type, conditional.Type) &&
                     SymbolEqualityComparer.Default.Equals(conditional.ElseBranch.Type, conditional.Type):
-                    var alternative = nextLabel++;
-                    var joined = nextLabel++;
+                    var alternative = instructions.DefineLabel();
+                    var joined = instructions.DefineLabel();
                     if (!LowerBranch(conditional.Condition, alternative, false, Syntax(expression), atStatementBoundary)) return false;
                     if (!LowerValue(conditional.ThenBranch, conditional.Type, atStatementBoundary)) return false;
                     Add(LinearInstructionKind.Branch, Syntax(expression), joined);
@@ -1855,8 +1834,8 @@ internal sealed class LinearMethodBody(
                     // Retain the single evaluated operand across the test. A failed
                     // test (including null) produces the nullable default, not a throw.
                     if (!LowerValue(safeCast.Expression, atStatementBoundary: atStatementBoundary)) return false;
-                    var castAccepted = nextLabel++;
-                    var castComplete = nextLabel++;
+                    var castAccepted = instructions.DefineLabel();
+                    var castComplete = instructions.DefineLabel();
                     Add(LinearInstructionKind.Duplicate, Syntax(expression));
                     instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: safeCast.Type.GetNonNullableType()));
                     Add(LinearInstructionKind.BranchTrue, Syntax(expression), castAccepted);
@@ -1874,8 +1853,8 @@ internal sealed class LinearMethodBody(
                     instructions.Add(new(LinearInstructionKind.TypeTest, Syntax(expression), Type: tested.DeclaredType));
                     return true;
                 case BoundIsPatternExpression caseTest when capabilities?.AllowsCasePatterns == true:
-                    var failedPattern = nextLabel++;
-                    var completedPattern = nextLabel++;
+                    var failedPattern = instructions.DefineLabel();
+                    var completedPattern = instructions.DefineLabel();
                     if (!LowerPattern(caseTest.Expression, caseTest.Pattern, failedPattern, Syntax(expression), atStatementBoundary)) return false;
                     Add(LinearInstructionKind.Boolean, Syntax(expression), 1);
                     Add(LinearInstructionKind.Branch, Syntax(expression), completedPattern);
@@ -2128,8 +2107,8 @@ internal sealed class LinearMethodBody(
                     logical.Operator.LeftType.SpecialType == SpecialType.System_Boolean &&
                     logical.Operator.RightType.SpecialType == SpecialType.System_Boolean &&
                     logical.Operator.OperatorKind is OperatorKind.LogicalAnd or OperatorKind.LogicalOr:
-                    var shortCircuit = nextLabel++;
-                    var completed = nextLabel++;
+                    var shortCircuit = instructions.DefineLabel();
+                    var completed = instructions.DefineLabel();
                     var isOr = logical.Operator.OperatorKind == OperatorKind.LogicalOr;
                     // Keep pattern-success edges intact until both operands have
                     // been evaluated. Materializing the LHS boolean first merges
@@ -2283,8 +2262,7 @@ internal sealed class LinearMethodBody(
                             return Reject("closure capture requires an immutable reference or supported primitive local or by-value parameter", Syntax(expression));
                         if (!LowerValue(captured)) return false;
                     }
-                    functions.Add((function, Syntax(expression)));
-                    instructions.Add(new(LinearInstructionKind.FunctionBind, Syntax(expression), Method: lambda, Type: function.DelegateType));
+                    instructions.BindFunction(function, lambda, Syntax(expression));
                     return true;
                 case BoundDelegateCreationExpression creation when capabilities?.AllowsFunctionValues == true &&
                     creation.Method is { } target &&

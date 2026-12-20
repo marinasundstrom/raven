@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class LinearBodyBuilder(private val capabilities: EmissionCapabilities?) {
+    private val _instructions: ImmutableArray<LinearInstruction>.Builder = ImmutableArray.CreateBuilder<LinearInstruction>()
+
+    private field _functions: ImmutableArray<(BoundFunctionExpression, SyntaxNode)>.Builder?
+
+    private field _labels: Dictionary<LabelSymbol, int>?
+
+    private field _labelCount: int = 0
+
+    internal val LastKind: LinearInstructionKind? => if _instructions.Count == 0 {
+        null
+    } else {
+        _instructions[_instructions.Count - 1].Kind
+    }
+
+    internal func DefineLabel() -> int {
+        let index = _labelCount
+        _labelCount += 1
+        return index
+    }
+
+    internal func Label(symbol: LabelSymbol) -> int {
+        let labels = _labels ?? Dictionary<LabelSymbol, int>(SymbolEqualityComparer.Default)
+        _labels = labels
+        if labels.TryGetValue(symbol, out let index) {
+            return index
+        }
+        let created = DefineLabel()
+        labels.Add(symbol, created)
+        return created
+    }
+
+    internal func Add(instruction: LinearInstruction) -> unit {
+        _instructions.Add(instruction)
+    }
+
+    internal func Emit(kind: LinearInstructionKind, syntax: SyntaxNode, integer: int = 0,
+        method: MethodSymbol? = null, text: string? = null) -> unit {
+        if kind == LinearInstructionKind.Call && capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
+            method is NativeSelfMethodSymbol { IsStatic: true, ImplementingType: TypeParameterSymbol } nativeMethod {
+            Add(LinearInstruction(LinearInstructionKind.ConstrainedCall, syntax,
+                Method: nativeMethod.AdapterMethod, Type: nativeMethod.ImplementingType))
+        } else {
+            Add(LinearInstruction(kind, syntax, integer, method, text))
+        }
+    }
+
+    internal func BindFunction(function: BoundFunctionExpression, method: MethodSymbol, syntax: SyntaxNode) -> unit {
+        let functions = _functions ?? ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>()
+        _functions = functions
+        functions.Add((function, syntax))
+        Add(LinearInstruction(LinearInstructionKind.FunctionBind, syntax, Method: method, Type: function.DelegateType))
+    }
+
+    internal func TryBuild(locals: LinearBodyLocals, [NotNullWhen(true)] out body: LinearMethodBody?,
+        [NotNullWhen(false)] out failure: LinearBodyFailure?) -> bool {
+        // Check the whole plan before pruning unreachable instructions.
+        if let target: EmissionCapabilities = capabilities {
+            for instruction in _instructions {
+                if !target.Allows(instruction.Kind) {
+                    body = null
+                    failure = LinearBodyFailure("target does not support instruction ${instruction.Kind}", instruction.Syntax)
+                    return false
+                }
+            }
+        }
+
+        let functions = _functions?.ToImmutable() ?? ImmutableArray<(BoundFunctionExpression, SyntaxNode)>.Empty
+        body = LinearMethodBody(_instructions.ToImmutable(), locals.ToImmutable(), _labelCount, functions)
+        failure = null
+        return true
+    }
+}

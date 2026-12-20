@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +11,32 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "NeoCLR")]
 public sealed class NativeSelfSymbolContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeoClrConstrainedOnlyTargetAdmitsStaticSelfCallsOnTypeParameters(bool generic)
+    {
+        var owner = Type("Test", "Owner");
+        var adapter = Method(owner, Type("Runtime", "Native.Self"));
+        TypeSymbol implementation = generic ? Make<TypeParameterSymbol>(SymbolKind.TypeParameter, "T") : owner;
+        var projected = new NativeSelfMethodSymbol(new Services(true), implementation, adapter);
+        var builder = new LinearBodyBuilder(new EmissionCapabilities([], [LinearInstructionKind.ConstrainedCall]));
+        var syntax = SyntaxFactory.IdentifierName("Call");
+        builder.Emit(LinearInstructionKind.Call, syntax, method: projected);
+
+        Assert.Equal(generic, builder.TryBuild(new LinearBodyLocals(), out var body, out var failure));
+        if (generic)
+        {
+            Assert.NotNull(body);
+            Assert.Null(failure);
+        }
+        else
+        {
+            Assert.Null(body);
+            Assert.Same(syntax, failure!.Syntax);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

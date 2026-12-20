@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable instruction planning and target validation (2026-12-20)
+
+Port LinearBodyBuilder and use it throughout the C# lowering driver.
+Allocate the function list and named label map only on demand, use one label
+sequence, and capture the syntax for a nested function once. Both versions
+validate every instruction before pruning unreachable code. The capability
+profile controls constrained native Self dispatch.
+
+On .NET 11 the C# build, 7,172 parity cases, 396 focused cases and all
+61 isolated Raven cases passed. A temporary C# compiler copy using the Raven
+helpers at 214 call sites passed 333 cases. Both component builds passed IL
+verification. Tests cover neoCLR planning on .NET without native execution.
+
 ## Portable statement normalization and value-block exits (2026-12-20)
 
 Port statement flattening, initializer prefixes and exit detection. Both

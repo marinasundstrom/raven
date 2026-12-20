@@ -12,6 +12,63 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class LinearMethodBodyContractTests
 {
     [Fact]
+    public void NamedAndAnonymousLabelsShareOneStableNumberingSpace()
+    {
+        var builder = new LinearBodyBuilder(null);
+        var label = Make<LabelSymbol>(SymbolKind.Label, "repeat");
+        Set(label, "get_Locations", ImmutableArray<Location>.Empty);
+        Set(label, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
+        var start = builder.DefineLabel();
+        var repeat = builder.Label(label);
+        Assert.NotEqual(start, repeat);
+        Assert.Equal(repeat, builder.Label(label));
+        Assert.True(builder.TryBuild(new LinearBodyLocals(), out var body, out var failure), failure?.Detail);
+
+        var backend = new CoverageBuilder();
+        body!.Emit(backend);
+        Assert.Equal(2, backend.LabelCount);
+        Assert.Empty(body.Functions);
+    }
+
+    [Fact]
+    public void UnsupportedOperationsKeepTheirSourceEvenAfterATerminalStatement()
+    {
+        var builder = new LinearBodyBuilder(new EmissionCapabilities([], [LinearInstructionKind.Return]));
+        var rejected = SyntaxFactory.IdentifierName("unsupported");
+        builder.Emit(LinearInstructionKind.Return, SyntaxFactory.IdentifierName("end"));
+        builder.Emit(LinearInstructionKind.Call, rejected);
+
+        Assert.False(builder.TryBuild(new LinearBodyLocals(), out var body, out var failure));
+        Assert.Null(body);
+        Assert.Same(rejected, failure!.Syntax);
+        Assert.Equal("target does not support instruction Call", failure.Detail);
+    }
+
+    [Fact]
+    public void BuiltPlansSnapshotFunctionAndLocalRegistrations()
+    {
+        var builder = new LinearBodyBuilder(null);
+        var locals = new LinearBodyLocals();
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var type = Integer();
+        var function = new BoundFunctionExpression([], type, new BoundDefaultValueExpression(type), method, type, [], []);
+        var syntax = SyntaxFactory.IdentifierName("first");
+        builder.BindFunction(function, method, syntax);
+        locals.Reserve(new(EmissionPrimitiveType.Int32));
+        Assert.True(builder.TryBuild(locals, out var body, out var failure), failure?.Detail);
+
+        builder.BindFunction(function, method, SyntaxFactory.IdentifierName("second"));
+        locals.Reserve(new(EmissionPrimitiveType.Boolean));
+        var (registered, location) = Assert.Single(body!.Functions);
+        Assert.Same(function, registered);
+        Assert.Same(syntax, location);
+        var backend = new CoverageBuilder();
+        body.Emit(backend);
+        Assert.Equal(EmissionPrimitiveType.Int32, Assert.Single(backend.Locals).Primitive);
+        Assert.Same(syntax, Assert.Single(backend.Sources));
+    }
+
+    [Fact]
     public void EmptyBodyCanBeReplayed()
     {
         var body = new LinearMethodBody([], [], 0, []);
