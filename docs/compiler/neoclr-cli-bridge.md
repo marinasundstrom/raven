@@ -14722,10 +14722,13 @@ subtraction and multiplication, checking status 2 and untouched native result sl
 
 ### Checked unary negation (2026-10-16)
 
-Deliberately carry main `307f3b55c`. Checked signed unary negation emits a zero of
-the promoted result width, evaluates the operand once, then uses the existing
-checked subtraction instruction. Small integer operands convert to the ordinary
-promoted int result before subtraction. Checked unary overload selection uses
+The portable C# and Raven operator helpers evaluate checked signed negation
+once at the promoted result width. At an empty-stack boundary, the neoCLR
+profile supports checked multiplication by negative one. This keeps the stack
+empty for an early return while preserving the minimum-value overflow fault.
+With an enclosing operand, or without checked multiplication, lowering retains
+checked subtraction from zero and disallows returns across pending operands.
+Small integers promote to int before negation. Checked unary overload selection uses
 `op_CheckedUnaryNegation` and ordinary fallback; floating-point negation retains
 its existing IEEE behavior. No Runtime Contract switch, CLI bridge representation,
 SDK extension or runtime opcode is added. Native overflow uses ArithmeticOverflow;
@@ -14737,7 +14740,10 @@ expression-tree APIs. Existing unsigned/native-integer unary admission is unchan
 Nullable/pointer checked conversions and mutations and broader constant-expression coverage
 remain compiler gaps. See the December update for .NET expression trees. Broader structural work stays parked.
 
-Validation: 73 focused compiler tests pass on each compiler line. The expanded
+The bootstrap port tests cover boundary propagation with and without checked
+multiplication on .NET. Native execution of the revised path remains unverified.
+
+Earlier validation: 73 focused compiler tests passed on each compiler line. The expanded
 consumer returns 42 on .NET and native interpreter/JIT/AOT. Separate int/long
 minimum-negation consumers report ArithmeticOverflow on all three native backends
 and preserve the native result slot. The bundle and runtime baseline above remain

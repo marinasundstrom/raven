@@ -1244,6 +1244,43 @@ public class SharedLinearBodyTests
         Assert.Equal(21, method.Invoke(null, [false]));
     }
 
+    [Theory]
+    [InlineData("-operand", -7)]
+    [InlineData("~operand", -8)]
+    [InlineData("checked(-operand)", -7)]
+    [InlineData("2 + (-operand)", -5)]
+    public void UnaryValueBlockHonorsEnclosingStack(string expression, int expected)
+    {
+        var operand = "(if flag { if flag { return 42 }; 0 } else { value })";
+        var compilation = Create($$"""
+            public static class Blocks {
+                public static func Value(flag: bool, value: int) -> int {
+                    return {{expression.Replace("operand", operand)}}
+                }
+            }
+            """, OptimizationLevel.Release);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(compilation.SyntaxTrees[0]);
+        var declaration = compilation.SyntaxTrees[0].GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>());
+        Assert.True(SourceCallablePlan.TryCreate((MethodSymbol)model.GetDeclaredSymbol(declaration)!, out var plan, capabilities));
+        var admitted = plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities);
+        if (expression.StartsWith("2 +", StringComparison.Ordinal))
+        {
+            Assert.False(admitted);
+            Assert.Equal("value block cannot exit its enclosing expression", failure!.Detail);
+        }
+        else
+        {
+            Assert.True(admitted, failure?.Detail);
+        }
+
+        var method = Emit(compilation).GetType("Blocks")!.GetMethod("Value")!;
+        Assert.Equal(42, method.Invoke(null, [true, 7]));
+        Assert.Equal(expected, method.Invoke(null, [false, 7]));
+    }
+
     [Fact]
     public void DiscardInsideValueBlockPreservesEnclosingOperandRestriction()
     {

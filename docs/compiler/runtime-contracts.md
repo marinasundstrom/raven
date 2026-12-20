@@ -5702,8 +5702,11 @@ They consume the selected core's explicit MethodImpl marker and do not change or
 
 ### Portable value-block returns (2026-10-05)
 
-The shared linear adapter now carries statement-boundary context through nested
-blocks, branches, conversions and transparent wrappers. Returns from a match arm
+The shared linear adapter carries statement-boundary context through nested
+blocks, branches, conversions, transparent wrappers, ordinary unary operands
+and the first evaluated operand of comparisons. Checked negation can also
+preserve this boundary on targets supporting checked multiplication by
+negative one. The subtraction fallback has a pending zero operand. Returns from a match arm
 at an empty evaluation stack are admitted; returns across pending outer operands
 remain unsupported by the shared plan. For ordinary eager binary operators
 the general .NET emitter saves the converted left operand when the right

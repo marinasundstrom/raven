@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable unary and binary operator lowering (2026-12-20)
+
+Ported unary and binary operator dispatch to LinearOperators. Both versions
+reuse LinearNumeric for pointer and array comparisons and Int32 enum
+operations. Calls and logical branches retain their existing evaluation
+order. A statement boundary reaches ordinary unary operands and the first
+evaluated comparison operand. When supported, checked negation multiplies
+by negative one so the operand can return before a constant is pushed.
+The shared plan still rejects returns across a pending outer operand.
+The general .NET emitter handles the eager binary case.
+
+On .NET 11, 272 baseline cases, 332 expanded focused C# cases and 7,378
+C# parity cases passed. All ten direct operator tests passed against the
+isolated Raven component, including three enum cases added after the focused
+run. The hybrid host passed 325 cases with 140 references redirected.
+Both component builds passed IL verification. The neoCLR pointer contract
+checks ran on .NET. Native execution and a self-rebuild remain unverified.
+
 ## Binary operand returns in the general .NET emitter (2026-12-20)
 
 Reproduced InvalidProgramException when a return in a right operand

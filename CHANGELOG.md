@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable operator lowering now accepts early returns in unary operands
+  and the first evaluated operand of comparisons when the stack is empty.
+  Checked negation needs target support for checked multiplication to do so.
+
 - Fixed invalid .NET code when the right operand of an eager binary
   expression returns early. The left operand still runs exactly once.
 

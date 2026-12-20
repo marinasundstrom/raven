@@ -1,12 +1,24 @@
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
-using OperatorKind = Raven.CodeAnalysis.BinaryOperatorKind;
-
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter
+internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter, LinearOperatorEmitter
 {
+    NamedTypeSymbol? LinearOperatorEmitter.GraphemeOwner => model.Compilation.Options.UseGraphemeChar
+        ? model.Compilation.GetSpecialType(SpecialType.System_Char) : null;
+
+    bool LinearOperatorEmitter.OperatorValue(BoundExpression expression, bool boundary) =>
+        LowerValue(expression, atStatementBoundary: boundary);
+
+    bool LinearOperatorEmitter.NumericOperand(BoundExpression expression, TypeSymbol expected, bool boundary) =>
+        LowerBinaryOperand(expression, expected, boundary);
+
+    bool LinearOperatorEmitter.LogicalBranch(BoundExpression expression, int target, bool jumpIfTrue, SyntaxNode syntax, bool boundary) =>
+        LowerBranch(expression, target, jumpIfTrue, syntax, boundary);
+
+    bool LinearOperatorEmitter.RejectOperator(string detail, SyntaxNode syntax) => Reject(detail, syntax);
+
     RuntimeFailureContract? LinearIndexEmitter.FailureContract => model.Compilation.Options.RuntimeFailureContract;
     NamespaceSymbol LinearIndexEmitter.FailureNamespace => model.Compilation.GlobalNamespace;
     bool LinearIndexEmitter.IndexValue(BoundExpression expression) => LowerValue(expression);
@@ -229,24 +241,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 var parameterSyntax = Syntax(parameter);
                 return frame.TryLoadParameter(parameter.Parameter, instructions, parameterSyntax) ||
                     Reject("captured parameter", parameterSyntax);
-            case BoundUnaryExpression { Operator.OperatorKind: BoundUnaryOperatorKind.LogicalNot } unary:
-                if (!LowerValue(unary.Operand)) return false;
-                Add(LinearInstructionKind.Not, Syntax(expression)); return true;
-            case BoundUnaryExpression { Operator.OperatorKind: BoundUnaryOperatorKind.CheckedUnaryMinus } unary
-                when unary.Operator.ResultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64:
-                if (unary.Operator.ResultType.SpecialType == SpecialType.System_Int64)
-                    instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: 0));
-                else
-                    Add(LinearInstructionKind.Constant, Syntax(expression), 0);
-                if (!LowerBinaryOperand(unary.Operand, unary.Operator.ResultType)) return false;
-                Add(LinearInstructionKind.CheckedSubtract, Syntax(expression));
-                return true;
-            case BoundUnaryExpression unary when unary.Operator.OperandType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single or SpecialType.System_Double &&
-                unary.Operator.OperatorKind is BoundUnaryOperatorKind.UnaryPlus or BoundUnaryOperatorKind.UnaryMinus or BoundUnaryOperatorKind.BitwiseNot:
-                if (!LowerValue(unary.Operand)) return false;
-                if (unary.Operator.OperatorKind != BoundUnaryOperatorKind.UnaryPlus)
-                    Add(unary.Operator.OperatorKind == BoundUnaryOperatorKind.UnaryMinus ? LinearInstructionKind.Negate : LinearInstructionKind.Complement, Syntax(expression));
-                return true;
+            case BoundUnaryExpression unary:
+                return operators.Unary(ref this, unary, Syntax(expression), atStatementBoundary);
             case BoundRequiredResultExpression required:
                 return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
             case BoundParenthesizedExpression parenthesized:
@@ -363,125 +359,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                 ConvertNumeric(conversion.Expression.Type.SpecialType, conversion.Type.SpecialType, Syntax(expression), conversion.IsChecked);
                 return true;
-            case BoundBinaryExpression { Operator.MethodSymbol: { IsStatic: true } binaryMethod } binary when
-                binaryMethod.Parameters.Length == 2 && binaryMethod.Parameters.All(p => p.RefKind == RefKind.None) &&
-                TrySignature(binaryMethod, out var binarySignature) && memberAccess.SupportsTypeArguments(binaryMethod) &&
-                (capabilities is null || capabilities.Allows(binarySignature)):
-                // Operator calls have the same ordered operand/early-exit
-                // contract as ordinary calls, including late async blocks.
-                return LowerValue(new BoundInvocationExpression(binaryMethod,
-                    [binary.Left, binary.Right]), atStatementBoundary: atStatementBoundary);
-            case BoundBinaryExpression characterComparison when model.Compilation.Options.UseGraphemeChar &&
-                characterComparison.Operator.MethodSymbol is null &&
-                characterComparison.Left.Type.SpecialType == SpecialType.System_Char &&
-                characterComparison.Right.Type.SpecialType == SpecialType.System_Char &&
-                characterComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality:
-                var characterOwner = model.Compilation.GetSpecialType(SpecialType.System_Char);
-                var characterSyntax = Syntax(expression);
-                if (!LinearGrapheme.TryComparison(bodyTypes, memberAccess, characterOwner, out var characterTest))
-                    return Reject("grapheme equality contract unavailable", characterSyntax);
-                if (!LowerValue(characterComparison.Left, atStatementBoundary: atStatementBoundary)) return false;
-                characterTest.EmitReceiver(instructions, locals, characterSyntax);
-                if (!LowerValue(characterComparison.Right)) return false;
-                Add(LinearInstructionKind.ValueInstanceCall, characterSyntax, method: characterTest.Method);
-                if (characterComparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, characterSyntax);
-                return true;
-            case BoundBinaryExpression logical when logical.Operator.MethodSymbol is null &&
-                logical.Operator.LeftType.SpecialType == SpecialType.System_Boolean &&
-                logical.Operator.RightType.SpecialType == SpecialType.System_Boolean &&
-                logical.Operator.OperatorKind is OperatorKind.LogicalAnd or OperatorKind.LogicalOr:
-                var shortCircuit = instructions.DefineLabel();
-                var completed = instructions.DefineLabel();
-                var isOr = logical.Operator.OperatorKind == OperatorKind.LogicalOr;
-                // Keep pattern-success edges intact until both operands have
-                // been evaluated. Materializing the LHS boolean first merges
-                // assigned and unassigned pattern locals before the RHS.
-                if (!LowerBranch(logical, shortCircuit, isOr, Syntax(expression), atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Boolean, Syntax(expression), isOr ? 0 : 1);
-                Add(LinearInstructionKind.Branch, Syntax(expression), completed);
-                Add(LinearInstructionKind.Label, Syntax(expression), shortCircuit);
-                Add(LinearInstructionKind.Boolean, Syntax(expression), isOr ? 1 : 0);
-                Add(LinearInstructionKind.Label, Syntax(expression), completed);
-                return true;
-            case BoundBinaryExpression comparison when capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
-                comparison.Operator.MethodSymbol is null && comparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality &&
-                LinearConstantPattern.ComparedWithNull(comparison.Left, comparison.Right) is { } reference:
-                if (!reference.Type.IsReferenceType || !TryType(reference.Type, false, out var referenceType) || !capabilities.Allows(referenceType))
-                    return Reject("null comparison requires a supported reference", Syntax(expression));
-                if (!LowerValue(reference)) return false;
-                Add(LinearInstructionKind.ReferenceIsNull, Syntax(expression));
-                if (comparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, Syntax(expression));
-                return true;
-            case BoundBinaryExpression arrayComparison when capabilities?.AllowsArrayReferenceEquality == true &&
-                arrayComparison.Operator.MethodSymbol is null && arrayComparison.Left.Type is ArrayTypeSymbol && arrayComparison.Right.Type is ArrayTypeSymbol &&
-                arrayComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality &&
-                TryType(arrayComparison.Left.Type, false, out var leftArray) && capabilities.Allows(leftArray) &&
-                TryType(arrayComparison.Right.Type, false, out var rightArray) && capabilities.Allows(rightArray):
-                if (!LowerValue(arrayComparison.Left) || !LowerValue(arrayComparison.Right)) return false;
-                Add(LinearInstructionKind.Equal, Syntax(expression));
-                if (arrayComparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, Syntax(expression));
-                return true;
-            case BoundBinaryExpression pointerComparison when pointerComparison.Operator.MethodSymbol is null &&
-                pointerComparison.Left.Type is PointerTypeSymbol && pointerComparison.Right.Type is PointerTypeSymbol &&
-                pointerComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality or
-                    OperatorKind.LessThan or OperatorKind.GreaterThan or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual &&
-                TryType(pointerComparison.Left.Type, false, out var leftPointer) &&
-                TryType(pointerComparison.Right.Type, false, out var rightPointer) &&
-                capabilities?.Allows(leftPointer) == true && capabilities.Allows(rightPointer):
-                if (!LowerValue(pointerComparison.Left) || !LowerValue(pointerComparison.Right)) return false;
-                var pointerComparisonKind = pointerComparison.Operator.OperatorKind;
-                Add(pointerComparisonKind switch
-                {
-                    OperatorKind.LessThan or OperatorKind.GreaterThanOrEqual => LinearInstructionKind.UnsignedLess,
-                    OperatorKind.GreaterThan or OperatorKind.LessThanOrEqual => LinearInstructionKind.UnsignedGreater,
-                    _ => LinearInstructionKind.Equal
-                }, Syntax(expression));
-                if (pointerComparisonKind is OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual)
-                    Add(LinearInstructionKind.Not, Syntax(expression));
-                return true;
-            case BoundBinaryExpression enumBits when capabilities?.Allows(EmissionDeclarationKind.Enum) == true &&
-                enumBits.Operator.MethodSymbol is null && enumBits.Operator.OperatorKind is OperatorKind.BitwiseAnd or OperatorKind.BitwiseOr or OperatorKind.BitwiseXor &&
-                enumBits.Left.Type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 } &&
-                SymbolEqualityComparer.Default.Equals(enumBits.Left.Type, enumBits.Right.Type) &&
-                SymbolEqualityComparer.Default.Equals(enumBits.Left.Type, enumBits.Type):
-                if (!LowerValue(enumBits.Left)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: enumBits.Left.Type));
-                if (!LowerValue(enumBits.Right)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: enumBits.Right.Type));
-                instructions.Add(new(enumBits.Operator.OperatorKind == OperatorKind.BitwiseAnd ? LinearInstructionKind.BitwiseAnd :
-                    enumBits.Operator.OperatorKind == OperatorKind.BitwiseOr ? LinearInstructionKind.BitwiseOr : LinearInstructionKind.BitwiseXor, Syntax(expression)));
-                instructions.Add(new(LinearInstructionKind.EnumFromInt32, Syntax(expression), Type: enumBits.Type));
-                return true;
-            case BoundBinaryExpression enumComparison when enumComparison.Operator.MethodSymbol is null &&
-                capabilities?.Allows(EmissionDeclarationKind.Enum) == true && enumComparison.Operator.OperatorKind is
-                    OperatorKind.Equality or OperatorKind.Inequality or OperatorKind.LessThan or OperatorKind.GreaterThan or
-                    OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual &&
-                enumComparison.Left.Type.TypeKind == TypeKind.Enum && SymbolEqualityComparer.Default.Equals(enumComparison.Left.Type, enumComparison.Right.Type):
-                if (!LowerValue(enumComparison.Left)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: enumComparison.Left.Type));
-                if (!LowerValue(enumComparison.Right)) return false;
-                instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: enumComparison.Right.Type));
-                Add(enumComparison.Operator.OperatorKind switch
-                {
-                    OperatorKind.Equality or OperatorKind.Inequality => LinearInstructionKind.Equal,
-                    OperatorKind.LessThan or OperatorKind.GreaterThanOrEqual => LinearInstructionKind.Less,
-                    _ => LinearInstructionKind.Greater
-                }, Syntax(expression));
-                if (enumComparison.Operator.OperatorKind is OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual)
-                    Add(LinearInstructionKind.Not, Syntax(expression));
-                return true;
-            case BoundBinaryExpression binary when binary.Operator.MethodSymbol is null &&
-                LinearNumeric.TryCreate(binary.Operator.LeftType.SpecialType, binary.Operator.RightType.SpecialType,
-                    binary.Operator.OperatorKind, out var numeric):
-                // Only the first operand can inherit an empty evaluation stack.
-                if (!LowerBinaryOperand(binary.Left, binary.Operator.LeftType, atStatementBoundary) ||
-                    !LowerBinaryOperand(binary.Right, binary.Operator.RightType)) return false;
-                numeric.Emit(instructions, Syntax(expression));
-                return true;
-            case BoundBinaryExpression unsupported when unsupported.Operator.MethodSymbol is null &&
-                LinearNumeric.IsNumeric(unsupported.Operator.LeftType.SpecialType) &&
-                unsupported.Operator.RightType.SpecialType == unsupported.Operator.LeftType.SpecialType:
-                return Reject("binary operator " + unsupported.Operator.OperatorKind, Syntax(expression));
+            case BoundBinaryExpression binary:
+                return operators.Binary(ref this, binary, Syntax(expression), atStatementBoundary);
             case BoundFunctionExpression function when capabilities?.AllowsFunctionValues == true &&
                 function.Symbol is SourceLambdaSymbol { IsAsync: false, IsIterator: false, IsExpressionTreeLambda: false, IsGenericMethod: false } lambda &&
                 (lambda.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericFunctionCaptures) &&
