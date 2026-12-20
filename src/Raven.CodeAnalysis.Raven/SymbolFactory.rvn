@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// Publishes one binding result per declaration, including absent symbols.
+internal class SymbolFactory {
+    private readonly field _cache = ConcurrentDictionary<DeclKey, Lazy<Symbol?>>()
+
+    func GetOrCreate(key: DeclKey, binder: Binder, node: SyntaxNode) -> Symbol? =>
+        _cache.GetOrAdd(key, static func(_, state) =>
+            Lazy<Symbol?>(func() => state.Binder.BindDeclaredSymbol(state.Node)),
+            (Binder: binder, Node: node)).Value
+}
+
+public open partial class Compilation {
+    internal val SymbolFactory: SymbolFactory { get; } = Raven.CodeAnalysis.SymbolFactory()
+}

@@ -414,10 +414,17 @@ the diagnostic when diagnostics are subsequently requested. This validation
 does not change the emitted input parameter list or add runtime mismatch checks.
 
 `GetSymbolInfo` retrieves the symbol associated with a syntax node by binding the
-node (or using cached results). For declarations, `GetDeclaredSymbol` resolves
-keys from the declaration table and uses the symbol factory to return the
-canonical symbol. `GetTypeInfo` has overloads for expressions and type syntax,
-returning both the inferred and converted types when available.【F:src/Raven.CodeAnalysis/SemanticModel.cs†L47-L143】
+node (or using cached results). For declarations, `GetDeclaredSymbol` first consults
+available source symbols. Property and event lookup prefers a matching
+syntax tree and span. Both `set` and `init` resolve to the property's
+`SetMethod`, with `MethodKind.InitOnly` distinguishing an initializer.
+Method lookup prefers a completed signature over a matching provisional one.
+
+When lookup reaches the declaration table, the symbol factory publishes
+one binding result per declaration key within a compilation. Concurrent
+queries share that result even when the binder returns no symbol.
+`GetTypeInfo` has overloads for expressions and type syntax, returning both
+the inferred and converted types when available.
 
 Within one compilation, querying a declared constructor, operator or conversion
 parameter returns the parameter owned by its method. Its default value and type

@@ -5,98 +5,65 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class DeclaredSymbolLookup
+internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
 {
-    private readonly SemanticModel _semanticModel;
-
-    public DeclaredSymbolLookup(SemanticModel semanticModel)
+    private SyntaxNode ResolveMacroDeclaration(SyntaxNode node)
     {
-        _semanticModel = semanticModel;
+        if (semanticModel.TryGetMacroReplacementSyntax(node, out var replacement))
+            node = replacement;
+
+        return node is BaseTypeDeclarationSyntax generated &&
+            semanticModel.TryGetMacroContainingTypeSyntax(generated, out var owner) ? owner : node;
     }
 
     public Symbol? Lookup(SyntaxNode node)
     {
-        if (_semanticModel.TryGetMacroReplacementSyntax(node, out var replacementNode))
-            node = replacementNode;
-
-        if (node is BaseTypeDeclarationSyntax generatedContainingType &&
-            _semanticModel.TryGetMacroContainingTypeSyntax(generatedContainingType, out var containingTypeReplacement))
-        {
-            node = containingTypeReplacement;
-        }
+        node = ResolveMacroDeclaration(node);
 
         if (TryLookupKnownDeclaredSymbolFast(node, out var fastSymbol))
             return CompleteKnownDeclaredSymbol(node, fastSymbol);
 
-        if (node is ParameterSyntax fastParameterSyntax &&
-            _semanticModel.TryResolveFunctionExpressionParameterSymbolFast(fastParameterSyntax, out var fastFunctionParameterSymbol) &&
-            fastFunctionParameterSymbol is not null)
+        if (node is ParameterSyntax parameter && LookupParameterFast(parameter) is { } knownParameter)
+            return knownParameter;
+
+        if (RequiresDeclarationBinding(node) && !semanticModel.RootBinderCreated)
         {
-            return fastFunctionParameterSymbol;
-        }
-
-        if (node is ParameterSyntax fastParameterSyntax2 &&
-            TryLookupParameterSymbolFast(fastParameterSyntax2, out var fastParameterSymbol))
-        {
-            return fastParameterSymbol;
-        }
-
-        if (RequiresDeclarationBinding(node) && !_semanticModel.RootBinderCreated)
-        {
-            _semanticModel.EnsureRootBinderCreated();
-
-            if (_semanticModel.TryGetMacroReplacementSyntax(node, out replacementNode))
-                node = replacementNode;
-
-            if (node is BaseTypeDeclarationSyntax reboundGeneratedContainingType &&
-                _semanticModel.TryGetMacroContainingTypeSyntax(reboundGeneratedContainingType, out containingTypeReplacement))
-            {
-                node = containingTypeReplacement;
-            }
+            semanticModel.EnsureRootBinderCreated();
+            node = ResolveMacroDeclaration(node);
         }
 
         if (node is MethodDeclarationSyntax methodDeclarationWithReturnType &&
             methodDeclarationWithReturnType.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword) &&
             methodDeclarationWithReturnType.ReturnType?.Type is { } methodReturnTypeSyntax)
         {
-            _ = _semanticModel.GetTypeInfo(methodReturnTypeSyntax);
+            _ = semanticModel.GetTypeInfo(methodReturnTypeSyntax);
         }
 
         if (TryLookupKnownDeclaredSymbolFast(node, out fastSymbol))
             return CompleteKnownDeclaredSymbol(node, fastSymbol);
 
-        if (!_semanticModel.DeclarationsComplete)
-            _semanticModel.EnsureDeclarations();
+        if (!semanticModel.DeclarationsComplete)
+            semanticModel.EnsureDeclarations();
 
         if (TryLookupKnownDeclaredSymbolFast(node, out fastSymbol))
             return CompleteKnownDeclaredSymbol(node, fastSymbol);
 
-        if (node is ParameterSyntax declaredParameterSyntax &&
-            _semanticModel.TryResolveFunctionExpressionParameterSymbolFast(declaredParameterSyntax, out var declaredFunctionParameterSymbol) &&
-            declaredFunctionParameterSymbol is not null)
-        {
-            return declaredFunctionParameterSymbol;
-        }
-
-        if (node is ParameterSyntax declaredParameterSyntax2 &&
-            TryLookupParameterSymbolFast(declaredParameterSyntax2, out var declaredParameterSymbol))
-        {
-            return declaredParameterSymbol;
-        }
+        if (node is ParameterSyntax declaredParameter && LookupParameterFast(declaredParameter) is { } resolvedParameter)
+            return resolvedParameter;
 
         if (node is MethodDeclarationSyntax methodSyntaxFromBody)
         {
             if (methodSyntaxFromBody.Body is not null &&
-                _semanticModel.GetBinder(methodSyntaxFromBody.Body).ContainingSymbol is MethodSymbol methodFromBodyBinder)
+                semanticModel.GetBinder(methodSyntaxFromBody.Body).ContainingSymbol is MethodSymbol methodFromBodyBinder)
             {
-                _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodSyntaxFromBody, methodFromBodyBinder);
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodSyntaxFromBody, methodFromBodyBinder);
                 return methodFromBodyBinder;
             }
 
             if (methodSyntaxFromBody.ExpressionBody is not null &&
-                _semanticModel.GetBinder(methodSyntaxFromBody.ExpressionBody.Expression).ContainingSymbol is MethodSymbol methodFromExpressionBodyBinder)
+                semanticModel.GetBinder(methodSyntaxFromBody.ExpressionBody.Expression).ContainingSymbol is MethodSymbol methodFromExpressionBodyBinder)
             {
-                _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodSyntaxFromBody, methodFromExpressionBodyBinder);
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodSyntaxFromBody, methodFromExpressionBodyBinder);
                 return methodFromExpressionBodyBinder;
             }
         }
@@ -105,167 +72,112 @@ internal sealed class DeclaredSymbolLookup
             methodDeclarationByContainingType.Parent is TypeDeclarationSyntax containingTypeSyntax &&
             LookupMethodByContainingType(methodDeclarationByContainingType, containingTypeSyntax) is { } methodFromContainingType)
         {
-            _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclarationByContainingType, methodFromContainingType);
+            semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclarationByContainingType, methodFromContainingType);
             return methodFromContainingType;
         }
 
         if (node is CaseDeclarationSyntax caseClause &&
-            _semanticModel.TryGetUnionCaseSymbol(caseClause, out var caseSymbol))
+            semanticModel.TryGetUnionCaseSymbol(caseClause, out var caseSymbol))
         {
             return caseSymbol;
         }
 
         if (node is TypeDeclarationSyntax typeDeclaration &&
-            _semanticModel.TryGetClassSymbol(typeDeclaration, out var typeSymbol))
+            semanticModel.TryGetClassSymbol(typeDeclaration, out var typeSymbol))
         {
             return typeSymbol;
         }
 
         if (node is UnionDeclarationSyntax unionDeclaration &&
-            _semanticModel.TryGetUnionSymbol(unionDeclaration, out var unionSymbol))
+            semanticModel.TryGetUnionSymbol(unionDeclaration, out var unionSymbol))
         {
             return unionSymbol;
         }
 
         if (node is MethodDeclarationSyntax methodDeclaration &&
-            _semanticModel.TryGetMethodSymbol(methodDeclaration, out var declaredMethod))
+            semanticModel.TryGetMethodSymbol(methodDeclaration, out var declaredMethod))
         {
-            _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclaration, declaredMethod);
+            semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclaration, declaredMethod);
             return declaredMethod;
         }
 
         if (node is ConstructorDeclarationSyntax constructorDeclaration &&
-            _semanticModel.TryGetMethodSymbol(constructorDeclaration, out var declaredConstructor))
+            semanticModel.TryGetMethodSymbol(constructorDeclaration, out var declaredConstructor))
         {
             return declaredConstructor;
         }
 
         if (node is ParameterlessConstructorDeclarationSyntax parameterlessConstructorDeclaration &&
-            _semanticModel.TryGetMethodSymbol(parameterlessConstructorDeclaration, out var declaredParameterlessConstructor))
+            semanticModel.TryGetMethodSymbol(parameterlessConstructorDeclaration, out var declaredParameterlessConstructor))
         {
             return declaredParameterlessConstructor;
         }
 
         if (node is PropertyDeclarationSyntax declaredPropertyDeclaration &&
-            _semanticModel.TryGetPropertySymbol(declaredPropertyDeclaration, out var declaredProperty))
+            semanticModel.TryGetPropertySymbol(declaredPropertyDeclaration, out var declaredProperty))
         {
             return declaredProperty;
         }
 
         if (node is PropertyDeclarationSyntax propertyDeclaration &&
             propertyDeclaration.Parent is TypeDeclarationSyntax propertyContainingType &&
-            _semanticModel.GetDeclaredSymbol(propertyContainingType) is NamedTypeSymbol propertyOwner)
+            semanticModel.GetDeclaredSymbol(propertyContainingType) is NamedTypeSymbol propertyOwner)
         {
-            var identifierToken = propertyDeclaration.ExplicitInterfaceSpecifier is null
-                ? propertyDeclaration.Identifier
-                : propertyDeclaration.ExplicitInterfaceSpecifier.Identifier;
-
-            var targetTree = propertyDeclaration.SyntaxTree;
-            var targetSpan = propertyDeclaration.Span;
-
-            var exactProperty = propertyOwner
-                .GetMembers(identifierToken.ValueText)
-                .OfType<PropertySymbol>()
-                .FirstOrDefault(property =>
-                    property.DeclaringSyntaxReferences.Any(reference =>
-                        reference.SyntaxTree == targetTree &&
-                        reference.Span == targetSpan));
-
-            if (exactProperty is not null)
-                return exactProperty;
-
-            var fallbackProperty = propertyOwner
-                .GetMembers(identifierToken.ValueText)
-                .OfType<PropertySymbol>()
-                .FirstOrDefault();
-
-            if (fallbackProperty is not null)
-                return fallbackProperty;
+            var name = propertyDeclaration.ExplicitInterfaceSpecifier?.Identifier ?? propertyDeclaration.Identifier;
+            if (LookupMember<PropertySymbol>(propertyOwner, name.ValueText, propertyDeclaration) is { } property)
+                return property;
         }
 
         if (node is EventDeclarationSyntax eventDeclaration &&
             eventDeclaration.Parent is TypeDeclarationSyntax eventContainingType &&
-            _semanticModel.GetDeclaredSymbol(eventContainingType) is NamedTypeSymbol eventOwner)
+            semanticModel.GetDeclaredSymbol(eventContainingType) is NamedTypeSymbol eventOwner &&
+            LookupEvent(eventOwner, eventDeclaration) is { } declaredEvent)
         {
-            var identifierToken = eventDeclaration.ExplicitInterfaceSpecifier is null
-                ? eventDeclaration.Identifier
-                : eventDeclaration.ExplicitInterfaceSpecifier.Identifier;
-
-            var targetTree = eventDeclaration.SyntaxTree;
-            var targetSpan = eventDeclaration.Span;
-
-            var exactEvent = eventOwner
-                .GetMembers(identifierToken.ValueText)
-                .OfType<EventSymbol>()
-                .FirstOrDefault(@event =>
-                    @event.DeclaringSyntaxReferences.Any(reference =>
-                        reference.SyntaxTree == targetTree &&
-                        reference.Span == targetSpan));
-
-            if (exactEvent is not null)
-                return exactEvent;
-
-            var fallbackEvent = eventOwner
-                .GetMembers(identifierToken.ValueText)
-                .OfType<EventSymbol>()
-                .FirstOrDefault();
-
-            if (fallbackEvent is not null)
-                return fallbackEvent;
+            return declaredEvent;
         }
 
         if (node is ParameterSyntax parameterSyntax &&
             parameterSyntax.Parent?.Parent is TypeDeclarationSyntax parameterContainingType &&
-            _semanticModel.GetDeclaredSymbol(parameterContainingType) is NamedTypeSymbol containingType)
+            semanticModel.GetDeclaredSymbol(parameterContainingType) is NamedTypeSymbol containingType)
         {
-            var parameterSymbol = containingType
-                .GetMembers(".ctor")
-                .OfType<MethodSymbol>()
-                .SelectMany(method => method.Parameters)
-                .FirstOrDefault(parameter => parameter.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == parameterSyntax.SyntaxTree &&
-                    reference.Span == parameterSyntax.Span));
-
+            var parameterSymbol = LookupConstructorParameter(containingType, parameterSyntax);
             if (parameterSymbol is not null)
                 return parameterSymbol;
         }
 
         if (node is ParameterSyntax lambdaParameterSyntax &&
-            lambdaParameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault() is { } functionExpression)
+            lambdaParameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().Any())
         {
-            var contextualParameterSymbol = _semanticModel.GetFunctionExpressionParameterSymbolForDeclaredLookup(lambdaParameterSyntax);
+            var contextualParameterSymbol = semanticModel.GetFunctionExpressionParameterSymbolForDeclaredLookup(lambdaParameterSyntax);
             if (contextualParameterSymbol is not null)
                 return contextualParameterSymbol;
         }
 
         if (node is VariableDeclaratorSyntax variableDeclarator &&
-            _semanticModel.TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var availableLocalSymbol, allowErrorType: true))
+            semanticModel.TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var availableLocalSymbol, allowErrorType: true))
         {
             return availableLocalSymbol;
         }
 
         if (node is FunctionExpressionSyntax functionExpressionSyntax &&
-            _semanticModel.TryGetFunctionExpressionSymbol(functionExpressionSyntax, out var functionExpressionSymbol))
+            semanticModel.TryGetFunctionExpressionSymbol(functionExpressionSyntax, out var functionExpressionSymbol))
         {
             return functionExpressionSymbol;
         }
 
-        if (!_semanticModel.RootBinderCreated)
-            _semanticModel.EnsureRootBinderCreated();
+        if (!semanticModel.RootBinderCreated)
+            semanticModel.EnsureRootBinderCreated();
 
-        var binder = _semanticModel.GetBinder(node);
+        var binder = semanticModel.GetBinder(node);
 
-        if (_semanticModel.Compilation.DeclarationTable.TryGetDeclKey(node, out var key))
+        if (semanticModel.Compilation.DeclarationTable.TryGetDeclKey(node, out var key))
         {
-            var declared = _semanticModel.Compilation.SymbolFactory.GetOrCreate(key, () =>
-            {
-                return (SymbolBase)binder.BindDeclaredSymbol(node)!;
-            });
+            var declared = semanticModel.Compilation.SymbolFactory.GetOrCreate(key, binder, node);
 
             if (node is MethodDeclarationSyntax methodDeclarationFromKey &&
                 declared is MethodSymbol methodSymbol)
             {
-                _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclarationFromKey, methodSymbol);
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclarationFromKey, methodSymbol);
             }
 
             return declared;
@@ -280,75 +192,52 @@ internal sealed class DeclaredSymbolLookup
             symbol is MethodSymbol methodSymbol &&
             methodDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword))
         {
-            _semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclaration, methodSymbol);
+            semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDeclaration, methodSymbol);
         }
 
         return symbol;
     }
 
-    private bool TryLookupParameterSymbolFast(ParameterSyntax parameterSyntax, out Symbol? symbol)
+    private static ParameterSymbol? LookupConstructorParameter(NamedTypeSymbol containingType, ParameterSyntax syntax)
     {
-        symbol = null;
-
-        if (parameterSyntax.Parent?.Parent is TypeDeclarationSyntax parameterContainingType &&
-            TryLookupKnownDeclaredSymbolFast(parameterContainingType, out var containingTypeSymbol) &&
-            containingTypeSymbol is NamedTypeSymbol containingType)
+        foreach (var member in containingType.GetMembers(".ctor"))
         {
-            symbol = containingType
-                .GetMembers(".ctor")
-                .OfType<MethodSymbol>()
-                .SelectMany(method => method.Parameters)
-                .FirstOrDefault(parameter => SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return symbol is not null;
+            if (member is not MethodSymbol constructor)
+                continue;
+
+            foreach (var parameter in constructor.Parameters)
+                if (SymbolDeclarationUtilities.HasDeclaringSpan(parameter, syntax))
+                    return parameter;
         }
 
-        if (parameterSyntax.Parent?.Parent is MethodDeclarationSyntax methodDeclaration &&
-            TryLookupKnownDeclaredSymbolFast(methodDeclaration, out var methodSymbol) &&
-            methodSymbol is MethodSymbol method)
+        return null;
+    }
+
+    private Symbol? LookupParameterFast(ParameterSyntax syntax)
+    {
+        if (semanticModel.TryResolveFunctionExpressionParameterSymbolFast(syntax, out var lambdaParameter) &&
+            lambdaParameter is not null)
+            return lambdaParameter;
+
+        var owner = syntax.Parent?.Parent;
+        if (owner is not (TypeDeclarationSyntax or MethodDeclarationSyntax or CaseDeclarationSyntax
+            or FunctionStatementSyntax or MacroDeclarationSyntax))
+            return null;
+
+        if (!TryLookupKnownDeclaredSymbolFast(owner, out var symbol) &&
+            owner is FunctionStatementSyntax or MacroDeclarationSyntax)
+            symbol = semanticModel.GetDeclaredSymbol(owner);
+
+        if (owner is CaseDeclarationSyntax && symbol is UnionCaseTypeSymbol unionCase)
+            return unionCase.ConstructorParameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax));
+
+        return symbol switch
         {
-            symbol = method.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return symbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is CaseDeclarationSyntax caseDeclaration &&
-            TryLookupKnownDeclaredSymbolFast(caseDeclaration, out var caseSymbol) &&
-            caseSymbol is UnionCaseTypeSymbol unionCase)
-        {
-            symbol = unionCase.ConstructorParameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return symbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is FunctionStatementSyntax functionStatement)
-        {
-            var function = TryLookupKnownDeclaredSymbolFast(functionStatement, out var functionSymbol)
-                ? functionSymbol as MethodSymbol
-                : _semanticModel.GetDeclaredSymbol(functionStatement) as MethodSymbol;
-
-            if (function is null)
-                return false;
-
-            symbol = function.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return symbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is MacroDeclarationSyntax macroDeclaration)
-        {
-            var macro = TryLookupKnownDeclaredSymbolFast(macroDeclaration, out var macroSymbol)
-                ? macroSymbol as MacroDeclarationSymbol
-                : _semanticModel.GetDeclaredSymbol(macroDeclaration) as MacroDeclarationSymbol;
-
-            if (macro is null)
-                return false;
-
-            symbol = macro.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return symbol is not null;
-        }
-
-        return false;
+            NamedTypeSymbol type => LookupConstructorParameter(type, syntax),
+            MethodSymbol method => method.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax)),
+            MacroDeclarationSymbol macro => macro.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax)),
+            _ => null
+        };
     }
 
     private bool TryLookupKnownDeclaredSymbolFast(SyntaxNode node, out Symbol? symbol)
@@ -356,50 +245,50 @@ internal sealed class DeclaredSymbolLookup
         switch (node)
         {
             case CaseDeclarationSyntax caseClause when
-                _semanticModel.TryGetUnionCaseSymbol(caseClause, out var caseSymbol) &&
+                semanticModel.TryGetUnionCaseSymbol(caseClause, out var caseSymbol) &&
                 IsCurrentDeclarationSymbol(caseClause, caseSymbol):
                 symbol = caseSymbol;
                 return true;
 
             case TypeDeclarationSyntax typeDeclaration when
-                _semanticModel.TryGetClassSymbol(typeDeclaration, out var typeSymbol) &&
+                semanticModel.TryGetClassSymbol(typeDeclaration, out var typeSymbol) &&
                 IsCurrentDeclarationSymbol(typeDeclaration, typeSymbol):
                 symbol = typeSymbol;
                 return true;
 
             case UnionDeclarationSyntax unionDeclaration when
-                _semanticModel.TryGetUnionSymbol(unionDeclaration, out var unionSymbol) &&
+                semanticModel.TryGetUnionSymbol(unionDeclaration, out var unionSymbol) &&
                 IsCurrentDeclarationSymbol(unionDeclaration, unionSymbol):
                 symbol = unionSymbol;
                 return true;
 
             case MethodDeclarationSyntax methodDeclaration when
-                _semanticModel.TryGetMethodSymbol(methodDeclaration, out var methodSymbol) &&
+                semanticModel.TryGetMethodSymbol(methodDeclaration, out var methodSymbol) &&
                 IsCurrentDeclarationSymbol(methodDeclaration, methodSymbol):
                 symbol = methodSymbol;
                 return true;
 
             case FunctionStatementSyntax functionStatement when
-                _semanticModel.TryGetMethodSymbol(functionStatement, out var functionSymbol) &&
+                semanticModel.TryGetMethodSymbol(functionStatement, out var functionSymbol) &&
                 IsCurrentDeclarationSymbol(functionStatement, functionSymbol) &&
                 functionSymbol is not SourceMethodSymbol { IsSignatureSkeleton: true }:
                 symbol = functionSymbol;
                 return true;
 
             case MacroDeclarationSyntax macroDeclaration when
-                _semanticModel.TryGetMacroSymbol(macroDeclaration, out var macroSymbol) &&
+                semanticModel.TryGetMacroSymbol(macroDeclaration, out var macroSymbol) &&
                 IsCurrentDeclarationSymbol(macroDeclaration, macroSymbol):
                 symbol = macroSymbol;
                 return true;
 
             case PropertyDeclarationSyntax propertyDeclaration when
-                _semanticModel.TryGetPropertySymbol(propertyDeclaration, out var propertySymbol) &&
+                semanticModel.TryGetPropertySymbol(propertyDeclaration, out var propertySymbol) &&
                 IsCurrentDeclarationSymbol(propertyDeclaration, propertySymbol):
                 symbol = propertySymbol;
                 return true;
 
             case EventDeclarationSyntax eventDeclaration when
-                _semanticModel.TryGetEventSymbol(eventDeclaration, out var eventSymbol) &&
+                semanticModel.TryGetEventSymbol(eventDeclaration, out var eventSymbol) &&
                 IsCurrentDeclarationSymbol(eventDeclaration, eventSymbol):
                 symbol = eventSymbol;
                 return true;
@@ -431,20 +320,28 @@ internal sealed class DeclaredSymbolLookup
             return false;
         }
 
-        var identifierToken = eventDeclaration.ExplicitInterfaceSpecifier is null
-            ? eventDeclaration.Identifier
-            : eventDeclaration.ExplicitInterfaceSpecifier.Identifier;
-
-        eventSymbol = containingType
-            .GetMembers(identifierToken.ValueText)
-            .OfType<EventSymbol>()
-            .FirstOrDefault(@event => SymbolDeclarationUtilities.HasDeclaringSpan(@event, eventDeclaration))
-            ?? containingType
-                .GetMembers(identifierToken.ValueText)
-                .OfType<EventSymbol>()
-                .FirstOrDefault();
-
+        eventSymbol = LookupEvent(containingType, eventDeclaration);
         return eventSymbol is not null;
+    }
+
+    private static EventSymbol? LookupEvent(NamedTypeSymbol owner, EventDeclarationSyntax declaration)
+    {
+        var name = declaration.ExplicitInterfaceSpecifier?.Identifier ?? declaration.Identifier;
+        return LookupMember<EventSymbol>(owner, name.ValueText, declaration);
+    }
+
+    private static T? LookupMember<T>(NamedTypeSymbol owner, string name, SyntaxNode declaration) where T : class, Symbol
+    {
+        T? fallback = null;
+        foreach (var member in owner.GetMembers(name))
+        {
+            if (member is not T candidate)
+                continue;
+            if (SymbolDeclarationUtilities.HasDeclaringSpan(candidate, declaration))
+                return candidate;
+            fallback ??= candidate;
+        }
+        return fallback;
     }
 
     private bool TryLookupAccessorSymbolFast(
@@ -487,7 +384,8 @@ internal sealed class DeclaredSymbolLookup
            node is ParameterSyntax { Parent.Parent: CaseDeclarationSyntax };
 
     private static bool IsSetAccessor(AccessorDeclarationSyntax accessor)
-        => accessor.Kind == SyntaxKind.SetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.SetKeyword;
+        => accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration ||
+           accessor.Keyword.Kind is SyntaxKind.SetKeyword or SyntaxKind.InitKeyword;
 
     private static bool IsAddAccessor(AccessorDeclarationSyntax accessor)
         => accessor.Kind == SyntaxKind.AddAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.AddKeyword;
@@ -499,29 +397,23 @@ internal sealed class DeclaredSymbolLookup
         MethodDeclarationSyntax methodDeclaration,
         TypeDeclarationSyntax containingTypeSyntax)
     {
-        if (_semanticModel.GetDeclaredSymbol(containingTypeSyntax) is not NamedTypeSymbol containingType)
+        if (semanticModel.GetDeclaredSymbol(containingTypeSyntax) is not NamedTypeSymbol containingType)
             return null;
 
-        var targetSpan = methodDeclaration.Span;
-        var targetTree = methodDeclaration.SyntaxTree;
         var parameterCount = methodDeclaration.ParameterList?.Parameters.Count ?? 0;
         var arity = methodDeclaration.TypeParameterList?.Parameters.Count ?? 0;
+        MethodSymbol? skeleton = null;
+        foreach (var member in containingType.GetMembers(methodDeclaration.Identifier.ValueText))
+        {
+            if (member is not MethodSymbol method || method.Parameters.Length != parameterCount ||
+                method.Arity != arity || !SymbolDeclarationUtilities.HasDeclaringSpan(method, methodDeclaration))
+                continue;
 
-        var exact = containingType
-            .GetMembers(methodDeclaration.Identifier.ValueText)
-            .OfType<MethodSymbol>()
-            .OrderBy(static method => method is SourceMethodSymbol { IsSignatureSkeleton: true } ? 1 : 0)
-            .FirstOrDefault(method =>
-                method.Parameters.Length == parameterCount &&
-                method.Arity == arity &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan));
-
-        if (exact is not null)
-            return exact;
-
-        return null;
+            if (method is not SourceMethodSymbol { IsSignatureSkeleton: true })
+                return method;
+            skeleton ??= method;
+        }
+        return skeleton;
     }
 
     private static bool IsCurrentDeclarationSymbol(SyntaxNode declaration, Symbol? symbol)
@@ -532,36 +424,6 @@ internal sealed class DeclaredSymbolLookup
             return true;
         }
 
-        return sourceSymbol.DeclaringSyntaxReferences.Any(reference =>
-            reference.SyntaxTree == declaration.SyntaxTree &&
-            reference.Span == declaration.Span);
-    }
-
-    private static bool TryGetLambdaParameterIndex(
-        FunctionExpressionSyntax functionExpression,
-        ParameterSyntax parameterSyntax,
-        out int parameterIndex)
-    {
-        switch (functionExpression)
-        {
-            case ParenthesizedFunctionExpressionSyntax parenthesized:
-                for (var i = 0; i < parenthesized.ParameterList.Parameters.Count; i++)
-                {
-                    if (ReferenceEquals(parenthesized.ParameterList.Parameters[i], parameterSyntax))
-                    {
-                        parameterIndex = i;
-                        return true;
-                    }
-                }
-
-                break;
-
-            case SimpleFunctionExpressionSyntax simple when ReferenceEquals(simple.Parameter, parameterSyntax):
-                parameterIndex = 0;
-                return true;
-        }
-
-        parameterIndex = -1;
-        return false;
+        return SymbolDeclarationUtilities.HasDeclaringSpan(sourceSymbol, declaration);
     }
 }

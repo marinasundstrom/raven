@@ -1,18 +1,17 @@
 using System;
 using System.Collections.Concurrent;
 
-using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-/// <summary>
-/// Central cache for symbols keyed by <see cref="DeclKey"/>.
-/// </summary>
+/// <summary>Publishes one binding result per declaration, including absent symbols.</summary>
 internal sealed class SymbolFactory
 {
-    private readonly ConcurrentDictionary<DeclKey, Lazy<SymbolBase>> _cache = new();
+    private readonly ConcurrentDictionary<DeclKey, Lazy<Symbol?>> _cache = new();
 
-    public TSymbol GetOrCreate<TSymbol>(DeclKey key, Func<TSymbol> build)
-        where TSymbol : SymbolBase
-        => (TSymbol)_cache.GetOrAdd(key, _ => new Lazy<SymbolBase>(() => build(), true)).Value;
+    public Symbol? GetOrCreate(DeclKey key, Binder binder, SyntaxNode node)
+        => _cache.GetOrAdd(key, static (_, state) =>
+            new Lazy<Symbol?>(() => state.Binder.BindDeclaredSymbol(state.Node)),
+            (Binder: binder, Node: node)).Value;
 }

@@ -1,0 +1,306 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
+    private func ResolveMacroDeclaration(node: SyntaxNode) -> SyntaxNode {
+        let target = if semanticModel.TryGetMacroReplacementSyntax(node, out let replacement) && replacement is SyntaxNode mapped {
+            mapped
+        } else {
+            node
+        }
+        if target is BaseTypeDeclarationSyntax generated &&
+            semanticModel.TryGetMacroContainingTypeSyntax(generated, out let owner) && owner is BaseTypeDeclarationSyntax containingType {
+            return containingType
+        }
+        return target
+    }
+
+    func Lookup(syntax: SyntaxNode) -> Symbol? {
+        var node = ResolveMacroDeclaration(syntax)
+        if let known: Symbol = LookupKnownDeclaredSymbolFast(node) {
+            return CompleteKnownDeclaredSymbol(node, known)
+        }
+        if node is ParameterSyntax parameter && LookupParameterFast(parameter) is Symbol knownParameter {
+            return knownParameter
+        }
+
+        if RequiresDeclarationBinding(node) && !semanticModel.RootBinderCreated {
+            semanticModel.EnsureRootBinderCreated()
+            node = ResolveMacroDeclaration(node)
+        }
+
+        if node is MethodDeclarationSyntax method &&
+            method.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.AsyncKeyword) &&
+            method.ReturnType?.Type is TypeSyntax returnType {
+            semanticModel.GetTypeInfo(returnType)
+        }
+
+        if let bound: Symbol = LookupKnownDeclaredSymbolFast(node) {
+            return CompleteKnownDeclaredSymbol(node, bound)
+        }
+
+        if !semanticModel.DeclarationsComplete {
+            semanticModel.EnsureDeclarations()
+        }
+        if let declared: Symbol = LookupKnownDeclaredSymbolFast(node) {
+            return CompleteKnownDeclaredSymbol(node, declared)
+        }
+        if node is ParameterSyntax declaredParameter && LookupParameterFast(declaredParameter) is Symbol resolved {
+            return resolved
+        }
+
+        if node is MethodDeclarationSyntax declaration {
+            if declaration.Body is {} body && semanticModel.GetBinder(body).ContainingSymbol is MethodSymbol fromBody {
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(declaration, fromBody)
+                return fromBody
+            }
+            if declaration.ExpressionBody is {} arrow &&
+                semanticModel.GetBinder(arrow.Expression).ContainingSymbol is MethodSymbol fromExpression {
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(declaration, fromExpression)
+                return fromExpression
+            }
+            if declaration.Parent is TypeDeclarationSyntax parent &&
+                LookupMethodByContainingType(declaration, parent) is MethodSymbol fromOwner {
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(declaration, fromOwner)
+                return fromOwner
+            }
+        }
+
+        node match {
+            CaseDeclarationSyntax clause when semanticModel.TryGetUnionCaseSymbol(clause, out let caseSymbol) => {
+                return caseSymbol
+            }
+            TypeDeclarationSyntax type when semanticModel.TryGetClassSymbol(type, out let typeSymbol) => {
+                return typeSymbol
+            }
+            UnionDeclarationSyntax unionDecl when semanticModel.TryGetUnionSymbol(unionDecl, out let unionSymbol) => {
+                return unionSymbol
+            }
+            MethodDeclarationSyntax methodDecl when semanticModel.TryGetMethodSymbol(methodDecl, out let declaredMethod) => {
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(methodDecl, declaredMethod)
+                return declaredMethod
+            }
+            ConstructorDeclarationSyntax ctor when semanticModel.TryGetMethodSymbol(ctor, out let constructor) => {
+                return constructor
+            }
+            ParameterlessConstructorDeclarationSyntax initDecl when semanticModel.TryGetMethodSymbol(initDecl, out let initializer) => {
+                return initializer
+            }
+            PropertyDeclarationSyntax property => {
+                if semanticModel.TryGetPropertySymbol(property, out let propertySymbol) {
+                    return propertySymbol
+                }
+                if property.Parent is TypeDeclarationSyntax propertyType &&
+                    semanticModel.GetDeclaredSymbol(propertyType) is NamedTypeSymbol propertyOwner {
+                    let name = property.ExplicitInterfaceSpecifier?.Identifier ?? property.Identifier
+                    if let candidate: PropertySymbol = LookupMember<PropertySymbol>(propertyOwner, name.ValueText, property) {
+                        return candidate
+                    }
+                }
+            }
+            EventDeclarationSyntax evt => {
+                if evt.Parent is TypeDeclarationSyntax eventType &&
+                    semanticModel.GetDeclaredSymbol(eventType) is NamedTypeSymbol eventOwner &&
+                    LookupEvent(eventOwner, evt) is EventSymbol eventSymbol {
+                    return eventSymbol
+                }
+            }
+            ParameterSyntax param => {
+                if param.Parent?.Parent is TypeDeclarationSyntax typeOwner &&
+                    semanticModel.GetDeclaredSymbol(typeOwner) is NamedTypeSymbol containingType &&
+                    LookupConstructorParameter(containingType, param) is ParameterSymbol value {
+                    return value
+                }
+                if param.Ancestors().OfType<FunctionExpressionSyntax>().Any() &&
+                    semanticModel.GetFunctionExpressionParameterSymbolForDeclaredLookup(param) is ParameterSymbol contextual {
+                    return contextual
+                }
+            }
+            VariableDeclaratorSyntax variable when semanticModel.TryGetAvailableLocalDeclarationSymbol(variable, out let local, allowErrorType: true) => {
+                return local
+            }
+            FunctionExpressionSyntax expression when semanticModel.TryGetFunctionExpressionSymbol(expression, out let lambda) => {
+                return lambda
+            }
+            _ => {}
+        }
+
+        if !semanticModel.RootBinderCreated {
+            semanticModel.EnsureRootBinderCreated()
+        }
+        let binder = semanticModel.GetBinder(node)
+        if semanticModel.Compilation.DeclarationTable.TryGetDeclKey(node, out let key) && key is DeclKey identity {
+            let symbol = semanticModel.Compilation.SymbolFactory.GetOrCreate(identity, binder, node)
+            if node is MethodDeclarationSyntax syntaxMethod && symbol is MethodSymbol methodSymbol {
+                semanticModel.EnsureAsyncLoweredForDeclaredMethod(syntaxMethod, methodSymbol)
+            }
+            return symbol
+        }
+        return binder.BindDeclaredSymbol(node)
+    }
+
+    private func CompleteKnownDeclaredSymbol(node: SyntaxNode, symbol: Symbol) -> Symbol {
+        if node is MethodDeclarationSyntax declaration && symbol is MethodSymbol method &&
+            declaration.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.AsyncKeyword) {
+            semanticModel.EnsureAsyncLoweredForDeclaredMethod(declaration, method)
+        }
+        return symbol
+    }
+
+    private static func LookupConstructorParameter(containingType: NamedTypeSymbol, syntax: ParameterSyntax) -> ParameterSymbol? {
+        for member in containingType.GetMembers(".ctor") {
+            let ctor: MethodSymbol = member else {
+                continue
+            }
+            for parameter in ctor.Parameters {
+                if SymbolDeclarationUtilities.HasDeclaringSpan(parameter, syntax) {
+                    return parameter
+                }
+            }
+        }
+        return null
+    }
+
+    private func LookupParameterFast(syntax: ParameterSyntax) -> Symbol? {
+        if semanticModel.TryResolveFunctionExpressionParameterSymbolFast(syntax, out let lambdaParameter) &&
+            lambdaParameter is not null {
+            return lambdaParameter
+        }
+
+        let owner: SyntaxNode = syntax.Parent?.Parent else {
+            return null
+        }
+        if owner is not (TypeDeclarationSyntax or MethodDeclarationSyntax or CaseDeclarationSyntax or
+            FunctionStatementSyntax or MacroDeclarationSyntax) {
+            return null
+        }
+
+        var symbol = LookupKnownDeclaredSymbolFast(owner)
+        if symbol is null && owner is (FunctionStatementSyntax or MacroDeclarationSyntax) {
+            symbol = semanticModel.GetDeclaredSymbol(owner)
+        }
+        if owner is CaseDeclarationSyntax && symbol is UnionCaseTypeSymbol unionCase {
+            return unionCase.ConstructorParameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
+        }
+
+        return symbol match {
+            NamedTypeSymbol type => LookupConstructorParameter(type, syntax)
+            MethodSymbol method => method.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
+            MacroDeclarationSymbol macro => macro.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
+            _ => null
+        }
+    }
+
+    private func LookupKnownDeclaredSymbolFast(node: SyntaxNode) -> Symbol? {
+        return node match {
+            CaseDeclarationSyntax clause when semanticModel.TryGetUnionCaseSymbol(clause, out let caseSymbol) &&
+                IsCurrentDeclarationSymbol(clause, caseSymbol) => caseSymbol
+            TypeDeclarationSyntax type when semanticModel.TryGetClassSymbol(type, out let typeSymbol) &&
+                IsCurrentDeclarationSymbol(type, typeSymbol) => typeSymbol
+            UnionDeclarationSyntax unionDecl when semanticModel.TryGetUnionSymbol(unionDecl, out let unionSymbol) &&
+                IsCurrentDeclarationSymbol(unionDecl, unionSymbol) => unionSymbol
+            MethodDeclarationSyntax method when semanticModel.TryGetMethodSymbol(method, out let methodSymbol) &&
+                IsCurrentDeclarationSymbol(method, methodSymbol) => methodSymbol
+            FunctionStatementSyntax function when semanticModel.TryGetMethodSymbol(function, out let functionSymbol) &&
+                IsCurrentDeclarationSymbol(function, functionSymbol) &&
+                functionSymbol is not SourceMethodSymbol { IsSignatureSkeleton: true } => functionSymbol
+            MacroDeclarationSyntax macroDecl when semanticModel.TryGetMacroSymbol(macroDecl, out let macroSymbol) &&
+                IsCurrentDeclarationSymbol(macroDecl, macroSymbol) => macroSymbol
+            PropertyDeclarationSyntax property when semanticModel.TryGetPropertySymbol(property, out let propertySymbol) &&
+                IsCurrentDeclarationSymbol(property, propertySymbol) => propertySymbol
+            EventDeclarationSyntax evt when semanticModel.TryGetEventSymbol(evt, out let eventSymbol) &&
+                IsCurrentDeclarationSymbol(evt, eventSymbol) => eventSymbol
+            EventDeclarationSyntax evt => LookupEventFast(evt)
+            AccessorDeclarationSyntax accessor => LookupAccessorFast(accessor)
+            _ => null
+        }
+    }
+
+    private func LookupEventFast(declaration: EventDeclarationSyntax) -> EventSymbol? {
+        if declaration.Parent is TypeDeclarationSyntax parent && LookupKnownDeclaredSymbolFast(parent) is NamedTypeSymbol owner {
+            return LookupEvent(owner, declaration)
+        }
+        return null
+    }
+
+    private static func LookupEvent(owner: NamedTypeSymbol, declaration: EventDeclarationSyntax) -> EventSymbol? {
+        let name = declaration.ExplicitInterfaceSpecifier?.Identifier ?? declaration.Identifier
+        return LookupMember<EventSymbol>(owner, name.ValueText, declaration)
+    }
+
+    private static func LookupMember<T>(owner: NamedTypeSymbol, name: string, declaration: SyntaxNode) -> T? where T: class, Symbol {
+        var fallback: T? = null
+        for member in owner.GetMembers(name) {
+            let candidate: T = member else {
+                continue
+            }
+            if SymbolDeclarationUtilities.HasDeclaringSpan(candidate, declaration) {
+                return candidate
+            }
+            fallback ??= candidate
+        }
+        return fallback
+    }
+
+    private func LookupAccessorFast(accessor: AccessorDeclarationSyntax) -> MethodSymbol? {
+        if accessor.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is PropertyDeclarationSyntax property &&
+            LookupKnownDeclaredSymbolFast(property) is PropertySymbol owner {
+            if accessor.Kind == SyntaxKind.GetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.GetKeyword {
+                return owner.GetMethod
+            }
+            if accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration ||
+                accessor.Keyword.Kind is SyntaxKind.SetKeyword or SyntaxKind.InitKeyword {
+                return owner.SetMethod
+            }
+            return null
+        }
+
+        if accessor.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is EventDeclarationSyntax evt &&
+            LookupEventFast(evt) is EventSymbol eventSymbol {
+            if accessor.Kind == SyntaxKind.AddAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.AddKeyword {
+                return eventSymbol.AddMethod
+            }
+            if accessor.Kind == SyntaxKind.RemoveAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.RemoveKeyword {
+                return eventSymbol.RemoveMethod
+            }
+        }
+        return null
+    }
+
+    private static func RequiresDeclarationBinding(node: SyntaxNode) -> bool =>
+        node is AccessorDeclarationSyntax || node is ParameterSyntax { Parent.Parent: CaseDeclarationSyntax }
+
+    private func LookupMethodByContainingType(declaration: MethodDeclarationSyntax,
+        containingTypeSyntax: TypeDeclarationSyntax) -> MethodSymbol? {
+        let containingType: NamedTypeSymbol = semanticModel.GetDeclaredSymbol(containingTypeSyntax) else {
+            return null
+        }
+        let parameterCount = declaration.ParameterList?.Parameters.Count ?? 0
+        let arity = declaration.TypeParameterList?.Parameters.Count ?? 0
+        var skeleton: MethodSymbol? = null
+        for member in containingType.GetMembers(declaration.Identifier.ValueText) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.Parameters.Length != parameterCount || method.Arity != arity ||
+                !SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration) {
+                continue
+            }
+            if method is not SourceMethodSymbol { IsSignatureSkeleton: true } {
+                return method
+            }
+            skeleton ??= method
+        }
+        return skeleton
+    }
+
+    private static func IsCurrentDeclarationSymbol(declaration: SyntaxNode, symbol: Symbol?) -> bool {
+        if symbol?.UnderlyingSymbol is not SourceSymbol source || source.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+            return true
+        }
+        return SymbolDeclarationUtilities.HasDeclaringSpan(source, declaration)
+    }
+}

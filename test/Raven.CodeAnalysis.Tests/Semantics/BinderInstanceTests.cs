@@ -15,6 +15,31 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class BinderInstanceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclarationCachePublishesOneResultAcrossConcurrentQueries(bool found)
+    {
+        var factory = new SymbolFactory();
+        var key = new DeclKey(SymbolKind.Type, "Item", 0, null, []);
+        var node = SyntaxFactory.IdentifierName("Item");
+        var expected = found ? Definition("Item", 0) : null;
+        var binder = new DeclarationBinder(expected);
+        Parallel.For(0, 32, _ => Assert.Same(expected, factory.GetOrCreate(key, binder, node)));
+        Assert.Equal(1, binder.Calls);
+    }
+
+    private sealed class DeclarationBinder(Symbol? result) : BaseBinder(null)
+    {
+        public int Calls;
+
+        public override Symbol? BindDeclaredSymbol(SyntaxNode node)
+        {
+            Interlocked.Increment(ref Calls);
+            return result;
+        }
+    }
+
     [Fact]
     public void TypeScopeChecksOwnerAndParametersBeforeLookingUpNestedTypes()
     {

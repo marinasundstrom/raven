@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declared-symbol lookup and the declaration cache (2026-12-20)
+
+Both compilers resolve macro replacements before and after binder creation,
+prefer exact property and event declarations in one member scan and select
+completed method signatures without sorting. The accessor fast path recognizes
+init writers. The factory passes binding state to GetOrAdd so cache hits avoid
+allocating a captured delegate. A missing symbol remains an explicit nullable
+result. Shared tests cover concurrent publication and init accessor identity.
+
+The .NET 11 baseline passed 405 tests. After the generic null-pattern fix,
+C# and the IL-verified hybrid passed identical sets of 494 focused tests,
+36 adjacent emission tests and 7,462 parity cases. The hybrid executed the
+Raven lookup and factory with the C# public semantic model entry point,
+binder services and compilation storage. No native neoCLR execution,
+standalone bootstrap or allocation benchmark was performed.
+
 ## Verify generic null tests during declared-symbol lookup porting (2026-12-20)
 
 The .NET emitter now recognizes a generic slot beneath a nullable reference

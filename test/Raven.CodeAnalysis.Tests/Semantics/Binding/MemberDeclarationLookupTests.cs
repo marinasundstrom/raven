@@ -58,6 +58,18 @@ public sealed class MemberDeclarationLookupTests
     }
 
     [Fact]
+    public void InitAccessorLookupReturnsThePropertyWriter()
+    {
+        var (model, declaration, _) = Bind("class Box { val Value: int { init; } }");
+        var property = Assert.IsType<PropertyDeclarationSyntax>(Assert.Single(declaration.Members));
+        var symbol = Assert.IsAssignableFrom<PropertySymbol>(model.GetDeclaredSymbol(property));
+        var accessor = Assert.Single(property.AccessorList!.Accessors);
+        Assert.Equal(MethodKind.InitOnly, symbol.SetMethod?.MethodKind);
+        Assert.Same(symbol.SetMethod, new DeclaredSymbolLookup(model).Lookup(accessor));
+        Assert.Same(symbol.SetMethod, model.GetDeclaredSymbol(accessor));
+    }
+
+    [Fact]
     public void OverloadsAndAccessorsResolveByDeclaration()
     {
         var (model, declaration, binder) = Bind("""
