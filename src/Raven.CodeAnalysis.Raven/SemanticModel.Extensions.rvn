@@ -35,8 +35,6 @@ public open partial class SemanticModel {
         } else {
             null
         }
-        ReportExternalTypeRedeclaration(parentNamespace, name, location,
-            declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics)
 
         let owner = NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace) ??
             throw InvalidOperationException("Extension declarations require a source namespace.")

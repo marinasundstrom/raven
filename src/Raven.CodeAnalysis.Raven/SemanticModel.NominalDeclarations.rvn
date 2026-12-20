@@ -1,0 +1,162 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareClassSymbol(
+        declaration: TypeDeclarationSyntax,
+        container: NamespaceOrTypeSymbol,
+        objectType: NamedTypeSymbol?,
+        valueType: NamedTypeSymbol? = null
+    ) -> SourceNamedTypeSymbol {
+        let identifier = declaration.Identifier
+        let name = identifier.ValueText
+        let modifiers = declaration.Modifiers
+        let isPartial = modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword)
+        if TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out let declared) &&
+            declared is SourceNamedTypeSymbol reused {
+            return reused
+        }
+
+        let parent = container as NamedTypeSymbol
+        ReportInvalidTypeModifiers(declaration, parent is not null, _declarationDiagnostics)
+        if parent is not null {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics)
+        }
+        ReportRedundantTypeModifiers(declaration, _declarationDiagnostics)
+
+        let kind = if IsStructLikeNominalType(declaration) then TypeKind.Struct else TypeKind.Class
+        let hasSealed = modifiers.Any(static func(m) => m.Kind == SyntaxKind.SealedKeyword)
+        let isStatic = modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+        let isAbstract = isStatic || hasSealed || modifiers.Any(static func(m) => m.Kind == SyntaxKind.AbstractKeyword)
+        let isHierarchy = hasSealed && !isStatic
+        let isSealed = isStatic || (!isAbstract && !modifiers.Any(static func(m) => m.Kind == SyntaxKind.OpenKeyword))
+        let hasPermits = SealedHierarchyBinding.GetPermitsClause(declaration) is not null
+        if parent is null && hasPermits && !hasSealed {
+            DiagnosticBagExtensions.ReportPermitsClauseRequiresSealed(_declarationDiagnostics, identifier.GetLocation())
+        }
+
+        let isRecord = declaration is RecordDeclarationSyntax || modifiers.Any(static func(m) => m.Kind == SyntaxKind.RecordKeyword)
+        let isFileScoped = HasFileScopeModifier(modifiers)
+        let defaultAccessibility = if let enclosing: NamedTypeSymbol = parent {
+            AccessibilityUtilities.GetDefaultTypeAccessibility(enclosing)
+        } else if Compilation.IsSubmission {
+            Accessibility.Public
+        } else {
+            Accessibility.Internal
+        }
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility)
+
+        // Only source declarations compete for a name. Referenced metadata can be shadowed.
+        let owner: NamespaceOrTypeSymbol? = if let ns: NamespaceSymbol = container {
+            NamespaceSymbolExtensions.AsSourceNamespace(ns)
+        } else {
+            parent
+        }
+        let parameters = GetTypeParameterList(declaration)
+        let existing: SourceNamedTypeSymbol? = if let source: NamespaceOrTypeSymbol = owner {
+            FindExistingDeclaredType(source, name, kind, parameters?.Parameters.Count ?? 0)
+        } else {
+            null
+        }
+        let symbol = if let prior: SourceNamedTypeSymbol = existing {
+            let hadPartial = prior.HasPartialModifier
+            let hadNonPartial = prior.HasNonPartialDeclaration
+            if hadPartial != hadNonPartial && isPartial != hadPartial {
+                DiagnosticBagExtensions.ReportPartialTypeDeclarationMissingPartial(_declarationDiagnostics, name, identifier.GetLocation())
+            } else if hadNonPartial && !isPartial {
+                DiagnosticBagExtensions.ReportTypeAlreadyDefined(_declarationDiagnostics, name, identifier.GetLocation())
+            }
+
+            prior.AddDeclaration(declaration.GetLocation(), declaration.GetReference())
+            prior.UpdateDeclarationModifiers(isSealed, isAbstract, isStatic)
+            prior
+        } else {
+            let baseType: NamedTypeSymbol? = if kind != TypeKind.Struct {
+                objectType
+            } else if parent is null {
+                Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType")
+            } else {
+                valueType
+            }
+            SourceNamedTypeSymbol(name, baseType, kind, owner!, parent,
+                (owner as NamespaceSymbol) ?? parent?.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed, isAbstract, isStatic, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name))
+        }
+
+        symbol.RegisterPartialModifier(isPartial)
+        symbol.RegisterRecordModifier(isRecord)
+        if existing is not null {
+            ReportPartialTypeCompatibility(symbol, declaration, accessibility, isFileScoped, _declarationDiagnostics)
+        }
+
+        if isFileScoped {
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath)
+        }
+        if parent is not null && hasPermits && !hasSealed {
+            DiagnosticBagExtensions.ReportPermitsClauseRequiresSealed(_declarationDiagnostics, identifier.GetLocation())
+        }
+        if isHierarchy {
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree?.FilePath ?? string.Empty, hasPermits)
+        }
+        if existing is null {
+            TypeParameterInitializer.InitializeTypeParameters(symbol, parameters, GetConstraintClauses(declaration))
+        }
+
+        RegisterDeclaredTypeSymbol(declaration, symbol)
+        return symbol
+    }
+
+    private func DeclareClassMemberTypes(classDecl: TypeDeclarationSyntax, classSymbol: SourceNamedTypeSymbol) {
+        let objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object")
+        let valueType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType")
+
+        for member in GetEffectiveTypeMembers(classDecl) {
+            member.EffectiveSyntax match {
+                TypeDeclarationSyntax nested when IsNominalTypeDeclaration(nested) => {
+                    let symbol = DeclareClassSymbol(nested, classSymbol, objectType, valueType)
+                    DeclareClassMemberTypes(nested, symbol)
+                }
+                InterfaceDeclarationSyntax nested => DeclareInterfaceSymbol(nested, classSymbol, objectType)
+                EnumDeclarationSyntax nested => DeclareEnumSymbol(nested, classSymbol)
+                UnionDeclarationSyntax nested => DeclareUnionSymbol(nested, classSymbol)
+                DelegateDeclarationSyntax nested => DeclareDelegateSymbol(nested, classSymbol)
+                _ => {}
+            }
+        }
+    }
+
+    private static func ReportRedundantTypeModifiers(declaration: TypeDeclarationSyntax, diagnostics: DiagnosticBag) {
+        if declaration is not (ClassDeclarationSyntax or RecordDeclarationSyntax) {
+            return
+        }
+
+        let modifiers = declaration.Modifiers
+        let abstractModifier = modifiers.FirstOrDefault(static func(m) => m.Kind == SyntaxKind.AbstractKeyword)
+        if abstractModifier.Kind == SyntaxKind.None {
+            return
+        }
+
+        let openModifier = modifiers.FirstOrDefault(static func(m) => m.Kind == SyntaxKind.OpenKeyword)
+        if openModifier.Kind != SyntaxKind.None {
+            diagnostics.ReportOpenModifierRedundantOnAbstractClass(declaration.Identifier.ValueText, openModifier.GetLocation())
+        }
+        if modifiers.Any(static func(m) => m.Kind == SyntaxKind.SealedKeyword) {
+            diagnostics.ReportAbstractModifierRedundantOnSealedClass(declaration.Identifier.ValueText, abstractModifier.GetLocation())
+        }
+    }
+
+    private static func ReportRedundantPublicTypeModifierIfNeeded(declaration: MemberDeclarationSyntax, diagnostics: DiagnosticBag) {
+        for modifier in declaration.Modifiers {
+            if modifier.Kind == SyntaxKind.PublicKeyword {
+                diagnostics.ReportPublicModifierRedundant(modifier.GetLocation())
+                return
+            }
+        }
+    }
+}

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port top-level and nested nominal type declarations (2026-12-20)
+
+Classes, structs and records now share symbol creation and partial declaration
+merging in both sources. Nested declarations retain their own accessibility
+defaults and diagnostic order. Removed empty metadata redeclaration checks.
+Source lookup still owns duplicate diagnostics and allows metadata shadowing.
+
+Four new tests query the second partial declaration first and check nested
+symbol identity, type kind, record status, accessibility and generic parameters.
+They passed on the prior compiler as well as both current implementations.
+C# and the IL-verified Raven semantic model hybrid matched on all 408 focused
+and adjacent cases and 7,494 parity cases on .NET 11. This includes neoCLR
+semantic checks without native runtime execution or a standalone bootstrap.
+
 ## Port abstract and interface implementation checks (2026-12-20)
 
 Ported the missing-member diagnostics, partial override discovery, default

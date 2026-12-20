@@ -978,133 +978,86 @@ public partial class SemanticModel
     }
 
     private SourceNamedTypeSymbol DeclareClassSymbol(
-        TypeDeclarationSyntax classDecl,
-        NamespaceSymbol parentNamespace,
-        NamedTypeSymbol? objectType)
+        TypeDeclarationSyntax declaration,
+        NamespaceOrTypeSymbol container,
+        NamedTypeSymbol? objectType,
+        NamedTypeSymbol? valueType = null)
     {
-        var isPartial = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            classDecl,
-            classDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            classDecl.Identifier.GetLocation(),
-            out var alreadyDeclaredType))
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out var reused))
+            return reused;
+
+        var parent = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parent is not null, _declarationDiagnostics);
+        if (parent is not null)
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
+        ReportRedundantTypeModifiers(declaration, _declarationDiagnostics);
+
+        var kind = IsStructLikeNominalType(declaration) ? TypeKind.Struct : TypeKind.Class;
+        var hasSealed = modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
+        var isStatic = modifiers.Any(static m => m.Kind == SyntaxKind.StaticKeyword);
+        var isAbstract = isStatic || hasSealed || modifiers.Any(static m => m.Kind == SyntaxKind.AbstractKeyword);
+        var isHierarchy = hasSealed && !isStatic;
+        var isSealed = isStatic || (!isAbstract && !modifiers.Any(static m => m.Kind == SyntaxKind.OpenKeyword));
+        var hasPermits = SealedHierarchyBinding.GetPermitsClause(declaration) is not null;
+        if (parent is null && hasPermits && !hasSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+
+        var isRecord = declaration is RecordDeclarationSyntax || modifiers.Any(static m => m.Kind == SyntaxKind.RecordKeyword);
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var defaultAccessibility = parent is not null
+            ? AccessibilityUtilities.GetDefaultTypeAccessibility(parent)
+            : Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal;
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
+
+        // Only source declarations compete for a name. Referenced metadata can be shadowed.
+        NamespaceOrTypeSymbol? owner = container is NamespaceSymbol ns ? ns.AsSourceNamespace() : parent;
+        var parameters = GetTypeParameterList(declaration);
+        var existing = owner is null ? null : FindExistingDeclaredType(owner, name, kind, parameters?.Parameters.Count ?? 0);
+        SourceNamedTypeSymbol symbol;
+        if (existing is not null)
         {
-            return alreadyDeclaredType;
-        }
-
-        ReportInvalidTypeModifiers(classDecl, isNestedType: false, _declarationDiagnostics);
-        ReportRedundantTypeModifiers(classDecl, _declarationDiagnostics);
-
-        var declaredTypeKind = IsStructLikeNominalType(classDecl)
-            ? TypeKind.Struct
-            : TypeKind.Class;
-        var defaultBaseType = declaredTypeKind == TypeKind.Struct
-            ? Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType")
-            : objectType;
-
-        var hasSealedModifier = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-        var isStatic = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-        var isAbstract = isStatic || classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword) || hasSealedModifier;
-        var isSealedHierarchy = hasSealedModifier && !isStatic;
-        var isSealed = isStatic || (!isSealedHierarchy && !classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !isAbstract);
-        var hasPermitsClause = SealedHierarchyBinding.GetPermitsClause(classDecl) is not null;
-
-        if (hasPermitsClause && !hasSealedModifier)
-        {
-            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                classDecl.Identifier.GetLocation());
-        }
-        var isRecord = classDecl is RecordDeclarationSyntax || classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword);
-        var isFileScoped = HasFileScopeModifier(classDecl.Modifiers);
-        var typeAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            classDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var declarationLocation = classDecl.GetLocation();
-        var declarationReference = classDecl.GetReference();
-
-        var parentSourceNamespace = parentNamespace.AsSourceNamespace();
-        SourceNamedTypeSymbol classSymbol;
-        var isNewSymbol = true;
-
-        var typeParameters = GetTypeParameterList(classDecl);
-        var arity = typeParameters?.Parameters.Count ?? 0;
-        ReportExternalTypeRedeclaration(parentNamespace, classDecl.Identifier, arity, _declarationDiagnostics);
-
-        var existingType = parentSourceNamespace is not null
-            ? FindExistingDeclaredType(parentSourceNamespace, classDecl.Identifier.ValueText, declaredTypeKind, arity)
-            : null;
-
-        if (existingType is not null)
-        {
-            var hadPartial = existingType.HasPartialModifier;
-            var hadNonPartial = existingType.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    classDecl.Identifier.ValueText,
-                    classDecl.Identifier.GetLocation());
-            }
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
             else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    classDecl.Identifier.ValueText,
-                    classDecl.Identifier.GetLocation());
-            }
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
 
-            existingType.AddDeclaration(declarationLocation, declarationReference);
-            existingType.UpdateDeclarationModifiers(isSealed, isAbstract, isStatic);
-            existingType.RegisterPartialModifier(isPartial);
-            existingType.RegisterRecordModifier(isRecord);
-            ReportPartialTypeCompatibility(existingType, classDecl, typeAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingType.MarkFileScoped(classDecl.SyntaxTree.FilePath);
-
-            if (isSealedHierarchy)
-                existingType.MarkAsSealedHierarchy(classDecl.SyntaxTree.FilePath, hasPermitsClause);
-
-            classSymbol = existingType;
-            isNewSymbol = false;
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.UpdateDeclarationModifiers(isSealed, isAbstract, isStatic);
+            symbol = existing;
         }
         else
         {
-            classSymbol = new SourceNamedTypeSymbol(
-                classDecl.Identifier.ValueText,
-                defaultBaseType!,
-                declaredTypeKind,
-                parentNamespace.AsSourceNamespace(),
-                null,
-                parentNamespace.AsSourceNamespace(),
-                new[] { declarationLocation },
-                new[] { declarationReference },
-                isSealed,
-                isAbstract,
-                isStatic,
-                declaredAccessibility: typeAccessibility,
-                metadataName: GetFileScopedMetadataName(classDecl, classDecl.Identifier.ValueText));
-
-            classSymbol.RegisterPartialModifier(isPartial);
-            classSymbol.RegisterRecordModifier(isRecord);
-
-            if (isFileScoped)
-                classSymbol.MarkFileScoped(classDecl.SyntaxTree.FilePath);
-
-            if (isSealedHierarchy)
-                classSymbol.MarkAsSealedHierarchy(classDecl.SyntaxTree.FilePath, hasPermitsClause);
+            if (parent is null && kind == TypeKind.Struct)
+                valueType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType");
+            symbol = new SourceNamedTypeSymbol(name, kind == TypeKind.Struct ? valueType : objectType,
+                kind, owner!, parent, owner as NamespaceSymbol ?? parent?.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed, isAbstract, isStatic, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
         }
 
-        if (isNewSymbol)
-            TypeParameterInitializer.InitializeTypeParameters(classSymbol, typeParameters, GetConstraintClauses(classDecl));
+        symbol.RegisterPartialModifier(isPartial);
+        symbol.RegisterRecordModifier(isRecord);
+        if (existing is not null)
+            ReportPartialTypeCompatibility(symbol, declaration, accessibility, isFileScoped, _declarationDiagnostics);
 
-        RegisterDeclaredTypeSymbol(classDecl, classSymbol);
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (parent is not null && hasPermits && !hasSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+        if (isHierarchy)
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree.FilePath, hasPermits);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, parameters, GetConstraintClauses(declaration));
 
-        return classSymbol;
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+        return symbol;
     }
 
     private bool TryReuseDeclaredTypeSymbol(
@@ -1358,154 +1311,30 @@ public partial class SemanticModel
     {
         var objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object");
         var valueType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType");
-        var parentType = (NamedTypeSymbol)classSymbol;
 
-        foreach (var effectiveMember in GetEffectiveTypeMembers(classDecl))
+        foreach (var member in GetEffectiveTypeMembers(classDecl))
         {
-            var member = effectiveMember.EffectiveSyntax;
-            switch (member)
+            switch (member.EffectiveSyntax)
             {
-                case TypeDeclarationSyntax nestedClass when nestedClass is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    {
-                        var nestedPartial = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedClass,
-                            nestedClass.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedPartial,
-                            nestedClass.Identifier.GetLocation(),
-                            out var alreadyDeclaredNestedType))
-                        {
-                            DeclareClassMemberTypes(nestedClass, alreadyDeclaredNestedType);
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(nestedClass, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedClass, _declarationDiagnostics);
-                        ReportRedundantTypeModifiers(nestedClass, _declarationDiagnostics);
-
-                        var nestedTypeKind = IsStructLikeNominalType(nestedClass)
-                            ? TypeKind.Struct
-                            : TypeKind.Class;
-                        var nestedBaseType = nestedTypeKind == TypeKind.Struct ? valueType : objectType;
-                        var nestedHasSealedModifier = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-                        var nestedStatic = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-                        var nestedAbstract = nestedStatic || nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword) || nestedHasSealedModifier;
-                        var nestedIsSealedHierarchy = nestedHasSealedModifier && !nestedStatic;
-                        var nestedSealed = nestedStatic || (!nestedIsSealedHierarchy && !nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !nestedAbstract);
-                        var nestedRecord = nestedClass is RecordDeclarationSyntax || nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword);
-                        var nestedHasPermitsClause = SealedHierarchyBinding.GetPermitsClause(nestedClass) is not null;
-                        var nestedFileScoped = HasFileScopeModifier(nestedClass.Modifiers);
-                        var nestedAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            nestedClass.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-
-                        var nestedLocation = nestedClass.GetLocation();
-                        var nestedReference = nestedClass.GetReference();
-
-                        SourceNamedTypeSymbol nestedSymbol;
-                        var isNewNestedSymbol = true;
-
-                        var nestedParameters = GetTypeParameterList(nestedClass);
-                        var existingNested = FindExistingDeclaredType(
-                            parentType,
-                            nestedClass.Identifier.ValueText,
-                            nestedTypeKind,
-                            nestedParameters?.Parameters.Count ?? 0);
-
-                        if (existingNested is not null)
-                        {
-                            var hadPartial = existingNested.HasPartialModifier;
-                            var hadNonPartial = existingNested.HasNonPartialDeclaration;
-                            var previouslyMixed = hadPartial && hadNonPartial;
-                            var willBeMixed = (hadPartial || nestedPartial) && (hadNonPartial || !nestedPartial);
-
-                            if (willBeMixed && !previouslyMixed)
-                            {
-                                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                                    nestedClass.Identifier.ValueText,
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            else if (hadNonPartial && !nestedPartial)
-                            {
-                                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                                    nestedClass.Identifier.ValueText,
-                                    nestedClass.Identifier.GetLocation());
-                            }
-
-                            existingNested.AddDeclaration(nestedLocation, nestedReference);
-                            existingNested.UpdateDeclarationModifiers(nestedSealed, nestedAbstract, nestedStatic);
-                            existingNested.RegisterPartialModifier(nestedPartial);
-                            existingNested.RegisterRecordModifier(nestedRecord);
-                            ReportPartialTypeCompatibility(existingNested, nestedClass, nestedAccessibility, nestedFileScoped, _declarationDiagnostics);
-
-                            if (nestedFileScoped)
-                                existingNested.MarkFileScoped(nestedClass.SyntaxTree.FilePath);
-                            if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                            {
-                                _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            if (nestedIsSealedHierarchy)
-                                existingNested.MarkAsSealedHierarchy(nestedClass.SyntaxTree.FilePath, nestedHasPermitsClause);
-
-                            nestedSymbol = existingNested;
-                            isNewNestedSymbol = false;
-                        }
-                        else
-                        {
-                            nestedSymbol = new SourceNamedTypeSymbol(
-                                nestedClass.Identifier.ValueText,
-                                nestedBaseType!,
-                                nestedTypeKind,
-                                parentType,
-                                parentType,
-                                classSymbol.ContainingNamespace,
-                                [nestedLocation],
-                                [nestedReference],
-                                nestedSealed,
-                                nestedAbstract,
-                                nestedStatic,
-                                declaredAccessibility: nestedAccessibility,
-                                metadataName: GetFileScopedMetadataName(nestedClass, nestedClass.Identifier.ValueText)
-                            );
-
-                            nestedSymbol.RegisterPartialModifier(nestedPartial);
-                            nestedSymbol.RegisterRecordModifier(nestedRecord);
-
-                            if (nestedFileScoped)
-                                nestedSymbol.MarkFileScoped(nestedClass.SyntaxTree.FilePath);
-                            if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                            {
-                                _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            if (nestedIsSealedHierarchy)
-                                nestedSymbol.MarkAsSealedHierarchy(nestedClass.SyntaxTree.FilePath, nestedHasPermitsClause);
-                        }
-
-                        if (isNewNestedSymbol)
-                            TypeParameterInitializer.InitializeTypeParameters(nestedSymbol, nestedParameters, GetConstraintClauses(nestedClass));
-
-                        RegisterDeclaredTypeSymbol(nestedClass, nestedSymbol);
-                        DeclareClassMemberTypes(nestedClass, nestedSymbol);
-                        break;
-                    }
+                case TypeDeclarationSyntax nested when IsNominalTypeDeclaration(nested):
+                    var symbol = DeclareClassSymbol(nested, classSymbol, objectType, valueType);
+                    DeclareClassMemberTypes(nested, symbol);
+                    break;
 
                 case InterfaceDeclarationSyntax nestedInterface:
-                    DeclareInterfaceSymbol(nestedInterface, parentType, objectType);
+                    DeclareInterfaceSymbol(nestedInterface, classSymbol, objectType);
                     break;
 
                 case EnumDeclarationSyntax enumDecl:
-                    DeclareEnumSymbol(enumDecl, parentType);
+                    DeclareEnumSymbol(enumDecl, classSymbol);
                     break;
 
                 case UnionDeclarationSyntax nestedUnion:
-                    DeclareUnionSymbol(nestedUnion, parentType);
+                    DeclareUnionSymbol(nestedUnion, classSymbol);
                     break;
 
                 case DelegateDeclarationSyntax callback:
-                    DeclareDelegateSymbol(callback, parentType);
+                    DeclareDelegateSymbol(callback, classSymbol);
                     break;
             }
         }
@@ -1523,7 +1352,6 @@ public partial class SemanticModel
         NamespaceOrTypeSymbol owner = container;
         if (container is NamespaceSymbol ns)
         {
-            ReportExternalTypeRedeclaration(ns, identifier, declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics);
             owner = ns.AsSourceNamespace()
                 ?? throw new InvalidOperationException("Delegate declarations require a source namespace.");
         }
@@ -1574,7 +1402,6 @@ public partial class SemanticModel
         NamespaceOrTypeSymbol owner = container;
         if (container is NamespaceSymbol ns)
         {
-            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics);
             owner = ns.AsSourceNamespace() ?? throw new InvalidOperationException("Interface declarations require a source namespace.");
         }
 
@@ -1637,8 +1464,6 @@ public partial class SemanticModel
             return;
 
         var metadataName = unnamed ? name : isFileScoped ? CreateMangledTypeName("__fs$", declaration, name) : null;
-        ReportExternalTypeRedeclaration(parentNamespace, name, location,
-            declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics);
 
         var owner = parentNamespace.AsSourceNamespace()
             ?? throw new InvalidOperationException("Extension declarations require a source namespace.");
@@ -1665,7 +1490,6 @@ public partial class SemanticModel
         NamespaceOrTypeSymbol owner = container;
         if (container is NamespaceSymbol ns)
         {
-            ReportExternalTypeRedeclaration(ns, identifier, 0, _declarationDiagnostics);
             owner = ns.AsSourceNamespace()
                 ?? throw new InvalidOperationException("Enum declarations require a source namespace.");
         }
@@ -1704,7 +1528,6 @@ public partial class SemanticModel
         NamespaceOrTypeSymbol owner = container;
         if (container is NamespaceSymbol ns)
         {
-            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics);
             owner = ns.AsSourceNamespace() ?? ns;
         }
         else
@@ -2729,18 +2552,6 @@ public partial class SemanticModel
         }
     }
 
-    private void ReportExternalTypeRedeclaration(
-        NamespaceSymbol? namespaceSymbol,
-        string name,
-        Location location,
-        int arity,
-        DiagnosticBag diagnostics)
-    {
-        _ = (namespaceSymbol, name, location, arity, diagnostics);
-        // Source declarations take precedence over referenced metadata. Source-source
-        // duplicates are still diagnosed by the normal declaration lookup below.
-    }
-
     private void BindNamespaceMembers(
         SyntaxNode containerNode,
         Binder parentBinder,
@@ -3326,56 +3137,24 @@ public partial class SemanticModel
         if (declaration is not (ClassDeclarationSyntax or RecordDeclarationSyntax))
             return;
 
-        var hasAbstractModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.AbstractKeyword);
-        if (!hasAbstractModifier)
+        var modifiers = declaration.Modifiers;
+        var abstractModifier = modifiers.FirstOrDefault(static m => m.Kind == SyntaxKind.AbstractKeyword);
+        if (abstractModifier.Kind == SyntaxKind.None)
             return;
 
-        var hasOpenModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.OpenKeyword);
-        if (hasOpenModifier)
-        {
-            var openModifier = declaration.Modifiers.First(static m => m.Kind == SyntaxKind.OpenKeyword);
-            diagnostics.ReportOpenModifierRedundantOnAbstractClass(
-                declaration.Identifier.ValueText,
-                openModifier.GetLocation());
-        }
+        var openModifier = modifiers.FirstOrDefault(static m => m.Kind == SyntaxKind.OpenKeyword);
+        if (openModifier.Kind != SyntaxKind.None)
+            diagnostics.ReportOpenModifierRedundantOnAbstractClass(declaration.Identifier.ValueText, openModifier.GetLocation());
 
-        var hasSealedModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
-        if (!hasSealedModifier)
-            return;
-
-        var abstractModifier = declaration.Modifiers.First(static m => m.Kind == SyntaxKind.AbstractKeyword);
-        diagnostics.ReportAbstractModifierRedundantOnSealedClass(
-            declaration.Identifier.ValueText,
-            abstractModifier.GetLocation());
+        if (modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword))
+            diagnostics.ReportAbstractModifierRedundantOnSealedClass(declaration.Identifier.ValueText, abstractModifier.GetLocation());
     }
 
     private static void ReportRedundantPublicTypeModifierIfNeeded(
         MemberDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
-        SyntaxTokenList modifiers;
-        switch (declaration)
-        {
-            case TypeDeclarationSyntax typeDeclaration:
-                modifiers = typeDeclaration.Modifiers;
-                break;
-            case EnumDeclarationSyntax enumDeclaration:
-                modifiers = enumDeclaration.Modifiers;
-                break;
-            case DelegateDeclarationSyntax delegateDeclaration:
-                modifiers = delegateDeclaration.Modifiers;
-                break;
-            case ExtensionDeclarationSyntax extensionDeclaration:
-                modifiers = extensionDeclaration.Modifiers;
-                break;
-            case UnionDeclarationSyntax unionDeclaration:
-                modifiers = unionDeclaration.Modifiers;
-                break;
-            default:
-                return;
-        }
-
-        foreach (var modifier in modifiers)
+        foreach (var modifier in declaration.Modifiers)
         {
             if (modifier.Kind != SyntaxKind.PublicKeyword)
                 continue;
@@ -3706,17 +3485,6 @@ public partial class SemanticModel
         => methodDecl.Identifier.ValueText == "ToString" &&
            methodDecl.ParameterList.Parameters.Count == 0 &&
            !methodDecl.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-
-    private void ReportExternalTypeRedeclaration(
-        NamespaceSymbol? namespaceSymbol,
-        SyntaxToken identifier,
-        int arity,
-        DiagnosticBag diagnostics)
-    {
-        _ = (namespaceSymbol, identifier, arity, diagnostics);
-        // Source declarations take precedence over referenced metadata. Source-source
-        // duplicates are still diagnosed by the normal declaration lookup below.
-    }
 
     private UnionDeclarationBinder RegisterUnionDeclaration(UnionDeclarationSyntax declaration, Binder parentBinder,
         SourceUnionSymbol symbol, UnionDeclarationSyntax shape)

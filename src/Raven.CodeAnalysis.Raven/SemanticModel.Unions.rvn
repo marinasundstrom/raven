@@ -21,7 +21,6 @@ public open partial class SemanticModel {
         let arity = declaration.TypeParameterList?.Parameters.Count ?? 0
         var owner: NamespaceOrTypeSymbol = container
         if let ns: NamespaceSymbol = container {
-            ReportExternalTypeRedeclaration(ns, identifier, arity, _declarationDiagnostics)
             owner = NamespaceSymbolExtensions.AsSourceNamespace(ns) ?? ns
         } else {
             ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics)

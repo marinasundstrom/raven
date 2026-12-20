@@ -9,6 +9,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class PartialTypeTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("class", TypeKind.Class, false)]
+    [InlineData("struct", TypeKind.Struct, false)]
+    [InlineData("record class", TypeKind.Class, true)]
+    [InlineData("record struct", TypeKind.Struct, true)]
+    public void NestedPartialTypeKeepsItsOwnerAndGenericIdentity(string kind, TypeKind expectedKind, bool isRecord)
+    {
+        var source = $"partial class Outer {{ partial {kind} Inner<T> {{ }} }}";
+        var first = SyntaxTree.ParseText(source, path: "First.rvn");
+        var second = SyntaxTree.ParseText(source, path: "Second.rvn");
+        var compilation = CreateCompilation(new[] { first, second },
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary), assemblyName: "lib");
+
+        SourceNamedTypeSymbol GetInner(SyntaxTree tree)
+        {
+            var outer = Assert.IsType<ClassDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
+            var inner = Assert.IsAssignableFrom<TypeDeclarationSyntax>(Assert.Single(outer.Members));
+            return Assert.IsType<SourceNamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(inner));
+        }
+
+        var symbol = GetInner(second);
+        Assert.Same(symbol, GetInner(first));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(expectedKind, symbol.TypeKind);
+        Assert.Equal(isRecord, symbol.IsRecord);
+        Assert.Equal(Accessibility.Public, symbol.DeclaredAccessibility);
+        Assert.Equal(Accessibility.Internal, symbol.ContainingType!.DeclaredAccessibility);
+        Assert.Equal("T", Assert.Single(symbol.TypeParameters).Name);
+        Assert.Equal(2, symbol.DeclaringSyntaxReferences.Length);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("interface", "T", false)]
     [InlineData("interface", "U", true)]
     [InlineData("union", "T", false)]

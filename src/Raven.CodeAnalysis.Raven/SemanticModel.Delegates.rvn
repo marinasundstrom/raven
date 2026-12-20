@@ -16,7 +16,6 @@ public open partial class SemanticModel {
         ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics)
         var owner: NamespaceOrTypeSymbol = container
         if let ns: NamespaceSymbol = container {
-            ReportExternalTypeRedeclaration(ns, identifier, declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics)
             owner = NamespaceSymbolExtensions.AsSourceNamespace(ns) ??
                 throw InvalidOperationException("Delegate declarations require a source namespace.")
         } else {
