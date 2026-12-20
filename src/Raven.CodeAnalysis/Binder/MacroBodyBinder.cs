@@ -2,13 +2,8 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class MacroBodyBinder : BlockBinder
+internal sealed class MacroBodyBinder(MacroDeclarationSymbol macro, Binder parent) : BlockBinder(macro, parent)
 {
-    public MacroBodyBinder(MacroDeclarationSymbol macro, Binder parent)
-        : base(macro, parent)
-    {
-    }
-
     public override BoundStatement BindStatement(StatementSyntax statement)
     {
         if (statement is not MacroExpansionStatementSyntax contribution)
@@ -28,14 +23,15 @@ internal sealed class MacroBodyBinder : BlockBinder
             return base.BindExpression(expression);
 
         var operand = base.BindExpression(contribution.Expression);
+        var unitType = Compilation.UnitTypeSymbol;
         BoundExpression bound = contribution.Keyword.ValueText == "expand"
-            ? new BoundReturnExpression(operand, Compilation.UnitTypeSymbol)
+            ? new BoundReturnExpression(operand, unitType)
             : new BoundBlockExpression(
                 [
                     new BoundExpressionStatement(operand),
-                    new BoundExpressionStatement(BoundFactory.UnitExpression())
+                    new BoundExpressionStatement(new BoundUnitExpression(unitType))
                 ],
-                Compilation.UnitTypeSymbol,
+                unitType,
                 introduceILScope: false);
         CacheBoundNode(expression, bound);
         return bound;

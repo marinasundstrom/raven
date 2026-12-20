@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class MacroBodyBinder(macro: MacroDeclarationSymbol, parent: Binder) : BlockBinder(macro, parent) {
+    override func BindStatement(statement: StatementSyntax) -> BoundStatement {
+        let contribution: MacroExpansionStatementSyntax = statement else {
+            return base.BindStatement(statement)
+        }
+
+        let expression = BindExpression(contribution.Expression)
+        let bound: BoundStatement = if contribution.Keyword.ValueText == "expand" {
+            BoundReturnStatement(expression)
+        } else {
+            BoundExpressionStatement(expression)
+        }
+        CacheBoundNode(statement, bound)
+        return bound
+    }
+
+    override func BindExpression(expression: ExpressionSyntax) -> BoundExpression {
+        let contribution: MacroExpansionExpressionSyntax = expression else {
+            return base.BindExpression(expression)
+        }
+
+        let operand = base.BindExpression(contribution.Expression)
+        let unitType = Compilation!.UnitTypeSymbol
+        let bound: BoundExpression = if contribution.Keyword.ValueText == "expand" {
+            BoundReturnExpression(operand, unitType)
+        } else {
+            BoundBlockExpression([
+                BoundExpressionStatement(operand),
+                BoundExpressionStatement(BoundUnitExpression(unitType))
+            ], unitType, introduceILScope: false)
+        }
+        CacheBoundNode(expression, bound)
+        return bound
+    }
+}

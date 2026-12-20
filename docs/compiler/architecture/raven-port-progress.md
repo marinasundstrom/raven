@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro declaration and body binding (2026-12-20)
+
+Both binders use primary constructors. The declaration binder resolves the
+compilation once on a symbol cache miss. The body binder reuses the unit
+type for the contribution block and its final expression. `expand` returns
+from the macro while other contributions evaluate to unit. Raven explicitly
+unwraps the successful macro lookup because `NotNullWhen(true)` does not
+narrow nullable storage in Raven.
+
+The .NET 11 baseline passed 158 tests. C# and the IL-verified hybrid passed
+the same 158 macro cases and 7,452 parity cases. The hybrid routed both
+constructors and all six binder methods and property getters through Raven.
+The tests covered declaration identity, diagnostics, control flow, operations,
+concurrent queries and local macro compilation. No standalone compiler
+self-build or native neoCLR execution was performed.
+
 ## Port parameter default binding and preserve the declared target on first query (2026-12-20)
 
 A direct query on an enum default skipped the default clause and used the

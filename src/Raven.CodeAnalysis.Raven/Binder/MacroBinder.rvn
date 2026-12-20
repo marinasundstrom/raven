@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class MacroBinder(parent: Binder, syntax: MacroDeclarationSyntax) : Binder(parent) {
+    private readonly field _syntax: MacroDeclarationSyntax = syntax
+
+    private field _symbol: MacroDeclarationSymbol?
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? =>
+        if node == _syntax then GetMacroSymbol() else base.BindDeclaredSymbol(node)
+
+    override val Compilation: Compilation => {
+        if let compilation: Compilation = ParentBinder?.Compilation {
+            return compilation
+        }
+        if let assembly: SourceAssemblySymbol = _symbol?.ContainingAssembly {
+            return assembly.Compilation
+        }
+        return base.Compilation!
+    }
+
+    override val SemanticModel: SemanticModel =>
+        ParentBinder?.SemanticModel ?? Compilation.GetSemanticModel(_syntax.SyntaxTree!)
+
+    func GetMacroSymbol() -> MacroDeclarationSymbol {
+        if let cached: MacroDeclarationSymbol = _symbol {
+            return cached
+        }
+
+        let compilation = Compilation
+        compilation.EnsureSourceDeclarationsDeclared()
+        if !compilation.TryGetMacroSymbol(_syntax, out let symbol) {
+            throw InvalidOperationException("Unable to resolve macro declaration.")
+        }
+        _symbol = symbol
+        return symbol!
+    }
+}
