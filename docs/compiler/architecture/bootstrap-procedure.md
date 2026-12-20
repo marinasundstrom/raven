@@ -646,6 +646,35 @@ contracts. Keep the native build bound to neoCLR libraries. Resolve the
 compatibility surface by symbol identity so unrelated types with the same
 name and ordinary .NET programs retain their existing semantics.
 
+### Share analysis and specialize code generation
+
+After the .NET self-rebuild, identify the platform APIs used by lexing,
+parsing, syntax trees, binding and semantic analysis. Define narrow interfaces
+around those dependencies using neoCLR conventions. Supply implementations
+from the .NET compatibility package and the native neoCLR libraries. Keep one
+set of analysis algorithms. Query the selected target’s Runtime Contract
+where language semantics depend on the target.
+
+Keep code generation specialized by output target behind emission interfaces.
+Each compiler build supplies the host-specific services its backends need.
+For example, a .NET-hosted compiler emitting neoCLR code uses the neoCLR
+backend with metadata services available on .NET. Moving the compiler to
+neoCLR changes the host services without changing the requested output.
+
+Build out the neoCLR Metadata Reader and Writer APIs for both hosts, following
+the [metadata import and emission boundaries](../metadata-backend-boundaries.md).
+The importer uses the reader to load references into Raven symbols. The
+backend uses the writer to create output metadata and method bodies from
+symbols and lowered code. Keep reader handles private to import and writer
+handles private to emission.
+
+For each supported output target, run the same source and references on
+both hosts. Compare syntax trees, diagnostics and symbol contracts. Write
+an assembly, reload it through the reader and compile a consumer against it.
+Record native execution separately from metadata round trips.
+
+### Map library APIs and validate the bootstrap seed
+
 For each API choose a direct .NET mapping when behavior matches, an adapter
 when a boundary needs translation, or a real .NET implementation when the
 contract requires one. The choice remains open per API. The .NET rewriter
