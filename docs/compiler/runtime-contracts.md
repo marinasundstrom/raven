@@ -2267,6 +2267,15 @@ remains valid as generic-constraint conjunction syntax. neoCLR opts into the
 exclusive features and maps its character special type to `System.Character`.
 Both binding and `Compilation.ResolvePredefinedType` consult the same char policy.
 
+With grapheme characters enabled, the portable planner requires a unique
+public static `FromString(string)` factory returning the selected character
+type. Literal patterns and binary comparisons use the same unique typed
+instance `Equals` method. Missing or ambiguous contracts decline the plan.
+The compiler preserves the literal text without normalization. A binary
+comparison can propagate an empty-stack boundary to the first operand.
+The second operand evaluates while the receiver address is pending.
+These checks leave the default .NET character profile unchanged.
+
 After successful lookup, the contract can normalize semantic type identity and
 its named definition. The neoCLR contract owns selected Object/unit owners and
 source RuntimeTypeHandle canonicalization, selected source-primitive member

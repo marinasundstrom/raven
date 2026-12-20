@@ -183,24 +183,11 @@ internal sealed class LinearMethodBody(
             return PatternValue(input.Type, pattern, fail, syntax);
         }
 
-        static string? GraphemeText(object? value) => value switch
-        {
-            GraphemeLiteralValue grapheme => grapheme.Text,
-            char character => character.ToString(),
-            System.Text.Rune scalar => scalar.ToString(),
-            _ => null
-        };
-
         bool LowerGrapheme(string text, SyntaxNode syntax)
         {
-            var owner = model.Compilation.GetSpecialType(SpecialType.System_Char);
-            var factories = owner.GetMembers("FromString").OfType<MethodSymbol>().Where(m =>
-                m.IsStatic && m.Arity == 0 && m.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String }] &&
-                m.ReturnType.SpecialType == SpecialType.System_Char && m.DeclaredAccessibility == Accessibility.Public).ToArray();
-            if (!model.Compilation.Options.UseGraphemeChar || factories.Length != 1 || !TrySignature(factories[0], out var signature) ||
-                capabilities?.Allows(signature) != true) return Reject("grapheme construction contract unavailable", syntax);
-            Add(LinearInstructionKind.String, syntax, text: text);
-            Add(LinearInstructionKind.Call, syntax, method: factories[0]);
+            if (!model.Compilation.Options.UseGraphemeChar ||
+                !LinearGrapheme.TryEmitLiteral(bodyTypes, instructions, model.Compilation.GetSpecialType(SpecialType.System_Char), text, syntax))
+                return Reject("grapheme construction contract unavailable", syntax);
             return true;
         }
 
@@ -358,18 +345,14 @@ internal sealed class LinearMethodBody(
             if (pattern is BoundConstantPattern character && input.SpecialType == SpecialType.System_Char &&
                 character.Designator is null or BoundDiscardDesignator &&
                 model.Compilation.Options.UseGraphemeChar &&
-                GraphemeText(character.LiteralType?.ConstantValue ?? (character.Expression as BoundLiteralExpression)?.Value) is { } graphemeText)
+                LinearGrapheme.Text(character.LiteralType?.ConstantValue ?? (character.Expression as BoundLiteralExpression)?.Value) is { } graphemeText)
             {
-                var equals = ((NamedTypeSymbol)input).GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
-                    !m.IsStatic && m.Arity == 0 && m.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Char }] &&
-                    m.ReturnType.SpecialType == SpecialType.System_Boolean);
-                if (equals is null || !memberAccess.SupportsInstanceCall(equals) || !TryType(input, false, out var characterType))
+                if (input is not NamedTypeSymbol owner ||
+                    !LinearGrapheme.TryComparison(bodyTypes, memberAccess, owner, out var graphemeTest))
                     return Reject("grapheme equality contract unavailable", syntax);
-                var characterReceiver = locals.Reserve(characterType);
-                Add(LinearInstructionKind.StoreLocal, syntax, characterReceiver);
-                instructions.Add(new(LinearInstructionKind.LocalAddress, syntax, characterReceiver, Type: input));
+                graphemeTest.EmitReceiver(instructions, locals, syntax);
                 if (!LowerGrapheme(graphemeText, syntax)) return false;
-                Add(LinearInstructionKind.ValueInstanceCall, syntax, method: equals);
+                Add(LinearInstructionKind.ValueInstanceCall, syntax, method: graphemeTest.Method);
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
                 return true;
             }
@@ -1585,12 +1568,10 @@ internal sealed class LinearMethodBody(
                     instructions.Add(new(LinearInstructionKind.LoadTypeToken, Syntax(expression), Type: typeOf.OperandType));
                     Add(LinearBodyMembers.InstanceCallKind(typeOfBinding.Resolver), Syntax(expression), method: typeOfBinding.Resolver);
                     return true;
-                case BoundLiteralExpression { Value: System.Text.Rune scalar } when model.Compilation.Options.UseGraphemeChar:
-                    return LowerGrapheme(scalar.ToString(), Syntax(expression));
-                case BoundLiteralExpression { Value: char character } when model.Compilation.Options.UseGraphemeChar:
-                    return LowerGrapheme(character.ToString(), Syntax(expression));
-                case BoundLiteralExpression { Value: GraphemeLiteralValue grapheme }:
-                    return LowerGrapheme(grapheme.Text, Syntax(expression));
+                case BoundLiteralExpression { Value: (char or System.Text.Rune or GraphemeLiteralValue) and var characterValue } when
+                    (model.Compilation.Options.UseGraphemeChar || characterValue is GraphemeLiteralValue) &&
+                    LinearGrapheme.Text(characterValue) is { } characterText:
+                    return LowerGrapheme(characterText, Syntax(expression));
                 case BoundLiteralExpression { Value: string text }:
                     Add(LinearInstructionKind.String, Syntax(expression), text: text); return true;
                 case BoundLiteralExpression { Value: bool boolean }:
@@ -1800,18 +1781,14 @@ internal sealed class LinearMethodBody(
                     characterComparison.Right.Type.SpecialType == SpecialType.System_Char &&
                     characterComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality:
                     var characterOwner = model.Compilation.GetSpecialType(SpecialType.System_Char);
-                    var characterEquals = characterOwner.GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
-                        !m.IsStatic && m.Arity == 0 && m.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Char }] &&
-                        m.ReturnType.SpecialType == SpecialType.System_Boolean);
-                    if (characterEquals is null || !memberAccess.SupportsInstanceCall(characterEquals) || !TryType(characterOwner, false, out var characterStorage))
-                        return Reject("grapheme equality contract unavailable", Syntax(expression));
-                    var characterSlot = locals.Reserve(characterStorage);
-                    if (!LowerValue(characterComparison.Left)) return false;
-                    Add(LinearInstructionKind.StoreLocal, Syntax(expression), characterSlot);
-                    instructions.Add(new(LinearInstructionKind.LocalAddress, Syntax(expression), characterSlot, Type: characterOwner));
+                    var characterSyntax = Syntax(expression);
+                    if (!LinearGrapheme.TryComparison(bodyTypes, memberAccess, characterOwner, out var characterTest))
+                        return Reject("grapheme equality contract unavailable", characterSyntax);
+                    if (!LowerValue(characterComparison.Left, atStatementBoundary: atStatementBoundary)) return false;
+                    characterTest.EmitReceiver(instructions, locals, characterSyntax);
                     if (!LowerValue(characterComparison.Right)) return false;
-                    Add(LinearInstructionKind.ValueInstanceCall, Syntax(expression), method: characterEquals);
-                    if (characterComparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, Syntax(expression));
+                    Add(LinearInstructionKind.ValueInstanceCall, characterSyntax, method: characterTest.Method);
+                    if (characterComparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, characterSyntax);
                     return true;
                 case BoundBinaryExpression logical when logical.Operator.MethodSymbol is null &&
                     logical.Operator.LeftType.SpecialType == SpecialType.System_Boolean &&

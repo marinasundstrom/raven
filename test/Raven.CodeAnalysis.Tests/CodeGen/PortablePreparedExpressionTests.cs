@@ -31,6 +31,35 @@ public sealed class PortablePreparedExpressionTests
 
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GraphemeEqualityAllowsEarlyReturnOnlyInTheFirstOperand(bool inLeftOperand)
+    {
+        var tree = SyntaxTree.ParseText("public static class Consumer { static func Read(c: char, result: bool) -> bool => result }");
+        var compilation = Compilation.Create("PreparedGrapheme", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithGraphemeChar(true));
+        var model = compilation.GetSemanticModel(tree);
+        var method = (MethodSymbol)model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single())!;
+        var character = compilation.GetSpecialType(SpecialType.System_Char);
+        var value = new BoundParameterAccess(method.Parameters[0]);
+        var block = new BoundBlockExpression([
+            new BoundReturnStatement(new BoundParameterAccess(method.Parameters[1])),
+            new BoundExpressionStatement(value)
+        ], compilation.GetSpecialType(SpecialType.System_Unit));
+        Assert.True(BoundBinaryOperator.TryLookup(compilation, SyntaxKind.EqualsEqualsToken, character, character, out var equality));
+        var expression = new BoundBinaryExpression(inLeftOperand ? block : value, equality, inLeftOperand ? value : block);
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsExternalValueSignatures: true, allowsExternalValueInstanceCalls: true, allowsManagedReferences: true);
+        Assert.True(SourceCallablePlan.TryCreate(method, out var plan, capabilities));
+        plan = plan! with { PreparedBody = new BoundBlockStatement([new BoundReturnStatement(expression)]) };
+        var admitted = plan.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities);
+        Assert.Equal(inLeftOperand ? null : "value block cannot exit its enclosing expression", failure?.Detail);
+        Assert.Equal(inLeftOperand, admitted);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

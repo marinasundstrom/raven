@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable grapheme literals and comparison receivers (2026-12-20)
+
+The C# and Raven helpers preserve character, scalar and grapheme payloads
+and select one supported factory and typed equality method without building
+candidate arrays. The target still selects the character type. Literal
+patterns and binary comparisons now use the same receiver plan. A regression
+reproduced rejection of a return in the left operand. Only that operand can
+inherit the empty-stack boundary from its enclosing statement.
+
+On .NET 11, 232 focused tests and 7,239 C# parity cases passed. The isolated
+Raven component passed 128 tests and both component assemblies passed
+ILVerify. A compiler copy with 253 calls redirected to Raven helpers passed
+214 tests after restoring the Debug/net11.0 directory layout expected by
+the driver test. Both runs covered the boundary regression. These checks
+exercise compiler planning and do not execute the native neoCLR runtime.
+
 ## Portable signed comparisons and runtime pattern equality (2026-12-20)
 
 Signed comparison patterns now reuse the numeric operation planner. The

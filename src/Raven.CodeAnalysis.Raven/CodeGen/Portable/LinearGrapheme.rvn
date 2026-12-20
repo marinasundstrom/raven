@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+// The target supplies the character type. The portable plan only needs its contracts.
+internal readonly record struct LinearGrapheme(val Owner: NamedTypeSymbol, val Method: MethodSymbol, val Storage: EmissionType) {
+    internal static func Text(value: object?) -> string? => value match {
+        GraphemeLiteralValue grapheme => grapheme.Text
+        char character => character.ToString()
+        Rune scalar => scalar.ToString()
+        _ => null
+    }
+
+    internal static func Factory(owner: NamedTypeSymbol) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for symbol in owner.GetMembers("FromString") {
+            if symbol is not MethodSymbol { IsStatic: true, Arity: 0, DeclaredAccessibility: Accessibility.Public } method ||
+                method.Parameters is not [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String }] ||
+                method.ReturnType.SpecialType != SpecialType.System_Char {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    internal static func Equality(owner: NamedTypeSymbol) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for symbol in owner.GetMembers("Equals") {
+            if symbol is not MethodSymbol { IsStatic: false, Arity: 0 } method ||
+                method.Parameters is not [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Char }] ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    internal static func TryEmitLiteral(types: LinearBodyTypes, builder: LinearBodyBuilder, owner: NamedTypeSymbol,
+        text: string, syntax: SyntaxNode) -> bool {
+        let factory: MethodSymbol = Factory(owner) else {
+            return false
+        }
+        if !types.TrySignature(factory, out let result) || result is not {} signature ||
+            types.Capabilities?.Allows(signature) != true {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.String, syntax, text: text)
+        builder.Emit(LinearInstructionKind.Call, syntax, method: factory)
+        return true
+    }
+
+    internal static func TryComparison(types: LinearBodyTypes, members: LinearBodyMembers, owner: NamedTypeSymbol,
+        out comparison: LinearGrapheme) -> bool {
+        comparison = default
+        let equals: MethodSymbol = Equality(owner) else {
+            return false
+        }
+        if !members.SupportsInstanceCall(equals) || !types.TryType(owner, false, out let storage) {
+            return false
+        }
+        comparison = LinearGrapheme(owner, equals, storage)
+        return true
+    }
+
+    internal func EmitReceiver(builder: LinearBodyBuilder, locals: LinearBodyLocals, syntax: SyntaxNode) -> unit {
+        let slot = LinearOperands.Store(builder, locals, Storage, syntax)
+        builder.Add(LinearInstruction(LinearInstructionKind.LocalAddress, syntax, slot, Type: Owner))
+    }
+}
