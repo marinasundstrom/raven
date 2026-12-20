@@ -1,3 +1,5 @@
+using Raven.CodeAnalysis.Symbols;
+
 namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class NeoClrCliRuntimeContract
@@ -13,6 +15,30 @@ internal sealed partial class NeoClrCliRuntimeContract
 
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;
+    internal override MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target)
+    {
+        if (target.ContainingAssembly is not { } owner || owner.Name != Options.RuntimeIterationContract?.AssemblyName ||
+            target.TypeArguments.Length != 2 || target.TypeArguments[0].SpecialType != SpecialType.System_String ||
+            target.OriginalDefinition is not NamedTypeSymbol definition ||
+            definition.ToFullyQualifiedMetadataName() is not ("System.Collections.Map`2" or "System.Collections.MutableMap`2"))
+            return null;
+
+        var key = target.TypeArguments[0];
+        var value = target.TypeArguments[1];
+        var pair = owner.GetTypeByMetadataName("System.Collections.KeyValuePair`2")?.Construct(key, value) as NamedTypeSymbol;
+        var list = pair is null ? null : owner.GetTypeByMetadataName("System.Collections.ArrayList`1")?.Construct(pair) as NamedTypeSymbol;
+        var map = owner.GetTypeByMetadataName("System.Collections.HashMap`2")?.Construct(key, value) as NamedTypeSymbol;
+        var ordinal = owner.GetTypeByMetadataName("System.StringComparer")?.GetMembers("Ordinal").OfType<PropertySymbol>()
+            .FirstOrDefault(p => p.IsStatic);
+        var pairCtor = pair?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 2);
+        var listCtor = list?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
+        var add = list?.GetMembers("Add").OfType<MethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 1);
+        var mapCtor = map?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 2 &&
+            c.Parameters[0].Type.OriginalDefinition is NamedTypeSymbol source && source.ToFullyQualifiedMetadataName() == "System.Collections.Iterable`1" &&
+            c.Parameters[1].Type.OriginalDefinition is NamedTypeSymbol comparer && comparer.ToFullyQualifiedMetadataName() == "System.Collections.EqualityComparer`1");
+        return pairCtor is null || listCtor is null || add is null || mapCtor is null || ordinal is null
+            ? null : new MapLiteralBinding(pairCtor, listCtor, add, mapCtor, ordinal);
+    }
     internal override bool SupportsCharKeyword => false;
     protected override string CharacterMetadataName => "System.Character";
 

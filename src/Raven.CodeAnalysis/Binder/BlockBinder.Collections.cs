@@ -6,6 +6,51 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
 {
+    BoundExpression? CollectionExpressionServices.BindRuntimeMap(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements,
+        NamedTypeSymbol target)
+    {
+        if (Compilation.ResolveMapLiteral(target) is not { } binding)
+            return null;
+        var services = (DictionaryExpressionServices)this;
+        var keyType = target.TypeArguments[0];
+        var valueType = target.TypeArguments[1];
+        // Copy through HashMap's checked bulk constructor so a duplicate key cannot silently overwrite a value.
+        var statements = new List<BoundStatement>();
+        BoundLocalAccess Capture(string name, BoundExpression expression)
+        {
+            var local = CreateTempLocal(name, expression.Type!, syntax);
+            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, expression)]));
+            return new BoundLocalAccess(local);
+        }
+
+        DictionaryEntryBinding BindDictionaryEntryElement(ExpressionSyntax key, ExpressionSyntax value, TypeSymbol kt, TypeSymbol vt)
+            => new(services.ConvertPart(key, services.BindPart(key, kt), kt), services.ConvertPart(value, services.BindPart(value, vt), vt));
+
+        var items = Capture("entries", new BoundObjectCreationExpression(binding.ListConstructor, []));
+        foreach (var element in elements)
+        {
+            var entry = element switch
+            {
+                DictionaryElementSyntax item => BindDictionaryEntryElement(item.Key, item.Value, keyType, valueType),
+                DictionarySpreadElementSyntax item => BindDictionaryEntryElement(item.Key, item.Value, keyType, valueType),
+                _ => null
+            };
+            if (entry is null)
+            {
+                ReportCannotConvertFromTypeToType("collection spread or comprehension", target.ToDisplayString(), element.GetLocation());
+                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+            }
+
+            var key = Capture("key", entry.Key);
+            var value = Capture("value", entry.Value);
+            var itemPair = new BoundObjectCreationExpression(binding.PairConstructor, [key, value]);
+            statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(binding.AddPair, [itemPair], items)));
+        }
+        var result = new BoundObjectCreationExpression(binding.MapConstructor, [items, new BoundPropertyAccess(binding.Comparer)]);
+        statements.Add(new BoundExpressionStatement(ApplyConversion(result, target, Compilation.ClassifyConversion(result.Type!, target), syntax)));
+        return new BoundBlockExpression(statements, target);
+    }
+
     NamedTypeSymbol? CollectionBuilderLookup.LookupBuilder(string metadataName)
         => Compilation.GetTypeByMetadataName(metadataName);
 

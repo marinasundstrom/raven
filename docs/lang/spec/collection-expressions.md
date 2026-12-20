@@ -240,6 +240,13 @@ let span: System.Span<int> = [1, 2, 3]
 let readOnly: System.ReadOnlySpan<int> = [1, 2, 3]
 ```
 
+On neoCLR a target of `System.Collections.Map<string, V>` or
+`MutableMap<string, V>` accepts `["name": value]` entries and `[]`.
+Entries use ordinal string equality. Keys and values evaluate in source
+order before the map checks for duplicate keys. To use a different comparer,
+construct the map explicitly. Supplying a comparer in a collection expression
+is a possible future extension.
+
 ### Array targets
 
 For a target `T[]`, Raven allocates a one-dimensional array and converts every

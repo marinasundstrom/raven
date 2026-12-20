@@ -25312,3 +25312,27 @@ passed IL verification and passed 233 focused tests including the new array
 case. The separate aggregate Raven compiler-source build was stopped during
 binding after focused qualification. Whole-port integration remains unqualified
 by this slice.
+
+### Target-typed string map literals (2026-12-20)
+
+When the target is neoCLR's read-only or mutable string map interface, the
+compiler resolves the collection types from the configured iteration assembly.
+It evaluates keys and values once in source order, collects typed pairs, and
+calls the checked HashMap constructor with StringComparer.Ordinal. A duplicate
+ordinal key faults during map construction. A propagated failure skips later
+entries and the constructor. An empty literal constructs an empty map.
+
+The CLI bridge and the native image encode existing locals, pair construction
+and ordinary calls. They do not retain literal syntax or add a runtime opcode.
+The concrete map can be replaced by a native intrinsic in a future backend
+provided it preserves evaluation order, key equality and duplicate behavior.
+This binding covers target-typed entries, including single-entry spreads.
+Whole-collection spreads, comprehensions and comparer arguments are outside
+this binding. The ordinary .NET dictionary path remains independent.
+
+On the published bootstrap branch, the Raven collection binder delegates this
+target-specific operation to the BlockBinder service. The current concrete
+adapter is C#. The native compiler built and ran the contacts sample on both
+engines. The Raven-language binding slice emitted against the compiler-port
+snapshot, passed ILVerify and passed 21 collection-expression tests. This is
+focused bootstrap evidence, not a full self-host compilation.
