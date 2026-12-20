@@ -9,6 +9,8 @@ internal readonly struct LinearBodyTypes(
     private val capabilities: EmissionCapabilities?) {
     internal val Capabilities: EmissionCapabilities? => capabilities
 
+    internal func PatternArray(element: TypeSymbol) -> TypeSymbol => context.CreateArrayTypeSymbol(element, 1, null)
+
     internal static func HasGenericValueReturn(method: MethodSymbol) -> bool =>
         method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
             (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol

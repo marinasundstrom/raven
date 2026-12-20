@@ -8,6 +8,8 @@ internal readonly struct LinearBodyTypes(LoweringContext context, EmissionCapabi
 {
     internal EmissionCapabilities? Capabilities => capabilities;
 
+    internal TypeSymbol PatternArray(TypeSymbol element) => context.CreateArrayTypeSymbol(element, 1, null);
+
     internal static bool HasGenericValueReturn(MethodSymbol method)
         => method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
             (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol;

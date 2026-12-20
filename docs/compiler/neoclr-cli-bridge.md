@@ -25348,7 +25348,11 @@ The neoCLR target resolves `System.Collections.Map<K,V>` and `Sequence<T>`
 from the configured runtime iteration contract assembly. Portable emission calls
 `Find` and tests the returned optional for each requested key. Sequences read
 `Count` once and use the indexer for the requested positions, including suffixes
-after an open rest. Noncapturing gaps do not allocate a slice. Capturing a
-sequence segment on these interfaces still requires slice materialization.
+after an open rest. Once the input passes the length check, a captured open or
+fixed-width segment allocates a fresh element array. The copy reads each selected index once,
+in order, and preserves reference identity. Empty captures have length zero.
+Bare gaps skip these reads and allocations. Rank-one arrays use the same pattern
+layout with native array length and element loads. Captures can themselves be
+matched as arrays.
 The CLI bridge uses existing interface calls and locals. Native metadata and
 code generation can use the same lookup and indexing contracts.
