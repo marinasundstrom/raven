@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+// Parameter defaults need an expression binder even during signature discovery.
+internal class ParameterDefaultValueBinder(parent: Binder) : BlockBinder(parent.ContainingSymbol ?? parent.Compilation.Assembly, parent) {
+    override func BindExpression(expression: ExpressionSyntax) -> BoundExpression {
+        if expression.Parent is EqualsValueClauseSyntax { Parent: ParameterSyntax parameter } &&
+            ParameterSyntaxUtilities.GetDeclaredTypeSyntax(parameter) is TypeSyntax declared {
+            let typeSyntax = if let byRef: ByRefTypeSyntax = declared {
+                byRef.ElementType
+            } else {
+                declared
+            }
+            use targetType = PushTargetType(BindTypeSyntax(typeSyntax).ResolvedType, expression)
+            return base.BindExpression(expression)
+        }
+
+        return base.BindExpression(expression)
+    }
+}

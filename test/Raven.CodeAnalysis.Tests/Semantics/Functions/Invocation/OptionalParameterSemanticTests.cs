@@ -17,6 +17,30 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class OptionalParameterSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("func Read(value: State = .Ready) -> State { value }")]
+    [InlineData("class Data(value: State = .Ready) {}")]
+    [InlineData("class Data { init(value: State = .Ready) {} }")]
+    [InlineData("class Data { static func Read(value: State = .Ready) -> State { value } }")]
+    [InlineData("delegate Read(value: State = .Ready) -> State")]
+    [InlineData("record struct Data(val Value: State = default) {}")]
+    [InlineData("union Data { case Item(value: State = default) }")]
+    public void QueryDefaultBeforeDiagnosticsUsesDeclaredParameterType(string declaration)
+    {
+        var tree = SyntaxTree.ParseText("enum State { Ready = 0 }\n" + declaration);
+        var compilation = Compilation.Create("DefaultType", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var parameter = tree.GetRoot().DescendantNodes().OfType<ParameterSyntax>().Single();
+        var expression = parameter.DefaultValue!.Value;
+
+        var type = model.GetTypeInfo(expression).Type;
+        Assert.Equal("State", type?.Name);
+        Assert.Equal(TypeKind.Enum, type!.TypeKind);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.True(SymbolEqualityComparer.Default.Equals(type, model.GetTypeInfo(expression).Type));
+    }
+
     [Fact]
     public void Invocation_OmitsOptionArgument_UsesNoneCase()
     {

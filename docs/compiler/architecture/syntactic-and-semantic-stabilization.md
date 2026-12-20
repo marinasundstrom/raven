@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Parameter defaults before diagnostic collection (2026-12-20)
+
+A first `GetTypeInfo` query on `.Ready` or `default` could return an error
+type even though the same query after diagnostics returned the declared enum.
+The incremental search for the parent binder skipped the parameter’s
+`EqualsValueClauseSyntax`. Both implementations now stop at that clause so
+the binder factory supplies `ParameterDefaultValueBinder` during either
+query order. Other initializers keep their existing scopes.
+
+The binder uses the parameter’s declared type, unwrapping a by-reference
+annotation for the value expression. If the enclosing binder has no symbol,
+the compilation assembly provides the fallback owner. Signature binding
+still validates constants and conversions.
+
 ## Constructor delegation across partial declarations (2026-12-20)
 
 The first semantic model queried could miss `RAV0376` because its traversal

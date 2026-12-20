@@ -6,7 +6,7 @@ namespace Raven.CodeAnalysis;
 // values. Diagnostic traversal and semantic queries must use an expression binder
 // rather than cache an error that a later signature-completion pass will reuse.
 internal sealed class ParameterDefaultValueBinder(Binder parent)
-    : BlockBinder(parent.ContainingSymbol, parent)
+    : BlockBinder(parent.ContainingSymbol ?? parent.Compilation.Assembly, parent)
 {
     public override BoundExpression BindExpression(ExpressionSyntax expression)
     {

@@ -195,7 +195,8 @@ public open partial class SemanticModel {
             PropertyDeclarationSyntax or EventDeclarationSyntax or IndexerDeclarationSyntax
 
     private static func CreatesDistinctBinder(node: SyntaxNode) -> bool =>
-        node is ConstructorInitializerSyntax or AttributeListSyntax or AttributeSyntax or BlockSyntax or
+        node is EqualsValueClauseSyntax { Parent: ParameterSyntax } or
+            ConstructorInitializerSyntax or AttributeListSyntax or AttributeSyntax or BlockSyntax or
             BlockStatementSyntax or ArrowExpressionClauseSyntax or IfExpressionSyntax or IfPatternExpressionSyntax or
             IfStatementSyntax or IfPatternStatementSyntax or ElseExpressionClauseSyntax or WhileStatementSyntax or
             WhilePatternStatementSyntax or ForStatementSyntax or FunctionStatementSyntax or MacroDeclarationSyntax

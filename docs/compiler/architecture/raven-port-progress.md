@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port parameter default binding and preserve the declared target on first query (2026-12-20)
+
+A direct query on an enum default skipped the default clause and used the
+declaration binder. Both implementations now recognize the parameter clause
+as a distinct binder scope. The port supplies the declared value type during
+expression binding and uses the assembly if the parent has no owning symbol.
+
+The .NET 11 baseline passed 72 default-related and 123 incremental cases.
+Six new cases reproduced the error before the fix. With a seventh case for
+a top-level function, C# and the IL-verified hybrid passed identical sets of
+202 focused and 7,452 parity cases. The hybrid ran Raven parent-anchor
+selection and the Raven parameter default binder in the C# host. Native
+neoCLR execution and a standalone self-build remain unverified.
+
 ## Port constructor delegation analysis across partial types (2026-12-20)
 
 Both implementations bind each explicit initializer in its declaring scope

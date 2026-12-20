@@ -229,6 +229,7 @@ public partial class SemanticModel
     private static bool CreatesDistinctBinder(SyntaxNode node)
     {
         return node is
+            EqualsValueClauseSyntax { Parent: ParameterSyntax } or
             ConstructorInitializerSyntax or
             AttributeListSyntax or
             AttributeSyntax or

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `SemanticModel.GetTypeInfo` now resolves target-typed parameter defaults
+  such as `.Ready` and `default` before diagnostics run.
+
 - Constructor delegation cycles across partial declarations now report
   `RAV0376` on every participating initializer regardless of file query order.
 
