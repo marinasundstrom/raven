@@ -12,6 +12,7 @@ internal sealed partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol
     private ImmutableArray<TypeParameterSymbol> _typeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
     private ImmutableArray<TypeSymbol> _typeArguments = ImmutableArray<TypeSymbol>.Empty;
     private ImmutableArray<Symbol> _capturedVariables = ImmutableArray<Symbol>.Empty;
+    private ImmutableArray<SourceMethodSymbol> _localFunctionDependencies;
     private bool _hasAsyncReturnTypeError;
     private bool _containsAwait;
     private bool _isExpressionTreeLambda;
@@ -127,9 +128,15 @@ internal sealed partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol
 
     public TypeSymbol? DelegateType { get; private set; }
 
-    public ImmutableArray<Symbol> CapturedVariables => _capturedVariables;
+    internal bool HasLocalFunctionDependencies => !_localFunctionDependencies.IsDefaultOrEmpty;
 
-    public bool HasCaptures => !_capturedVariables.IsDefaultOrEmpty && _capturedVariables.Length > 0;
+    internal void SetLocalFunctionDependencies(ImmutableArray<SourceMethodSymbol> dependencies) =>
+        _localFunctionDependencies = dependencies;
+
+    public ImmutableArray<Symbol> CapturedVariables =>
+        SourceMethodSymbol.ExpandCaptures(this, _capturedVariables, _localFunctionDependencies);
+
+    public bool HasCaptures => !CapturedVariables.IsDefaultOrEmpty;
 
     public bool SetsRequiredMembers => false;
     internal SourceNamedTypeSymbol? ClosureFrameType => _closureFrameType;

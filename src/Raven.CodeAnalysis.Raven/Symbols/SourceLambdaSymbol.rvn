@@ -22,6 +22,8 @@ internal partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol {
 
     private field _capturedVariables: ImmutableArray<Symbol> = ImmutableArray<Symbol>.Empty
 
+    private field _localFunctionDependencies: ImmutableArray<SourceMethodSymbol> = default
+
     private field _hasAsyncReturnTypeError: bool = default
 
     private field _containsAwait: bool = default
@@ -151,9 +153,16 @@ internal partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol {
         private set;
     }
 
-    val CapturedVariables: ImmutableArray<Symbol> => _capturedVariables
+    internal val HasLocalFunctionDependencies: bool => !_localFunctionDependencies.IsDefaultOrEmpty
 
-    val HasCaptures: bool => !_capturedVariables.IsDefaultOrEmpty && _capturedVariables.Length > 0
+    internal func SetLocalFunctionDependencies(dependencies: ImmutableArray<SourceMethodSymbol>) {
+        _localFunctionDependencies = dependencies
+    }
+
+    val CapturedVariables: ImmutableArray<Symbol> =>
+        SourceMethodSymbol.ExpandCaptures(self, _capturedVariables, _localFunctionDependencies)
+
+    val HasCaptures: bool => !CapturedVariables.IsDefaultOrEmpty
 
     val SetsRequiredMembers: bool => false
 

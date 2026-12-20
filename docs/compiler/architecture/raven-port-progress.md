@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Forward local function captures through lambdas (2026-12-20)
+
+Compiling the portable signature checks exposed invalid .NET IL in a
+lambda calling a local helper. Four reduced cases also returned incorrect
+values before the fix. Collect local call and method group dependencies,
+then follow them when reading captures so later declarations participate.
+Use the same cycle and scope checks as local functions. Mirror the symbol
+and bound expression changes in Raven and port the collector.
+
+On .NET 11, 137 capture and inference tests passed with C# and again with
+one C# binder call redirected to the IL-verified Raven collector in a
+temporary assembly. The tests cover semantic queries and repeated runtime
+calls. This hybrid check still uses C# symbols and bound nodes. The C#
+parity suite passed 7,426 tests. No native neoCLR execution.
+
 ## Raven portable lowering session and method entry point (2026-12-20)
 
 Ported `LinearMethodBody.TryLower` and the per-method `LinearBodyLowering`

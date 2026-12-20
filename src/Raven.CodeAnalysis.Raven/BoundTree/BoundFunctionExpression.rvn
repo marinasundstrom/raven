@@ -14,7 +14,7 @@ internal partial class BoundFunctionExpression : BoundExpression {
         ReturnType = returnType
         Body = body
         DelegateType = delegateType
-        CapturedVariables = capturedVariables
+        _capturedVariables = capturedVariables
         CandidateDelegates = candidateDelegates
     }
 
@@ -26,7 +26,16 @@ internal partial class BoundFunctionExpression : BoundExpression {
 
     val DelegateType: TypeSymbol { get; }
 
-    val CapturedVariables: IEnumerable<Symbol> { get; }
+    private readonly field _capturedVariables: IEnumerable<Symbol>
+
+    val CapturedVariables: IEnumerable<Symbol> {
+        get {
+            if Symbol is SourceLambdaSymbol { HasLocalFunctionDependencies: true } lambda {
+                return lambda.CapturedVariables
+            }
+            return _capturedVariables
+        }
+    }
 
     val CandidateDelegates: ImmutableArray<NamedTypeSymbol> { get; }
 

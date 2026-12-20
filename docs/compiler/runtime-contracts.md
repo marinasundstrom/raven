@@ -1,3 +1,9 @@
+> **Nested lambda captures, 2026-12-20.** Capture analysis follows calls
+> and selected method groups to local functions. A lambda retains the
+> outer variables those functions need, including through forward and
+> recursive references. The semantic model and emission read the same
+> capture set. The shared analysis does not prescribe a runtime frame layout.
+
 > **Portable method bodies, 2026-12-20.** Each lowering session owns its
 > frame, local slots, instruction builder and failure location. The C# and
 > Raven implementations pass the session by reference through recursive

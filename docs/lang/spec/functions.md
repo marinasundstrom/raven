@@ -588,6 +588,9 @@ Local functions and function expressions can capture locals, parameters, and
 changes are visible to every function that captures the same variable. Passing
 that variable by `ref` or `out` updates the same storage. This includes a local
 declared by `out var` and captured by a later lambda.
+A lambda that calls a local function or converts it to a delegate also
+retains access to the outer variables that function needs, even when the
+function is declared later or reaches those variables through another call.
 In an instance member, local functions capture the enclosing instance for both
 explicit `self` access and unqualified instance fields, properties and method
 calls. Declaring a local function after its call does not change that capture.

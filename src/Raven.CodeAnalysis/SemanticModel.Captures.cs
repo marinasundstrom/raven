@@ -29,13 +29,14 @@ public partial class SemanticModel
     {
         if (method is SourceLambdaSymbol sourceLambda)
         {
-            if (sourceLambda.CapturedVariables.IsDefaultOrEmpty &&
+            var captures = sourceLambda.CapturedVariables;
+            if (captures.IsDefaultOrEmpty &&
                 TryGetFunctionExpressionSyntax(sourceLambda, out var functionExpression))
             {
                 return GetCapturedVariables(functionExpression);
             }
 
-            return sourceLambda.CapturedVariables;
+            return captures;
         }
 
         if (TryGetFunctionExpressionSyntax(method, out var declaringFunctionExpression))

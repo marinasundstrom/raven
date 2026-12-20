@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
@@ -244,6 +246,7 @@ sealed class FunctionExpressionSelfCaptureCollector : BoundTreeWalker
 {
     private readonly Symbol _containingSymbol;
     private readonly HashSet<Symbol> _captures = new(SymbolEqualityComparer.Default);
+    private HashSet<SourceMethodSymbol>? _dependencies;
 
     private FunctionExpressionSelfCaptureCollector(Symbol containingSymbol)
     {
@@ -257,7 +260,34 @@ sealed class FunctionExpressionSelfCaptureCollector : BoundTreeWalker
 
         var collector = new FunctionExpressionSelfCaptureCollector(containingSymbol);
         collector.VisitExpression(body);
+        if (containingSymbol is SourceLambdaSymbol lambda)
+        {
+            var dependencies = collector._dependencies?.ToImmutableArray() ?? [];
+            lambda.SetLocalFunctionDependencies(dependencies);
+            // Include already bound callees in capture diagnostics as well.
+            if (!dependencies.IsEmpty)
+                return SourceMethodSymbol.ExpandCaptures(lambda, [.. collector._captures], dependencies);
+        }
         return collector._captures;
+    }
+
+    public override void VisitInvocationExpression(BoundInvocationExpression node)
+    {
+        AddDependency(node.Method);
+        base.VisitInvocationExpression(node);
+    }
+
+    public override void VisitMethodGroupExpression(BoundMethodGroupExpression node)
+    {
+        AddDependency(node.SelectedMethod);
+        base.VisitMethodGroupExpression(node);
+    }
+
+    private void AddDependency(MethodSymbol? method)
+    {
+        if (method?.OriginalDefinition is SourceMethodSymbol source &&
+            source.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax)
+            (_dependencies ??= new(ReferenceEqualityComparer.Instance)).Add(source);
     }
 
     public override void VisitFunctionExpression(BoundFunctionExpression node)

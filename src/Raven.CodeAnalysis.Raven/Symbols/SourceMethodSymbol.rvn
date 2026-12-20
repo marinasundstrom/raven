@@ -256,46 +256,55 @@ internal open partial class SourceMethodSymbol : SourceSymbol, MethodSymbol, Met
             let capturesForMethod: LocalFunctionCaptures = Volatile.Read(ref _localFunctionCaptures) else {
                 return []
             }
-            if capturesForMethod.Callees.IsEmpty {
-                return capturesForMethod.Direct
-            }
-            // A call or method reference to a capturing sibling needs the same frame.
-            // Read the dependency graph lazily so forward and recursive calls see bound callees.
-            let  captures = HashSet<Symbol>(capturesForMethod.Direct, SymbolEqualityComparer.Default)
-            let visited = HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance) {
-                self
-            }
-            let pending = Stack<SourceMethodSymbol>(capturesForMethod.Callees)
-            while pending.TryPop(out let function) {
-                if !visited.Add(function) {
-                    continue
-                }
-                let info: LocalFunctionCaptures = Volatile.Read(ref function._localFunctionCaptures) else {
-                    continue
-                }
-                for symbol in info.Direct {
-                    if CanForwardCapture(symbol) {
-                        captures.Add(symbol)
-                    }
-                }
-                for callee in info.Callees {
-                    pending.Push(callee)
-                }
-            }
-            return [...captures]
+            return ExpandCaptures(self, capturesForMethod.Direct, capturesForMethod.Callees)
         }
     }
 
-    private func CanForwardCapture(symbol: Symbol) -> bool {
-        if symbol is not(LocalSymbol or ParameterSymbol) {
+    internal static func ExpandCaptures(caller: MethodSymbol, direct: ImmutableArray<Symbol>,
+        callees: ImmutableArray<SourceMethodSymbol>) -> ImmutableArray<Symbol> {
+        if callees.IsDefaultOrEmpty {
+            return direct
+        }
+
+        // A call or method reference to a capturing sibling needs the same frame.
+        // Read the dependency graph lazily so forward and recursive calls see bound callees.
+        let captures = HashSet<Symbol>(direct, SymbolEqualityComparer.Default)
+        let visited = HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance)
+        if let localFunction: SourceMethodSymbol = caller {
+            visited.Add(localFunction)
+        }
+        let pending = Stack<SourceMethodSymbol>(callees)
+        while pending.TryPop(out let function) {
+            if !visited.Add(function) {
+                continue
+            }
+            let info: LocalFunctionCaptures = Volatile.Read(ref function._localFunctionCaptures) else {
+                continue
+            }
+            for symbol in info.Direct {
+                if CanForwardCapture(caller, symbol) {
+                    captures.Add(symbol)
+                }
+            }
+            for callee in info.Callees {
+                pending.Push(callee)
+            }
+        }
+        return [...captures]
+    }
+
+    private static func CanForwardCapture(caller: MethodSymbol, symbol: Symbol) -> bool {
+        if symbol is not (LocalSymbol or ParameterSymbol) {
             return true
         }
-        if LocalFunctionCaptureAnalysis.IsDeclaredWithin(symbol, self) {
+        if LocalFunctionCaptureAnalysis.IsDeclaredWithin(symbol, caller) {
             return false
         }
         // Local function symbols belong to their emitted type. Use the declaration
         // range to distinguish the caller's outer scopes from a callee's own locals.
-        if  symbol.ContainingSymbol is MethodSymbol owner && owner.DeclaringSyntaxReferences.FirstOrDefault() is { } ownerSyntax && DeclaringSyntaxReferences.FirstOrDefault() is { } functionSyntax {
+        if symbol.ContainingSymbol is MethodSymbol owner &&
+            owner.DeclaringSyntaxReferences.FirstOrDefault() is {} ownerSyntax &&
+            caller.DeclaringSyntaxReferences.FirstOrDefault() is {} functionSyntax {
             return ReferenceEquals(ownerSyntax.SyntaxTree, functionSyntax.SyntaxTree) && ownerSyntax.Span.Contains(functionSyntax.Span) && ownerSyntax.Span != functionSyntax.Span
         }
         return true

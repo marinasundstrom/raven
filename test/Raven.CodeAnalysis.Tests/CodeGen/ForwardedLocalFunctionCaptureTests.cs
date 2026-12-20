@@ -6,6 +6,38 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ForwardedLocalFunctionCaptureTests
 {
     [Theory]
+    [InlineData("func Leaf() -> int => value; let read: () -> int = func() => Leaf(); return read()")]
+    [InlineData("let read: () -> int = func() => Leaf(); func Leaf() -> int => value; return read()")]
+    [InlineData("func Leaf() -> int => value; let read: () -> int = func() => { let f: () -> int = Leaf; return f() }; return read()")]
+    [InlineData("func Leaf() -> int => value; func Next() -> int => Leaf(); let read: () -> int = func() => Next(); return read()")]
+    public void DotNet_LambdaInsideLocalFunctionForwardsOuterCapture(string body)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Run(value: int) -> int {
+                    func Wrap() -> int {
+                        {{body}}
+                    }
+                    return Wrap()
+                }
+            }
+            """);
+        var compilation = Compilation.Create("LambdaForwarding", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var lambda = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Single();
+        Assert.Equal("value", Assert.Single(model.GetCapturedVariables(lambda)).Name);
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var run = loaded.Assembly.GetType("Probe", true)!.GetMethod("Run")!.CreateDelegate<Func<int, int>>();
+        Assert.Equal(42, run(42));
+        Assert.Equal(17, run(17));
+    }
+
+    [Theory]
     [InlineData("func Leaf() -> int => value; func Middle() -> int => Leaf(); return Middle()")]
     [InlineData("func Middle() -> int => Leaf(); func Leaf() -> int => value; return Middle()")]
     [InlineData("func Leaf() -> int => value; func Middle() -> int => Leaf(); func Top() -> int => Middle(); return Top()")]

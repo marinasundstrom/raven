@@ -12,7 +12,9 @@ internal sealed partial class BoundFunctionExpression : BoundExpression
     public BoundExpression Body { get; }
     public TypeSymbol ReturnType { get; }
     public TypeSymbol DelegateType { get; }
-    public IEnumerable<Symbol> CapturedVariables { get; }
+    private readonly IEnumerable<Symbol> _capturedVariables;
+    public IEnumerable<Symbol> CapturedVariables => Symbol is SourceLambdaSymbol { HasLocalFunctionDependencies: true } lambda
+        ? lambda.CapturedVariables : _capturedVariables;
     public ImmutableArray<NamedTypeSymbol> CandidateDelegates { get; }
 
     public BoundFunctionExpression(
@@ -29,7 +31,7 @@ internal sealed partial class BoundFunctionExpression : BoundExpression
         ReturnType = returnType;
         Body = body;
         DelegateType = delegateType;
-        CapturedVariables = capturedVariables;
+        _capturedVariables = capturedVariables;
         CandidateDelegates = candidateDelegates;
     }
 

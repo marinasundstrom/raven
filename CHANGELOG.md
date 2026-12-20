@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed nested lambdas losing outer variables when they call a local
+  function or convert it to a delegate. This could produce incorrect
+  results or invalid .NET assemblies.
+
 - Fixed a compiler crash when portable lowering encountered an untyped
   empty collection in a prepared return. The planner now reports the
   unsupported expression at its source.

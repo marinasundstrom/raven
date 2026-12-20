@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class FunctionExpressionSelfCaptureCollector : BoundTreeWalker {
+    private readonly field _containingSymbol: Symbol
+
+    private readonly field _captures: HashSet<Symbol> = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private field _dependencies: HashSet<SourceMethodSymbol>?
+
+    private init(containingSymbol: Symbol) {
+        _containingSymbol = containingSymbol
+    }
+
+    static func Collect(body: BoundExpression?, containingSymbol: Symbol) -> IEnumerable<Symbol> {
+        let expression: BoundExpression = body else {
+            return Array.Empty<Symbol>()
+        }
+        let collector = FunctionExpressionSelfCaptureCollector(containingSymbol)
+        collector.VisitExpression(expression)
+        if let lambda: SourceLambdaSymbol = containingSymbol {
+            let dependencies = collector._dependencies?.ToImmutableArray() ?? ImmutableArray<SourceMethodSymbol>.Empty
+            lambda.SetLocalFunctionDependencies(dependencies)
+            // Include already bound callees in capture diagnostics as well.
+            if !dependencies.IsEmpty {
+                return SourceMethodSymbol.ExpandCaptures(lambda, [...collector._captures], dependencies)
+            }
+        }
+        return collector._captures
+    }
+
+    override func VisitInvocationExpression(node: BoundInvocationExpression) {
+        AddDependency(node.Method)
+        base.VisitInvocationExpression(node)
+    }
+
+    override func VisitMethodGroupExpression(node: BoundMethodGroupExpression) {
+        AddDependency(node.SelectedMethod)
+        base.VisitMethodGroupExpression(node)
+    }
+
+    private func AddDependency(method: MethodSymbol?) {
+        if method?.OriginalDefinition is SourceMethodSymbol source &&
+            source.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax {
+            let dependencies = _dependencies ?? HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance)
+            dependencies.Add(source)
+            _dependencies = dependencies
+        }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) {
+        Propagate(node.CapturedVariables, node)
+        if node.Unbound is { LambdaSymbol: SourceLambdaSymbol sourceLambda } {
+            Propagate(sourceLambda.CapturedVariables, node)
+        }
+        base.VisitFunctionExpression(node)
+    }
+
+    private func Propagate(captures: IEnumerable<Symbol>, node: BoundFunctionExpression) {
+        for captured in captures {
+            if ShouldPropagateCapture(captured) && !IsDeclaredInsideLambda(captured, node) {
+                _captures.Add(captured)
+            }
+        }
+    }
+
+    private func ShouldPropagateCapture(captured: Symbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(captured.ContainingSymbol, _containingSymbol) ||
+        captured is (LocalSymbol or ParameterSymbol) ||
+        captured is TypeSymbol typeSymbol && _containingSymbol.ContainingType is {} containingType &&
+            SymbolEqualityComparer.Default.Equals(typeSymbol, containingType)
+
+    private static func IsDeclaredInsideLambda(captured: Symbol, lambda: BoundFunctionExpression) -> bool {
+        let symbol: Symbol = lambda.Symbol else {
+            return false
+        }
+        for capturedReference in captured.DeclaringSyntaxReferences {
+            for lambdaReference in symbol.DeclaringSyntaxReferences {
+                if capturedReference.SyntaxTree == lambdaReference.SyntaxTree &&
+                    lambdaReference.Span.Contains(capturedReference.Span) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+}

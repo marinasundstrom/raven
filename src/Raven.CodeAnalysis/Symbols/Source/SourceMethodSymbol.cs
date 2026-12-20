@@ -206,42 +206,50 @@ internal partial class SourceMethodSymbol : SourceSymbol, MethodSymbol, MethodOv
             var capturesForMethod = Volatile.Read(ref _localFunctionCaptures);
             if (capturesForMethod is null)
                 return [];
-            if (capturesForMethod.Callees.IsEmpty)
-                return capturesForMethod.Direct;
-
-            // A call or method reference to a capturing sibling needs the same frame.
-            // Read the dependency graph lazily so forward and recursive calls see bound callees.
-            var captures = new HashSet<Symbol>(capturesForMethod.Direct, SymbolEqualityComparer.Default);
-            var visited = new HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance) { this };
-            var pending = new Stack<SourceMethodSymbol>(capturesForMethod.Callees);
-            while (pending.TryPop(out var function))
-            {
-                if (!visited.Add(function) || Volatile.Read(ref function._localFunctionCaptures) is not { } info)
-                    continue;
-                foreach (var symbol in info.Direct)
-                {
-                    if (CanForwardCapture(symbol))
-                        captures.Add(symbol);
-                }
-                foreach (var callee in info.Callees)
-                    pending.Push(callee);
-            }
-            return [.. captures];
+            return ExpandCaptures(this, capturesForMethod.Direct, capturesForMethod.Callees);
         }
     }
 
-    private bool CanForwardCapture(Symbol symbol)
+    internal static ImmutableArray<Symbol> ExpandCaptures(MethodSymbol caller, ImmutableArray<Symbol> direct,
+        ImmutableArray<SourceMethodSymbol> callees)
+    {
+        if (callees.IsDefaultOrEmpty)
+            return direct;
+
+        // A call or method reference to a capturing sibling needs the same frame.
+        // Read the dependency graph lazily so forward and recursive calls see bound callees.
+        var captures = new HashSet<Symbol>(direct, SymbolEqualityComparer.Default);
+        var visited = new HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance);
+        if (caller is SourceMethodSymbol localFunction)
+            visited.Add(localFunction);
+        var pending = new Stack<SourceMethodSymbol>(callees);
+        while (pending.TryPop(out var function))
+        {
+            if (!visited.Add(function) || Volatile.Read(ref function._localFunctionCaptures) is not { } info)
+                continue;
+            foreach (var symbol in info.Direct)
+            {
+                if (CanForwardCapture(caller, symbol))
+                    captures.Add(symbol);
+            }
+            foreach (var callee in info.Callees)
+                pending.Push(callee);
+        }
+        return [.. captures];
+    }
+
+    private static bool CanForwardCapture(MethodSymbol caller, Symbol symbol)
     {
         if (symbol is not (LocalSymbol or ParameterSymbol))
             return true;
-        if (LocalFunctionCaptureAnalysis.IsDeclaredWithin(symbol, this))
+        if (LocalFunctionCaptureAnalysis.IsDeclaredWithin(symbol, caller))
             return false;
 
         // Local function symbols belong to their emitted type. Use the declaration
         // range to distinguish the caller's outer scopes from a callee's own locals.
         if (symbol.ContainingSymbol is MethodSymbol owner &&
             owner.DeclaringSyntaxReferences.FirstOrDefault() is { } ownerSyntax &&
-            DeclaringSyntaxReferences.FirstOrDefault() is { } functionSyntax)
+            caller.DeclaringSyntaxReferences.FirstOrDefault() is { } functionSyntax)
         {
             return ReferenceEquals(ownerSyntax.SyntaxTree, functionSyntax.SyntaxTree) &&
                 ownerSyntax.Span.Contains(functionSyntax.Span) && ownerSyntax.Span != functionSyntax.Span;
