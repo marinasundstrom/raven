@@ -10,6 +10,29 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Functions.Parameters;
 
 public sealed class ByRefParameterCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("if")]
+    [InlineData("while")]
+    public void OutputDeclaredByPatternSubjectRemainsAvailableAfterFailedMatch(string keyword)
+    {
+        var code = $$"""
+            class Program {
+                static func Read(out value: int) -> string? {
+                    value = 42
+                    return null
+                }
+                static func Run() -> int {
+                    {{keyword}} let text: string = Read(out let value) {
+                        return text.Length
+                    }
+                    return value
+                }
+            }
+            """;
+        Assert.Equal(42, CompileAndInvokeRun<int>(code, $"pattern-subject-out-{keyword}"));
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void ReadOnlyOutputDeclarationInInitializerRemainsInScope()

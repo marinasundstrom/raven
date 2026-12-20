@@ -77,11 +77,13 @@ internal abstract partial class BlockDeclarationBinder
     private (BoundExpression Condition, BoundStatement Body) BindPatternBranch(SyntaxToken keyword,
         PatternSyntax pattern, ExpressionSyntax expression, StatementSyntax body, bool isLoop)
     {
-        // Binding the pattern itself can introduce locals before the body is visited.
+        // The subject can declare out locals in the surrounding block.
+        // Only the pattern and its successful body share the nested scope.
+        var subject = BindExpression(expression);
         var scope = EnterBlockScope();
         try
         {
-            var test = BindPatternStatementCondition(keyword, pattern, expression);
+            var test = BindPatternCondition(keyword, pattern, subject);
             var condition = isLoop ? test : BindBooleanCondition(test, expression);
             RegisterConditionLocals(test.Pattern);
             return (condition, isLoop ? BindLoopBody(body) : BindStatement(body));
@@ -152,14 +154,13 @@ internal abstract partial class BlockDeclarationBinder
     }
 
     protected BoundExpression BindIfPatternCondition(IfPatternExpressionSyntax syntax)
-        => BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Value);
+        => BindPatternCondition(syntax.BindingKeyword, syntax.Pattern, BindExpression(syntax.Value));
 
-    protected BoundIsPatternExpression BindPatternStatementCondition(
+    private BoundIsPatternExpression BindPatternCondition(
         SyntaxToken bindingKeyword,
         PatternSyntax patternSyntax,
-        ExpressionSyntax expressionSyntax)
+        BoundExpression expression)
     {
-        var expression = BindExpression(expressionSyntax);
         CheckPatternBindingKeyword(bindingKeyword, patternSyntax);
         return BindPatternTest(bindingKeyword, patternSyntax, expression);
     }

@@ -61,5 +61,7 @@ let quotient = System.Math.DivRem(85, 43, out let remainder)
 ```
 
 The selected overload supplies the output local's type. Use `out var` if later
-code needs to assign the local again. See
+code needs to assign the local again. If the call supplies the value matched
+by an `if let` or `while let` statement, the output local stays in scope after
+the statement, even when the match fails. See
 [Parameters, overloading, and operators](../spec/parameters-overloading-and-operators.md).

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve output locals in statement pattern subjects (2026-12-20)
+
+Both binders now bind the subject of an `if let` or `while let` statement
+in the surrounding block, before opening the pattern scope. A call such as
+`Read(out let count)` assigns its output even when the match fails. Captures
+still disappear before the else branch or after the loop. This resolves
+RAV0103 on the deconstruction output slot in the Raven pattern evaluator.
+
+The two shared scope cases and both .NET execution regressions failed before
+the fix. All 317 focused C# tests and 216 isolated Raven statement binding
+tests passed on .NET 11. The binder probe used the earlier Raven library
+with its closed pattern hierarchy opened only in the probe to allow newer
+pattern types across assemblies. Its emitted assembly passed IL verification.
+No native neoCLR execution was performed.
+
 ## Recursive logical branch lowering (2026-12-20)
 
 Ported short-circuit conditions, negation, pattern branches and resource

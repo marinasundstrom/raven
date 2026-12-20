@@ -1109,6 +1109,7 @@ public sealed class StatementDeclarationBindingTests
         var statement = Parse("func Read() { " + text + " }").DescendantNodes()
             .OfType<FunctionStatementSyntax>().Single().Body!.Statements[0];
         var bound = scope.BindStatement(statement);
+        Assert.Equal(0, scope.SubjectDepth);
         var condition = loop ? Assert.IsType<BoundWhileStatement>(bound).Condition : Assert.IsType<BoundIfStatement>(bound).Condition;
         var pattern = Assert.IsType<BoundDeclarationPattern>(Assert.IsType<BoundIsPatternExpression>(condition).Pattern);
         var capture = Assert.IsType<BoundSingleVariableDesignator>(pattern.Designator).Local;
@@ -2120,6 +2121,7 @@ public sealed class StatementDeclarationBindingTests
         protected override IDisposable EnterInitializerQuery() => Diagnostics.CreateNonReportingScope();
 
         public BoundExpression? Condition { get; set; }
+        public int? SubjectDepth { get; private set; }
         public List<LocalSymbol?> BranchLocals { get; } = [];
         public bool CancelPattern { get; set; }
         public SyntaxKind PatternKeyword => _ambientPatternDeclarationBindingKeyword;
@@ -2358,6 +2360,8 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundExpression BindExpression(ExpressionSyntax expression)
         {
+            if (expression.Parent is IfPatternStatementSyntax or WhilePatternStatementSyntax)
+                SubjectDepth = Depth;
             if (expression.Parent is WhenClauseSyntax)
             {
                 GuardLocal = CurrentOrNull;

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed the scope of output locals declared in the subject of an `if let`
+  or `while let` statement. They remain available after a failed match.
+
 - Fixed .NET interface calls on generic `ref` and assigned `out` parameters
   that lost mutations to struct receivers by calling a temporary copy.
 

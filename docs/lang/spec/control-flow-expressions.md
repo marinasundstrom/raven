@@ -97,6 +97,10 @@ designation. The bindings are visible only in the successful branch. An
 of the same name. See
 [Pattern matching](pattern-matching.md) for the complete pattern rules.
 
+In an `if let` or `while let` statement, [output locals](parameters-overloading-and-operators.md)
+declared by the call that produces the subject remain in the surrounding
+block. Only the pattern captures require a successful match.
+
 ## `while`
 
 `while` repeats its body while its condition is `true`:

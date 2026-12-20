@@ -73,10 +73,12 @@ internal abstract partial class BlockDeclarationBinder {
 
     private func BindPatternBranch(keyword: SyntaxToken, pattern: PatternSyntax, expression: ExpressionSyntax,
         body: StatementSyntax, isLoop: bool) -> (Condition: BoundExpression, Body: BoundStatement) {
-        // Binding the pattern itself can introduce locals before the body is visited.
+        // The subject can declare out locals in the surrounding block.
+        // Only the pattern and its successful body share the nested scope.
+        let subject = BindExpression(expression)
         let scope = EnterBlockScope()
         try {
-            let test = BindPatternStatementCondition(keyword, pattern, expression)
+            let test = BindPatternCondition(keyword, pattern, subject)
             let condition: BoundExpression = if isLoop { test } else { BindBooleanCondition(test, expression) }
             RegisterConditionLocals(test.Pattern)
             let statement = if isLoop { BindLoopBody(body) } else { BindStatement(body) }
@@ -139,11 +141,10 @@ internal abstract partial class BlockDeclarationBinder {
     }
 
     protected func BindIfPatternCondition(syntax: IfPatternExpressionSyntax) -> BoundExpression =>
-        BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Value)
+        BindPatternCondition(syntax.BindingKeyword, syntax.Pattern, BindExpression(syntax.Value))
 
-    protected func BindPatternStatementCondition(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
-        expressionSyntax: ExpressionSyntax) -> BoundIsPatternExpression {
-        let expression = BindExpression(expressionSyntax)
+    private func BindPatternCondition(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
+        expression: BoundExpression) -> BoundIsPatternExpression {
         CheckPatternBindingKeyword(bindingKeyword, patternSyntax)
         return BindPatternTest(bindingKeyword, patternSyntax, expression)
     }

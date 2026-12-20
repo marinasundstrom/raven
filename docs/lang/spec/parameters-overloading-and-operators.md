@@ -52,6 +52,18 @@ reassigned or passed as a writable `ref`/`out` argument afterward; use
 supplies the local's type. An undeclared output has no input type for generic
 inference and does not resolve overloads that differ only in their output types.
 
+When a call supplies the subject of an `if let` or `while let` statement,
+its output locals belong to the enclosing block. The call runs before the
+match, so those locals remain available even when the pattern fails.
+The pattern's own captures are scoped to the successful branch or loop body.
+
+```raven
+if let text: string = Read(out let count) {
+    return text.Length
+}
+return count
+```
+
 Use `out _` to ignore an output without introducing a local name:
 
 ```raven
