@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Rename neoCLR borrowed types to System.Span<T> and
+  System.ReadOnlySpan<T>. Rebuild native consumers with matching metadata
+  tools and libraries. Slice methods and .NET array copies are unchanged.
+
 - 2026-12-20: Fix duplicate or missing extension arguments during classic .NET async lowering. Generic substitution now preserves propagation reasons and conditional-call flags.
 
 - 2026-12-20: Fix invalid .NET IL when an async lambda reads a captured `self` after suspension. Preserve explicit receivers and static field reads. Auto-property backing fields no longer become captured locals.

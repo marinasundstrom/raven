@@ -276,7 +276,7 @@ public sealed class RuntimeTargetContractTests
         var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "Element[]", TypeKind.Array);
         Set(array, "get_Rank", 1);
         Set(array, "get_ElementType", element);
-        var slice = Type("System.Slice`1", kind: TypeKind.Struct);
+        var slice = Type("System.Span`1", kind: TypeKind.Struct);
         Set(slice, "get_Arity", 1);
         Set(slice, "get_IsRefLikeType", true);
         Set(slice, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(element));

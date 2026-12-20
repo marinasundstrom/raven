@@ -125,7 +125,7 @@ let middle = values[2..5]
 ```
 
 On .NET, this produces a new array containing a copy of the selected elements.
-On neoCLR, it produces a ref-like `System.Slice<T>` view that borrows the array
+On neoCLR, it produces a ref-like `System.Span<T>` view that borrows the array
 storage. This runtime distinction affects aliasing and lifetime; the slice is
 not an array copy on neoCLR.
 

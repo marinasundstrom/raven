@@ -432,8 +432,8 @@ internal static class Int32Emitter
             compilation.Options.MetadataImportOptions?.UseSourceCore == true
                 ? symbol.ToFullyQualifiedMetadataName() switch
                 {
-                    "System.Slice`1" => MemoryViewKind.Slice,
-                    "System.ReadOnlySlice`1" => MemoryViewKind.ReadOnlySlice,
+                    "System.Span`1" => MemoryViewKind.Span,
+                    "System.ReadOnlySpan`1" => MemoryViewKind.ReadOnlySpan,
                     "System.Memory`1" => MemoryViewKind.Memory,
                     "System.ReadOnlyMemory`1" => MemoryViewKind.ReadOnlyMemory,
                     _ => null
@@ -795,7 +795,7 @@ internal static class Int32Emitter
             if (SymbolEqualityComparer.Default.Equals(type.Symbol, graphemeOwner)) definition.SetNativeGrapheme();
             if (NativeMemoryView(type.Symbol) is { } memoryView)
             {
-                var borrowed = memoryView is MemoryViewKind.Slice or MemoryViewKind.ReadOnlySlice;
+                var borrowed = memoryView is MemoryViewKind.Span or MemoryViewKind.ReadOnlySpan;
                 if (!type.IsValueType || type.Symbol.IsRefLikeType != borrowed)
                     throw Unsupported("memory views require ref structs for slices and ordinary structs for persistent memory");
                 if (plans.Any(p => SymbolEqualityComparer.Default.Equals(p.Symbol.ContainingType, type.Symbol) && p.Symbol.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor))
