@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed the parser dropping the method type parameter list from explicit
+  implementations such as `func Reader<int>.Read<T>(value: T) -> T`.
+
 - Fixed generic partial methods reporting missing parts when type parameter
   names differed. Both parts now expose the same method and value parameters.
 

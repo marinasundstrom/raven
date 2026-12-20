@@ -908,32 +908,35 @@ internal open class TypeDeclarationParser : SyntaxParser {
             return (null, selfToken)
         }
 
-        let checkpoint = CreateCheckpoint()
-        let typeName = NameSyntaxParser(self).ParseTypeName()
+        if PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken {
+            let checkpoint = CreateCheckpoint()
+            let names = NameSyntaxParser(self)
+            var qualifier: NameSyntax = names.ParseUnqualifiedName()
+            while ConsumeToken(SyntaxKind.DotToken, out let dot) {
+                // A generic segment belongs to the interface only if another dot follows.
+                // Leave the final type parameter list for the method declaration parser.
+                if PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken {
+                    let segment = CreateCheckpoint()
+                    let next = names.ParseUnqualifiedName()
+                    if PeekToken().IsKind(SyntaxKind.DotToken) {
+                        qualifier = QualifiedName(qualifier, dot, next)
+                        continue
+                    }
+                    segment.Rewind()
+                }
 
-        if (typeName is QualifiedNameSyntax qualifiedName) {
-            var identifierToken: SyntaxToken = match qualifiedName.Right {
-                IdentifierNameSyntax identifierName => identifierName.Identifier
-                GenericNameSyntax genericName => genericName.Identifier
-                _ => default(SyntaxToken)!
+                let member = if ConsumeToken(SyntaxKind.SelfKeyword, out let qualifiedSelf) {
+                    let token = ToIdentifierToken(qualifiedSelf)
+                    UpdateLastToken(token)
+                    token
+                } else {
+                    if CanTokenBeIdentifier(PeekToken()) then ReadIdentifierToken() else MissingToken(SyntaxKind.IdentifierToken)
+                }
+
+                return (ExplicitInterfaceSpecifier(qualifier, dot, member), Token(SyntaxKind.None))
             }
-
-            if (identifierToken is SyntaxToken { IsMissing: true } &&
-                ConsumeToken(SyntaxKind.SelfKeyword, out let qualifiedSelfToken)) {
-                identifierToken = qualifiedSelfToken
-            }
-
-            if (identifierToken is not null) {
-                identifierToken = ToIdentifierToken(identifierToken)
-                UpdateLastToken(identifierToken)
-
-                let explicitInterfaceName = (qualifiedName.Left as TypeSyntax)!
-                let explicitInterfaceSpecifier = ExplicitInterfaceSpecifier(explicitInterfaceName, qualifiedName.DotToken, identifierToken)
-                return (explicitInterfaceSpecifier, Token(SyntaxKind.None))
-            }
+            checkpoint.Rewind()
         }
-
-        checkpoint.Rewind()
 
         var identifier = Token(SyntaxKind.None)
         if (CanTokenBeIdentifier(PeekToken())) {

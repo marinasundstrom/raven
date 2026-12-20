@@ -366,7 +366,9 @@ types match, including inside constructed types. For example,
 `Read()` and `Read<T>()` are distinct overloads.
 
 An explicit interface implementation belongs to its interface slot.
-It cannot serve as a class method to hide or override.
+It cannot serve as a class method to hide or override. In a declaration
+such as `func Reader<int>.Read<T>(value: T) -> T => value`, `int` is an
+argument of the interface and `T` is a type parameter of the method.
 
 ### Generic and covariant method overrides
 

@@ -1017,36 +1017,42 @@ internal class TypeDeclarationParser : SyntaxParser
         if (ConsumeToken(SyntaxKind.SelfKeyword, out var selfToken))
             return (null, selfToken);
 
-        var checkpoint = CreateCheckpoint();
-        var typeName = new NameSyntaxParser(this).ParseTypeName();
-
-        if (typeName is QualifiedNameSyntax qualifiedName)
+        if (PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken)
         {
-            SyntaxToken identifierToken = qualifiedName.Right switch
+            var checkpoint = CreateCheckpoint();
+            var names = new NameSyntaxParser(this);
+            NameSyntax qualifier = names.ParseUnqualifiedName();
+            while (ConsumeToken(SyntaxKind.DotToken, out var dot))
             {
-                IdentifierNameSyntax identifierName => identifierName.Identifier,
-                GenericNameSyntax genericName => genericName.Identifier,
-                _ => default
-            };
+                // A generic segment belongs to the interface only if another dot follows.
+                // Leave the final type parameter list for the method declaration parser.
+                if (PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken)
+                {
+                    var segment = CreateCheckpoint();
+                    var next = names.ParseUnqualifiedName();
+                    if (PeekToken().IsKind(SyntaxKind.DotToken))
+                    {
+                        qualifier = QualifiedName(qualifier, dot, next);
+                        continue;
+                    }
+                    segment.Rewind();
+                }
 
-            if (identifierToken is { IsMissing: true } &&
-                ConsumeToken(SyntaxKind.SelfKeyword, out var qualifiedSelfToken))
-            {
-                identifierToken = qualifiedSelfToken;
+                SyntaxToken member;
+                if (ConsumeToken(SyntaxKind.SelfKeyword, out var qualifiedSelf))
+                {
+                    member = ToIdentifierToken(qualifiedSelf);
+                    UpdateLastToken(member);
+                }
+                else
+                {
+                    member = CanTokenBeIdentifier(PeekToken()) ? ReadIdentifierToken() : MissingToken(SyntaxKind.IdentifierToken);
+                }
+
+                return (ExplicitInterfaceSpecifier(qualifier, dot, member), Token(SyntaxKind.None));
             }
-
-            if (identifierToken != default)
-            {
-                identifierToken = ToIdentifierToken(identifierToken);
-                UpdateLastToken(identifierToken);
-
-                var explicitInterfaceName = (TypeSyntax)qualifiedName.Left;
-                var explicitInterfaceSpecifier = ExplicitInterfaceSpecifier(explicitInterfaceName, qualifiedName.DotToken, identifierToken);
-                return (explicitInterfaceSpecifier, Token(SyntaxKind.None));
-            }
+            checkpoint.Rewind();
         }
-
-        checkpoint.Rewind();
 
         SyntaxToken identifier;
         if (CanTokenBeIdentifier(PeekToken()))

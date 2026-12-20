@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep explicit method type parameters in both declaration parsers (2026-12-20)
+
+The qualifier parser consumes generic segments only when another dot
+follows. The terminal type parameter list remains available to the method
+parser, preserving its syntax and source text. The existing MethodDeclaration
+grammar already specifies this split. No new syntax or highlighting rule.
+
+The .NET 11 baseline passed 65 parser tests. Three explicit generic cases
+failed before the fix. The C# host passed 116 focused and 7,447 parity
+tests. The separately emitted Raven TypeDeclarationParser passed IL
+verification and the same 50 declaration and recovery cases against the
+Raven parser dependencies. Explicit interface signature matching still
+needs its own binder fix.
+
 ## Port partial method merging and preserve implementation parameter ownership (2026-12-20)
 
 The C# and Raven merge helpers compare generic signatures in one type
