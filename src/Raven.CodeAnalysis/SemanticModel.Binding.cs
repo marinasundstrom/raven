@@ -3580,17 +3580,16 @@ public partial class SemanticModel
     private static bool IsNominalTypeDeclaration(TypeDeclarationSyntax declaration)
         => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or StructDeclarationSyntax;
 
-    private readonly Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol> _pendingPermitsValidation = new();
+    private Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol>? _pendingPermitsValidation;
 
     private void QueuePermitsListValidation(
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
         List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
     {
-        foreach (var (declaration, binder) in GetSealedHierarchyBinders(classBinders, interfaceBinders))
+        foreach (var (declaration, typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders))
         {
-            var typeSymbol = (SourceNamedTypeSymbol)binder.ContainingSymbol;
             if (typeSymbol.IsSealedHierarchy && SealedHierarchyBinding.GetPermitsClause(declaration) is not null)
-                _pendingPermitsValidation[declaration] = typeSymbol;
+                (_pendingPermitsValidation ??= new())[declaration] = typeSymbol;
         }
 
         if (Compilation.SourceDeclarationsComplete)
@@ -3599,9 +3598,12 @@ public partial class SemanticModel
 
     internal void CompleteSealedHierarchyDeclarations()
     {
+        if (_pendingPermitsValidation is not { Count: > 0 } pending)
+            return;
+
         // Cross-file children acquire their base shapes in the declaration pass.
         // Validate only after every semantic model has completed that pass.
-        foreach (var (declaration, typeSymbol) in _pendingPermitsValidation)
+        foreach (var (declaration, typeSymbol) in pending)
         {
             var permitsClause = SealedHierarchyBinding.GetPermitsClause(declaration)!;
             var binder = GetBinder(declaration);
@@ -3615,21 +3617,21 @@ public partial class SemanticModel
                 }
             }
         }
-        _pendingPermitsValidation.Clear();
+        pending.Clear();
     }
 
     private void DiscoverSameFileSealedHierarchySubtypes(
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
         List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
     {
-        var candidates = GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray();
+        (TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)[]? candidates = null;
 
-        foreach (var (declaration, binder) in GetSealedHierarchyBinders(classBinders, interfaceBinders))
+        foreach (var (_, typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders))
         {
-            var typeSymbol = (SourceNamedTypeSymbol)binder.ContainingSymbol;
             if (!typeSymbol.IsSealedHierarchy || typeSymbol.HasExplicitPermits)
                 continue;
 
+            candidates ??= GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray();
             var sealedFile = typeSymbol.SealedHierarchySourceFile;
             var directSubtypes = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
 
@@ -3645,19 +3647,8 @@ public partial class SemanticModel
                 }
             }
 
-            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.ToImmutable());
+            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.DrainToImmutable());
         }
-    }
-
-    private static IEnumerable<(TypeDeclarationSyntax Syntax, Binder Binder)> GetSealedHierarchyBinders(
-        List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
-        List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
-    {
-        foreach (var (syntax, binder) in classBinders)
-            yield return (syntax, binder);
-
-        foreach (var (syntax, binder) in interfaceBinders)
-            yield return (syntax, binder);
     }
 
     private static IEnumerable<(TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)> GetSealedHierarchyCandidates(

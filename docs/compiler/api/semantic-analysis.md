@@ -542,6 +542,11 @@ Listing one does not authorize the other (RAV0335). Listing both retains
 both symbols in `PermittedDirectSubtypes`. Listing the same definition
 twice produces RAV0337.
 
+The compiler discovers implicit direct subtypes in the declaring file.
+For explicit `permits` clauses it checks direct inheritance after all trees
+have declared their base types. This lets a declaration name a subtype in
+another file regardless of the order of syntax trees in the compilation.
+
 For sealed hierarchies, `GetDiagnostics()` reports RAV2110 only for leaves
 that remain partially covered after considering all arms. A later total
 pattern for the same leaf suppresses that warning even if another leaf

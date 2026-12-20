@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private field _pendingPermitsValidation: Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol>?
+
+    private func QueuePermitsListValidation(
+        classBinders: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>,
+        interfaceBinders: List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>) {
+        for (let declaration, let typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders) {
+            if typeSymbol.IsSealedHierarchy && SealedHierarchyBinding.GetPermitsClause(declaration) is not null {
+                let pending = _pendingPermitsValidation ?? Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol>()
+                _pendingPermitsValidation = pending
+                pending[declaration] = typeSymbol
+            }
+        }
+
+        if Compilation.SourceDeclarationsComplete {
+            CompleteSealedHierarchyDeclarations()
+        }
+    }
+
+    internal func CompleteSealedHierarchyDeclarations() {
+        let pending: Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol> = _pendingPermitsValidation else {
+            return
+        }
+        if pending.Count == 0 {
+            return
+        }
+
+        // Cross-file children need their base shapes before we can validate permits.
+        for (let declaration, let typeSymbol) in pending {
+            let permitsClause = SealedHierarchyBinding.GetPermitsClause(declaration)!
+            let binder = GetBinder(declaration)
+            for syntax in permitsClause.Types {
+                if binder.TryBindNamedTypeFromTypeSyntax(syntax, out let permitted, reportDiagnostics: false) &&
+                    permitted is NamedTypeSymbol type && !SealedHierarchyBinding.IsDirectSubtype(typeSymbol, type) {
+                    DiagnosticBagExtensions.ReportPermitsTypeNotDirectSubtype(
+                        _declarationDiagnostics, type.Name, typeSymbol.Name, syntax.GetLocation())
+                }
+            }
+        }
+        pending.Clear()
+    }
+
+    private func DiscoverSameFileSealedHierarchySubtypes(
+        classBinders: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>,
+        interfaceBinders: List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>) {
+        var candidates: (Syntax: TypeDeclarationSyntax, Symbol: SourceNamedTypeSymbol)[]? = null
+        for (_, let typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders) {
+            if !typeSymbol.IsSealedHierarchy || typeSymbol.HasExplicitPermits {
+                continue
+            }
+
+            let snapshot = candidates ?? GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray()
+            candidates = snapshot
+            let sealedFile = typeSymbol.SealedHierarchySourceFile
+            let directSubtypes = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+            for (let syntax, let symbol) in snapshot {
+                if !object.ReferenceEquals(symbol, typeSymbol) &&
+                    string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
+                    SealedHierarchyBinding.IsDirectSubtype(typeSymbol, symbol) {
+                    directSubtypes.Add(symbol)
+                }
+            }
+            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.DrainToImmutable())
+        }
+    }
+
+    private static func GetSealedHierarchyCandidates(
+        classBinders: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>,
+        interfaceBinders: List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>)
+        -> IEnumerable<(Syntax: TypeDeclarationSyntax, Symbol: SourceNamedTypeSymbol)> {
+        for (let syntax, let binder) in classBinders {
+            yield (syntax, (SourceNamedTypeSymbol)binder.ContainingSymbol)
+        }
+
+        for (let syntax, let binder) in interfaceBinders {
+            yield (syntax, (SourceNamedTypeSymbol)binder.ContainingSymbol)
+        }
+    }
+
+    private func MergeSameFileSealedHierarchySubtypes(root: SourceNamedTypeSymbol,
+        candidates: IEnumerable<(Syntax: TypeDeclarationSyntax, Symbol: SourceNamedTypeSymbol)>) {
+        if !root.IsSealedHierarchy || root.HasExplicitPermits {
+            return
+        }
+
+        let sealedFile = root.SealedHierarchySourceFile
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for existing in root.PermittedDirectSubtypes {
+            if seen.Add(existing) {
+                builder.Add(existing)
+            }
+        }
+
+        for (let syntax, let symbol) in candidates {
+            if !object.ReferenceEquals(symbol, root) &&
+                string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
+                SealedHierarchyBinding.IsDirectSubtype(root, symbol) && seen.Add(symbol) {
+                builder.Add(symbol)
+            }
+        }
+        root.SetPermittedDirectSubtypes(builder.DrainToImmutable())
+    }
+}

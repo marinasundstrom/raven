@@ -4,6 +4,27 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class SourceDeclarationPhaseTests
 {
     [Fact]
+    public void NamespaceLookupSuppressionIsNestedIdempotentAndCompilationLocal()
+    {
+        var compilation = Compilation.Create("Test");
+        var other = Compilation.Create("Other");
+        Assert.False(compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+
+        using (compilation.SuppressSourceNamespaceLookupDeclarationCompletion())
+        {
+            var inner = compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+            Assert.True(compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+            Assert.False(other.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+
+            inner.Dispose();
+            inner.Dispose();
+            Assert.True(compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+        }
+
+        Assert.False(compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+    }
+
+    [Fact]
     public void CompleteOrdersPassesAcrossModelsAndTakesAFreshSnapshot()
     {
         var instrumentation = new PerformanceInstrumentation();

@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private field _memberSignaturesDeclared: bool
+
+    private readonly field _typeMemberSignaturesDeclared = ConcurrentDictionary<SyntaxNode, byte>()
+
+    internal val MemberSignaturesDeclared: bool => _memberSignaturesDeclared
+
+    internal func EnsureMemberSignaturesDeclared() {
+        if _memberSignaturesDeclared {
+            return
+        }
+
+        _memberSignaturesDeclared = true
+        let root = SyntaxTree.GetRoot()
+        EnsureDeclarations()
+        use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+        let binder = GetBinderForIncrementalSemanticQuery(root)
+        BindNamespaceMembers(root, binder, Compilation.GlobalNamespace, bindMemberSignatures: true)
+    }
+
+    internal func TryEnsureTypeMemberSignaturesDeclared(typeSymbol: SourceNamedTypeSymbol) -> bool {
+        for reference in typeSymbol.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is TypeDeclarationSyntax declaration && TryEnsureTypeMemberSignaturesDeclared(declaration) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryEnsureTypeMemberSignaturesDeclared(declaration: TypeDeclarationSyntax) -> bool {
+        if !IsNominalTypeDeclaration(declaration) || !Compilation.TryGetDeclaredTypeSymbol(declaration, out _) {
+            return false
+        }
+
+        if _typeMemberSignaturesDeclared.TryAdd(declaration, 0) {
+            DeclareTypeMemberSignatures(declaration)
+        }
+        return true
+    }
+
+    private func DeclareTypeMemberSignatures(declaration: TypeDeclarationSyntax) {
+        for member in GetEffectiveTypeMembers(declaration) {
+            member.EffectiveSyntax match {
+                FieldDeclarationSyntax fieldDecl => MemberSignatureDeclarationPass.DeclareFieldSignature(self, fieldDecl)
+                MethodDeclarationSyntax method => MemberSignatureDeclarationPass.DeclareMethodSignature(self, method)
+                ConstructorDeclarationSyntax ctor => MemberSignatureDeclarationPass.DeclareConstructorSignature(self, ctor)
+                ParameterlessConstructorDeclarationSyntax ctor => MemberSignatureDeclarationPass.DeclareParameterlessConstructorSignature(self, ctor)
+                PropertyDeclarationSyntax property => MemberSignatureDeclarationPass.DeclarePropertySignature(self, property)
+                IndexerDeclarationSyntax indexer => MemberSignatureDeclarationPass.DeclareIndexerSignature(self, indexer)
+                EventDeclarationSyntax eventDecl => MemberSignatureDeclarationPass.DeclareEventSignature(self, eventDecl)
+                _ => {}
+            }
+        }
+    }
+}

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member signature coordination and sealed hierarchy completion (2026-12-20)
+
+Raven coordinates per-tree and on-demand type signatures, dispatches member
+kinds and suppresses recursive namespace completion during signature lookup.
+Both implementations allocate a permits dictionary only for explicit lists
+and materialize the candidate array only for implicit sealed hierarchies.
+Raven discovers same-file children, merges nested subtypes and checks explicit
+permits after the declaration pass across all trees.
+
+The .NET 11 baseline passed 529 tests. C# and the IL-verified hybrid passed
+identical sets of 530 focused, 59 adjacent and 7,458 parity tests. These
+include nested and repeated suppression disposal, compilation isolation and
+72 partial hierarchy cases across .NET and neoCLR target configurations.
+The hybrid used shared semantic model state and C# namespace binding, macro
+expansion and individual signature builders. No native neoCLR execution,
+standalone bootstrap or allocation benchmark was performed.
+
 ## Port the per-tree type and namespace value passes (2026-12-20)
 
 Raven now coordinates per-model declaration access, walks effective namespace
