@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Destructured iterator lambda binding (2026-12-20)
+
+Bind parameter patterns before the body so their names are in scope. Attach
+the assignments once after iterator return inference selects the final body.
+Reuse the same completion step during replay and allocate the statement list
+only for a pattern. Preserve this order when porting BlockBinder to Raven.
+
+The new .NET runtime cases yielded 4 and 6 exactly once with both inferred
+and explicit iterator returns before and after the cleanup. No duplicate
+output was reproduced. All 213 focused tests and 7,100 C# parity cases
+passed on .NET 11. The Raven binder and native neoCLR execution remain pending.
+
 ## Lambda replay inputs and deferred inference diagnostics (2026-12-20)
 
 Port BoundUnboundFunctionExpression and make SuppressedLambdaDiagnostic a

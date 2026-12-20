@@ -12,6 +12,36 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 [Trait("Target", "DotNet")]
 public class IteratorClosureCodeGenTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("-> IEnumerable<int>")]
+    public void DestructuredIteratorLambdaYieldsEachValueOnce(string returnType)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Values() -> IEnumerable<int> {
+                    let produce = func ((first, second): (int, int)) {{returnType}} => {
+                        yield first
+                        yield second
+                    }
+                    return produce((4, 6))
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IteratorLambdaParameters", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var method = loaded.Assembly.GetType("Probe")!.GetMethod("Values")!;
+        var values = Assert.IsAssignableFrom<IEnumerable<int>>(method.Invoke(null, null));
+        Assert.Equal(new[] { 4, 6 }, values);
+    }
+
     [Fact]
     public void DotNetIteratorCallsVirtualBaseMembersOnTheOriginalReceiver()
     {

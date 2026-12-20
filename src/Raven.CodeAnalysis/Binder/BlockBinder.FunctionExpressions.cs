@@ -404,36 +404,20 @@ partial class BlockBinder : LambdaReturnServices
             }
         }
 
-        if (destructuringPrologue.Count > 0)
-        {
-            destructuringPrologue.Add(new BoundExpressionStatement(bodyExpr));
-            bodyExpr = new BoundBlockExpression(destructuringPrologue, Compilation.GetSpecialType(SpecialType.System_Unit));
-        }
-
-        BoundExpression RebindLambdaBody(TypeSymbol updatedReturnType)
-        {
-            lambdaSymbol.SetReturnType(updatedReturnType);
-
-            var reboundBody = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
-            if (lambdaBodyTargetType is not null)
-                reboundBody = RetargetLambdaBodyUnionCase(reboundBody, lambdaBodyTargetType);
-
-            if (destructuringPrologue.Count > 0)
-            {
-                var reboundPrologue = new List<BoundStatement>(destructuringPrologue);
-                reboundPrologue.Add(new BoundExpressionStatement(reboundBody));
-                reboundBody = new BoundBlockExpression(reboundPrologue, Compilation.GetSpecialType(SpecialType.System_Unit));
-            }
-
-            return reboundBody;
-        }
-
         var inferIterator = returnTypeSyntax is null && !lambdaSymbol.IsIterator;
         var inferredIteratorReturn = inferIterator
             ? IteratorAnalysis.InferLambdaReturnType(Compilation, bodyExpr, isAsyncLambda)
             : null;
         if (inferredIteratorReturn is not null)
-            bodyExpr = RebindLambdaBody(inferredIteratorReturn);
+        {
+            lambdaSymbol.SetReturnType(inferredIteratorReturn);
+            bodyExpr = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
+            if (lambdaBodyTargetType is not null)
+                bodyExpr = RetargetLambdaBodyUnionCase(bodyExpr, lambdaBodyTargetType);
+        }
+
+        // Only the final body belongs after the parameter assignments.
+        bodyExpr = CompleteLambdaBody(destructuringPrologue, bodyExpr);
 
         var hasIteratorBody = (!inferIterator || inferredIteratorReturn is not null) && IteratorAnalysis.ContainsYield(bodyExpr);
 
@@ -1832,16 +1816,10 @@ partial class BlockBinder : LambdaReturnServices
         BoundExpression body;
         try
         {
-            lambdaBodySyntax = GetLambdaBodyExpression((FunctionExpressionSyntax)syntax);
+            lambdaBodySyntax = GetLambdaBodyExpression(syntax);
             body = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
             body = RetargetLambdaBodyUnionCase(body, invoke.ReturnType);
-
-            if (destructuringPrologue.Count > 0)
-            {
-                destructuringPrologue.Add(new BoundExpressionStatement(body));
-                body = new BoundBlockExpression(destructuringPrologue, Compilation.GetSpecialType(SpecialType.System_Unit));
-            }
-
+            body = CompleteLambdaBody(destructuringPrologue, body);
         }
         finally
         {
@@ -2092,12 +2070,21 @@ partial class BlockBinder : LambdaReturnServices
     private static Location GetLambdaParameterLocation(ParameterSyntax parameterSyntax)
         => parameterSyntax.Pattern?.GetLocation() ?? parameterSyntax.Identifier.GetLocation();
 
-    private List<BoundStatement> BindLambdaDestructuringPrologue(
+    private BoundExpression CompleteLambdaBody(List<BoundStatement>? prologue, BoundExpression body)
+    {
+        if (prologue is null)
+            return body;
+
+        prologue.Add(new BoundExpressionStatement(body));
+        return new BoundBlockExpression(prologue, Compilation.GetSpecialType(SpecialType.System_Unit));
+    }
+
+    private List<BoundStatement>? BindLambdaDestructuringPrologue(
         FunctionExpressionBinder lambdaBinder,
         ImmutableArray<ParameterSyntax> parameterSyntaxes,
         List<ParameterSymbol> parameterSymbols)
     {
-        var prologue = new List<BoundStatement>();
+        List<BoundStatement>? prologue = null;
 
         for (var index = 0; index < parameterSyntaxes.Length; index++)
         {
@@ -2121,6 +2108,7 @@ partial class BlockBinder : LambdaReturnServices
             if (assignment is BoundPatternAssignmentExpression patternAssignment)
                 lambdaBinder.ValidateParameterPattern(pattern, parameterSymbols[index].Type, patternAssignment.Pattern);
 
+            prologue ??= new List<BoundStatement>();
             prologue.Add(new BoundExpressionStatement(assignment));
         }
 
