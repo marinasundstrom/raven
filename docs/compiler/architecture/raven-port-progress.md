@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port enum declarations and underlying type resolution (2026-12-20)
+
+Nested and namespace-level enums share registration in both compilers.
+Raven now resolves the integral base type, unwraps aliases and reports
+invalid bases. Both semantic models return registered enum types and
+constant fields regardless of whether diagnostics ran first.
+
+The .NET 11 baseline passed 226 tests. All four new member identity cases
+returned null before the fix. C# and the IL-verified hybrid passed identical
+sets of 230 focused, 37 enum code generation and 7,491 parity tests.
+The hybrid routed enum registration, underlying type checks and symbol
+lookup to Raven. Constant evaluation and field construction still use C#.
+Native neoCLR execution and a standalone bootstrap remain unverified.
+
 ## Port extension declarations, type reuse and metadata naming (2026-12-20)
 
 Both compilers use declaration modifiers directly and reuse the location

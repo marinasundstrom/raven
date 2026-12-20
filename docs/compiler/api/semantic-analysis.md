@@ -362,6 +362,11 @@ when the identifiers have identical offsets. Matching signatures alone do
 not establish identity. Duplicate diagnostics and merging a partial method
 definition with its implementation are separate steps.
 
+For a namespace-level or nested enum, `GetDeclaredSymbol` returns the
+registered enum type. Querying an `EnumMemberDeclarationSyntax` returns
+the same constant field exposed by that type’s `GetMembers`, even when
+the member is the first declaration queried.
+
 For a matched partial method, `GetDeclaredSymbol` on either method
 declaration returns the implementation symbol. Corresponding value
 parameters also share one symbol, owned by that method. Generic signatures

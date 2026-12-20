@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetDeclaredSymbol` for enums and their members. Queries now return
+  the registered type and constant fields before and after diagnostics.
+
 - Fixed delegate parameter queries to return the corresponding `Invoke`
   parameter for both nested and namespace-level delegates.
 

@@ -9057,6 +9057,8 @@ public partial class SemanticModel : MacroLoweringServices
 
     private static bool RequiresCompleteSourceDeclarationSymbol(SyntaxNode node)
         => node is TypeDeclarationSyntax
+            or EnumDeclarationSyntax
+            or EnumMemberDeclarationSyntax
             or DelegateDeclarationSyntax
             or UnionDeclarationSyntax
             or CaseDeclarationSyntax
@@ -9077,10 +9079,27 @@ public partial class SemanticModel : MacroLoweringServices
         => functionStatement.Parent is GlobalStatementSyntax globalStatement &&
            Compilation.IsTopLevelFunctionMember(globalStatement);
 
+    private FieldSymbol? ResolveEnumMemberSymbol(EnumMemberDeclarationSyntax member)
+    {
+        if (member.Parent is EnumDeclarationSyntax declaration &&
+            Compilation.TryGetDeclaredTypeSymbol(declaration, out var owner) && owner is not null)
+        {
+            foreach (var candidate in owner.GetMembers(member.Identifier.ValueText))
+            {
+                if (candidate is FieldSymbol field && SymbolDeclarationUtilities.HasDeclaringSpan(field, member))
+                    return field;
+            }
+        }
+
+        return null;
+    }
+
     private bool TryResolveAvailableDeclaredSymbol(SyntaxNode node, [NotNullWhen(true)] out Symbol? symbol)
     {
         symbol = node switch
         {
+            EnumDeclarationSyntax enumeration when Compilation.TryGetDeclaredTypeSymbol(enumeration, out var enumType) => enumType,
+            EnumMemberDeclarationSyntax member => ResolveEnumMemberSymbol(member),
             DelegateDeclarationSyntax callback when Compilation.TryGetDeclaredTypeSymbol(callback, out var delegateType) => delegateType,
             TypeDeclarationSyntax typeDeclaration
                 when TryGetClassSymbol(typeDeclaration, out var typeSymbol) => typeSymbol,

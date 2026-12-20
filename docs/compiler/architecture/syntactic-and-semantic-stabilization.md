@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Enum declaration identity (2026-12-20)
+
+Member queries returned null even after diagnostics had populated the enum.
+Both semantic models now complete source declarations and look up the field
+on the registered enum by name, syntax tree and span. The shared regression
+`SourceDeclarationLookupTests.EnumMemberKeepsDeclarationIdentity` checks
+nested and namespace-level declarations in both query orders.
+
 ## Delegate parameter ownership (2026-12-20)
 
 Early parameter lookup skipped delegate signatures and could construct a

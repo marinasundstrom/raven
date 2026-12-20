@@ -7,6 +7,31 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 
 public sealed class SourceDeclarationLookupTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EnumMemberKeepsDeclarationIdentity(bool nested, bool diagnosticsFirst)
+    {
+        const string source = "enum Color { Red, Blue }";
+        var tree = SyntaxTree.ParseText(nested ? $"class Container {{ {source} }}" : source);
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>());
+        if (diagnosticsFirst)
+            model.GetDiagnostics();
+
+        var member = declaration.Members[1];
+        var field = Assert.IsAssignableFrom<FieldSymbol>(model.GetDeclaredSymbol(member));
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Same(type, field.ContainingType);
+        Assert.Same(field, Assert.Single(type.GetMembers("Blue")));
+        model.GetDiagnostics();
+        Assert.Same(field, model.GetDeclaredSymbol(member));
+        Assert.Same(type, model.GetDeclaredSymbol(declaration));
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void RegisteredTreeWinsEvenWhenPathsCollide()
     {

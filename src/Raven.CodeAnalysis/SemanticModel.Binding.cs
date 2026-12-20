@@ -1651,43 +1651,8 @@ public partial class SemanticModel
                     }
 
                 case EnumDeclarationSyntax enumDecl:
-                    {
-                        if (TryReuseDeclaredTypeSymbol(
-                            enumDecl,
-                            enumDecl.Identifier.ValueText,
-                            supportsPartial: false,
-                            isPartial: false,
-                            enumDecl.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(enumDecl, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(enumDecl, _declarationDiagnostics);
-
-                        var enumSymbol = new SourceNamedTypeSymbol(
-                            enumDecl.Identifier.ValueText,
-                            Compilation.GetSpecialType(SpecialType.System_Enum),
-                            TypeKind.Enum,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [enumDecl.GetLocation()],
-                            [enumDecl.GetReference()],
-                            true,
-                            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(
-                                enumDecl.Modifiers,
-                                AccessibilityUtilities.GetDefaultTypeAccessibility(parentType)),
-                            metadataName: GetFileScopedMetadataName(enumDecl, enumDecl.Identifier.ValueText)
-                        );
-
-                        if (HasFileScopeModifier(enumDecl.Modifiers))
-                            enumSymbol.MarkFileScoped(enumDecl.SyntaxTree.FilePath);
-
-                        RegisterDeclaredTypeSymbol(enumDecl, enumSymbol);
-                        break;
-                    }
+                    DeclareEnumSymbol(enumDecl, parentType);
+                    break;
 
                 case UnionDeclarationSyntax nestedUnion:
                     {
@@ -1908,48 +1873,40 @@ public partial class SemanticModel
         RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
-    private void DeclareEnumSymbol(EnumDeclarationSyntax enumDecl, NamespaceSymbol parentNamespace)
+    private void DeclareEnumSymbol(EnumDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
     {
-        if (TryReuseDeclaredTypeSymbol(
-            enumDecl,
-            enumDecl.Identifier.ValueText,
-            supportsPartial: false,
-            isPartial: false,
-            enumDecl.Identifier.GetLocation(),
-            out _))
-        {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, identifier.GetLocation(), out _))
             return;
+
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
+        {
+            ReportExternalTypeRedeclaration(ns, identifier, 0, _declarationDiagnostics);
+            owner = ns.AsSourceNamespace()
+                ?? throw new InvalidOperationException("Enum declarations require a source namespace.");
+        }
+        else
+        {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
         }
 
-        ReportInvalidTypeModifiers(enumDecl, isNestedType: false, _declarationDiagnostics);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var metadataName = GetFileScopedMetadataName(declaration, name);
+        var symbol = new SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_Enum),
+            TypeKind.Enum, owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            isSealed: true,
+            declaredAccessibility: accessibility, metadataName: metadataName);
 
-        var enumAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            enumDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            enumDecl.Identifier,
-            arity: 0,
-            _declarationDiagnostics);
+        if (metadataName is not null)
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
 
-        var enumSymbol = new SourceNamedTypeSymbol(
-            enumDecl.Identifier.ValueText,
-            Compilation.GetSpecialType(SpecialType.System_Enum),
-            TypeKind.Enum,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { enumDecl.GetLocation() },
-            new[] { enumDecl.GetReference() },
-            true,
-            declaredAccessibility: enumAccessibility,
-            metadataName: GetFileScopedMetadataName(enumDecl, enumDecl.Identifier.ValueText)
-        );
-
-        if (HasFileScopeModifier(enumDecl.Modifiers))
-            enumSymbol.MarkFileScoped(enumDecl.SyntaxTree.FilePath);
-
-        RegisterDeclaredTypeSymbol(enumDecl, enumSymbol);
+        RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
     private void DeclareUnionSymbol(UnionDeclarationSyntax unionDecl, NamespaceSymbol parentNamespace)
