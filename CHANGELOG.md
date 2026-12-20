@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable statement lowering reports an untyped expression at its
+  statement and preserves diagnostic details when a type is missing.
+
 - Fixed portable lowering of a deconstruction assignment whose initializer
   can return from the enclosing method before calling `Deconstruct`.
 

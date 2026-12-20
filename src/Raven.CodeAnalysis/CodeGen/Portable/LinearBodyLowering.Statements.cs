@@ -1,9 +1,8 @@
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearLocalEmitter, LinearAssignmentEmitter
+internal partial struct LinearBodyLowering : LinearStatementEmitter
 {
     bool LinearAssignmentEmitter.AssignedValue(BoundExpression expression, TypeSymbol? expected, bool atStatementBoundary) =>
         LowerValue(expression, expected, atStatementBoundary);
@@ -33,141 +32,27 @@ internal partial struct LinearBodyLowering : LinearLocalEmitter, LinearAssignmen
 
     bool LinearLocalEmitter.RejectLocal(string detail, SyntaxNode syntax) => Reject(detail, syntax);
 
-    private bool LowerStatements(BoundStatement body, bool atStatementBoundary = true)
-    {
-        foreach (var statement in LinearBodyStatements.Flatten(body))
-        {
-            if (statement is BoundForStatement loop && capabilities?.AllowsReferenceEnumeration == true &&
-                Lowerer.TryLowerPortableEnumeration(source, loop, out var enumerated))
-            {
-                if (!LowerStatements(enumerated!, atStatementBoundary)) return false;
-                continue;
-            }
-            if (statement is BoundExpressionStatement { Expression: BoundBlockExpression discardedBlock })
-            {
-                if (!discardedBlock.LocalsToDispose.IsEmpty) return Reject("scope disposal", Syntax(discardedBlock));
-                foreach (var child in discardedBlock.Statements)
-                    if (!LowerStatements(child, atStatementBoundary)) return false;
-                continue;
-            }
-            if (statement is BoundExpressionStatement { Expression: BoundUnitExpression }) continue;
-            if (statement is BoundThrowStatement { CompilerFailure: { } message })
-            {
-                Add(LinearInstructionKind.CompilerFailure, Syntax(statement), text: message);
-                continue;
-            }
-            if (statement is BoundIfStatement conditionalIf)
-            {
-                var otherwise = instructions.DefineLabel();
-                var end = instructions.DefineLabel();
-                if (!LowerBranch(conditionalIf.Condition, otherwise, false, Syntax(statement), atStatementBoundary)) return false;
-                if (!LowerStatements(conditionalIf.ThenNode, atStatementBoundary)) return false;
-                if (instructions.LastKind is not (LinearInstructionKind.Return or LinearInstructionKind.Branch or LinearInstructionKind.CompilerFailure))
-                    Add(LinearInstructionKind.Branch, Syntax(statement), end);
-                Add(LinearInstructionKind.Label, Syntax(statement), otherwise);
-                if (conditionalIf.ElseNode is { } alternative && !LowerStatements(alternative, atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Label, Syntax(statement), end);
-                continue;
-            }
-            if (statement is BoundLabeledStatement label)
-            {
-                Add(LinearInstructionKind.Label, Syntax(statement), instructions.Label(label.Label));
-                continue;
-            }
-            if (statement is BoundGotoStatement jump)
-            {
-                Add(LinearInstructionKind.Branch, Syntax(statement), instructions.Label(jump.Target));
-                continue;
-            }
-            if (statement is BoundConditionalGotoStatement conditional)
-            {
-                if (!LowerBranch(conditional.Condition, instructions.Label(conditional.Target), conditional.JumpIfTrue, Syntax(statement), atStatementBoundary)) return false;
-                continue;
-            }
-            if (statement is BoundLocalDeclarationStatement declaration)
-            {
-                if (!declarations.Lower(ref this, declaration, atStatementBoundary)) return false;
-                continue;
-            }
-            var memberAssignment = statement switch
-            {
-                BoundAssignmentStatement { Expression: var expression } => expression,
-                BoundExpressionStatement { Expression: BoundAssignmentExpression expression } => expression,
-                _ => null
-            };
-            switch (memberAssignment)
-            {
-                case BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern } discard:
-                    if (!patternAssignments.Discard(ref this, discard.Right, Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundPatternAssignmentExpression { Pattern: BoundDeclarationPattern binding } declared
-                    when declared.Right.Type is { } input && CallableSignature.SameStorageType(input, binding.DeclaredType):
-                    if (!patternAssignments.Declare(ref this, binding, declared.Right, Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundPatternAssignmentExpression { Pattern: BoundDeconstructPattern pattern } deconstruction:
-                    if (!patternAssignments.Deconstruct(ref this, pattern, deconstruction.Right, Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundIndexerAssignmentExpression indexed:
-                    if (!assignments.Indexer(ref this, indexed, Syntax(statement))) return false;
-                    continue;
-                case BoundArrayAssignmentExpression array:
-                    if (!arrays.Store(ref this, array, Syntax(array.Left), Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundFieldAssignmentExpression tuple when tuple.Receiver?.Type is TupleTypeSymbol &&
-                    capabilities?.Allows(LinearInstructionKind.NewTuple) == true:
-                    if (!LowerTupleAssignment(tuple, atStatementBoundary)) return false;
-                    continue;
-                case BoundFieldAssignmentExpression field:
-                    if (!assignments.Field(ref this, field.Receiver, field.Field, field.Right, Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundPropertyAssignmentExpression property:
-                    if (!assignments.Property(ref this, property, Syntax(statement), atStatementBoundary)) return false;
-                    continue;
-                case BoundByRefAssignmentExpression indirect:
-                    if (!assignments.Indirect(ref this, indirect, Syntax(statement))) return false;
-                    continue;
-                case BoundLocalAssignmentExpression local:
-                    if (!assignments.Local(ref this, local, statement, atStatementBoundary)) return false;
-                    continue;
-            }
-            if (statement is BoundExpressionStatement { Expression: BoundInvocationExpression call })
-            {
-                if (permitsConsoleWrite(call) && call.Arguments.ToArray() is [var text])
-                {
-                    if (!LowerValue(text)) return false;
-                    Add(LinearInstructionKind.ConsoleWrite, Syntax(call), method: call.Method);
-                    continue;
-                }
-                if (!LowerValue(call, atStatementBoundary: atStatementBoundary, materializeUnit: false)) return false;
-                if (ReturnsValue(call.Method)) Add(LinearInstructionKind.Pop, Syntax(statement));
-                // CLI void signatures cannot express a terminal call. Preserve the
-                // call and guard its impossible return only at an empty-stack boundary.
-                // Inside an expression the explicit runtime failure contract owns
-                // termination; a bare fail cannot retain pending caller operands.
-                if (atStatementBoundary && BoundNodeFacts.IsTerminalRuntimeFault(call.Method))
-                    Add(LinearInstructionKind.CompilerFailure, Syntax(statement),
-                        text: "A terminal runtime failure unexpectedly returned.");
-                continue;
-            }
-            if (statement is BoundExpressionStatement { Expression: var discarded } &&
-                TryType(discarded.Type, false, out var discardedType) && discardedType.Primitive != EmissionPrimitiveType.NoResult)
-            {
-                if (!LowerValue(discarded, atStatementBoundary: atStatementBoundary)) return false;
-                Add(LinearInstructionKind.Pop, Syntax(statement));
-                continue;
-            }
-            if (statement is BoundReturnStatement { Expression: null or BoundUnitExpression } && !ReturnsValue(source))
-            {
-                Add(LinearInstructionKind.Return, Syntax(statement));
-                continue;
-            }
-            if (statement is not BoundReturnStatement { Expression: { } value })
-                return Reject("unsupported lowered statement " + statement.GetType().Name +
-                    (statement is BoundExpressionStatement unsupported ? " (" + unsupported.Expression.GetType().Name +
-                        (unsupported.Expression is BoundRequiredResultExpression required ? "/" + required.Operand.GetType().Name : unsupported.Expression is BoundConversionExpression converted ? "/" + converted.Expression.GetType().Name + " " + converted.Expression.Type.ToDisplayString() + " -> " + converted.Type.ToDisplayString() : "") + ") in " + source.Name : statement is BoundAssignmentStatement assigned ? " (" + assigned.Expression.GetType().Name + (assigned.Expression is BoundPatternAssignmentExpression pattern ? "/" + pattern.Pattern.GetType().Name + " " + pattern.Right.Type.ToDisplayString() + " -> " + pattern.Pattern.Type.ToDisplayString() : "") + ")" : ""), Syntax(statement));
-            if (!LowerValue(value, source.ReturnType, atStatementBoundary, materializeUnit: ReturnsValue(source))) return false;
-            Add(LinearInstructionKind.Return, Syntax(statement));
-        }
-        return true;
-    }
+    private bool LowerStatements(BoundStatement body, bool atStatementBoundary = true) =>
+        statementLowering.Lower(ref this, body, atStatementBoundary);
+
+    SyntaxNode LinearStatementEmitter.StatementSyntax(BoundNode node) =>
+        Syntax(node);
+
+    bool LinearStatementEmitter.StatementValue(BoundExpression expression, TypeSymbol? expected, bool boundary, bool materializeUnit) =>
+        LowerValue(expression, expected, boundary, materializeUnit);
+
+    bool LinearStatementEmitter.StatementBranch(BoundExpression condition, int target, bool jumpIfTrue, SyntaxNode syntax, bool boundary) =>
+        LowerBranch(condition, target, jumpIfTrue, syntax, boundary);
+
+    bool LinearStatementEmitter.StatementArray(BoundArrayAssignmentExpression assignment, SyntaxNode syntax, bool boundary) =>
+        arrays.Store(ref this, assignment, Syntax(assignment.Left), syntax, boundary);
+
+    bool LinearStatementEmitter.StatementTuple(BoundFieldAssignmentExpression assignment, bool boundary) =>
+        LowerTupleAssignment(assignment, boundary);
+
+    bool LinearStatementEmitter.PermitsConsoleWrite(BoundInvocationExpression call) =>
+        permitsConsoleWrite(call);
+
+    bool LinearStatementEmitter.RejectStatement(string detail, SyntaxNode syntax) =>
+        Reject(detail, syntax);
 }

@@ -1,3 +1,11 @@
+> **Portable statement traversal, 2026-12-20.** Conditional branches,
+> local initializers and assignment operands inherit the enclosing
+> evaluation boundary. Ordinary statement calls preserve side effects
+> without materializing unit. A permitted single-argument console write
+> evaluates its argument once. An untyped expression statement fails
+> planning at its source before evaluation. Unsupported conversion and
+> pattern diagnostics use `?` for a missing type.
+
 > **Portable deconstruction assignments, 2026-12-20.** The initializer
 > inherits the enclosing statement’s evaluation boundary. At an empty
 > stack it can return from the method before any output addresses are

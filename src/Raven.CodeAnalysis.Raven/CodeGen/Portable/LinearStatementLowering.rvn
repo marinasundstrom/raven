@@ -1,0 +1,179 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearStatementLowering(private val source: MethodSymbol, private val types: LinearBodyTypes,
+    private val builder: LinearBodyBuilder, private val declarations: LinearLocalDeclarations,
+    private val assignments: LinearAssignments, private val patterns: LinearPatternAssignments) {
+    internal func Lower<T>(ref emitter: T, body: BoundStatement, boundary: bool) -> bool where T: LinearStatementEmitter {
+        for statement in LinearBodyStatements.Flatten(body) {
+            if !LowerOne<T>(ref emitter, statement, boundary) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func LowerOne<T>(ref emitter: T, statement: BoundStatement, boundary: bool) -> bool where T: LinearStatementEmitter {
+        match statement {
+            BoundForStatement iteration when types.Capabilities?.AllowsReferenceEnumeration == true => {
+                if Lowerer.TryLowerPortableEnumeration(source, iteration, out let enumerated) && enumerated is {} lowered {
+                    return Lower<T>(ref emitter, lowered, boundary)
+                }
+            }
+            BoundExpressionStatement { Expression: BoundBlockExpression block } => {
+                if !block.LocalsToDispose.IsEmpty {
+                    return emitter.RejectStatement("scope disposal", emitter.StatementSyntax(block))
+                }
+                for child in block.Statements {
+                    if !Lower<T>(ref emitter, child, boundary) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundExpressionStatement { Expression: BoundUnitExpression } => return true
+            BoundThrowStatement { CompilerFailure: {} message } => {
+                builder.Emit(LinearInstructionKind.CompilerFailure, emitter.StatementSyntax(statement), text: message)
+                return true
+            }
+            BoundIfStatement conditional => return Conditional<T>(ref emitter, conditional, boundary)
+            BoundLabeledStatement label => {
+                builder.Emit(LinearInstructionKind.Label, emitter.StatementSyntax(statement), builder.Label(label.Label))
+                return true
+            }
+            BoundGotoStatement jump => {
+                builder.Emit(LinearInstructionKind.Branch, emitter.StatementSyntax(statement), builder.Label(jump.Target))
+                return true
+            }
+            BoundConditionalGotoStatement branch => return emitter.StatementBranch(branch.Condition, builder.Label(branch.Target),
+                branch.JumpIfTrue, emitter.StatementSyntax(statement), boundary)
+            BoundLocalDeclarationStatement declaration => return declarations.Lower<T>(ref emitter, declaration, boundary)
+            BoundExpressionStatement { Expression: BoundInvocationExpression call } => return Call<T>(ref emitter, call, statement, boundary)
+            BoundReturnStatement returned => {
+                let returnsValue = types.ReturnsValue(source)
+                if !returnsValue && returned.Expression is null or BoundUnitExpression {
+                    builder.Emit(LinearInstructionKind.Return, emitter.StatementSyntax(statement))
+                    return true
+                }
+                if let value: BoundExpression = returned.Expression {
+                    if !emitter.StatementValue(value, source.ReturnType, boundary, returnsValue) {
+                        return false
+                    }
+                    builder.Emit(LinearInstructionKind.Return, emitter.StatementSyntax(statement))
+                    return true
+                }
+            }
+            _ => {}
+        }
+
+        let assignment: BoundAssignmentExpression? = statement match {
+            BoundAssignmentStatement assigned => assigned.Expression
+            BoundExpressionStatement { Expression: BoundAssignmentExpression expression } => expression
+            _ => null
+        }
+        match assignment {
+            BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern } discard =>
+                return patterns.Discard<T>(ref emitter, discard.Right, emitter.StatementSyntax(statement), boundary)
+            BoundPatternAssignmentExpression { Pattern: BoundDeclarationPattern binding } declared
+                when declared.Right.Type is {} input && CallableSignature.SameStorageType(input, binding.DeclaredType) =>
+                return patterns.Declare<T>(ref emitter, binding, declared.Right, emitter.StatementSyntax(statement), boundary)
+            BoundPatternAssignmentExpression { Pattern: BoundDeconstructPattern pattern } deconstruction =>
+                return patterns.Deconstruct<T>(ref emitter, pattern, deconstruction.Right, emitter.StatementSyntax(statement), boundary)
+            BoundIndexerAssignmentExpression indexed =>
+                return assignments.Indexer<T>(ref emitter, indexed, emitter.StatementSyntax(statement))
+            BoundArrayAssignmentExpression array => return emitter.StatementArray(array, emitter.StatementSyntax(statement), boundary)
+            BoundFieldAssignmentExpression tuple when tuple.Receiver?.Type is TupleTypeSymbol &&
+                types.Capabilities?.Allows(LinearInstructionKind.NewTuple) == true => return emitter.StatementTuple(tuple, boundary)
+            BoundFieldAssignmentExpression member =>
+                return assignments.Field<T>(ref emitter, member.Receiver, member.Field, member.Right, emitter.StatementSyntax(statement), boundary)
+            BoundPropertyAssignmentExpression property =>
+                return assignments.Property<T>(ref emitter, property, emitter.StatementSyntax(statement), boundary)
+            BoundByRefAssignmentExpression indirect =>
+                return assignments.Indirect<T>(ref emitter, indirect, emitter.StatementSyntax(statement))
+            BoundLocalAssignmentExpression local => return assignments.Local<T>(ref emitter, local, statement, boundary)
+            _ => {}
+        }
+        if statement is BoundExpressionStatement discarded && discarded.Expression.Type is {} input &&
+            types.TryType(input, false, out let storage) && storage.Primitive != EmissionPrimitiveType.NoResult {
+            if !emitter.StatementValue(discarded.Expression, null, boundary, true) {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.Pop, emitter.StatementSyntax(statement))
+            return true
+        }
+        return emitter.RejectStatement(Unsupported(statement), emitter.StatementSyntax(statement))
+    }
+
+    private func Conditional<T>(ref emitter: T, conditional: BoundIfStatement, boundary: bool) -> bool where T: LinearStatementEmitter {
+        let syntax = emitter.StatementSyntax(conditional)
+        let otherwise = builder.DefineLabel()
+        let end = builder.DefineLabel()
+        if !emitter.StatementBranch(conditional.Condition, otherwise, false, syntax, boundary) ||
+            !Lower<T>(ref emitter, conditional.ThenNode, boundary) {
+            return false
+        }
+        if builder.LastKind is not (LinearInstructionKind.Return or LinearInstructionKind.Branch or LinearInstructionKind.CompilerFailure) {
+            builder.Emit(LinearInstructionKind.Branch, syntax, end)
+        }
+        builder.Emit(LinearInstructionKind.Label, syntax, otherwise)
+        if let alternative: BoundStatement = conditional.ElseNode {
+            if !Lower<T>(ref emitter, alternative, boundary) {
+                return false
+            }
+        }
+        builder.Emit(LinearInstructionKind.Label, syntax, end)
+        return true
+    }
+
+    private func Call<T>(ref emitter: T, call: BoundInvocationExpression, statement: BoundStatement, boundary: bool) -> bool where T: LinearStatementEmitter {
+        if emitter.PermitsConsoleWrite(call) {
+            let arguments = LinearOperands.Indexed(call.Arguments)
+            if arguments.Count == 1 {
+                if !emitter.StatementValue(arguments[0], null, false, true) {
+                    return false
+                }
+                builder.Emit(LinearInstructionKind.ConsoleWrite, emitter.StatementSyntax(call), method: call.Method)
+                return true
+            }
+        }
+        if !emitter.StatementValue(call, null, boundary, false) {
+            return false
+        }
+        if types.ReturnsValue(call.Method) {
+            builder.Emit(LinearInstructionKind.Pop, emitter.StatementSyntax(statement))
+        }
+        // Only an empty stack can guard a terminal call that unexpectedly returns.
+        if boundary && BoundNodeFacts.IsTerminalRuntimeFault(call.Method) {
+            builder.Emit(LinearInstructionKind.CompilerFailure, emitter.StatementSyntax(statement),
+                text: "A terminal runtime failure unexpectedly returned.")
+        }
+        return true
+    }
+
+    private func Unsupported(statement: BoundStatement) -> string {
+        let prefix = "unsupported lowered statement " + statement.GetType().Name
+        if let discarded: BoundExpressionStatement = statement {
+            let expression = discarded.Expression
+            let detail = expression match {
+                BoundRequiredResultExpression required => "/" + required.Operand.GetType().Name
+                BoundConversionExpression converted => "/" + converted.Expression.GetType().Name + " " +
+                    (converted.Expression.Type?.ToDisplayString() ?? "?") + " -> " + (converted.Type?.ToDisplayString() ?? "?")
+                _ => ""
+            }
+            return prefix + " (" + expression.GetType().Name + detail + ") in " + source.Name
+        }
+        if let assigned: BoundAssignmentStatement = statement {
+            let detail = if let pattern: BoundPatternAssignmentExpression = assigned.Expression {
+                "/" + pattern.Pattern.GetType().Name + " " + (pattern.Right.Type?.ToDisplayString() ?? "?") +
+                    " -> " + (pattern.Pattern.Type?.ToDisplayString() ?? "?")
+            } else {
+                ""
+            }
+            return prefix + " (" + assigned.Expression.GetType().Name + detail + ")"
+        }
+        return prefix
+    }
+}

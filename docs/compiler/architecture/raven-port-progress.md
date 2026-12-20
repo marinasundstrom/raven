@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable statement traversal (2026-12-20)
+
+Moved the statement loop, branch and return handling, assignment dispatch,
+call completion and failure reporting into parallel `LinearStatementLowering`
+helpers. Both use the same session through recursive calls. Console writes
+reuse indexed arguments, return statements check the result contract once,
+and missing expression types produce a source-located planning failure.
+
+On .NET 11 the 270 baseline cases passed. The focused C# run passed 278
+cases before the final untyped-expression test was added. All nine shared
+cases passed against the isolated Raven implementation and in the final
+7,333-case C# parity run. A temporary hybrid host redirected 179 references
+and passed the 270 baseline cases. Both component assemblies passed IL
+verification. Native neoCLR execution and self-hosting remain unverified.
+
 ## Portable pattern assignments and early returns (2026-12-20)
 
 Ported discard, declaration, deconstruction and hoisted pattern binding

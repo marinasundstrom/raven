@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearStatementEmitter : LinearLocalEmitter, LinearAssignmentEmitter, LinearPatternAssignmentEmitter {
+    func StatementSyntax(node: BoundNode) -> SyntaxNode
+
+    func StatementValue(expression: BoundExpression, expected: TypeSymbol?, boundary: bool, materializeUnit: bool) -> bool
+
+    func StatementBranch(condition: BoundExpression, target: int, jumpIfTrue: bool, syntax: SyntaxNode, boundary: bool) -> bool
+
+    func StatementArray(assignment: BoundArrayAssignmentExpression, syntax: SyntaxNode, boundary: bool) -> bool
+
+    func StatementTuple(assignment: BoundFieldAssignmentExpression, boundary: bool) -> bool
+
+    func PermitsConsoleWrite(call: BoundInvocationExpression) -> bool
+
+    func RejectStatement(detail: string, syntax: SyntaxNode) -> bool
+}
