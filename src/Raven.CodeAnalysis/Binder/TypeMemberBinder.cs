@@ -1428,8 +1428,10 @@ internal partial class TypeMemberBinder : Binder
                 typeSyntax,
                 refKind);
 
+            parameterType = VariadicParameters.Normalize(Compilation, parameterSyntax, parameterType,
+                parameterSyntax.Identifier.ValueText, null, out var isVarParams);
             if (skeletonParameter.RefKind != refKind ||
-                skeletonParameter.IsVarParams != VariadicParameters.IsMarked(parameterSyntax) ||
+                skeletonParameter.IsVarParams != isVarParams ||
                 !SignatureTypesMatch(skeletonParameter.Type, parameterType))
             {
                 return false;

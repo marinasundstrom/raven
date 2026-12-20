@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port preliminary member types and preserve callable and collector signatures (2026-12-20)
+
+Ported preliminary parameter creation and recursive member type resolution.
+The C# and Raven implementations share their respective predefined-type,
+array-rank and variadic rules with ordinary binding. The target supplies
+function types and union carriers. Indexed loops replace captured LINQ
+queries when constructing generic and composition types.
+
+All eight new cases failed before the change. Function parameters were
+error types and trailing ellipses exposed the element instead of the
+collector. Early declaration and signature comparison now normalize the
+collector without reporting duplicate diagnostics. Typed Raven if-let
+captures narrow nullable syntax nodes before recursive resolution.
+
+The .NET 11 compiler built and all 7,426 C# parity cases passed. The same
+552 focused C# tests passed on the reference compiler and on a temporary
+.NET host routing the three new entry points through verified Raven IL.
+Name lookup and the remaining declaration pass still run in C#. The
+neoCLR cases exercise target semantics with host references only.
+
 ## Port variadic parameter declarations and share collector classification (2026-12-20)
 
 Moved collector marker and type resolution into VariadicParameters in both

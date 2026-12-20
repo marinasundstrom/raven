@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed early member queries losing function parameter types and reporting
+  the element type instead of the collection for variadic parameters.
+
 - Fixed variadic parameter declarations accepting unrelated types named
   `IEnumerable<T>` as collections. Declarations and calls now agree on the
   element type.

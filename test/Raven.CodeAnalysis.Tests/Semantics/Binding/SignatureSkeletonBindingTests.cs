@@ -11,6 +11,41 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Binding;
 
 public sealed class SignatureSkeletonBindingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("callback: (int, string) -> bool")]
+    [InlineData("callback: int -> string")]
+    [InlineData("callback: () -> unit")]
+    [InlineData("values: int ...")]
+    public void DotNet_PreliminaryParameterMatchesBoundSignature(string parameter)
+        => CheckParameter(parameter, TargetPlatform.DotNet);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("callback: (int, string) -> bool")]
+    [InlineData("callback: int -> string")]
+    [InlineData("callback: () -> unit")]
+    [InlineData("values: int ...")]
+    public void NeoClrWithHostReferences_PreliminaryParameterMatchesBoundSignature(string parameter)
+        => CheckParameter(parameter, TargetPlatform.NeoCLR);
+
+    private static void CheckParameter(string parameter, TargetPlatform target)
+    {
+        var tree = SyntaxTree.ParseText($"class Container {{ func Run({parameter}) {{}} }}");
+        var compilation = Compilation.Create("ParameterSignatures", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclareMethodSignature(model, declaration);
+        Assert.True(compilation.TryGetMethodSymbol(declaration, out var method));
+        var preliminary = Assert.Single(method.Parameters);
+        Assert.NotEqual(TypeKind.Error, preliminary.Type.TypeKind);
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var bound = Assert.Single(Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration)).Parameters);
+        Assert.Equal(bound.IsVarParams, preliminary.IsVarParams);
+        Assert.True(SymbolEqualityComparer.Default.Equals(bound.Type, preliminary.Type),
+            $"Expected {bound.Type}, got {preliminary.Type}");
+    }
+
     [Theory]
     [InlineData("import Raven.CodeAnalysis.Syntax.InternalSyntax.*", "DiagnosticInfo")]
     [InlineData("import Raven.CodeAnalysis.Syntax.InternalSyntax.DiagnosticInfo", "DiagnosticInfo")]

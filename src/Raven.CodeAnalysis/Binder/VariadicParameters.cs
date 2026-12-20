@@ -9,13 +9,13 @@ internal static class VariadicParameters
            parameter.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword;
 
     internal static TypeSymbol Normalize(Compilation compilation, ParameterSyntax parameterSyntax,
-        TypeSymbol parameterType, string parameterName, DiagnosticBag diagnostics, out bool isVarParams)
+        TypeSymbol parameterType, string parameterName, DiagnosticBag? diagnostics, out bool isVarParams)
     {
         var hasDots = parameterSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
         var hasKeyword = parameterSyntax.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword;
         if (hasDots && hasKeyword)
         {
-            diagnostics.ReportVarParamsMarkersAreMutuallyExclusive(parameterName, parameterSyntax.GetLocation());
+            diagnostics?.ReportVarParamsMarkersAreMutuallyExclusive(parameterName, parameterSyntax.GetLocation());
             isVarParams = false;
             return parameterType;
         }
@@ -31,7 +31,7 @@ internal static class VariadicParameters
 
         if (hasKeyword)
         {
-            diagnostics.ReportParamsKeywordRequiresCollectionType(parameterName, parameterSyntax.GetLocation());
+            diagnostics?.ReportParamsKeywordRequiresCollectionType(parameterName, parameterSyntax.GetLocation());
             isVarParams = false;
             return parameterType;
         }

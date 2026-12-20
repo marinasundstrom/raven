@@ -324,6 +324,13 @@ For an enum parameter initialized with `default`, the parameter symbol’s
 For example, a byte-backed enum produces a boxed `byte` for both `default`
 and a named member whose value is zero. The parameter type remains the enum.
 
+Before a method body is bound, the preliminary member signature resolves
+function types through the target’s function type factory. It also exposes
+the same collector type and `IsVarParams` flag as the bound declaration.
+For example, `values: int ...` exposes the configured list of integers
+(or an array when the list interface is unavailable). Full binding reports
+invalid variadic declarations so early queries do not duplicate diagnostics.
+
 Variadic parameter declarations use the same element lookup as calls.
 For `params`, a type without a supported collection shape reports RAV0924
 and the parameter symbol has `IsVarParams` set to false. With a trailing

@@ -1,0 +1,189 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class MemberSignatureDeclarationPass {
+    internal static func CreateSkeletonParameterSymbol(semanticModel: SemanticModel, parameter: ParameterSyntax,
+        methodSymbol: SourceMethodSymbol, containingType: NamedTypeSymbol) -> SourceParameterSymbol =>
+        CreateSkeletonParameterSymbol(semanticModel, parameter, methodSymbol, containingType, methodSymbol.TypeParameters)
+
+    internal static func CreateSkeletonParameterSymbol(semanticModel: SemanticModel, parameter: ParameterSyntax,
+        containingSymbol: Symbol, containingType: NamedTypeSymbol?, typeParameters: ImmutableArray<TypeParameterSymbol>,
+        parameterTypeOverride: TypeSymbol? = null, macroRole: MacroParameterRole = MacroParameterRole.None) -> SourceParameterSymbol {
+        let compilation = semanticModel.Compilation
+        let declared: TypeSymbol = parameterTypeOverride ?? (if let typeSyntax: TypeSyntax = parameter.TypeAnnotation?.Type {
+            ResolveSkeletonType(semanticModel, typeSyntax, compilation.ErrorTypeSymbol, containingType, typeParameters)
+        } else {
+            compilation.ErrorTypeSymbol
+        })
+        let parameterType = VariadicParameters.Normalize(compilation, parameter, declared,
+            parameter.Identifier.ValueText, null, out let isVarParams)
+        let defaultEvaluation = ParameterDefaults.Evaluate(parameter.DefaultValue, parameterType)
+        let refKind = ParameterSyntaxUtilities.GetRefKind(parameter)
+        let scopedKind = ParameterSyntaxUtilities.GetScopedKind(parameter)
+        if scopedKind == ScopedKind.ScopedValue && parameterType.TypeKind != TypeKind.Error &&
+            !SemanticFacts.MayBeRefLike(parameterType) {
+            semanticModel.ReportDeclarationScopedModifierRequiresRefLikeTypeOrReference(
+                parameter.ScopedKeyword.GetLocation())
+        }
+
+        return SourceParameterSymbol(parameter.Identifier.ValueText, parameterType, containingSymbol,
+            containingType, containingSymbol.ContainingNamespace,
+            [parameter.Identifier.GetLocation()], [parameter.GetReference()], refKind,
+            defaultEvaluation.HasExplicitDefaultValue, defaultEvaluation.ExplicitDefaultValue,
+            isMutable: refKind is RefKind.Ref or RefKind.Out, isVarParams: isVarParams,
+            scopedKind: scopedKind, macroRole: macroRole)
+    }
+
+    internal static func ResolveSkeletonType(semanticModel: SemanticModel, typeSyntax: TypeSyntax, fallbackType: TypeSymbol,
+        containingType: NamedTypeSymbol? = null, methodTypeParameters: ImmutableArray<TypeParameterSymbol> = default) -> TypeSymbol =>
+        SkeletonTypeResolver(semanticModel, fallbackType, containingType, methodTypeParameters).Resolve(typeSyntax)
+
+    private readonly struct SkeletonTypeResolver(private val model: SemanticModel, private val fallback: TypeSymbol,
+        private val containingType: NamedTypeSymbol?, private val methodTypeParameters: ImmutableArray<TypeParameterSymbol>) {
+        internal func Resolve(syntax: TypeSyntax) -> TypeSymbol => syntax match {
+            UnitTypeSyntax => model.Compilation.GetSpecialType(SpecialType.System_Unit)
+            PredefinedTypeSyntax predefined => Predefined(predefined)
+            ParenthesizedTypeSyntax parenthesized => Resolve(parenthesized.Type)
+            ByRefTypeSyntax byRef => Resolve(byRef.ElementType)
+            TupleTypeSyntax tuple => Tuple(tuple)
+            FunctionTypeSyntax function => Function(function)
+            NullableTypeSyntax nullable => Nullable(nullable)
+            ArrayTypeSyntax array => Array(array)
+            UnionTypeSyntax alternatives => Composition(alternatives.Types, false)
+            IntersectionTypeSyntax intersection when model.Compilation.UsesStructuralCompositions =>
+                Composition(intersection.Types, true)
+            IdentifierNameSyntax identifier => ResolveIdentifierSkeletonType(model, identifier,
+                identifier.Identifier.ValueText, containingType, methodTypeParameters, fallback, 0)
+            GenericNameSyntax generic => Construct(ResolveIdentifierSkeletonType(model, generic,
+                generic.Identifier.ValueText, containingType, methodTypeParameters, fallback,
+                generic.TypeArgumentList.Arguments.Count), generic)
+            QualifiedNameSyntax qualified => Qualified(qualified)
+            _ => fallback
+        }
+
+        private func Predefined(syntax: PredefinedTypeSyntax) -> TypeSymbol {
+            let special = TypeSyntaxLookup.GetPredefinedSpecialType(model.Compilation, syntax.Keyword.Kind)
+            return if special == SpecialType.None then fallback else model.Compilation.GetSpecialType(special)
+        }
+
+        private func Nullable(syntax: NullableTypeSyntax) -> TypeSymbol {
+            let element = Resolve(syntax.ElementType)
+            return if element.TypeKind == TypeKind.Error then fallback else element.GetNullableType()
+        }
+
+        private func Array(syntax: ArrayTypeSyntax) -> TypeSymbol {
+            let element = Resolve(syntax.ElementType)
+            return if element.TypeKind == TypeKind.Error then fallback else Binder.ApplyArrayRanks(model.Compilation, syntax, element)
+        }
+
+        private func Tuple(tuple: TupleTypeSyntax) -> TypeSymbol {
+            let syntax = tuple.Elements
+            let elements = (string?, TypeSymbol)[](syntax.Count)
+            for i in 0..elements.Length {
+                let element = syntax[i]
+                let type = Resolve(element.Type)
+                if type.ContainsErrorType() {
+                    return fallback
+                }
+
+                elements[i] = (element.NameColon?.Name.Identifier.ValueText, type)
+            }
+
+            return model.Compilation.CreateTupleTypeSymbol(elements)
+        }
+
+        private func Function(function: FunctionTypeSyntax) -> TypeSymbol {
+            let list = function.ParameterList
+            let parameters: SeparatedSyntaxList<TypeSyntax> = list?.Parameters ?? default
+            let single = if list is null then function.Parameter else null
+            let count = if single is null then parameters.Count else 1
+            let types: TypeSymbol[] = if count == 0 then [] else TypeSymbol[](count)
+            for i in 0..count {
+                let type = Resolve(single ?? parameters[i])
+                if type.ContainsErrorType() {
+                    return fallback
+                }
+
+                types[i] = type
+            }
+
+            let result = Resolve(function.ReturnType)
+            return if result.ContainsErrorType() then fallback else model.Compilation.CreateFunctionTypeSymbol(types, result)
+        }
+
+        private func Composition(syntax: SeparatedSyntaxList<TypeSyntax>, intersection: bool) -> TypeSymbol {
+            let count = syntax.Count
+            if count < (if intersection then 1 else 2) {
+                return fallback
+            }
+
+            let structural = model.Compilation.UsesStructuralCompositions
+            let types = TypeSymbol[](count)
+            for i in 0..count {
+                let type = Resolve(syntax[i])
+                if intersection {
+                    if type is not (IntersectionTypeSymbol or NamedTypeSymbol { TypeKind: TypeKind.Interface }
+                        or NamedTypeSymbol { TypeKind: TypeKind.Class, IsReferenceType: true, IsClosed: false }) {
+                        return fallback
+                    }
+                } else if type.TypeKind == TypeKind.Error || (structural && !CompositionTypeBounds.IsUnionAlternative(type)) {
+                    return fallback
+                }
+
+                types[i] = type
+            }
+
+            if intersection {
+                return model.Compilation.CreateIntersectionTypeSymbol(types)
+            }
+
+            if structural {
+                return model.Compilation.CreateStructuralUnionTypeSymbol(types)
+            }
+
+            let runtime: TypeBindingRuntime = model.Compilation
+            return runtime.CreateCarrierUnion(types) ?? fallback
+        }
+
+        private func Qualified(qualified: QualifiedNameSyntax) -> TypeSymbol {
+            if !TryGetQualifiedMetadataName(qualified, out let metadataName) {
+                return fallback
+            }
+
+            let generic = qualified.Right as GenericNameSyntax
+            let resolved = ResolveExactImportedSkeletonType(model.Compilation, metadataName, generic?.TypeArgumentList.Arguments.Count)
+            return if let name: GenericNameSyntax = generic {
+                Construct(resolved, name)
+            } else {
+                resolved ?? fallback
+            }
+        }
+
+        private func Construct(definition: TypeSymbol?, generic: GenericNameSyntax) -> TypeSymbol {
+            let arguments = generic.TypeArgumentList.Arguments
+            let named: NamedTypeSymbol = definition else {
+                return fallback
+            }
+
+            if named.Arity != arguments.Count {
+                return fallback
+            }
+
+            let types = TypeSymbol[](arguments.Count)
+            for i in 0..types.Length {
+                let type = Resolve(arguments[i].Type)
+                if type.TypeKind == TypeKind.Error {
+                    return fallback
+                }
+
+                types[i] = type
+            }
+
+            return named.Construct(types)
+        }
+    }
+}
