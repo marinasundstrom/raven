@@ -280,32 +280,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     }
 
     protected IEnumerable<Symbol> EnumerateTypeAndBaseMembers(NamedTypeSymbol containingType, string name)
-    {
-        if (containingType.TypeKind == TypeKind.Interface)
-        {
-            // Use the same inherited-interface and object-member lookup as an
-            // explicit receiver. This also deduplicates inherited signatures.
-            foreach (var member in new SymbolQuery(name, containingType).Lookup(this))
-                yield return member;
-            yield break;
-        }
-
-        var overrides = new OverrideLookup();
-        for (var current = containingType; current is not null; current = current.BaseType)
-        {
-            foreach (var member in current.GetMembers(name))
-            {
-                // Explicit implementations participate through interface lookup only.
-                if (SymbolQuery.IsExplicitInterfaceImplementation(member))
-                    continue;
-
-                if (member is MethodSymbol method && !overrides.TryInclude(method))
-                    continue;
-
-                yield return member;
-            }
-        }
-    }
+        => TypeScopeLookup.Members(this, containingType, name, includeParent: false);
 
     protected override ExtensionSearch? GetExtensionSource(bool cachedOnly) => ParentBinder;
 

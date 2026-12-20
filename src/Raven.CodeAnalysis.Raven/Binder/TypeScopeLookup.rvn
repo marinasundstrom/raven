@@ -1,0 +1,48 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TypeScopeLookup {
+    internal static func LocalType(owner: NamedTypeSymbol, name: string) -> TypeSymbol? {
+        if owner.Name == name {
+            return owner
+        }
+
+        for parameter in owner.TypeParameters {
+            if parameter.Name == name {
+                return parameter
+            }
+        }
+
+        return owner.GetTypeMembers(name).FirstOrDefault()
+    }
+
+    internal static func Members(binder: Binder, owner: NamedTypeSymbol, name: string, includeParent: bool) -> IEnumerable<Symbol> {
+        if owner.TypeKind == TypeKind.Interface {
+            // Share inherited interfaces, object members and signature filtering with explicit receivers.
+            yield from SymbolQuery(name, owner).Lookup(binder)
+        } else {
+            var overrides = OverrideLookup()
+            var current: NamedTypeSymbol? = owner
+            while let type: NamedTypeSymbol = current {
+                for member in type.GetMembers(name) {
+                    if SymbolQuery.IsExplicitInterfaceImplementation(member) {
+                        continue
+                    }
+                    if member is MethodSymbol method && !overrides.TryInclude(method) {
+                        continue
+                    }
+
+                    yield member
+                }
+                current = type.BaseType
+            }
+        }
+
+        if includeParent && binder.ParentBinder is Binder parent {
+            yield from parent.LookupSymbols(name)
+        }
+    }
+}

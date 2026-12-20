@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port inherited member enumeration and type scope lookup (2026-12-20)
+
+The type declaration and member binders share owner, parameter and nested
+type lookup, plus lazy enumeration of members, bases and optional parent
+scope. Only the declaration binder blocks enclosing parameters for direct
+hierarchy cases. The new Raven member binder partial includes construction
+and lookup. Its remaining declaration logic still runs in C#.
+
+The 241-case baseline passed. Three shared cases check lookup precedence,
+deferred base access and when parent scopes are consulted. On .NET 11 the
+same 7,444 parity and 279 focused cases passed by name in C# and a temporary
+host routing both scope helpers through verified Raven IL, including the
+Raven SymbolQuery. The surrounding host is C#. No native neoCLR execution.
+
 ## Port member lookup and preserve by-reference overloads (2026-12-20)
 
 Ported SymbolQuery as a readonly record struct. Both implementations now

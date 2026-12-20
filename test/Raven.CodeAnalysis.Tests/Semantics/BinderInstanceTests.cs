@@ -16,6 +16,63 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class BinderInstanceTests
 {
     [Fact]
+    public void TypeScopeChecksOwnerAndParametersBeforeLookingUpNestedTypes()
+    {
+        var owner = Definition("Owner", 1);
+        var nested = Definition("Nested", 0);
+        Set(owner, "GetTypeMembers", ImmutableArray.Create(nested));
+        ((IdentityProxy)owner).ReadOnce.Add("GetTypeMembers");
+
+        Assert.Same(owner, TypeScopeLookup.LocalType(owner, "Owner"));
+        Assert.Same(owner.TypeParameters[0], TypeScopeLookup.LocalType(owner, "T"));
+        Assert.Same(nested, TypeScopeLookup.LocalType(owner, "Nested"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TypeScopeEnumeratesBasesAndOptionalParentOnlyOnDemand(bool includeParent)
+    {
+        var owner = Definition("Owner", 0);
+        var inherited = Definition("Base", 0);
+        var first = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        var second = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        var outer = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        var parent = new ParentScope(outer);
+        var scope = new Scope(CreateRuntime(), parent);
+        var members = TypeScopeLookup.Members(scope, owner, "Value", includeParent);
+
+        Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(first));
+        using var iterator = members.GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        Assert.Same(first, iterator.Current);
+        Set(owner, "get_BaseType", inherited);
+        Set(inherited, "GetMembers", ImmutableArray.Create<Symbol>(second));
+        Assert.True(iterator.MoveNext());
+        Assert.Same(second, iterator.Current);
+        Assert.False(parent.Queried);
+        Set(inherited, "get_BaseType", null);
+        Assert.Equal(includeParent, iterator.MoveNext());
+        Assert.Equal(includeParent, parent.Queried);
+        if (includeParent)
+        {
+            Assert.Same(outer, iterator.Current);
+            Assert.False(iterator.MoveNext());
+        }
+    }
+
+    private sealed class ParentScope(Symbol member) : BaseBinder(null)
+    {
+        public bool Queried { get; private set; }
+
+        public override IEnumerable<Symbol> LookupSymbols(string name)
+        {
+            Queried = true;
+            return [member];
+        }
+    }
+
+    [Fact]
     public void ChildBindsLocalTypeThroughParentNamespace()
     {
         var runtime = CreateRuntime();

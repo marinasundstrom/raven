@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder(parent: Binder, containingType: NamedTypeSymbol,
+    extensionReceiverTypeSyntax: TypeSyntax? = null) : Binder(parent, parent.Diagnostics) {
+    private readonly field _containingType: NamedTypeSymbol = containingType
+
+    private readonly field _extensionReceiverTypeSyntax: TypeSyntax? = extensionReceiverTypeSyntax
+
+    override val ContainingSymbol: Symbol => _containingType
+
+    internal val ContainingTypeSymbol: NamedTypeSymbol => _containingType
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
+        TypeScopeLookup.Members(self, _containingType, name, includeParent: true)
+
+    override func LookupType(name: string) -> TypeSymbol? =>
+        TypeScopeLookup.LocalType(_containingType, name) ?? base.LookupType(name)
+}

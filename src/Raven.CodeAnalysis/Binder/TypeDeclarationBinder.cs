@@ -29,32 +29,11 @@ internal abstract class TypeDeclarationBinder : Binder
         => LookupSymbols(name).FirstOrDefault();
 
     public override IEnumerable<Symbol> LookupSymbols(string name)
-    {
-        foreach (var symbol in EnumerateTypeAndBaseMembers(ContainingSymbol, name))
-            yield return symbol;
-
-        foreach (var symbol in base.LookupSymbols(name))
-            yield return symbol;
-    }
+        => TypeScopeLookup.Members(this, ContainingSymbol, name, includeParent: true);
 
     public override TypeSymbol? LookupType(string name)
-    {
-        if (string.Equals(ContainingSymbol.Name, name, StringComparison.Ordinal))
-            return ContainingSymbol;
-
-        var typeParameter = ContainingSymbol.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-        if (typeParameter is not null)
-            return typeParameter;
-
-        var nestedType = ContainingSymbol.GetTypeMembers(name).FirstOrDefault();
-        if (nestedType is not null)
-            return nestedType;
-
-        if (TypeParameterScope.BlocksContainingParameters(ContainingSymbol))
-            return null;
-
-        return base.LookupType(name);
-    }
+        => TypeScopeLookup.LocalType(ContainingSymbol, name)
+            ?? (TypeParameterScope.BlocksContainingParameters(ContainingSymbol) ? null : base.LookupType(name));
 
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {

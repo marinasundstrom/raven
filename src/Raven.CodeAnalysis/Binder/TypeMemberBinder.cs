@@ -38,29 +38,11 @@ internal partial class TypeMemberBinder : Binder
         => LookupSymbols(name).FirstOrDefault();
 
     public override IEnumerable<Symbol> LookupSymbols(string name)
-    {
-        foreach (var symbol in EnumerateTypeAndBaseMembers(_containingType, name))
-            yield return symbol;
-
-        foreach (var symbol in base.LookupSymbols(name))
-            yield return symbol;
-    }
+        => TypeScopeLookup.Members(this, _containingType, name, includeParent: true);
 
     public override TypeSymbol? LookupType(string name)
-    {
-        if (string.Equals(_containingType.Name, name, StringComparison.Ordinal))
-            return _containingType;
-
-        var typeParameter = _containingType.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-        if (typeParameter is not null)
-            return typeParameter;
-
-        var nestedType = _containingType.GetTypeMembers(name).FirstOrDefault();
-        if (nestedType is not null)
-            return nestedType;
-
-        return base.LookupType(name);
-    }
+        => TypeScopeLookup.LocalType(_containingType, name)
+            ?? base.LookupType(name);
 
     private bool IsExtensionContainer => _extensionReceiverTypeSyntax is not null && _containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true };
 
