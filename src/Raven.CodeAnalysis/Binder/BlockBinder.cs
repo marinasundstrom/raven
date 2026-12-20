@@ -651,9 +651,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
     internal int ActiveLocalLookupCountForTesting => _locals.Count;
 
-    internal bool TryGetDeclaredLocalForSemanticQuery(SyntaxNode declaringSyntax, [NotNullWhen(true)] out LocalSymbol? local)
-        => TryGetDeclaredLocal(declaringSyntax, out local);
-
     private SourceLocalSymbol CreateTempLocal(string nameHint, TypeSymbol type, SyntaxNode syntax)
     {
         var containingType = _containingSymbol.ContainingType as NamedTypeSymbol;

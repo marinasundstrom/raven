@@ -17,7 +17,7 @@ internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, 
     protected abstract void DeclarePattern(PatternDeclarationAssignmentStatementSyntax statement);
     protected abstract void DeclareLocalType(TypeDeclarationStatementSyntax statement);
 
-    protected bool TryGetDeclaredLocal(SyntaxNode syntax, [NotNullWhen(true)] out LocalSymbol? local)
+    internal bool TryGetDeclaredLocal(SyntaxNode syntax, [NotNullWhen(true)] out LocalSymbol? local)
         => _declarationState.TryGetDeclaredLocal(syntax, out local);
 
     protected void EnsurePrecedingStatementDeclarations(SyntaxNode node)
@@ -131,13 +131,13 @@ internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, 
     protected static bool IsDiscardDeclarator(VariableDeclaratorSyntax declarator)
         => !declarator.Identifier.IsMissing && declarator.Identifier.Text == "_";
 
-    protected static bool IsCompleteLocalDeclarationType(TypeSymbol type)
+    internal static bool IsCompleteLocalDeclarationType(TypeSymbol type)
         => !type.ContainsErrorType() && !IsIncompleteGenericLocalType(type);
 
     protected static bool ShouldUpgradeLocalDeclarationType(TypeSymbol existingType, TypeSymbol replacementType)
         => IsCompleteLocalDeclarationType(replacementType) && !IsCompleteLocalDeclarationType(existingType);
 
-    protected static bool IsIncompleteGenericLocalType(TypeSymbol type)
+    internal static bool IsIncompleteGenericLocalType(TypeSymbol type)
     {
         if (type is not NamedTypeSymbol { Arity: > 0 } named)
             return false;

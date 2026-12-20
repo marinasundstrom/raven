@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port local declaration queries and share binder completeness checks (2026-12-20)
+
+Ported shallow and stable lookup, contextual retries and canonical local
+selection. Both implementations use the declaration binder's completeness
+rules and local table. The active keys track recursive queries and a failed
+set is allocated only for nested misses. A shallow miss must leave a later
+initializer query free to resolve the local and preserve its identity.
+
+The 489 baseline cases and new regression passed on .NET in both C# and a
+temporary hybrid host routing 57 semantic-model methods through Raven.
+The hybrid associates the query slot with the host model across calls.
+A separate build retained the Raven instance field and visible-symbol
+record. Both passed IL verification. The final C# compiler build and all
+7,426 C# parity cases passed. The host still supplies the block binder.
+No native neoCLR execution was attempted.
+
 ## Port semantic symbol projection and cached results (2026-12-20)
 
 Moved the semantic-model result checks, bound-symbol cache lookup and

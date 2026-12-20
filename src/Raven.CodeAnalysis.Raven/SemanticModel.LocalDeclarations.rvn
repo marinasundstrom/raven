@@ -1,0 +1,272 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _availableLocalBindingQuery = AsyncLocal<AvailableLocalBindingQuery?>()
+
+    private class AvailableLocalBindingQuery {
+        val Active: HashSet<AvailableLocalBindingKey> = HashSet<AvailableLocalBindingKey>()
+
+        var Failed: HashSet<AvailableLocalBindingKey>? { get; set; }
+    }
+
+    private readonly record struct AvailableLocalBindingKey(
+        VariableDeclarator: VariableDeclaratorSyntax,
+        AllowErrorType: bool,
+        AllowInitializerBinding: bool,
+        AllowBindingFallback: bool,
+        AllowBoundInitializerBindingWithoutFallback: bool)
+
+    internal func TryGetStableLocalDeclarationSymbol(variableDeclarator: VariableDeclaratorSyntax,
+        out localSymbol: LocalSymbol?) -> bool {
+        localSymbol = null
+        if !IsLocalVariableDeclarator(variableDeclarator) {
+            return false
+        }
+
+        if TryGetCachedBoundNode(variableDeclarator) is BoundVariableDeclarator cachedDeclarator &&
+            BlockDeclarationBinder.IsCompleteLocalDeclarationType(cachedDeclarator.Local.Type) {
+            localSymbol = cachedDeclarator.Local
+            return true
+        }
+
+        if TryBindLocalDeclarationForStableLocalSymbol(variableDeclarator, out localSymbol) {
+            return true
+        }
+
+        if variableDeclarator.Initializer is null {
+            return false
+        }
+
+        let interestRoot: SyntaxNode = GetInterestBindingRoot(variableDeclarator, includeExtendedExecutableRoots: true) else {
+            return false
+        }
+
+        ClearCachedSemanticState(interestRoot)
+        PrimeContextualFunctionExpressions(interestRoot)
+        BindContextualRootForSemanticQuery(interestRoot)
+
+        if TryGetCachedBoundNode(variableDeclarator) is BoundVariableDeclarator reboundDeclarator &&
+            BlockDeclarationBinder.IsCompleteLocalDeclarationType(reboundDeclarator.Local.Type) {
+            localSymbol = reboundDeclarator.Local
+            return true
+        }
+
+        return false
+    }
+
+    internal func TryGetAvailableLocalDeclarationSymbol(variableDeclarator: VariableDeclaratorSyntax,
+        [NotNullWhen(true)] out localSymbol: LocalSymbol?, allowErrorType: bool = false,
+        allowInitializerBinding: bool = true, allowBindingFallback: bool = true) -> bool {
+        if !IsLocalVariableDeclarator(variableDeclarator) {
+            localSymbol = null
+            return false
+        }
+
+        localSymbol = GetUsableLocal(TryGetCachedBoundNode(variableDeclarator), allowErrorType, allowInitializerBinding)
+        return localSymbol is not null || TryBindLocalDeclarationForStableLocalSymbol(
+            variableDeclarator, out localSymbol, allowErrorType, allowInitializerBinding, allowBindingFallback)
+    }
+
+    private static func IsLocalVariableDeclarator(variableDeclarator: VariableDeclaratorSyntax) -> bool {
+        var current = variableDeclarator.Parent
+        while let node: SyntaxNode = current {
+            if node is LocalDeclarationStatementSyntax or UseDeclarationStatementSyntax {
+                return true
+            }
+            current = node.Parent
+        }
+
+        return false
+    }
+
+    private func TryBindLocalDeclarationForStableLocalSymbol(variableDeclarator: VariableDeclaratorSyntax,
+        [NotNullWhen(true)] out localSymbol: LocalSymbol?, allowErrorType: bool = false,
+        allowInitializerBinding: bool = true, allowBindingFallback: bool = true,
+        allowBoundInitializerBindingWithoutFallback: bool = false) -> bool {
+        let query = if let active: AvailableLocalBindingQuery = _availableLocalBindingQuery.Value {
+            active
+        } else {
+            let created = AvailableLocalBindingQuery()
+            _availableLocalBindingQuery.Value = created
+            created
+        }
+        let key = AvailableLocalBindingKey(variableDeclarator, allowErrorType, allowInitializerBinding,
+            allowBindingFallback, allowBoundInitializerBindingWithoutFallback)
+        if query.Failed?.Contains(key) == true || !query.Active.Add(key) {
+            localSymbol = null
+            return false
+        }
+
+        try {
+            localSymbol = BindLocalDeclaration(key)
+            // Only a nested miss can be observed again in the same query.
+            if localSymbol is null && query.Active.Count > 1 {
+                if let failed: HashSet<AvailableLocalBindingKey> = query.Failed {
+                    failed.Add(key)
+                } else {
+                    query.Failed = [key]
+                }
+            }
+            return localSymbol is not null
+        } finally {
+            query.Active.Remove(key)
+            if query.Active.Count == 0 {
+                _availableLocalBindingQuery.Value = null
+            }
+        }
+    }
+
+    private func BindLocalDeclaration(key: AvailableLocalBindingKey) -> LocalSymbol? {
+        let variable = key.VariableDeclarator
+        if key.AllowBindingFallback {
+            EnsureDeclarations()
+            if let function: FunctionExpressionSyntax = variable.FirstAncestorOrSelf<FunctionExpressionSyntax>() {
+                if let contextual: LocalSymbol = BindFunctionLocal(function, key) {
+                    return contextual
+                }
+            }
+        }
+
+        let binder = GetBinderForIncrementalSemanticQuery(variable)
+        if TryGetNearestBlockBinder(binder, out let nearest) {
+            if let block: BlockBinder = nearest {
+                let local = block.TryDeclareLocalSymbolShallow(variable, key.AllowInitializerBinding,
+                    allowBoundInitializerBinding: key.AllowBindingFallback || key.AllowBoundInitializerBindingWithoutFallback,
+                    ensurePrecedingDeclarations: key.AllowBindingFallback)
+                if local is LocalSymbol available &&
+                    CanReturnLocalDeclarationSymbol(available.Type, key.AllowErrorType, key.AllowInitializerBinding) {
+                    return available
+                }
+            }
+        }
+
+        if !key.AllowInitializerBinding || !key.AllowBindingFallback {
+            return null
+        }
+
+        var fallback: LocalSymbol? = null
+        if let declared: LocalSymbol = binder.BindDeclaredSymbol(variable) {
+            let hasErrors = declared.Type.ContainsErrorType()
+            if !hasErrors && !BlockDeclarationBinder.IsIncompleteGenericLocalType(declared.Type) {
+                return declared
+            }
+            if key.AllowErrorType || !hasErrors {
+                fallback = declared
+            }
+        }
+
+        if TryGetCachedBoundNode(variable) is BoundVariableDeclarator cached && !cached.Local.Type.ContainsErrorType() {
+            if !BlockDeclarationBinder.IsIncompleteGenericLocalType(cached.Local.Type) {
+                return cached.Local
+            }
+            fallback ??= cached.Local
+        }
+
+        let candidate: LocalSymbol = fallback else {
+            return null
+        }
+        if variable.Initializer is not null {
+            if let rebound: LocalSymbol = RebindLocalDeclaration(variable) {
+                return rebound
+            }
+        }
+
+        return if key.AllowErrorType then GetCanonicalLocalDeclarationSymbol(variable, candidate) else null
+    }
+
+    private func BindFunctionLocal(function: FunctionExpressionSyntax, key: AvailableLocalBindingKey) -> LocalSymbol? {
+        let root = GetFunctionExpressionRebindRoot(function)
+        if let unitRoot: CompilationUnitSyntax = root.SyntaxTree?.GetRoot() {
+            EnsureTopLevelFunctionDeclarations(unitRoot)
+        }
+
+        for attempt in 0..2 {
+            PrimeContextualFunctionExpressions(root)
+            let bound = BindContextualRootForSemanticQuery(root)
+            if TryFindBoundNodeBySyntax(bound, key.VariableDeclarator, out let node) {
+                if let local: LocalSymbol = GetUsableLocal(node, key.AllowErrorType, key.AllowInitializerBinding) {
+                    return local
+                }
+            }
+
+            let cached: BoundVariableDeclarator = TryGetCachedBoundNode(key.VariableDeclarator) else {
+                return null
+            }
+
+            // Retry an incomplete cached declaration only when this query accepts its error state.
+            let type = cached.Local.Type
+            let hasErrors = type.ContainsErrorType()
+            if hasErrors && !key.AllowErrorType {
+                return null
+            }
+            if !key.AllowInitializerBinding || (!hasErrors && !BlockDeclarationBinder.IsIncompleteGenericLocalType(type)) {
+                return cached.Local
+            }
+            if attempt == 0 {
+                ClearCachedSemanticState(root)
+            }
+        }
+
+        return null
+    }
+
+    private static func TryGetNearestBlockBinder(binder: Binder?,
+        [NotNullWhen(true)] out blockBinder: BlockBinder?) -> bool {
+        var current = binder
+        while let value: Binder = current {
+            if let block: BlockBinder = value {
+                blockBinder = block
+                return true
+            }
+            current = value.ParentBinder
+        }
+
+        blockBinder = null
+        return false
+    }
+
+    private func RebindLocalDeclaration(variable: VariableDeclaratorSyntax) -> LocalSymbol? {
+        let root: SyntaxNode = GetInterestBindingRoot(variable, includeExtendedExecutableRoots: true) else {
+            return null
+        }
+
+        ClearCachedSemanticState(root)
+        let bound = BindContextualRootForSemanticQuery(root)
+        var local: LocalSymbol? = if TryFindBoundNodeBySyntax(bound, variable, out let node) then GetUsableLocal(node, false, true) else null
+        local ??= GetUsableLocal(TryGetCachedBoundNode(variable), false, true)
+        let resolved: LocalSymbol = local else {
+            return null
+        }
+        return GetCanonicalLocalDeclarationSymbol(variable, resolved)
+    }
+
+    private static func GetUsableLocal(node: BoundNode?, allowErrorType: bool, allowInitializerBinding: bool) -> LocalSymbol? {
+        let declaration: BoundVariableDeclarator = node else {
+            return null
+        }
+        return if CanReturnLocalDeclarationSymbol(declaration.Local.Type, allowErrorType, allowInitializerBinding) then declaration.Local else null
+    }
+
+    private func GetCanonicalLocalDeclarationSymbol(variableDeclarator: VariableDeclaratorSyntax, localSymbol: LocalSymbol) -> LocalSymbol {
+        let binderRoot = GetInterestBindingRoot(variableDeclarator, includeExtendedExecutableRoots: true) ?? variableDeclarator
+        let binder = GetBinderForIncrementalSemanticQuery(binderRoot)
+        if TryGetNearestBlockBinder(binder, out let nearest) && nearest is BlockBinder blockBinder &&
+            blockBinder.TryGetDeclaredLocal(variableDeclarator, out let declared) && declared is LocalSymbol declaredLocal &&
+            (BlockDeclarationBinder.IsCompleteLocalDeclarationType(declaredLocal.Type) ||
+                !BlockDeclarationBinder.IsCompleteLocalDeclarationType(localSymbol.Type)) {
+            return declaredLocal
+        }
+
+        return localSymbol
+    }
+
+    private static func CanReturnLocalDeclarationSymbol(type: TypeSymbol, allowErrorType: bool,
+        allowInitializerBinding: bool) -> bool =>
+        if !allowInitializerBinding then allowErrorType || !type.ContainsErrorType() else BlockDeclarationBinder.IsCompleteLocalDeclarationType(type)
+}

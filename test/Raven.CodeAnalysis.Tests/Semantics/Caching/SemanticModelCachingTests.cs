@@ -10,6 +10,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
     [Fact, Trait("Target", "Shared")]
+    public void ShallowLocalMissDoesNotPreventLaterInitializerBinding()
+    {
+        var tree = SyntaxTree.ParseText("let transform = (value: int) => value");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+
+        Assert.False(model.TryGetAvailableLocalDeclarationSymbol(declarator, out var missing,
+            allowInitializerBinding: false, allowBindingFallback: false));
+        Assert.Null(missing);
+        Assert.True(model.TryGetStableLocalDeclarationSymbol(declarator, out var resolved));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(resolved);
+        Assert.Equal(TypeKind.Delegate, local.Type.TypeKind);
+        Assert.True(model.TryGetAvailableLocalDeclarationSymbol(declarator, out var cached));
+        Assert.Same(local, cached);
+    }
+
+    [Fact, Trait("Target", "Shared")]
     public void RemoveCachedBoundNode_RebindingDoesNotReuseTypeFromTheSameSpan()
     {
         var tree = SyntaxTree.ParseText("let value = Placeholder");

@@ -19,7 +19,7 @@ internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol,
 
     protected abstract func DeclareLocalType(statement: TypeDeclarationStatementSyntax)
 
-    protected func TryGetDeclaredLocal(syntax: SyntaxNode, [NotNullWhen(true)] out local: LocalSymbol?) -> bool =>
+    internal func TryGetDeclaredLocal(syntax: SyntaxNode, [NotNullWhen(true)] out local: LocalSymbol?) -> bool =>
         _declarationState.TryGetDeclaredLocal(syntax, out local)
 
     protected func EnsurePrecedingStatementDeclarations(node: SyntaxNode) {
@@ -144,13 +144,13 @@ internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol,
     protected static func IsDiscardDeclarator(declarator: VariableDeclaratorSyntax) -> bool =>
         !declarator.Identifier.IsMissing && declarator.Identifier.Text == "_"
 
-    protected static func IsCompleteLocalDeclarationType(type: TypeSymbol) -> bool =>
+    internal static func IsCompleteLocalDeclarationType(type: TypeSymbol) -> bool =>
         !type.ContainsErrorType() && !IsIncompleteGenericLocalType(type)
 
     protected static func ShouldUpgradeLocalDeclarationType(existingType: TypeSymbol, replacementType: TypeSymbol) -> bool =>
         IsCompleteLocalDeclarationType(replacementType) && !IsCompleteLocalDeclarationType(existingType)
 
-    protected static func IsIncompleteGenericLocalType(type: TypeSymbol) -> bool {
+    internal static func IsIncompleteGenericLocalType(type: TypeSymbol) -> bool {
         let named: NamedTypeSymbol = type else {
             return false
         }
