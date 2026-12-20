@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: Add opt-in VS Code `raven.metadataPolling` for local workspaces
+  that miss file events. Detect reference, project and documentation changes
+  through periodic scans and reuse the language server's watched-file handling.
+
 - 2026-12-20: Refresh the VS Code extension lockfile, including
   brace-expansion 2.1.8 and semver 7.8.6 for the language client.
   A clean production audit found no issues. Seven moderate findings

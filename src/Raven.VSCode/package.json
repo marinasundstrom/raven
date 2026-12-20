@@ -381,6 +381,12 @@
     "configuration": {
       "title": "Raven",
       "properties": {
+        "raven.metadataPolling": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Check local project, reference and documentation files every two seconds when file events are unreliable. Adds disk activity and restarts the Raven language server when changed."
+        },
         "raven.languageServerPath": {
           "type": "string",
           "default": "",

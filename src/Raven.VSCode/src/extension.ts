@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { pollMetadata } from './metadataPolling';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFile, execFileSync, ExecFileOptions } from 'child_process';
@@ -993,7 +994,17 @@ function createLanguageClient(context: vscode.ExtensionContext): LanguageClient 
     serverOptions,
     clientOptions
   );
-  createdClient.onDidChangeState(logStateChange);
+  let polling: vscode.Disposable | undefined;
+  createdClient.onDidChangeState(event => {
+    logStateChange(event);
+    if (event.newState === State.Stopped) {
+      polling?.dispose();
+      polling = undefined;
+    } else if (!polling && vscode.workspace.getConfiguration('raven').get('metadataPolling', false)) {
+      // Capture the baseline during startup, before the first hover can be served.
+      polling = pollMetadata(createdClient, appendLifecycleLog);
+    }
+  });
   createdClient.setTrace(Trace.Verbose);
   appendLifecycleLog('Language client trace level set to Verbose.');
   return createdClient;
@@ -2504,6 +2515,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('raven.metadataPolling')) {
+        void restartClient(context, 'metadata polling changed');
+      }
       if (event.affectsConfiguration('raven.inlayHints.enabled') ||
           event.affectsConfiguration('raven.inlayHints.inferredTypes.enabled') ||
           event.affectsConfiguration('raven.inlayHints.names.enabled')) {
