@@ -19,11 +19,27 @@ internal interface CompilationConversionServices {
     func GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol>
 }
 
-public open partial class Compilation {
+public open partial class Compilation : CompilationConversionServices {
     private field _conversions: CompilationConversions?
 
-    internal func GetConversions(services: CompilationConversionServices) -> CompilationConversions
-        => CompilationConversions.GetOrCreate(ref _conversions, services)
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool = true) -> Conversion =>
+        CompilationConversions.GetOrCreate(ref _conversions, self).ClassifyConversion(source, destination, includeUserDefined)
+
+    internal func ClassifyCheckedConversion(source: TypeSymbol, destination: TypeSymbol) -> Conversion =>
+        CompilationConversions.GetOrCreate(ref _conversions, self).ClassifyCheckedConversion(source, destination)
+
+    val CompilationConversionServices.SourceDeclarationsComplete: bool => SourceDeclarationsComplete
+
+    val CompilationConversionServices.UseGraphemeChar: bool => Options.UseGraphemeChar
+
+    val CompilationConversionServices.AllowArrayCovariance: bool => Options.AllowArrayCovariance
+
+    val CompilationConversionServices.SupportsFunctionReturnTypeProjection: bool => SupportsFunctionReturnTypeProjection
+
+    val CompilationConversionServices.ErasedValueCarrierMetadataName: string? => _target.RuntimeContract.ErasedValueCarrierMetadataName
+
+    func CompilationConversionServices.GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol> =>
+        SymbolLookup.GetExtensionConversionContainers()
 }
 
 internal class CompilationConversions(private val services: CompilationConversionServices) :
@@ -41,21 +57,27 @@ internal class CompilationConversions(private val services: CompilationConversio
         return Interlocked.CompareExchange(ref slot, created, null) ?? created
     }
 
-    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool = true) -> Conversion {
-        if source is null || destination is null {
+    func ClassifyConversion(source: TypeSymbol?, destination: TypeSymbol?, includeUserDefined: bool = true) -> Conversion {
+        let fromType: TypeSymbol = source else {
+            return Conversion.None
+        }
+        let toType: TypeSymbol = destination else {
             return Conversion.None
         }
 
-        return _conversionCache.Classify(self, source, destination, includeUserDefined,
+        return _conversionCache.Classify(self, fromType, toType, includeUserDefined,
             canCache: services.SourceDeclarationsComplete && !_extensionConversions.IsDiscovering)
     }
 
-    internal func ClassifyCheckedConversion(source: TypeSymbol, destination: TypeSymbol) -> Conversion {
-        if source is null || destination is null {
+    internal func ClassifyCheckedConversion(source: TypeSymbol?, destination: TypeSymbol?) -> Conversion {
+        let fromType: TypeSymbol = source else {
+            return Conversion.None
+        }
+        let toType: TypeSymbol = destination else {
             return Conversion.None
         }
 
-        return ConversionClassifier.Classify(self, source, destination, includeUserDefined: true, isChecked: true)
+        return ConversionClassifier.Classify(self, fromType, toType, includeUserDefined: true, isChecked: true)
     }
 
     func StandardConversionServices.ClassifyStandard(source: TypeSymbol, destination: TypeSymbol) -> Conversion

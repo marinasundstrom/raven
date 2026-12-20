@@ -49,7 +49,7 @@ internal sealed class CompilationConversions(CompilationConversionServices servi
         return Interlocked.CompareExchange(ref slot, created, null) ?? created;
     }
 
-    public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined = true)
+    public Conversion ClassifyConversion(TypeSymbol? source, TypeSymbol? destination, bool includeUserDefined = true)
     {
         if (source is null || destination is null)
             return Conversion.None;
@@ -58,7 +58,7 @@ internal sealed class CompilationConversions(CompilationConversionServices servi
             canCache: services.SourceDeclarationsComplete && !_extensionConversions.IsDiscovering);
     }
 
-    internal Conversion ClassifyCheckedConversion(TypeSymbol source, TypeSymbol destination) =>
+    internal Conversion ClassifyCheckedConversion(TypeSymbol? source, TypeSymbol? destination) =>
         source is null || destination is null
             ? Conversion.None
             : ConversionClassifier.Classify(this, source, destination, includeUserDefined: true, isChecked: true);

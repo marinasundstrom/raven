@@ -769,6 +769,21 @@ capacity. Cold symbol queries and diagnostic-first queries follow the same path;
 metadata emission consumes the resulting constants. This is shared attribute
 binding before target-specific metadata encoding.
 
+### Conversion policy belongs to the compilation
+
+Use `compilation.ClassifyConversion(source, destination)` to classify a pair
+of types under that compilation’s options and runtime contract. The optional
+`includeUserDefined` argument defaults to `true`. Passing `false` excludes
+user-defined operators without affecting later queries that allow them.
+Array covariance and grapheme character handling follow the compilation
+options. The runtime contract supplies function return type projection
+and the name of the erased value carrier where supported.
+
+Two compilations can give different answers for the same pair of symbols.
+Keep conversion results scoped to the compilation. During binding, checked
+operator selection is a separate query and cannot replace an ordinary
+conversion result.
+
 ### Explicit nullable reference conversions
 
 `ClassifyConversion` recognizes ordinary reference casts from a nullable source

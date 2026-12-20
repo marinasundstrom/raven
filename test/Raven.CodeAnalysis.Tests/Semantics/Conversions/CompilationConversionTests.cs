@@ -29,10 +29,10 @@ public sealed class CompilationConversionTests
     public void MissingEndpointsDoNotStartLookup()
     {
         var conversions = new CompilationConversions(_services);
-        Assert.False(conversions.ClassifyConversion(null!, _target).Exists);
-        Assert.False(conversions.ClassifyConversion(_source, null!).Exists);
-        Assert.False(conversions.ClassifyCheckedConversion(null!, _target).Exists);
-        Assert.False(conversions.ClassifyCheckedConversion(_source, null!).Exists);
+        Assert.False(conversions.ClassifyConversion(null, _target).Exists);
+        Assert.False(conversions.ClassifyConversion(_source, null).Exists);
+        Assert.False(conversions.ClassifyCheckedConversion(null, _target).Exists);
+        Assert.False(conversions.ClassifyCheckedConversion(_source, null).Exists);
         Assert.Equal(0, _services.Queries);
     }
 

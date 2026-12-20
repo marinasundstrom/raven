@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect compilation conversion policy to the Raven classifier (2026-12-20)
+
+The Raven compilation now owns its classifier and supplies conversion
+options, runtime capabilities and extension containers directly. Both
+internal classifiers annotate missing endpoints as nullable. Raven uses
+typed guards because ordinary null tests preserve the static type.
+The public classification signature and .NET defaults are unchanged.
+
+The .NET 11 baseline passed 134 focused cases. C# and an IL-verified
+hybrid passed identical sets of 317 focused, 467 overload-resolution
+and 7,452 parity cases. The hybrid ran the Raven compilation entry points,
+conversion policy, classifier owner, expression adapters and params inference
+adapter. A separate C# consumer read the emitted optional default for
+`includeUserDefined` and called the Raven method with that argument omitted.
+Concurrent calls with the same array symbols respected opposite covariance
+settings in two compilations.
+
+The test host supplied the existing C# compilation target, special type
+lookup, declaration state, assembly and symbol lookup. These remain wiring
+dependencies for a standalone compiler. Target policy was tested on .NET
+for both configurations. No native neoCLR execution or self-build was run.
+
 ## Port compilation adapters for constant conversions and params inference (2026-12-20)
 
 Both compilers use the shared checked-context rules when classifying a

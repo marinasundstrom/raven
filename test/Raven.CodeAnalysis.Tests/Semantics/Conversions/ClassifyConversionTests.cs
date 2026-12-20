@@ -11,6 +11,30 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ClassifyConversionTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetDefaultConversionPolicyUsesCompilationOptions()
+    {
+        var compilation = Compilation.Create("DefaultPolicy", new CompilationOptions()
+            .WithAllowArrayCovariance(false).WithGraphemeChar(true));
+        CompilationConversionServices policy = compilation;
+        Assert.False(policy.AllowArrayCovariance);
+        Assert.True(policy.UseGraphemeChar);
+        Assert.False(policy.SupportsFunctionReturnTypeProjection);
+        Assert.Null(policy.ErasedValueCarrierMetadataName);
+    }
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrConversionPolicyUsesRuntimeProjectionAndErasedCarrier()
+    {
+        var compilation = Compilation.Create("NativePolicy", new CompilationOptions()
+            .WithTargetPlatform(TargetPlatform.NeoCLR).WithAllowArrayCovariance(true).WithGraphemeChar(false));
+        CompilationConversionServices policy = compilation;
+        Assert.True(policy.AllowArrayCovariance);
+        Assert.False(policy.UseGraphemeChar);
+        Assert.True(policy.SupportsFunctionReturnTypeProjection);
+        Assert.Equal("System.Runtime.Value", policy.ErasedValueCarrierMetadataName);
+    }
+
     [Theory, Trait("Target", "Shared")]
     [InlineData(SpecialType.System_Int64, false)]
     [InlineData(SpecialType.System_Int64, true)]
