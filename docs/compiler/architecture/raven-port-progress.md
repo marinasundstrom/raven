@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port union cardinality and indexer declaration diagnostics (2026-12-20)
+
+The semantic model checks indexer parameters, async getter return types
+and union variant counts in one syntax traversal. It checks earlier parts
+directly instead of sorting the declaration references. Macro replacements
+determine the required variant count. Locations stay on the authored
+declaration. Raven explicitly captures the successful union lookup because
+conditional nullability metadata does not narrow the output.
+
+The .NET 11 baseline passed 305 focused and 154 adjacent tests. Three of
+the four new macro tests reproduced incorrect diagnostics. Two additional
+tests cover same-tree partial declarations. The C# and IL-verified Raven
+hybrid runs passed matching sets of 307 focused, 158 adjacent, 87 emission
+and interop and 7,494 parity tests. The hybrid used all four Raven
+diagnostic methods inside the C# diagnostic driver. Native neoCLR
+execution and a standalone self-build were not run.
+
 ## Port attached union macro expansion and diagnostic member selection (2026-12-20)
 
 The union binder now binds replacement bodies and introduced cases on

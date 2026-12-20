@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed union diagnostics after an attached macro changes the declaration
+  form. A case-based replacement needs one case (`RAV2116`). A parenthesized
+  replacement needs two variant types (`RAV2117`).
+
 - Fixed attached macros on unions so introduced cases and replacement
   members participate in binding and diagnostics. Nested unions retain
   their own generated members. Removing an attributed case no longer

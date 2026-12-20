@@ -98,6 +98,12 @@ that changes only the base list preserves the authored case symbols.
 Diagnostics check the effective body and introduced members, so a removed
 case no longer needs a symbol to bind its attributes.
 
+Union cardinality diagnostics use the form of the expanded declaration.
+When a macro replaces a case-based union with a parenthesized union, the
+authored source has no type list to highlight. In that case `RAV2117`
+points to the original union identifier. For partial unions only the first
+part in compilation order reports the diagnostic.
+
 For a computed union property, `GetDeclaredSymbol` returns the property
 listed by the union’s `GetMembers`. Its getter and setter each appear once,
 regardless of whether diagnostics were requested first. A bodyless accessor

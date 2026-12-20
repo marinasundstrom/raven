@@ -214,6 +214,9 @@ let missing: LookupResult = Missing
   cases in the effective body and count toward the case requirement.
   A nested union owns these members even when its enclosing type also
   has macros.
+* If an attached macro replaces the union, the resulting form determines
+  the minimum variant count. A case-based union needs at least one case,
+  and a parenthesized union needs at least two variant types.
 * The carrier reserves the member names `Value` and `HasValue` for synthesized
   members.
 * As with records, an authored `override ToString()` suppresses the synthesized

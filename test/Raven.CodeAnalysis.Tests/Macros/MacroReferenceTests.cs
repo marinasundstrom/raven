@@ -61,6 +61,40 @@ public sealed class MacroReferenceTests
         Assert.Contains("missing", diagnostic.GetMessage(), System.StringComparison.Ordinal);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("union Choice { case Old }", "union Choice(int)", "RAV2117")]
+    [InlineData("union Choice(int | string)", "union Choice {}", "RAV2116")]
+    [InlineData("union Choice(int | string)", "union Choice { case Only }", null)]
+    [InlineData("union Choice {}", "union Choice(int | string)", null)]
+    public void AttachedUnionMacro_ValidatesEffectiveForm(string original, string replacement, string? expected)
+    {
+        var tree = SyntaxTree.ParseText("import Raven.CodeAnalysis.Tests.Macros.*\n#[ChangeForm] " + original);
+        var compilation = Compilation.Create("UnionForm", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default)
+            .AddMacroReferences(new MacroReference(new ChangeFormMacro(replacement)));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (expected is null)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+
+        var error = Assert.Single(errors);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        Assert.Equal(expected, error.Id);
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Equal(declaration.Identifier.Span, error.Location.SourceSpan);
+    }
+
+    public sealed class ChangeFormMacro(string replacement) : IMacroDefinition
+    {
+        public string Name => "ChangeForm";
+
+        public MacroExpansionResult Expand(UnionDeclarationSyntax target, AttachedMacroContext context)
+            => MacroExpansionResult.FromReplacement(SyntaxFactory.ParseMemberDeclaration(replacement)!);
+    }
+
     public sealed class GenerateCasesMacro : IMacroDefinition
     {
         public string Name => "GenerateCases";

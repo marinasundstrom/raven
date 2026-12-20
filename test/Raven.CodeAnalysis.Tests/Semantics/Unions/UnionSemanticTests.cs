@@ -75,6 +75,20 @@ union Message(SubmitOrder | CancelOrder)
             static diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("partial union Choice {}", "partial union Choice {}", "RAV2116")]
+    [InlineData("partial union Choice()", "partial union Choice(int)", "RAV2117")]
+    public void PartialUnionInOneTree_ReportsCardinalityOnFirstPart(string first, string second, string expected)
+    {
+        var (compilation, tree) = CreateCompilation(first + "\n" + second,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var parts = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().ToArray();
+        _ = compilation.GetSemanticModel(tree).GetDeclaredSymbol(parts[1]);
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(expected, error.Id);
+        Assert.Equal(parts[0].MemberTypes?.Span ?? parts[0].Identifier.Span, error.Location.SourceSpan);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void PartialParenthesizedUnionDistinguishesPartsInOneTree()
     {

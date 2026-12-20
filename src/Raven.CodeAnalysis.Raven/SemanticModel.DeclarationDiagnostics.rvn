@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func AnalyzeIndexerAndUnionDiagnostics(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>.Builder,
+        declarationsAreComplete: bool, cancellationToken: CancellationToken) {
+        for node in root.DescendantNodes() {
+            match node {
+                IndexerDeclarationSyntax indexer => {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    AnalyzeIndexerDeclarationDiagnostics(indexer, diagnostics, cancellationToken)
+                }
+                UnionDeclarationSyntax declaration => {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    if TryGetUnionSymbol(declaration, out let candidate) && candidate is SourceUnionSymbol symbol {
+                        AnalyzeUnionVariantCardinalityDiagnostics(declaration, symbol, diagnostics, declarationsAreComplete)
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+
+    private func AnalyzeIndexerDeclarationDiagnostics(indexer: IndexerDeclarationSyntax,
+        diagnostics: ImmutableArray<Diagnostic>.Builder, cancellationToken: CancellationToken) {
+        for parameter in indexer.ParameterList.Parameters {
+            cancellationToken.ThrowIfCancellationRequested()
+            let identifier = parameter.Identifier
+            if parameter.TypeAnnotation is null {
+                diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.ParameterTypeAnnotationRequired,
+                    identifier.GetLocation(), identifier.ValueText))
+            }
+
+            let keyword = parameter.BindingKeyword
+            if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.ParameterBindingKeywordNotAllowed,
+                    keyword.GetLocation(), keyword.Text, identifier.ValueText))
+            }
+        }
+
+        let list: AccessorListSyntax = indexer.AccessorList else {
+            return
+        }
+        let hasAsyncGetter = list.Accessors.Any(static func(accessor) =>
+            accessor.Kind == SyntaxKind.GetAccessorDeclaration &&
+            accessor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.AsyncKeyword))
+        if !hasAsyncGetter {
+            return
+        }
+
+        let syntax = indexer.Type.Type
+        let type = GetBinderForIncrementalSemanticQuery(syntax).BindTypeSyntaxAndReport(syntax)
+        if AsyncReturnTypeUtilities.IsValidAsyncReturnType(type, allowErrorType: false) {
+            return
+        }
+
+        let location = syntax.GetLocation()
+        if type.TypeKind == TypeKind.Error && syntax is IdentifierNameSyntax name {
+            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext,
+                location, name.Identifier.ValueText))
+        }
+
+        let display = if type.TypeKind == TypeKind.Error {
+            syntax.ToString()
+        } else {
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+        let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, type)
+        diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.AsyncReturnTypeMustBeTaskLike, location, display, suggestion))
+    }
+
+    private func AnalyzeUnionVariantCardinalityDiagnostics(declaration: UnionDeclarationSyntax, symbol: SourceUnionSymbol,
+        diagnostics: ImmutableArray<Diagnostic>.Builder, declarationsAreComplete: bool) {
+        let references = symbol.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty {
+            return
+        }
+
+        var parenthesized = declaration.MemberTypes is not null
+        var hasMacros = false
+        var count = 0
+        var order = -1
+        for reference in references {
+            // A partial union reports once, on its first part in compilation order.
+            if reference.SyntaxTree == declaration.SyntaxTree {
+                if reference.Span.Start < declaration.Span.Start {
+                    return
+                }
+            } else {
+                if order < 0 {
+                    order = UnionTreeOrder(declaration.SyntaxTree)
+                }
+                if UnionTreeOrder(reference.SyntaxTree) < order {
+                    return
+                }
+            }
+
+            if hasMacros {
+                continue
+            }
+
+            let candidate: SyntaxNode = if reference.SyntaxTree == declaration.SyntaxTree && reference.Span == declaration.Span {
+                declaration
+            } else {
+                reference.GetSyntax()
+            }
+            let part: UnionDeclarationSyntax = candidate else {
+                continue
+            }
+
+            hasMacros = part.AttributeLists.Count > 0 &&
+                part.AttributeLists.Any(static func(list) => list.Attributes.Any(static func(attribute) => attribute.IsMacroAttribute()))
+            if hasMacros {
+                if !declarationsAreComplete {
+                    return
+                }
+                continue
+            }
+
+            if parenthesized {
+                count += part.MemberTypes?.Types.Count ?? 0
+            } else if count == 0 && part.Members.Any(static func(member) => member is CaseDeclarationSyntax) {
+                count = 1
+            }
+        }
+
+        if hasMacros {
+            count = symbol.Variants.Length
+            if TryGetMacroReplacementSyntax(declaration, out let replacement) && replacement is UnionDeclarationSyntax shape {
+                parenthesized = shape.MemberTypes is not null
+            }
+        }
+
+        if parenthesized && count < 2 {
+            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants,
+                declaration.MemberTypes?.GetLocation() ?? declaration.Identifier.GetLocation(), symbol.Name))
+        } else if !parenthesized && count == 0 {
+            diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.UnionRequiresCase, declaration.Identifier.GetLocation(), symbol.Name))
+        }
+    }
+
+    private func UnionTreeOrder(tree: SyntaxTree?) -> int {
+        let source: SyntaxTree = tree else {
+            return int.MaxValue
+        }
+        let trees = Compilation.SyntaxTrees
+        let index = Array.IndexOf(trees, source)
+        if index >= 0 {
+            return index
+        }
+
+        let macros = Compilation.MacroSyntaxTrees
+        let macroIndex = Array.IndexOf(macros, source)
+        return if macroIndex >= 0 then trees.Length + macroIndex else int.MaxValue
+    }
+}

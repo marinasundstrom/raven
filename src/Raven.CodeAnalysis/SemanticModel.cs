@@ -551,8 +551,7 @@ public partial class SemanticModel : MacroLoweringServices
                     BindDeclarationAttributes(parameter, parameterBinder, diagnosticsBuilder);
                 }
 
-                AnalyzeIndexerDeclarationDiagnostics(root, diagnosticsBuilder);
-                AnalyzeUnionVariantCardinalityDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations);
+                AnalyzeIndexerAndUnionDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations, cancellationToken);
                 diagnosticsBuilder.AddRange(_declarationDiagnostics.AsEnumerable());
                 var diagnostics = diagnosticsBuilder
                     .Distinct()
@@ -1118,71 +1117,6 @@ public partial class SemanticModel : MacroLoweringServices
                         parameter.Identifier.ValueText,
                         parameter.GetLocation());
                 }
-            }
-        }
-
-        void AnalyzeIndexerDeclarationDiagnostics(
-            SyntaxNode root,
-            ImmutableArray<Diagnostic>.Builder diagnosticsBuilder)
-        {
-            foreach (var indexer in root.DescendantNodes().OfType<IndexerDeclarationSyntax>())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                foreach (var parameter in indexer.ParameterList.Parameters)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    if (parameter.TypeAnnotation is null)
-                    {
-                        diagnosticsBuilder.Add(Diagnostic.Create(
-                            CompilerDiagnostics.ParameterTypeAnnotationRequired,
-                            parameter.Identifier.GetLocation(),
-                            parameter.Identifier.ValueText));
-                    }
-
-                    if (parameter.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                    {
-                        diagnosticsBuilder.Add(Diagnostic.Create(
-                            CompilerDiagnostics.ParameterBindingKeywordNotAllowed,
-                            parameter.BindingKeyword.GetLocation(),
-                            parameter.BindingKeyword.Text,
-                            parameter.Identifier.ValueText));
-                    }
-                }
-
-                var hasAsyncGetter = indexer.AccessorList?.Accessors.Any(static accessor =>
-                    accessor.Kind == SyntaxKind.GetAccessorDeclaration &&
-                    accessor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword)) == true;
-                if (!hasAsyncGetter)
-                    continue;
-
-                var propertyTypeSyntax = indexer.Type.Type;
-                var typeBinder = GetBinderForIncrementalSemanticQuery(propertyTypeSyntax);
-                var propertyType = typeBinder.BindTypeSyntaxAndReport(propertyTypeSyntax);
-                if (AsyncReturnTypeUtilities.IsValidAsyncReturnType(propertyType, allowErrorType: false))
-                    continue;
-
-                if (propertyType.TypeKind == TypeKind.Error &&
-                    propertyTypeSyntax is IdentifierNameSyntax identifierName)
-                {
-                    diagnosticsBuilder.Add(Diagnostic.Create(
-                        CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext,
-                        propertyTypeSyntax.GetLocation(),
-                        identifierName.Identifier.ValueText));
-                }
-
-                var display = propertyType.TypeKind == TypeKind.Error
-                    ? propertyTypeSyntax.ToString()
-                    : propertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                var suggestedReturnType = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(
-                    Compilation,
-                    propertyType);
-                diagnosticsBuilder.Add(Diagnostic.Create(
-                    CompilerDiagnostics.AsyncReturnTypeMustBeTaskLike,
-                    propertyTypeSyntax.GetLocation(),
-                    display,
-                    suggestedReturnType));
             }
         }
 
@@ -1911,67 +1845,6 @@ public partial class SemanticModel : MacroLoweringServices
                     ?? new AttributeBinder(binderForAttribute.ContainingSymbol, binderForAttribute);
 
                 _ = attributeBinder.BindAttribute(attributeSyntax);
-            }
-        }
-    }
-
-    private void AnalyzeUnionVariantCardinalityDiagnostics(
-        SyntaxNode root,
-        ImmutableArray<Diagnostic>.Builder diagnostics,
-        bool declarationsAreComplete)
-    {
-        foreach (var declaration in root.DescendantNodes().OfType<UnionDeclarationSyntax>())
-        {
-            if (!TryGetUnionSymbol(declaration, out var unionSymbol))
-                continue;
-
-            var declarations = unionSymbol.DeclaringSyntaxReferences
-                .Select(static reference => reference.GetSyntax())
-                .OfType<UnionDeclarationSyntax>()
-                .OrderBy(candidate =>
-                {
-                    var treeIndex = Array.IndexOf(Compilation.SyntaxTrees, candidate.SyntaxTree);
-                    return treeIndex >= 0
-                        ? treeIndex
-                        : Compilation.SyntaxTrees.Length + Array.IndexOf(Compilation.MacroSyntaxTrees, candidate.SyntaxTree);
-                })
-                .ThenBy(static candidate => candidate.Span.Start)
-                .ToArray();
-            var primaryDeclaration = declarations.FirstOrDefault();
-            if (primaryDeclaration is null ||
-                primaryDeclaration.SyntaxTree != declaration.SyntaxTree ||
-                primaryDeclaration.Span != declaration.Span)
-            {
-                continue;
-            }
-
-            var hasMacroAttributes = declarations.Any(static candidate =>
-                candidate.AttributeLists
-                    .SelectMany(static list => list.Attributes)
-                    .Any(static attribute => attribute.IsMacroAttribute()));
-            if (hasMacroAttributes && !declarationsAreComplete)
-                continue;
-
-            var isParenthesized = primaryDeclaration.MemberTypes is not null;
-            var variantCount = hasMacroAttributes
-                ? unionSymbol.Variants.Length
-                : isParenthesized
-                    ? declarations.Sum(static candidate => candidate.MemberTypes?.Types.Count ?? 0)
-                    : declarations.Sum(static candidate => candidate.Members.OfType<CaseDeclarationSyntax>().Count());
-
-            if (isParenthesized && variantCount < 2)
-            {
-                diagnostics.Add(Diagnostic.Create(
-                    CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants,
-                    primaryDeclaration.MemberTypes!.GetLocation(),
-                    unionSymbol.Name));
-            }
-            else if (!isParenthesized && variantCount < 1)
-            {
-                diagnostics.Add(Diagnostic.Create(
-                    CompilerDiagnostics.UnionRequiresCase,
-                    primaryDeclaration.Identifier.GetLocation(),
-                    unionSymbol.Name));
             }
         }
     }

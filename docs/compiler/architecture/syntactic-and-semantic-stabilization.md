@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Union cardinality after macro replacement (2026-12-20)
+
+The diagnostic pass used the expanded variant count with the original
+declaration form. A one-case replacement could be rejected while a
+single-type parenthesized replacement passed. Both compilers now use the
+registered replacement to select the minimum and the authored syntax for
+the diagnostic location. An incomplete declaration pass still defers a
+macro-dependent count.
+
+The indexer and union checks share one syntax traversal. Checking for an
+earlier partial declaration avoids sorting and materializing the parts.
+`AttachedUnionMacro_ValidatesEffectiveForm` covers both replacement
+directions. `PartialUnionInOneTree_ReportsCardinalityOnFirstPart` checks
+the location when the second declaration is queried first.
+
 ## Union macro expansion and diagnostics (2026-12-20)
 
 Union binding applied the replacement base list but kept the original
