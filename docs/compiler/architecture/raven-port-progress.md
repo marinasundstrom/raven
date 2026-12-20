@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable method body selection and preparation (2026-12-20)
+
+Ported body selection, constructor initializer placement and portable loop
+preparation into `LinearBodyPreparation`. Prepared, nested and synthesized
+bodies avoid syntax lookup. Arrow clauses require their original block.
+Extension accessors prefer the original block and retain the lowered
+fallback. Both versions use `LinearBodySource` for lazy lookups. The C#
+semantic model supplies the adapter until Raven has the corresponding
+binding and synthesized-body services.
+
+On .NET 11, 547 focused C# tests and 7,256 C# parity tests passed. The four
+new C# cases also passed against the isolated Raven source contract and
+preparation code with C# dependencies. A temporary hybrid compiler redirected
+254 calls to Raven helpers and passed all 543 original lowering cases,
+verified by test name. Both component assemblies passed IL verification.
+These runs include neoCLR planning on .NET, without a native runtime run
+or a complete self-build.
+
 ## Separate recursive portable lowering from the completed method plan (2026-12-20)
 
 Moved the C# driver's 37 local functions into a per-method

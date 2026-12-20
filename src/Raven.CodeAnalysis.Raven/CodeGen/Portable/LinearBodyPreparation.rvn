@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct LinearBodyPreparation(val BeforeBase: BoundBlockStatement?, val Body: BoundBlockStatement?) {
+    internal static func Create(provider: LinearBodySource, source: MethodSymbol, syntax: SyntaxNode,
+        prepared: BoundBlockStatement?, function: BoundFunctionExpression?, capabilities: EmissionCapabilities?) -> LinearBodyPreparation {
+        let resolved: BoundBlockStatement = prepared ?? Resolve(provider, source, syntax, function) else {
+            return default
+        }
+
+        var body = resolved
+        var beforeBase: BoundBlockStatement? = null
+        if source.MethodKind == MethodKind.Constructor {
+            let initialization = LinearBodyInitialization.Create(source, syntax, provider.UnitType,
+                capabilities?.RequiresBaseBeforeFieldStores == true)
+            if let before: BoundBlockStatement = initialization.BeforeBase {
+                beforeBase = Lowerer.LowerBlock(source, before)
+            }
+            if let after: BoundBlockStatement = initialization.AfterBase {
+                body = BoundBlockStatement([Lowerer.LowerBlock(source, after), body])
+            }
+        }
+
+        if let target: EmissionCapabilities = capabilities {
+            if target.AllowsArrays || target.AllowsRangeEnumeration {
+                body = Lowerer.LowerPortableLoops(source, body, target.AllowsArrays, target.AllowsRangeEnumeration)
+                if let before: BoundBlockStatement = beforeBase {
+                    beforeBase = Lowerer.LowerPortableLoops(source, before, target.AllowsArrays, target.AllowsRangeEnumeration)
+                }
+            }
+        }
+        return LinearBodyPreparation(beforeBase, body)
+    }
+
+    private static func Resolve(provider: LinearBodySource, source: MethodSymbol, syntax: SyntaxNode,
+        function: BoundFunctionExpression?) -> BoundBlockStatement? {
+        if let nested: BoundFunctionExpression = function {
+            return LinearBodyFrame.FunctionBlock(nested)
+        }
+        if LinearBodyInitialization.IsDeclarationConstructor(source, syntax) {
+            return BoundBlockStatement([])
+        }
+        if let synthesized: BoundBlockStatement = provider.SynthesizedBody(source) {
+            return synthesized
+        }
+
+        // Arrow clauses and extension accessors must lower in the callable's generic scope.
+        if syntax is ArrowExpressionClauseSyntax {
+            let arrow: BoundBlockStatement = provider.Block(syntax, BoundTreeView.Original) else {
+                return null
+            }
+            return Lowerer.LowerBlock(source, arrow)
+        }
+        if source.AssociatedSymbol is PropertySymbol { IsExtensionProperty: true } &&
+            provider.Block(syntax, BoundTreeView.Original) is {} extensionBody {
+            return Lowerer.LowerBlock(source, extensionBody)
+        }
+        return provider.Block(syntax, BoundTreeView.Lowered)
+    }
+}

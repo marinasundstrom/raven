@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Keep semantic-model lookups lazy. Prepared and nested bodies need no syntax lookup.
+internal interface LinearBodySource {
+    val UnitType: TypeSymbol { get; }
+
+    func SynthesizedBody(method: MethodSymbol) -> BoundBlockStatement?
+
+    func Block(syntax: SyntaxNode, view: BoundTreeView) -> BoundBlockStatement?
+}

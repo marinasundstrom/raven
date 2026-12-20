@@ -47,37 +47,9 @@ internal partial struct LinearBodyLowering
 
     internal bool TryBuild(BoundBlockStatement? preparedBody, out LinearMethodBody? lowered, out LinearBodyFailure? failure)
     {
-        // Arrow clauses expose their bound statement block in the original view, as
-        // consumed by the general generator. Reuse compiler lowering for conversions
-        // and Unit expression statements instead of synthesizing backend returns. Extension
-        // accessor blocks also need lowering with their callable owner (including
-        // method-level generic parameters), rather than the container binding scope.
-        var declarationConstructor = LinearBodyInitialization.IsDeclarationConstructor(source, bodySyntax);
-        var body = preparedBody ?? (functionBody is not null ? LinearBodyFrame.FunctionBlock(functionBody) : declarationConstructor
-            ? new BoundBlockStatement([]) : model.Compilation.TryGetSynthesizedMethodBody(source, BoundTreeView.Lowered, out var synthesized) && synthesized is not null
-            ? synthesized : bodySyntax is ArrowExpressionClauseSyntax
-            ? model.GetBoundNode(bodySyntax, BoundTreeView.Original) is BoundBlockStatement arrowBody
-                ? Lowerer.LowerBlock(source, arrowBody) : null
-            : source.AssociatedSymbol is PropertySymbol { IsExtensionProperty: true } &&
-                model.GetBoundNode(bodySyntax, BoundTreeView.Original) is BoundBlockStatement extensionBody
-                ? Lowerer.LowerBlock(source, extensionBody)
-            : model.GetBoundNode(bodySyntax, BoundTreeView.Lowered) as BoundBlockStatement);
-        BoundBlockStatement? beforeBaseInitialization = null;
-        if (body is not null && source.MethodKind == MethodKind.Constructor)
-        {
-            var initialization = LinearBodyInitialization.Create(source, bodySyntax,
-                model.Compilation.GetSpecialType(SpecialType.System_Unit), capabilities?.RequiresBaseBeforeFieldStores == true);
-            if (initialization.BeforeBase is { } before)
-                beforeBaseInitialization = Lowerer.LowerBlock(source, before);
-            if (initialization.AfterBase is { } after)
-                body = new BoundBlockStatement([Lowerer.LowerBlock(source, after), body]);
-        }
-        if (body is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
-            body = Lowerer.LowerPortableLoops(source, body, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);
-        if (beforeBaseInitialization is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
-            beforeBaseInitialization = Lowerer.LowerPortableLoops(source, beforeBaseInitialization, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);
-        var success = body is not null
-            ? (beforeBaseInitialization is null || LowerStatements(beforeBaseInitialization)) && LowerBaseInitializer() && LowerBody(body)
+        var preparation = LinearBodyPreparation.Create(model, source, bodySyntax, preparedBody, functionBody, capabilities);
+        var success = preparation.Body is { } body
+            ? (preparation.BeforeBase is not { } before || LowerStatements(before)) && LowerBaseInitializer() && LowerBody(body)
             : Reject("lowered block body unavailable", bodySyntax);
         if (success)
             return instructions.TryBuild(locals, out lowered, out failure);
