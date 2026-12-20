@@ -260,6 +260,10 @@ class `open` or `abstract`. Raven uses `sealed` for a closed family of subtypes,
 with an optional `permits` list. This differs from C#'s `sealed`, which prevents
 subclassing altogether.
 
+On modern .NET, an override of a getter-only property or indexer can return
+a more specific reference type, just like a method override. Both declarations
+must be getter-only. See [covariant overrides](lang/spec/inheritance-and-partial-types.md#generic-and-covariant-method-overrides).
+
 ## A practical decision sequence
 
 Start with the shape the application needs: a function for an operation, a record

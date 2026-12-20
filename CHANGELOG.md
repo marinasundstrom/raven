@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Read-only property and indexer overrides can narrow their reference
+  return type on targets supporting covariant returns.
+
 - Fixed sealed class and interface `permits` clauses confusing types with
   the same short name in different namespaces.
 - Fixed member lookup dropping overloads that differ by value versus

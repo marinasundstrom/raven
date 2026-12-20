@@ -19024,6 +19024,13 @@ this is an experimental implementation limitation, not neoCLR-only or .NET-only
 language syntax. Native covariant slot/override metadata and dispatch support must
 replace the CLI mapping/attribute requirement. No native admission is claimed.
 
+Getter-only property and indexer overrides use that same covariant method
+mapping for their getters. The member binder checks both accessor sets and
+the reference conversion. The CLI backend maps the getter to its base slot.
+A native backend needs equivalent getter dispatch. Target-selection tests
+exercise property binding with host references, and the .NET execution test
+checks property and indexer access through base and derived receivers.
+
 Validation includes modern .NET runtime dispatch through three inheritance levels
 and generic calls through both base and derived receivers. On reimport, the PE
 reader recognizes the preservation attribute even when reflection reports a new

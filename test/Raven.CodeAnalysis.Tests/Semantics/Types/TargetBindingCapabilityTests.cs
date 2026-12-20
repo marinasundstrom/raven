@@ -97,10 +97,12 @@ public sealed class TargetBindingCapabilityTests
             open class Base {
                 virtual func Accept<T>(value: Box<T>) -> T => value.Value
                 virtual func Copy() -> Base => self
+                virtual val Current: Base? => null
             }
             class Derived : Base {
                 override func Accept<TResult>(value: Box<TResult>) -> TResult => value.Value
                 override func Copy() -> Derived => self
+                override val Current: Derived => self
             }
             """, target);
         Assert.True(compilation.SupportsCovariantMethodReturns);
@@ -110,6 +112,7 @@ public sealed class TargetBindingCapabilityTests
         var derived = compilation.GetTypeByMetadataName("Derived")!;
         Assert.True(Assert.Single(derived.GetMembers("Accept").OfType<MethodSymbol>()).IsOverride);
         Assert.True(Assert.Single(derived.GetMembers("Copy").OfType<MethodSymbol>()).IsOverride);
+        Assert.True(Assert.Single(derived.GetMembers("Current").OfType<PropertySymbol>()).GetMethod!.IsOverride);
     }
 
     [Fact, Trait("Target", "NeoCLR")]

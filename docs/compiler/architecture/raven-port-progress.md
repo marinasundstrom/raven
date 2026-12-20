@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port property override lookup and support covariant getters (2026-12-20)
+
+The declaration binder narrows Binder.ContainingSymbol from Symbol? to
+NamedTypeSymbol. RAV0307 rejected this valid getter override. The same
+failure reproduced for indexers. Both property lookup implementations
+now reuse the target capability and reference conversion checks for
+covariant methods. Hiding, writable slots and index parameters retain
+their existing comparisons. This changes binding without new syntax.
+
+Before the fix, the .NET execution regression and both target-selection
+cases failed. The C# build and the temporary hybrid with IL-verified
+Raven property lookup passed the same 108 focused and 7,444 parity tests
+by name. .NET 11 executed base and derived getter calls. The neoCLR
+binding case uses host references and makes no native dispatch claim.
+
 ## Port member signature and constraint accessibility checks (2026-12-20)
 
 Matching TypeMemberBinder partials check delegate signatures, effective

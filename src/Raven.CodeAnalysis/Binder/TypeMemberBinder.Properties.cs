@@ -435,7 +435,9 @@ internal partial class TypeMemberBinder : Binder
 
         if (isOverride)
         {
-            var candidate = FindPropertyOverrideCandidate(propertyName, propertyType, isStatic, isIndexer: false, parameters: Array.Empty<(TypeSymbol type, RefKind refKind)>());
+            var candidate = FindPropertyOverrideCandidate(
+                SemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
+                parameters: [], readOnlyOverride: hasGetter && !hasSetter);
             bool overrideValid = true;
 
             if (candidate is null)
@@ -496,7 +498,9 @@ internal partial class TypeMemberBinder : Binder
 
         if (explicitInterfaceType is null && !isOverride && !isExtensionContainer)
         {
-            var hiddenMember = FindPropertyOverrideCandidate(propertyName, propertyType, isStatic, isIndexer: false, parameters: Array.Empty<(TypeSymbol type, RefKind refKind)>());
+            var hiddenMember = FindPropertyOverrideCandidate(
+                SemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
+                parameters: []);
             ReportMemberHidingIfNeeded(hiddenMember, propertyName, hasNewModifier, identifierToken.GetLocation());
         }
 

@@ -2911,14 +2911,6 @@ internal partial class TypeMemberBinder : Binder
         return true;
     }
 
-    private static TypeSymbol StripNullableReference(TypeSymbol type)
-    {
-        if (type is NullableTypeSymbol nt && !nt.UnderlyingType.IsValueType)
-            return StripNullableReference(nt.UnderlyingType);
-
-        return type;
-    }
-
     public Dictionary<AccessorDeclarationSyntax, Binder> BindEventDeclaration(EventDeclarationSyntax eventDecl)
     {
         var eventType = ResolveTypeSyntaxForSignature(this, eventDecl.Type.Type, RefKind.None);
@@ -3855,7 +3847,9 @@ internal partial class TypeMemberBinder : Binder
 
         if (isOverride)
         {
-            var candidate = FindPropertyOverrideCandidate("Item", propertyType, isStatic, isIndexer: true, overrideParameters);
+            var candidate = FindPropertyOverrideCandidate(
+                SemanticModel, _containingType.BaseType, "Item", propertyType, isStatic, isIndexer: true,
+                overrideParameters, readOnlyOverride: hasGetter && !hasSetter);
             bool overrideValid = true;
 
             if (candidate is null)
@@ -3916,7 +3910,8 @@ internal partial class TypeMemberBinder : Binder
 
         if (explicitInterfaceType is null && !isOverride && !isExtensionContainer)
         {
-            var hiddenMember = FindPropertyOverrideCandidate("Item", propertyType, isStatic, isIndexer: true, overrideParameters);
+            var hiddenMember = FindPropertyOverrideCandidate(
+                SemanticModel, _containingType.BaseType, "Item", propertyType, isStatic, isIndexer: true, overrideParameters);
             ReportMemberHidingIfNeeded(hiddenMember, "Item", hasNewModifier, identifierToken.GetLocation());
         }
 
@@ -4263,40 +4258,6 @@ internal partial class TypeMemberBinder : Binder
         return binders;
     }
 
-    private PropertySymbol? FindPropertyOverrideCandidate(string name, TypeSymbol propertyType, bool isStatic, bool isIndexer, (TypeSymbol type, RefKind refKind)[] parameters)
-    {
-        for (var baseType = _containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
-        {
-            SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(baseType, name, out var lookupType);
-            foreach (var property in lookupType.GetMembers(name).OfType<PropertySymbol>())
-            {
-                // Explicit implementations belong to the interface slot, not the
-                // class's overridable member set, even when the simple names match.
-                if (!property.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
-                    continue;
-
-                if (property.IsIndexer != isIndexer)
-                    continue;
-
-                if (property.IsStatic != isStatic)
-                    continue;
-
-                var existingType = StripNullableReference(property.Type);
-                var newType = StripNullableReference(propertyType);
-
-                if (!SymbolEqualityComparer.Default.Equals(existingType, newType))
-                    continue;
-
-                if (isIndexer && !IndexerParametersMatch(property, parameters))
-                    continue;
-
-                return property;
-            }
-        }
-
-        return null;
-    }
-
     private EventSymbol? FindEventOverrideCandidate(string name, TypeSymbol eventType, bool isStatic)
     {
         for (var baseType = _containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
@@ -4317,38 +4278,6 @@ internal partial class TypeMemberBinder : Binder
         }
 
         return null;
-    }
-
-    private static bool IndexerParametersMatch(PropertySymbol property, (TypeSymbol type, RefKind refKind)[] parameters)
-    {
-        MethodSymbol? accessor = property.GetMethod ?? property.SetMethod;
-        if (accessor is null)
-            return false;
-
-        var accessorParameters = accessor.Parameters;
-        var compareLength = accessor.MethodKind == MethodKind.PropertySet
-            ? accessorParameters.Length - 1
-            : accessorParameters.Length;
-
-        if (compareLength != parameters.Length)
-            return false;
-
-        for (int i = 0; i < parameters.Length; i++)
-        {
-            var accessorParam = accessorParameters[i];
-            var expected = parameters[i];
-
-            if (accessorParam.RefKind != expected.refKind)
-                return false;
-
-            var accessorType = StripNullableReference(accessorParam.Type);
-            var expectedType = StripNullableReference(expected.type);
-
-            if (!SymbolEqualityComparer.Default.Equals(accessorType, expectedType))
-                return false;
-        }
-
-        return true;
     }
 
     private MethodSymbol? FindOverrideCandidate(

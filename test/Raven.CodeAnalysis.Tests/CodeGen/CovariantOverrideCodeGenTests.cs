@@ -75,6 +75,55 @@ public class CovariantOverrideCodeGenTests
         Assert.Equal(leaf, method.ReturnType);
     }
 
+    [Fact]
+    public void ReadOnlyPropertyAndIndexerDispatchThroughBaseAndDerivedReceivers()
+    {
+        const string source = """
+            open class Root {
+                virtual val Current: Root? => null
+                virtual val self[index: int]: Root? => null
+            }
+            class Leaf : Root {
+                override val Current: Leaf => self
+                override val self[index: int]: Leaf => self
+            }
+            class Probe {
+                static func Run() -> bool {
+                    let leaf = Leaf()
+                    let root: Root = leaf
+                    let current: Leaf = leaf.Current
+                    let item: Leaf = leaf[1]
+                    return System.Object.ReferenceEquals(root.Current, current) &&
+                        System.Object.ReferenceEquals(root[1], item)
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("CovariantGetters", [SyntaxTree.ParseText(source)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Theory]
+    [InlineData("virtual var Value: Base { get; set; }", "override val Value: Derived => self")]
+    [InlineData("virtual val Value: Base => self", "override var Value: Derived { get; set; }")]
+    [InlineData("virtual val Value: Base => self", "override val Value: Derived? => null")]
+    [InlineData("virtual val Value: Base => self", "override val Value: string => \"other\"")]
+    public void InvalidGetterVarianceIsRejected(string inherited, string derived)
+    {
+        var source = $$"""
+            open class Base { {{inherited}} }
+            class Derived : Base { {{derived}} }
+            """;
+        var compilation = Compilation.Create("InvalidGetter", [SyntaxTree.ParseText(source)], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0307");
+    }
+
     [Theory]
     [InlineData("int", "1")]
     [InlineData("string", "\"wrong\"")]

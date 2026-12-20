@@ -367,6 +367,21 @@ implicit reference conversion to the inherited return type. This does not permit
 boxing, numeric or user-defined conversions, or weakening a nonnullable return
 to a nullable return.
 
+The same conversion applies to a property or indexer when both the inherited
+member and the override have only a getter. A setter or `init` accessor on
+either declaration prevents a covariant override. Indexer parameters still
+have to match the inherited signature.
+
+```raven
+open class Node {
+    virtual val Parent: Node? => null
+}
+
+class Branch : Node {
+    override val Parent: Branch? => null
+}
+```
+
 The current CLI implementation requires the target reference assemblies to expose
 `RuntimeFeature.CovariantReturnsOfClasses` and the parameterless
 `PreserveBaseOverridesAttribute` constructor. It emits an explicit override mapping

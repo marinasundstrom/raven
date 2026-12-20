@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal open partial class TypeMemberBinder {
+    internal static func FindPropertyOverrideCandidate(model: SemanticModel, baseType: NamedTypeSymbol?,
+        name: string, propertyType: TypeSymbol, isStatic: bool, isIndexer: bool,
+        parameters: (type: TypeSymbol, refKind: RefKind)[], readOnlyOverride: bool = false) -> PropertySymbol? {
+        let newType = StripNullableReference(propertyType)
+        var current = baseType
+        while let parent: NamedTypeSymbol = current {
+            model.TryEnsureSourceTypeMemberSignatureDeclared(parent, name, out let lookupType)
+            for member in lookupType.GetMembers(name) {
+                let property: PropertySymbol = member else {
+                    continue
+                }
+
+                // Explicit implementations belong to the interface slot.
+                if !property.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
+                    continue
+                }
+
+                if property.IsIndexer != isIndexer || property.IsStatic != isStatic {
+                    continue
+                }
+
+                if isIndexer && !IndexerParametersMatch(property, parameters) {
+                    continue
+                }
+
+                if SymbolEqualityComparer.Default.Equals(StripNullableReference(property.Type), newType) {
+                    return property
+                }
+
+                // Only getter-only slots can safely narrow the returned reference.
+                if readOnlyOverride && property.GetMethod is not null && property.SetMethod is null &&
+                    model.Compilation.SupportsCovariantMethodReturns &&
+                    model.Compilation.IsCovariantMethodReturn(property.Type, propertyType) {
+                    return property
+                }
+            }
+
+            current = parent.BaseType
+        }
+
+        return null
+    }
+
+    private static func IndexerParametersMatch(property: PropertySymbol,
+        parameters: (type: TypeSymbol, refKind: RefKind)[]) -> bool {
+        let accessor: MethodSymbol = property.GetMethod ?? property.SetMethod else {
+            return false
+        }
+
+        let accessorParameters = accessor.Parameters
+        let compareLength = if accessor.MethodKind == MethodKind.PropertySet {
+            accessorParameters.Length - 1
+        } else {
+            accessorParameters.Length
+        }
+
+        if compareLength != parameters.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            let accessorParam = accessorParameters[i]
+            let expected = parameters[i]
+            if accessorParam.RefKind != expected.refKind {
+                return false
+            }
+
+            let accessorType = StripNullableReference(accessorParam.Type)
+            let expectedType = StripNullableReference(expected.type)
+            if !SymbolEqualityComparer.Default.Equals(accessorType, expectedType) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func StripNullableReference(type: TypeSymbol) -> TypeSymbol {
+        if type is NullableTypeSymbol nullable && !nullable.UnderlyingType.IsValueType {
+            return StripNullableReference(nullable.UnderlyingType)
+        }
+
+        return type
+    }
+}

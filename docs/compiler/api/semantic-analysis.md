@@ -775,6 +775,13 @@ same rules. Modifier validation, override association and body binding remain ow
 by the full member binder. This is shared language binding before target-specific
 encoding. .NET remains the default.
 
+For a getter-only property or indexer, the override may narrow the reference
+return type under the same runtime capability as a covariant method.
+The derived property reports its declared type and its getter overrides
+the inherited getter. A setter or initializer on either side keeps the
+property type invariant. Member hiding and indexer parameter matching
+continue to use the original signature comparison.
+
 Both compiler sources preserve explicit accessor accessibility, async
 getters and the distinction between `init` and `set`. For example,
 `val Status: int { private set; }` exposes its implicit getter and private
