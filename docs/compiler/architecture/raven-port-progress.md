@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port namespace member binding and declaration ordering (2026-12-20)
+
+The Raven semantic model now binds namespace members and their containers,
+including file-scoped namespaces, top-level functions and constants. It
+registers all union cases before user members and synthesis. Both sources
+reuse nested namespace lookup and share missing-member checks. Duplicate
+tracking only allocates a set for two or more class declarations.
+
+The baseline, C# and IL-verified Raven hybrid matched on 178 namespace,
+319 related, 262 adjacent and 7,494 parity cases on .NET 11. The hybrid
+still uses the C# binder factory and file-scope function classification.
+Neither native execution nor a standalone bootstrap was tested.
+
 ## Port nominal headers and cross-file base resolution (2026-12-20)
 
 Header binding now reuses the known source symbol across partial declarations

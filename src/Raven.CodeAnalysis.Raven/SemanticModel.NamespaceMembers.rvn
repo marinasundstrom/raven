@@ -1,0 +1,158 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func GetOrCreateNamespaceMembersContainer(declaration: SyntaxNode, parentNamespace: NamespaceSymbol) -> SourceNamedTypeSymbol {
+        let source = NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace) ??
+            throw InvalidOperationException("Top-level members require a source namespace.")
+        return Compilation.GetOrCreateNamespaceMembersContainer(source, declaration)
+    }
+
+    private func BindNamespaceMembers(
+        containerNode: SyntaxNode,
+        parentBinder: Binder,
+        parentNamespace: NamespaceSymbol,
+        bindMemberSignatures: bool = true,
+        bindTopLevelFunctionSignatures: bool = true
+    ) {
+        let classes = List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>()
+        let interfaces = List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>()
+        let extensions = List<(Syntax: ExtensionDeclarationSyntax, Binder: ExtensionDeclarationBinder)>()
+        let unions = List<(Syntax: UnionDeclarationSyntax, Binder: UnionDeclarationBinder,
+            Symbol: SourceUnionSymbol, Expansion: EffectiveUnionDeclaration)>()
+        let objectType = Compilation.GetSpecialType(SpecialType.System_Object)
+
+        for member in Compilation.GetEffectiveNamespaceMembers(containerNode) {
+            member match {
+                BaseNamespaceDeclarationSyntax ns => {
+                    let nested = GetNestedDeclarationNamespace(ns, parentNamespace)
+                    let binder = Compilation.BinderFactory.GetBinder(ns, parentBinder)!
+                    CacheBinder(ns, binder)
+                    BindNamespaceMembers(ns, binder, nested, bindMemberSignatures, bindTopLevelFunctionSignatures)
+                }
+                TypeDeclarationSyntax type when IsNominalTypeDeclaration(type) => {
+                    if Compilation.TryGetDeclaredTypeSymbol(type, out let declared) && declared is SourceNamedTypeSymbol symbol {
+                        BindNominalTypeDeclaration(type, symbol, parentBinder, objectType, classes)
+                    }
+                }
+                UnionDeclarationSyntax unionDecl => {
+                    if !Compilation.TryGetDeclaredTypeSymbol(unionDecl, out let declared) {
+                        continue
+                    }
+                    let expansion = GetEffectiveUnionDeclaration(unionDecl)
+                    let symbol = (SourceUnionSymbol)declared
+                    let binder = RegisterUnionDeclaration(unionDecl, parentBinder, symbol, expansion.Shape)
+                    unions.Add((unionDecl, binder, symbol, expansion))
+                }
+                InterfaceDeclarationSyntax contract => {
+                    if !Compilation.TryGetDeclaredTypeSymbol(contract, out let declared) {
+                        continue
+                    }
+                    let symbol: SourceNamedTypeSymbol = declared else {
+                        continue
+                    }
+                    let binder = InterfaceDeclarationBinder(parentBinder, symbol, contract)
+                    let bases = ResolveInterfaceBaseTypes(contract, binder)
+                    if !bases.IsDefaultOrEmpty {
+                        symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, bases))
+                    }
+                    binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+                    ValidateTypeDeclarationConstraintAccessibility(symbol, "type", binder.Diagnostics)
+                    CacheBinder(contract, binder)
+                    if symbol.IsSealedHierarchy {
+                        SealedHierarchyBinding.ResolvePermits(contract, symbol, binder, _declarationDiagnostics)
+                    }
+                    interfaces.Add((contract, binder))
+                }
+                ExtensionDeclarationSyntax ext => {
+                    if !Compilation.TryGetDeclaredTypeSymbol(ext, out let declared) {
+                        continue
+                    }
+                    let symbol: SourceNamedTypeSymbol = declared else {
+                        continue
+                    }
+                    let binder = ExtensionDeclarationBinder(parentBinder, symbol, ext)
+                    binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+                    ValidateTypeDeclarationConstraintAccessibility(symbol, "extension", binder.Diagnostics)
+                    CacheBinder(ext, binder)
+                    extensions.Add((ext, binder))
+                }
+                DelegateDeclarationSyntax callback => {
+                    if Compilation.TryGetDeclaredTypeSymbol(callback, out let declared) && declared is SourceNamedTypeSymbol symbol {
+                        let binder = DelegateDeclarationBinder(parentBinder, symbol, callback)
+                        CacheBinder(callback, binder)
+                        TypeMemberBinder.CompleteDelegate(symbol, callback, binder)
+                    }
+                }
+                GlobalStatementSyntax { Statement: FunctionStatementSyntax function } global
+                    when Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global) && !Compilation.IsFileScopeLocalFunction(global) => {
+                    if !Compilation.Options.AllowNamespaceMembers {
+                        continue
+                    }
+                    let binder = FunctionBinder(parentBinder, function)
+                    if bindMemberSignatures && bindTopLevelFunctionSignatures {
+                        binder.GetMethodSymbol()
+                    }
+                    CacheBinder(global, binder)
+                    CacheBinder(function, binder)
+                }
+                ConstDeclarationSyntax constant when Compilation.Options.AllowNamespaceMembers => {
+                    let container = GetOrCreateNamespaceMembersContainer(constant, parentNamespace)
+                    let binder = TypeMemberBinder(parentBinder, container)
+                    binder.BindConstDeclaration(constant)
+                    CacheBinder(constant, binder)
+                    for declarator in constant.Declaration.Declarators {
+                        CacheBinder(declarator, binder)
+                    }
+                }
+                EnumDeclarationSyntax enumeration => {
+                    if Compilation.TryGetDeclaredTypeSymbol(enumeration, out let declared) && declared is SourceNamedTypeSymbol symbol {
+                        let binder = EnumDeclarationBinder(parentBinder, symbol, enumeration)
+                        CacheBinder(enumeration, binder)
+                        symbol.SetEnumUnderlyingType(ResolveEnumUnderlyingType(enumeration, parentBinder))
+                        RegisterEnumMembers(enumeration, binder, symbol, NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace))
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        DiscoverSameFileSealedHierarchySubtypes(classes, interfaces)
+        QueuePermitsListValidation(classes, interfaces)
+        if !bindMemberSignatures {
+            return
+        }
+
+        // All case types must be visible before binding user members and synthesizing the rest.
+        for (_, let binder, let symbol, let expansion) in unions {
+            RegisterUnionCases(expansion.Body, binder, symbol, expansion.IntroducedMembers)
+        }
+        for (_, let binder, let symbol, let expansion) in unions {
+            RegisterUnionDeclaredMembers(expansion.Body, binder, symbol, expansion.IntroducedMembers)
+        }
+        for (_, _, let symbol, let expansion) in unions {
+            SynthesizeUnionMembers(expansion.Body, symbol, expansion.IntroducedMembers)
+        }
+
+        for (let syntax, let binder) in interfaces {
+            RegisterInterfaceMembers(syntax, binder)
+        }
+        for (let syntax, let binder) in extensions {
+            RegisterExtensionMembers(syntax, binder)
+        }
+        for (let syntax, let binder) in classes {
+            RegisterClassMembers(syntax, binder)
+            binder.EnsureDefaultConstructor()
+        }
+
+        for (let syntax, let binder, let symbol, _) in unions {
+            ReportMissingInterfaceMembers(symbol, syntax, binder.Diagnostics)
+        }
+        ReportMissingClassMembers(classes)
+    }
+}

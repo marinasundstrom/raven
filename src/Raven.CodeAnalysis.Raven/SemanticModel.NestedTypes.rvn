@@ -113,14 +113,18 @@ public open partial class SemanticModel {
         DiscoverSameFileSealedHierarchySubtypes(classes, interfaces)
         QueuePermitsListValidation(classes, interfaces)
 
-        if classes.Count == 0 {
-            return
-        }
+        ReportMissingClassMembers(classes)
+    }
 
-        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+    private func ReportMissingClassMembers(classes: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>) {
+        let seen: HashSet<NamedTypeSymbol>? = if classes.Count > 1 {
+            HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        } else {
+            null
+        }
         for (let syntax, let binder) in classes {
             let symbol = binder.ContainingSymbol
-            if !seen.Add(symbol) {
+            if seen is HashSet<NamedTypeSymbol> checkedTypes && !checkedTypes.Add(symbol) {
                 continue
             }
 

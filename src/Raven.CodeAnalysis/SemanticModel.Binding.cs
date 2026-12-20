@@ -2576,12 +2576,7 @@ public partial class SemanticModel
             {
                 case BaseNamespaceDeclarationSyntax nsDecl:
                     {
-                        var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                            ? nsDecl.Name.ToValueString()
-                            : parentNamespace.QualifyName(nsDecl.Name.ToValueString());
-
-                        var nsSymbol = Compilation.GetOrCreateNamespaceSymbol(namespaceName);
-
+                        var nsSymbol = GetNestedDeclarationNamespace(nsDecl, parentNamespace);
                         var nsBinder = Compilation.BinderFactory.GetBinder(nsDecl, parentBinder)!;
                         CacheBinder(nsDecl, nsBinder);
 
@@ -2714,6 +2709,7 @@ public partial class SemanticModel
         if (!bindMemberSignatures)
             return;
 
+        // All case types must be visible before binding user members and synthesizing the rest.
         foreach (var (_, unionBinder, unionSymbol, expansion) in unionBinders)
             RegisterUnionCases(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
 
@@ -2738,17 +2734,7 @@ public partial class SemanticModel
         foreach (var (unionDecl, unionBinder, unionSymbol, _) in unionBinders)
             ReportMissingInterfaceMembers(unionSymbol, unionDecl, unionBinder.Diagnostics);
 
-        var checkedClasses = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (classDecl, classBinder) in classBinders)
-        {
-            var classSymbol = (NamedTypeSymbol)classBinder.ContainingSymbol;
-            if (!checkedClasses.Add(classSymbol))
-                continue;
-
-            ReportMissingAbstractBaseMembers(classSymbol, classDecl, classBinder.Diagnostics);
-            ReportMissingInterfaceMembers(classSymbol, classDecl, classBinder.Diagnostics);
-        }
-
+        ReportMissingClassMembers(classBinders);
     }
 
     private readonly HashSet<SourceNamedTypeSymbol> _partialTypeHeadersBeingBound = new(ReferenceEqualityComparer.Instance);
@@ -3906,14 +3892,16 @@ public partial class SemanticModel
         DiscoverSameFileSealedHierarchySubtypes(classes, interfaces);
         QueuePermitsListValidation(classes, interfaces);
 
-        if (classes.Count == 0)
-            return;
+        ReportMissingClassMembers(classes);
+    }
 
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+    private void ReportMissingClassMembers(List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classes)
+    {
+        var seen = classes.Count > 1 ? new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default) : null;
         foreach (var (syntax, binder) in classes)
         {
             var symbol = binder.ContainingSymbol;
-            if (!seen.Add(symbol))
+            if (seen is not null && !seen.Add(symbol))
                 continue;
 
             ReportMissingAbstractBaseMembers(symbol, syntax, binder.Diagnostics);
