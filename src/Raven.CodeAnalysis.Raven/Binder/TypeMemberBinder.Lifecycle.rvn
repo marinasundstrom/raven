@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    func BindInitDeclaration(initDecl: ParameterlessConstructorDeclarationSyntax) -> MethodBinder {
+        ReportPartialModifierNotSupported(initDecl.Modifiers, "init", _containingType.Name)
+        ReportRedundantPublicModifierIfNeeded(initDecl.Modifiers)
+
+        let isStatic = initDecl.Modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+        ReportInstanceMemberInStaticTypeIfNeeded(isStatic, "init", initDecl.GetLocation())
+
+        let kind = if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor
+        let name = if isStatic then ".cctor" else ".ctor"
+        let target = FindLifecycleMethod(name, kind) ?? CreateLifecycleMethod(initDecl, name, kind,
+            if isStatic then Accessibility.Private else AccessibilityUtilities.DetermineAccessibility(initDecl.Modifiers, GetDefaultMemberAccessibility()))
+        SemanticModel.RegisterMethodSymbol(initDecl, target)
+        return MethodBinder(target, self)
+    }
+
+    func BindInitBlockDeclaration(initBlockDecl: InitializerBlockDeclarationSyntax) -> MethodBinder {
+        ReportPartialModifierNotSupported(initBlockDecl.Modifiers, "primary initializer", _containingType.Name)
+
+        for modifier in initBlockDecl.Modifiers {
+            if modifier.Kind != SyntaxKind.UnsafeKeyword {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(
+                    _diagnostics, modifier.Text, "primary initializer", _containingType.Name, modifier.GetLocation())
+            }
+        }
+
+        if !TypeDeclaresPrimaryConstructor() {
+            DiagnosticBagExtensions.ReportPrimaryInitializerRequiresPrimaryConstructor(_diagnostics, initBlockDecl.GetLocation())
+        }
+
+        if let ownerTypeDecl: TypeDeclarationSyntax = initBlockDecl.Parent {
+            var first = true
+            for member in ownerTypeDecl.Members {
+                let block: InitializerBlockDeclarationSyntax = member else {
+                    first = false
+                    continue
+                }
+
+                let duplicate = block.SyntaxTree != initBlockDecl.SyntaxTree || block.Span != initBlockDecl.Span
+                if !first || duplicate {
+                    DiagnosticBagExtensions.ReportPrimaryInitializerMustBeFirstMember(_diagnostics, initBlockDecl.GetLocation())
+                }
+                if duplicate {
+                    DiagnosticBagExtensions.ReportPrimaryInitializerOnlyOneAllowed(_diagnostics, initBlockDecl.GetLocation())
+                }
+                break
+            }
+        }
+
+        let target = BindInitBlockSymbol(initBlockDecl) as SourceMethodSymbol ??
+            CreateLifecycleMethod(initBlockDecl, ".ctor", MethodKind.Constructor, GetDefaultMemberAccessibility())
+        return MethodBinder(target, self)
+    }
+
+    func BindFinallyDeclaration(finalDecl: FinallyDeclarationSyntax) -> MethodBinder {
+        ReportPartialModifierNotSupported(finalDecl.Modifiers, "finally", _containingType.Name)
+        ReportRedundantPublicModifierIfNeeded(finalDecl.Modifiers)
+
+        if let existing: SourceMethodSymbol = FindLifecycleMethod("Finalize", MethodKind.Destructor) {
+            if !IsSameEffectiveDeclaration(existing, finalDecl) {
+                DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(_diagnostics, _containingType.Name, "finally", finalDecl.GetLocation())
+            }
+            return MethodBinder(existing, self)
+        }
+
+        let finalizer = CreateLifecycleMethod(finalDecl, "Finalize", MethodKind.Destructor, Accessibility.ProtectedAndProtected)
+        return MethodBinder(finalizer, self)
+    }
+
+    private func FindLifecycleMethod(name: string, kind: MethodKind) -> SourceMethodSymbol? {
+        for member in _containingType.GetMembers(name) {
+            if let method: SourceMethodSymbol = member {
+                if method.MethodKind == kind && method.Parameters.IsEmpty {
+                    return method
+                }
+            }
+        }
+
+        return null
+    }
+
+    private func CreateLifecycleMethod(declaration: MemberDeclarationSyntax, name: string, kind: MethodKind,
+        accessibility: Accessibility) -> SourceMethodSymbol =>
+        SourceMethodSymbol(
+            name,
+            BindingRuntime.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty,
+            _containingType,
+            _containingType,
+            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+            [declaration.GetLocation()],
+            [declaration.GetReference()],
+            isStatic: kind == MethodKind.StaticConstructor,
+            methodKind: kind,
+            isOverride: kind == MethodKind.Destructor,
+            declaredAccessibility: accessibility)
+
+    private func TypeDeclaresPrimaryConstructor() -> bool {
+        if let sourceType: SourceNamedTypeSymbol = _containingType {
+            return sourceType.HasPrimaryConstructorSyntax
+        }
+
+        for reference in _containingType.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is TypeDeclarationSyntax { ParameterList: not null } {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func IsSameEffectiveDeclaration(symbol: Symbol, currentDeclaration: SyntaxNode) -> bool {
+        if SymbolDeclarationUtilities.HasDeclaringSyntax(symbol, currentDeclaration) {
+            return true
+        }
+
+        for reference in symbol.DeclaringSyntaxReferences {
+            let declaringSyntax = reference.GetSyntax()
+            if SemanticModel.TryGetMacroReplacementSyntax(declaringSyntax, out let replacement) &&
+                ReferenceEquals(replacement, currentDeclaration) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

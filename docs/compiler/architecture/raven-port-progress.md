@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lifecycle declaration binding (2026-12-20)
+
+Ported instance and static init, primary initializer blocks and finalizers.
+Both binders use named member lookup, reuse the primary constructor lookup
+and share one method factory per implementation. The first initializer in
+the member list determines placement and duplicate diagnostics in one pass.
+Raven uses an immutable capture for an existing finalizer because mutable
+nullable storage retains its declared type. No language rule changed.
+
+The .NET 11 baseline passed 104 cases. Three added cases passed before
+refactoring and check lifecycle symbol reuse and diagnostic locations.
+The C# host and the host using the Raven type member binder passed the
+same 107 focused and 7,444 parity cases. The Raven assembly passed IL
+verification. Native neoCLR execution remains untested.
+
 ## Port declared member lookup and preserve indexer accessor identity (2026-12-20)
 
 Both type member binders look up candidates by name and check the declaring

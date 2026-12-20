@@ -173,4 +173,47 @@ class C {
         Assert.Contains(diagnostics, d => d.Id == CompilerDiagnostics.PrimaryInitializerRequiresPrimaryConstructor.Id);
     }
 
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void RebindingLifecycleMembersReusesTheirSymbols()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class C {
+                static init {}
+                init {}
+                finally {}
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(tree.GetRoot().Members.OfType<ClassDeclarationSyntax>());
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var binder = new TypeMemberBinder(model.GetBinder(declaration), type);
+        foreach (var member in declaration.Members)
+        {
+            var expected = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(member));
+            var rebound = member is FinallyDeclarationSyntax final
+                ? binder.BindFinallyDeclaration(final)
+                : binder.BindInitDeclaration(Assert.IsType<ParameterlessConstructorDeclarationSyntax>(member));
+            Assert.Same(expected, rebound.ContainingSymbol);
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("func F() {}", false)]
+    [InlineData("{}", true)]
+    public void PrimaryInitializerChecksEarlierMembers(string first, bool duplicate)
+    {
+        var (compilation, tree) = CreateCompilation($"class C(value: int) {{ {first}\n {{}} }}");
+        var last = tree.GetRoot().DescendantNodes().OfType<InitializerBlockDeclarationSyntax>().Last();
+        var diagnostics = compilation.GetDiagnostics();
+        var misplaced = Assert.Single(diagnostics, d => d.Id == CompilerDiagnostics.PrimaryInitializerMustBeFirstMember.Id);
+        Assert.Equal(last.Span, misplaced.Location.SourceSpan);
+        var duplicates = diagnostics.Where(d => d.Id == CompilerDiagnostics.PrimaryInitializerOnlyOneAllowed.Id);
+        if (duplicate)
+            Assert.Equal(last.Span, Assert.Single(duplicates).Location.SourceSpan);
+        else
+            Assert.Empty(duplicates);
+    }
 }
