@@ -98,7 +98,7 @@ public open partial class SemanticModel {
                     classes.Add((type, RegisterNestedNominalType(type, binder, null)))
                 }
                 InterfaceDeclarationSyntax _ => ()
-                _ => RegisterInterfaceOrExtensionMember(member, binder, null)
+                _ => RegisterTypeMember(member, binder, null, null)
             }
         }
 

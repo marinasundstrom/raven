@@ -6,6 +6,39 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class MemberDeclarationLookupTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NestedMemberTypesKeepTheirOwnerAcrossDeclarationQueries(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Box {
+                enum Code : byte { First, Second }
+                union Payload(int | string)
+                delegate Handler(value: int) -> unit
+            }
+            """);
+        var compilation = Compilation.Create("NestedMembers", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var declaration = tree.GetRoot().Members.OfType<ClassDeclarationSyntax>().Single();
+        var members = declaration.Members.Select(m => Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(m))).ToArray();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.All(members, member =>
+        {
+            Assert.Same(owner, member.ContainingType);
+            Assert.Same(member, Assert.Single(owner.GetMembers(member.Name).OfType<NamedTypeSymbol>()));
+        });
+        Assert.Equal(SpecialType.System_Byte, members[0].EnumUnderlyingType!.SpecialType);
+        Assert.Single(members[0].GetMembers("Second").OfType<FieldSymbol>());
+        Assert.Equal(2, Assert.IsAssignableFrom<UnionSymbol>(members[1]).Variants.Length);
+        Assert.Single(members[2].GetMembers("Invoke").OfType<MethodSymbol>());
+    }
+
+    [Theory]
     [InlineData("init() {}", MethodKind.Constructor)]
     [InlineData("static init() {}", MethodKind.StaticConstructor)]
     [InlineData("init {}", MethodKind.Constructor)]

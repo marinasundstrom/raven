@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port class member registration and primary constructor scope lookup (2026-12-20)
+
+Class, interface and extension declarations share the member dispatcher.
+Class-only declarations retain a class binder guard. The class pass binds
+nested interfaces first, caches original and expanded declarations together,
+and registers nested enums and unions. Cross-file primary constructor lookup
+uses the syntax reference to select the owning tree before initializers bind.
+
+The .NET 11 baseline passed 213 cases. Fourteen additional partial constructor
+cases exercise both file orders, including execution. Two new cases verify
+nested enum, union and delegate ownership before and after diagnostics.
+The C# compiler and IL-verified hybrid matched on 229 focused, 411 adjacent
+and 7,494 parity cases. The adapter routed all four new methods through
+Raven. Primary constructor creation and record value member synthesis still
+use C#. Native neoCLR execution and standalone bootstrapping remain untested.
+
 ## Port nested type registration and complete interface members (2026-12-20)
 
 Class and interface containers now use the same nested declaration binders.

@@ -3798,33 +3798,7 @@ public partial class SemanticModel
 
     private void RegisterClassMembers(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
     {
-        // A partial type's parameter scope can be declared in another tree.
-        // Populate type shells before deciding whether a constructor exists.
-        if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { HasPartialModifier: true })
-            Compilation.EnsureSourceTypeDeclarationsDeclared();
-
-        if (classDecl is ClassDeclarationSyntax { ParameterList: not null }
-            or RecordDeclarationSyntax { ParameterList: not null }
-            or StructDeclarationSyntax { ParameterList: not null })
-            RegisterPrimaryConstructor(classDecl, classBinder);
-        else if (classBinder.ContainingSymbol is SourceNamedTypeSymbol partialType &&
-            partialType.HasPrimaryConstructorSyntax &&
-            !partialType.GetDeclaredMembersWithoutEnsuring(".ctor")
-                .OfType<SourceMethodSymbol>().Any(static method => method.IsPrimaryConstructorSymbol))
-        {
-            // A cold query may complete the part containing initializers first.
-            // Declare parameter scope from its owning part before binding them.
-            foreach (var reference in partialType.DeclaringSyntaxReferences)
-            {
-                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } primaryDeclaration)
-                    continue;
-                var primaryModel = Compilation.GetSemanticModel(primaryDeclaration.SyntaxTree);
-                if (primaryModel.GetBinderForIncrementalSemanticQuery(primaryDeclaration) is ClassDeclarationBinder primaryBinder)
-                    primaryModel.RegisterPrimaryConstructor(primaryDeclaration, primaryBinder);
-                break;
-            }
-        }
-
+        EnsurePrimaryConstructorScope(classDecl, classBinder);
         var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
         var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
         var effectiveMembers = GetEffectiveTypeMembers(classDecl);
@@ -3847,122 +3821,6 @@ public partial class SemanticModel
 
             switch (member)
             {
-                case FieldDeclarationSyntax fieldDecl:
-                    var fieldBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    fieldBinder.BindFieldDeclaration(fieldDecl);
-                    CacheBinder(fieldDecl, fieldBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, fieldBinder);
-                    foreach (var decl in fieldDecl.Declaration.Declarators)
-                        CacheBinder(decl, fieldBinder);
-                    break;
-
-                case ConstDeclarationSyntax constDecl:
-                    var constBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    constBinder.BindConstDeclaration(constDecl);
-                    CacheBinder(constDecl, constBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, constBinder);
-                    foreach (var decl in constDecl.Declaration.Declarators)
-                        CacheBinder(decl, constBinder);
-                    break;
-
-                case MethodDeclarationSyntax methodDecl:
-                    var memberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                    CacheBinder(methodDecl, methodBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, methodBinder);
-                    if (methodBinder.ContainingSymbol is MethodSymbol methodSymbol)
-                        RegisterMethodSymbol(methodDecl, methodSymbol);
-                    break;
-
-                case OperatorDeclarationSyntax operatorDecl:
-                    var operatorBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var boundOperatorBinder = operatorBinder.BindOperatorDeclaration(operatorDecl);
-                    CacheBinder(operatorDecl, boundOperatorBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, boundOperatorBinder);
-                    break;
-
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    var conversionBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var boundConversionBinder = conversionBinder.BindConversionOperatorDeclaration(conversionDecl);
-                    CacheBinder(conversionDecl, boundConversionBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, boundConversionBinder);
-                    break;
-
-                case PropertyDeclarationSyntax propDecl:
-                    var propMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var accessorBinders = propMemberBinder.BindPropertyDeclaration(propDecl);
-                    CacheBinder(propDecl, propMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, propMemberBinder);
-                    foreach (var kv in accessorBinders)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case EventDeclarationSyntax eventDecl:
-                    var eventMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var eventAccessors = eventMemberBinder.BindEventDeclaration(eventDecl);
-                    CacheBinder(eventDecl, eventMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, eventMemberBinder);
-                    foreach (var kv in eventAccessors)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case IndexerDeclarationSyntax indexerDecl:
-                    var indexerMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var indexerAccessorBinders = indexerMemberBinder.BindIndexerDeclaration(indexerDecl);
-                    CacheBinder(indexerDecl, indexerMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, indexerMemberBinder);
-                    foreach (var kv in indexerAccessorBinders)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case ConstructorDeclarationSyntax ctorDecl:
-                    var ctorMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var ctorBinder = ctorMemberBinder.BindConstructorDeclaration(ctorDecl);
-                    CacheBinder(ctorDecl, ctorBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, ctorBinder);
-                    break;
-
-                case ParameterlessConstructorDeclarationSyntax initDecl:
-                    var initMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var initBinder = initMemberBinder.BindInitDeclaration(initDecl);
-                    CacheBinder(initDecl, initBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, initBinder);
-                    break;
-
-                case InitializerBlockDeclarationSyntax initBlockDecl:
-                    var initBlockMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var initBlockBinder = initBlockMemberBinder.BindInitBlockDeclaration(initBlockDecl);
-                    CacheBinder(initBlockDecl, initBlockBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, initBlockBinder);
-                    break;
-
-                case FinallyDeclarationSyntax finalDecl:
-                    var finalMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var finalBinder = finalMemberBinder.BindFinallyDeclaration(finalDecl);
-                    CacheBinder(finalDecl, finalBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, finalBinder);
-                    break;
-
-                case DelegateDeclarationSyntax del:
-                    var delMemberBinder = new TypeMemberBinder(classBinder, (NamedTypeSymbol)classBinder.ContainingSymbol);
-                    var delBinder = delMemberBinder.BindDelegateDeclaration(del);
-                    CacheBinder(del, delBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, delBinder);
-                    break;
-
                 case TypeDeclarationSyntax nestedClass when IsNominalTypeDeclaration(nestedClass):
                     var nestedBinder = RegisterNestedNominalType(nestedClass, classBinder, originalSyntax);
                     nestedClassBinders.Add((nestedClass, nestedBinder));
@@ -3988,9 +3846,7 @@ public partial class SemanticModel
                         var enumSymbol = GetDeclaredTypeSymbol(enumDecl);
 
                         var enumBinder = new EnumDeclarationBinder(classBinder, enumSymbol, enumDecl);
-                        CacheBinder(enumDecl, enumBinder);
-                        if (originalSyntax is not null)
-                            CacheBinder(originalSyntax, enumBinder);
+                        CacheMemberBinder(enumDecl, originalSyntax, enumBinder);
 
                         var enumUnderlyingType = ResolveEnumUnderlyingType(enumDecl, classBinder);
                         enumSymbol.SetEnumUnderlyingType(enumUnderlyingType);
@@ -3998,6 +3854,9 @@ public partial class SemanticModel
                         RegisterEnumMembers(enumDecl, enumBinder, enumSymbol, classBinder.CurrentNamespace!.AsSourceNamespace());
                         break;
                     }
+                default:
+                    RegisterTypeMember(member, classBinder, null, originalSyntax);
+                    break;
             }
         }
 
@@ -4007,7 +3866,34 @@ public partial class SemanticModel
             RegisterRecordValueMembers(classDecl, classBinder);
 
         classBinder.EnsureDefaultConstructor();
+    }
 
+    private void EnsurePrimaryConstructorScope(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
+    {
+        // A partial type's parameter scope can be declared in another tree.
+        // Populate type shells before deciding whether a constructor exists.
+        if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { HasPartialModifier: true })
+            Compilation.EnsureSourceTypeDeclarationsDeclared();
+
+        if (classDecl.ParameterList is not null)
+            RegisterPrimaryConstructor(classDecl, classBinder);
+        else if (classBinder.ContainingSymbol is SourceNamedTypeSymbol partialType &&
+            partialType.HasPrimaryConstructorSyntax &&
+            !partialType.GetDeclaredMembersWithoutEnsuring(".ctor")
+                .OfType<SourceMethodSymbol>().Any(static method => method.IsPrimaryConstructorSymbol))
+        {
+            // A cold query may complete the part containing initializers first.
+            // Declare parameter scope from its owning part before binding them.
+            foreach (var reference in partialType.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } primaryDeclaration)
+                    continue;
+                var primaryModel = Compilation.GetSemanticModel(reference.SyntaxTree);
+                if (primaryModel.GetBinderForIncrementalSemanticQuery(primaryDeclaration) is ClassDeclarationBinder primaryBinder)
+                    primaryModel.RegisterPrimaryConstructor(primaryDeclaration, primaryBinder);
+                break;
+            }
+        }
     }
 
     private static bool HasStaticModifier(SyntaxTokenList modifiers)
@@ -4234,7 +4120,7 @@ public partial class SemanticModel
                 case InterfaceDeclarationSyntax:
                     break;
                 default:
-                    RegisterInterfaceOrExtensionMember(member, binder, null);
+                    RegisterTypeMember(member, binder, null, null);
                     break;
             }
         }
@@ -4297,43 +4183,80 @@ public partial class SemanticModel
             symbol.SetExtensionReceiverType(binder.BindTypeSyntaxAndReport(receiver));
 
         foreach (var member in declaration.Members)
-            RegisterInterfaceOrExtensionMember(member, binder, receiver);
+            RegisterTypeMember(member, binder, receiver, null);
     }
 
-    private void RegisterInterfaceOrExtensionMember(MemberDeclarationSyntax member, TypeDeclarationBinder parent,
-        TypeSyntax? receiver)
+    private void RegisterTypeMember(MemberDeclarationSyntax member, TypeDeclarationBinder parent,
+        TypeSyntax? receiver, MemberDeclarationSyntax? original)
     {
         var scope = new TypeMemberBinder(parent, parent.ContainingSymbol, receiver);
         switch (member)
         {
             case MethodDeclarationSyntax method:
-                CacheBinder(method, scope.BindMethodDeclaration(method));
+                var methodBinder = scope.BindMethodDeclaration(method);
+                CacheMemberBinder(method, original, methodBinder);
+                if (parent is ClassDeclarationBinder && methodBinder.ContainingSymbol is MethodSymbol methodSymbol)
+                    RegisterMethodSymbol(method, methodSymbol);
                 break;
             case OperatorDeclarationSyntax op:
-                CacheBinder(op, scope.BindOperatorDeclaration(op));
+                CacheMemberBinder(op, original, scope.BindOperatorDeclaration(op));
                 break;
             case ConversionOperatorDeclarationSyntax conversion:
-                CacheBinder(conversion, scope.BindConversionOperatorDeclaration(conversion));
+                CacheMemberBinder(conversion, original, scope.BindConversionOperatorDeclaration(conversion));
                 break;
             case PropertyDeclarationSyntax property:
                 var propertyBinders = scope.BindPropertyDeclaration(property);
-                CacheBinder(property, scope);
+                CacheMemberBinder(property, original, scope);
                 foreach (var pair in propertyBinders)
                     CacheBinder(pair.Key, pair.Value);
                 break;
             case IndexerDeclarationSyntax indexer:
                 var indexerBinders = scope.BindIndexerDeclaration(indexer);
-                CacheBinder(indexer, scope);
+                CacheMemberBinder(indexer, original, scope);
                 foreach (var pair in indexerBinders)
                     CacheBinder(pair.Key, pair.Value);
                 break;
             case EventDeclarationSyntax evt:
                 var eventBinders = scope.BindEventDeclaration(evt);
-                CacheBinder(evt, scope);
+                CacheMemberBinder(evt, original, scope);
                 foreach (var pair in eventBinders)
                     CacheBinder(pair.Key, pair.Value);
                 break;
+            case FieldDeclarationSyntax field when parent is ClassDeclarationBinder:
+                scope.BindFieldDeclaration(field);
+                CacheMemberBinder(field, original, scope);
+                foreach (var variable in field.Declaration.Declarators)
+                    CacheBinder(variable, scope);
+                break;
+            case ConstDeclarationSyntax constant when parent is ClassDeclarationBinder:
+                scope.BindConstDeclaration(constant);
+                CacheMemberBinder(constant, original, scope);
+                foreach (var variable in constant.Declaration.Declarators)
+                    CacheBinder(variable, scope);
+                break;
+            case ConstructorDeclarationSyntax constructor when parent is ClassDeclarationBinder:
+                CacheMemberBinder(constructor, original, scope.BindConstructorDeclaration(constructor));
+                break;
+            case ParameterlessConstructorDeclarationSyntax initializer when parent is ClassDeclarationBinder:
+                CacheMemberBinder(initializer, original, scope.BindInitDeclaration(initializer));
+                break;
+            case InitializerBlockDeclarationSyntax block when parent is ClassDeclarationBinder:
+                CacheMemberBinder(block, original, scope.BindInitBlockDeclaration(block));
+                break;
+            case FinallyDeclarationSyntax finalizer when parent is ClassDeclarationBinder:
+                CacheMemberBinder(finalizer, original, scope.BindFinallyDeclaration(finalizer));
+                break;
+            case DelegateDeclarationSyntax callback when parent is ClassDeclarationBinder:
+                CacheMemberBinder(callback, original, scope.BindDelegateDeclaration(callback));
+                break;
         }
+    }
+
+    private void CacheMemberBinder(MemberDeclarationSyntax member, MemberDeclarationSyntax? original, Binder binder)
+    {
+        CacheBinder(member, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
     }
 
     private void RegisterPrimaryConstructor(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)

@@ -59,39 +59,7 @@ public open partial class SemanticModel {
         }
 
         for member in declaration.Members {
-            RegisterInterfaceOrExtensionMember(member, binder, receiver)
-        }
-    }
-
-    private func RegisterInterfaceOrExtensionMember(member: MemberDeclarationSyntax, parent: TypeDeclarationBinder,
-        receiver: TypeSyntax?) {
-        let scope = TypeMemberBinder(parent, parent.ContainingSymbol, receiver)
-        match member {
-            MethodDeclarationSyntax method => CacheBinder(method, scope.BindMethodDeclaration(method))
-            OperatorDeclarationSyntax op => CacheBinder(op, scope.BindOperatorDeclaration(op))
-            ConversionOperatorDeclarationSyntax conversion => CacheBinder(conversion, scope.BindConversionOperatorDeclaration(conversion))
-            PropertyDeclarationSyntax property => {
-                let accessors = scope.BindPropertyDeclaration(property)
-                CacheBinder(property, scope)
-                for pair in accessors {
-                    CacheBinder(pair.Key, pair.Value)
-                }
-            }
-            IndexerDeclarationSyntax indexer => {
-                let accessors = scope.BindIndexerDeclaration(indexer)
-                CacheBinder(indexer, scope)
-                for pair in accessors {
-                    CacheBinder(pair.Key, pair.Value)
-                }
-            }
-            EventDeclarationSyntax evt => {
-                let accessors = scope.BindEventDeclaration(evt)
-                CacheBinder(evt, scope)
-                for pair in accessors {
-                    CacheBinder(pair.Key, pair.Value)
-                }
-            }
-            _ => ()
+            RegisterTypeMember(member, binder, receiver, null)
         }
     }
 }

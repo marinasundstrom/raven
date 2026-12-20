@@ -1,0 +1,161 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func RegisterClassMembers(classDecl: TypeDeclarationSyntax, classBinder: ClassDeclarationBinder) {
+        EnsurePrimaryConstructorScope(classDecl, classBinder)
+        let classes = List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>()
+        let interfaces = List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>()
+        let members = GetEffectiveTypeMembers(classDecl)
+
+        for item in members {
+            if let nested: InterfaceDeclarationSyntax = item.EffectiveSyntax {
+                interfaces.Add((nested, RegisterNestedInterface(nested, classBinder, item.OriginalSyntax)))
+            }
+        }
+
+        for item in members {
+            let member = item.EffectiveSyntax
+            let original = item.OriginalSyntax
+            match member {
+                TypeDeclarationSyntax nested when IsNominalTypeDeclaration(nested) => {
+                    classes.Add((nested, RegisterNestedNominalType(nested, classBinder, original)))
+                }
+                UnionDeclarationSyntax unionDecl => {
+                    let expansion = GetEffectiveUnionDeclaration(unionDecl)
+                    let symbol = (SourceUnionSymbol)GetDeclaredTypeSymbol(unionDecl)
+                    let binder = RegisterUnionDeclaration(unionDecl, classBinder, symbol, expansion.Shape)
+                    RegisterUnionCases(expansion.Body, binder, symbol, expansion.IntroducedMembers)
+                    RegisterUnionDeclaredMembers(expansion.Body, binder, symbol, expansion.IntroducedMembers)
+                    SynthesizeUnionMembers(expansion.Body, symbol, expansion.IntroducedMembers)
+                    ReportMissingInterfaceMembers(symbol, unionDecl, binder.Diagnostics)
+                }
+                InterfaceDeclarationSyntax _ => ()
+                EnumDeclarationSyntax enumDecl => {
+                    let symbol = GetDeclaredTypeSymbol(enumDecl)
+                    let binder = EnumDeclarationBinder(classBinder, symbol, enumDecl)
+                    CacheMemberBinder(enumDecl, original, binder)
+                    symbol.SetEnumUnderlyingType(ResolveEnumUnderlyingType(enumDecl, classBinder))
+                    RegisterEnumMembers(enumDecl, binder, symbol,
+                        NamespaceSymbolExtensions.AsSourceNamespace(classBinder.CurrentNamespace!))
+                }
+                _ => RegisterTypeMember(member, classBinder, null, original)
+            }
+        }
+
+        CompleteNestedTypes(classBinder, classes, interfaces)
+        if classBinder.ContainingSymbol is SourceNamedTypeSymbol { IsRecord: true } {
+            RegisterRecordValueMembers(classDecl, classBinder)
+        }
+        classBinder.EnsureDefaultConstructor()
+    }
+
+    private func EnsurePrimaryConstructorScope(classDecl: TypeDeclarationSyntax, classBinder: ClassDeclarationBinder) {
+        // A partial type's parameter scope can be declared in another tree.
+        if classBinder.ContainingSymbol is SourceNamedTypeSymbol { HasPartialModifier: true } {
+            Compilation.EnsureSourceTypeDeclarationsDeclared()
+        }
+
+        if classDecl.ParameterList is not null {
+            RegisterPrimaryConstructor(classDecl, classBinder)
+            return
+        }
+
+        let partialType: SourceNamedTypeSymbol = classBinder.ContainingSymbol else {
+            return
+        }
+        if !partialType.HasPrimaryConstructorSyntax ||
+            partialType.GetDeclaredMembersWithoutEnsuring(".ctor").OfType<SourceMethodSymbol>().Any(static func(method) => method.IsPrimaryConstructorSymbol) {
+            return
+        }
+
+        // A cold query can reach initializers before the part that owns their parameters.
+        for reference in partialType.DeclaringSyntaxReferences {
+            let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if declaration.ParameterList is null {
+                continue
+            }
+            let primaryModel = Compilation.GetSemanticModel(reference.SyntaxTree)
+            if let primaryBinder: ClassDeclarationBinder = primaryModel.GetBinderForIncrementalSemanticQuery(declaration) {
+                primaryModel.RegisterPrimaryConstructor(declaration, primaryBinder)
+            }
+            break
+        }
+    }
+
+    private func RegisterTypeMember(member: MemberDeclarationSyntax, parent: TypeDeclarationBinder,
+        receiver: TypeSyntax?, original: MemberDeclarationSyntax?) {
+        let scope = TypeMemberBinder(parent, parent.ContainingSymbol, receiver)
+        match member {
+            MethodDeclarationSyntax method => {
+                let methodBinder = scope.BindMethodDeclaration(method)
+                CacheMemberBinder(method, original, methodBinder)
+                if parent is ClassDeclarationBinder && methodBinder.ContainingSymbol is MethodSymbol symbol {
+                    RegisterMethodSymbol(method, symbol)
+                }
+            }
+            OperatorDeclarationSyntax op => CacheMemberBinder(op, original, scope.BindOperatorDeclaration(op))
+            ConversionOperatorDeclarationSyntax conversion => CacheMemberBinder(conversion, original, scope.BindConversionOperatorDeclaration(conversion))
+            PropertyDeclarationSyntax property => {
+                let accessors = scope.BindPropertyDeclaration(property)
+                CacheMemberBinder(property, original, scope)
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            IndexerDeclarationSyntax indexer => {
+                let accessors = scope.BindIndexerDeclaration(indexer)
+                CacheMemberBinder(indexer, original, scope)
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            EventDeclarationSyntax evt => {
+                let accessors = scope.BindEventDeclaration(evt)
+                CacheMemberBinder(evt, original, scope)
+                for pair in accessors {
+                    CacheBinder(pair.Key, pair.Value)
+                }
+            }
+            FieldDeclarationSyntax @field when parent is ClassDeclarationBinder => {
+                scope.BindFieldDeclaration(@field)
+                CacheMemberBinder(@field, original, scope)
+                for variable in @field.Declaration.Declarators {
+                    CacheBinder(variable, scope)
+                }
+            }
+            ConstDeclarationSyntax constant when parent is ClassDeclarationBinder => {
+                scope.BindConstDeclaration(constant)
+                CacheMemberBinder(constant, original, scope)
+                for variable in constant.Declaration.Declarators {
+                    CacheBinder(variable, scope)
+                }
+            }
+            ConstructorDeclarationSyntax constructor when parent is ClassDeclarationBinder =>
+                CacheMemberBinder(constructor, original, scope.BindConstructorDeclaration(constructor))
+            ParameterlessConstructorDeclarationSyntax initializer when parent is ClassDeclarationBinder =>
+                CacheMemberBinder(initializer, original, scope.BindInitDeclaration(initializer))
+            InitializerBlockDeclarationSyntax block when parent is ClassDeclarationBinder =>
+                CacheMemberBinder(block, original, scope.BindInitBlockDeclaration(block))
+            FinallyDeclarationSyntax finalizer when parent is ClassDeclarationBinder =>
+                CacheMemberBinder(finalizer, original, scope.BindFinallyDeclaration(finalizer))
+            DelegateDeclarationSyntax callback when parent is ClassDeclarationBinder =>
+                CacheMemberBinder(callback, original, scope.BindDelegateDeclaration(callback))
+            _ => ()
+        }
+    }
+
+    private func CacheMemberBinder(member: MemberDeclarationSyntax, original: MemberDeclarationSyntax?, binder: Binder) {
+        CacheBinder(member, binder)
+        if let syntax: MemberDeclarationSyntax = original {
+            CacheBinder(syntax, binder)
+        }
+    }
+}
