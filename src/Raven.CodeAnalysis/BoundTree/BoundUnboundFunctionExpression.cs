@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
@@ -5,31 +6,27 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class BoundUnboundFunctionExpression
+// Replays must use the parameter syntax and symbols from the initial bind.
+internal sealed class BoundUnboundFunctionExpression(
+    SourceLambdaSymbol lambdaSymbol,
+    FunctionExpressionSyntax syntax,
+    ImmutableArray<ParameterSyntax> parameterSyntaxes,
+    ImmutableArray<NamedTypeSymbol> candidateDelegates,
+    ImmutableArray<SuppressedLambdaDiagnostic> suppressedDiagnostics)
 {
-    public SourceLambdaSymbol LambdaSymbol { get; }
-    public ExpressionSyntax Syntax { get; }
-    public ImmutableArray<ParameterSymbol> Parameters { get; }
-    public ImmutableArray<NamedTypeSymbol> CandidateDelegates { get; }
-    public ImmutableArray<SuppressedLambdaDiagnostic> SuppressedDiagnostics { get; }
+    public SourceLambdaSymbol LambdaSymbol { get; } = lambdaSymbol;
+    public FunctionExpressionSyntax Syntax { get; } = syntax;
+    public ImmutableArray<ParameterSyntax> ParameterSyntaxes { get; } = parameterSyntaxes;
+    public ImmutableArray<ParameterSymbol> Parameters { get; } = lambdaSymbol.Parameters;
+    public ImmutableArray<NamedTypeSymbol> CandidateDelegates { get; } = candidateDelegates.IsDefault ? [] : candidateDelegates;
+    public ImmutableArray<SuppressedLambdaDiagnostic> SuppressedDiagnostics { get; } = suppressedDiagnostics.IsDefault ? [] : suppressedDiagnostics;
 
-    internal BoundUnboundFunctionExpression(
-        SourceLambdaSymbol lambdaSymbol,
-        ExpressionSyntax syntax,
-        ImmutableArray<ParameterSymbol> parameters,
-        ImmutableArray<NamedTypeSymbol> candidateDelegates,
-        ImmutableArray<SuppressedLambdaDiagnostic> suppressedDiagnostics)
+    internal static ImmutableArray<ParameterSyntax> GetParameterSyntaxes(FunctionExpressionSyntax syntax) => syntax switch
     {
-        LambdaSymbol = lambdaSymbol;
-        Syntax = syntax;
-        Parameters = parameters;
-        CandidateDelegates = candidateDelegates.IsDefault
-            ? ImmutableArray<NamedTypeSymbol>.Empty
-            : candidateDelegates;
-        SuppressedDiagnostics = suppressedDiagnostics.IsDefault
-            ? ImmutableArray<SuppressedLambdaDiagnostic>.Empty
-            : suppressedDiagnostics;
-    }
+        SimpleFunctionExpressionSyntax simple => [simple.Parameter],
+        ParenthesizedFunctionExpressionSyntax group => group.ParameterList.Parameters.ToImmutableArray(),
+        _ => throw new NotSupportedException("Unknown lambda syntax")
+    };
 
     internal void ReportSuppressedDiagnostics(DiagnosticBag diagnostics)
     {
@@ -38,14 +35,4 @@ internal sealed class BoundUnboundFunctionExpression
     }
 }
 
-internal readonly struct SuppressedLambdaDiagnostic
-{
-    public string ParameterName { get; }
-    public Location Location { get; }
-
-    public SuppressedLambdaDiagnostic(string parameterName, Location location)
-    {
-        ParameterName = parameterName;
-        Location = location;
-    }
-}
+internal readonly record struct SuppressedLambdaDiagnostic(string ParameterName, Location Location);

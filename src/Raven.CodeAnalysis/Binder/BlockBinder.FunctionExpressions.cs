@@ -12,13 +12,7 @@ partial class BlockBinder : LambdaReturnServices
 {
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
-        var parameterSyntaxes = syntax switch
-        {
-            SimpleFunctionExpressionSyntax s => new[] { s.Parameter },
-            ParenthesizedFunctionExpressionSyntax p => p.ParameterList.Parameters.ToArray(),
-            _ => throw new NotSupportedException("Unknown lambda syntax")
-        };
-
+        var parameterSyntaxes = BoundUnboundFunctionExpression.GetParameterSyntaxes(syntax);
         var hasAnyExplicitParameterType = parameterSyntaxes.Any(p => p.TypeAnnotation?.Type is not null);
 
         SyntaxToken? asyncKeywordToken = syntax switch
@@ -74,7 +68,7 @@ partial class BlockBinder : LambdaReturnServices
             candidateDelegates = ImmutableArray<NamedTypeSymbol>.Empty;
         }
 
-        var suppressedDiagnostics = ImmutableArray.CreateBuilder<SuppressedLambdaDiagnostic>();
+        ImmutableArray<SuppressedLambdaDiagnostic>.Builder? suppressedDiagnostics = null;
 
         NamedTypeSymbol? targetDelegate = targetType as NamedTypeSymbol;
         if (targetDelegate?.TypeKind != TypeKind.Delegate)
@@ -170,7 +164,7 @@ partial class BlockBinder : LambdaReturnServices
             }
         }
 
-        var parameterSymbols = new List<ParameterSymbol>();
+        var parameterSymbols = new List<ParameterSymbol>(parameterSyntaxes.Length);
         var seenOptionalParameter = false;
         for (int index = 0; index < parameterSyntaxes.Length; index++)
         {
@@ -241,6 +235,7 @@ partial class BlockBinder : LambdaReturnServices
                     }
                     else
                     {
+                        suppressedDiagnostics ??= ImmutableArray.CreateBuilder<SuppressedLambdaDiagnostic>();
                         suppressedDiagnostics.Add(new SuppressedLambdaDiagnostic(diagnosticParameterName, diagnosticParameterLocation));
                     }
                 }
@@ -866,13 +861,8 @@ partial class BlockBinder : LambdaReturnServices
 
         var boundLambda = new BoundFunctionExpression(parameterSymbols, returnType, bodyExpr, lambdaSymbol, delegateType, capturedVariables, candidateDelegates);
 
-        var suppressed = suppressedDiagnostics.ToImmutable();
-        if (lambdaSymbol is SourceLambdaSymbol source)
-        {
-            var parameters = parameterSymbols.ToImmutableArray();
-            var unbound = new BoundUnboundFunctionExpression(source, syntax, parameters, candidateDelegates, suppressed);
-            boundLambda.AttachUnbound(unbound);
-        }
+        boundLambda.AttachUnbound(new BoundUnboundFunctionExpression(lambdaSymbol, syntax, parameterSyntaxes,
+            candidateDelegates, suppressedDiagnostics?.ToImmutable() ?? []));
 
         // This bind can be provisional while overload resolution is still exploring delegate candidates.
         // Avoid leaking stale body-node bindings (e.g. x: Error) into the semantic cache; selected replay
@@ -1676,13 +1666,7 @@ partial class BlockBinder : LambdaReturnServices
         }
 
         var syntax = unbound.Syntax;
-        var parameterSyntaxes = syntax switch
-        {
-            SimpleFunctionExpressionSyntax simple => new[] { simple.Parameter },
-            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ParameterList.Parameters.ToArray(),
-            _ => Array.Empty<ParameterSyntax>()
-        };
-
+        var parameterSyntaxes = unbound.ParameterSyntaxes;
         var effectiveParameterCount = parameterSyntaxes.Length;
 
         if (invoke.Parameters.Length != effectiveParameterCount)
@@ -1713,8 +1697,8 @@ partial class BlockBinder : LambdaReturnServices
             // Preserve any default values that were already extracted during the initial bind.
             // IMPORTANT: We still do NOT validate/convert these defaults during replay.
             // Validation/conversion (and diagnostics) should happen only once an overload is selected.
-            var originalParam = unbound.LambdaSymbol.Parameters.Length > index
-                ? unbound.LambdaSymbol.Parameters[index]
+            var originalParam = unbound.Parameters.Length > index
+                ? unbound.Parameters[index]
                 : null;
 
             var hasExplicitDefaultValue = originalParam?.HasExplicitDefaultValue == true;
@@ -2110,7 +2094,7 @@ partial class BlockBinder : LambdaReturnServices
 
     private List<BoundStatement> BindLambdaDestructuringPrologue(
         FunctionExpressionBinder lambdaBinder,
-        ParameterSyntax[] parameterSyntaxes,
+        ImmutableArray<ParameterSyntax> parameterSyntaxes,
         List<ParameterSymbol> parameterSymbols)
     {
         var prologue = new List<BoundStatement>();

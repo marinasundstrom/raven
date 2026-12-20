@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lambda replay inputs and deferred inference diagnostics (2026-12-20)
+
+Port BoundUnboundFunctionExpression and make SuppressedLambdaDiagnostic a
+readonly record struct in both sources. Retain the immutable parameter syntax
+and original symbol arrays so replay can reuse them. The C# binder allocates
+a diagnostics builder only on the first deferred failure. Use the same input
+contract when porting BlockBinder.FunctionExpressions.
+
+On .NET 11, 7,100 C# parity cases and 174 focused tests passed. The isolated
+Raven component passed IL verification and all four new shared tests for
+simple, empty and multi-parameter lambda syntax, symbol snapshots and RAV2200
+diagnostic replay. The full Raven binder and native neoCLR were not run.
+
 ## Async method and lambda lowering (2026-12-20)
 
 Port AsyncLowerer and share body preparation and machine initialization

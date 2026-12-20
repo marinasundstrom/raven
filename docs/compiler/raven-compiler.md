@@ -258,6 +258,15 @@ Raven SDK package in the generated project so it builds directly through the
 normal .NET CLI. The Web scaffold selects `Raven.Sdk.Web`; other desktop
 scaffolds select `Raven.Sdk`.
 
+## Lambda overload resolution
+
+When overload resolution tries another delegate type, the binder reuses the
+parameter syntax and symbol arrays from the initial lambda binding. The
+`BoundUnboundFunctionExpression` also retains candidate delegates and deferred
+parameter inference diagnostics. Replaying a candidate can use the original
+parameter defaults without repeating validation. If inference fails, RAV2200
+still identifies the original parameter and source location.
+
 ## .NET 11 runtime-async
 
 When the project target framework is `net11.0` (or newer), Raven auto-enables runtime-async emission. The target framework's reference assemblies are the authority: Raven only uses runtime async when the target corlib exposes the complete `System.Runtime.CompilerServices.AsyncHelpers` contract, including the runtime entry-point handlers. Earlier frameworks may contain an experimental form of the type without that complete contract.
