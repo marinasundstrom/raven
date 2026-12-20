@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Constructor initializers now prefer accessible overloads. Explicit and primary
+  base calls report `RAV0500` when only a private constructor matches, preventing
+  a runtime access failure. Same-type delegation can still call private constructors.
+
 - 2026-12-20: Nested dictionary and sequence patterns use the receiver narrowed
   by a type test. Sequence patterns can use inherited count and indexer members.
   Empty sequences match only empty inputs. The neoCLR target supports nested

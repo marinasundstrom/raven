@@ -12,6 +12,53 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class ConstructorInitializerTests : DiagnosticTestBase
 {
     [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("class Derived : Base { init() : base(42) {} }", "")]
+    [InlineData("class Derived() : Base(42) {}", "")]
+    [InlineData("class Derived : Base { init() : base(42) {} }", "init() {}")]
+    [InlineData("class Derived() : Base(42) {}", "init() {}")]
+    public void InaccessibleBaseInitializerReportsConstructorAccess(string derived, string other)
+    {
+        var tree = SyntaxTree.ParseText("open class Base { private init(value: int) {}\n" + other + " }\n" + derived);
+        var compilation = Compilation.Create("BaseAccess", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.SymbolIsInaccessible.Id, error.Id);
+        Assert.Equal("(42)", tree.GetText().ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrPrivateBaseInitializerIsInaccessible()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open class Base { private init(value: int) {} }
+            class Derived : Base { init() : base(42) {} }
+            """);
+        var compilation = Compilation.Create("NativeBaseAccess", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithTargetPlatform(TargetPlatform.NeoCLR).WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetSemanticModel(tree).GetDiagnostics(), d => d.Id == CompilerDiagnostics.SymbolIsInaccessible.Id);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void InstanceUseIsReportedOnlyOnArgumentsThatReadSelf()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Value {
+                field Number: int
+                init(other: Value) : self(Number, other.Number, self.Number) {}
+                private init(a: int, b: int, c: int) {}
+            }
+            """);
+        var compilation = Compilation.Create("InitializerAccess", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, d => Assert.Equal("RAV0377", d.Id));
+        Assert.Equal(["Number", "self.Number"], errors.Select(d => tree.GetText().ToString(d.Location.SourceSpan)));
+    }
+
+    [Theory]
     [InlineData("class Derived : Base { init() {} }")]
     [InlineData("class Derived() : Base {}")]
     [InlineData("class Derived : Base {}")]

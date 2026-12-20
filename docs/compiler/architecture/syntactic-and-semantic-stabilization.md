@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Constructor initializer accessibility (2026-12-20)
+
+An explicit or primary base call could select a private constructor even
+when a protected overload was applicable. On .NET the call then threw
+`MethodAccessException`. Both binders now use `ConstructorCandidateLookup`
+for argument target typing and overload resolution. They check the selected
+constructor before conversion. If no visible candidate applies, they retry
+the original group only to diagnose an inaccessible match with `RAV0500`.
+A same-type `self(...)` call retains access to private constructors.
+
+The check belongs to shared binding. The tests exercise .NET execution,
+neoCLR diagnostics and the location of errors on initializer arguments.
+
 ## Reference-constrained generic captures (2026-12-20)
 
 The ported member lookup uses `let candidate: TSymbol = member else { ... }`

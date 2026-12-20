@@ -392,6 +392,13 @@ elements require nullable element types, such as `Node?[]`. The selected constru
 constructor's body. Instance field and lifecycle initializers run once, in the
 constructor that does not delegate through `self`.
 
+Overload resolution considers constructors accessible from the calling
+constructor. A `self(...)` initializer can call a private constructor in
+the same type. A `base(...)` initializer or primary constructor base call
+can select a protected overload even when a private overload would match
+the argument types exactly. If only an inaccessible constructor applies,
+the compiler reports `RAV0500` at the argument list.
+
 For classes, instance field initializers (including stored-property initializers)
 evaluate before the base constructor, following C# initialization order.
 On .NET a virtual call from a base constructor observes the derived class's

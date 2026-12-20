@@ -7,6 +7,39 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class SelfConstructorInitializerTests
 {
     [Theory]
+    [InlineData("class Derived : Base { init() : base(42) {} }")]
+    [InlineData("class Derived() : Base(42) {}")]
+    public void AccessibleBaseOverloadWinsOverPrivateExactMatch(string derived)
+    {
+        Assert.Equal(2, Execute($$"""
+            open class Base {
+                val Selected: int
+                private init(value: int) { Selected = 1 }
+                protected init(value: object) { Selected = 2 }
+            }
+            {{derived}}
+            static class Probe {
+                static func Run() -> int => Derived().Selected
+            }
+            """));
+    }
+
+    [Fact]
+    public void DelegationCanCallPrivateConstructorInSameClass()
+    {
+        Assert.Equal(42, Execute("""
+            class Value {
+                val Number: int
+                init() : self(42) {}
+                private init(value: int) { Number = value }
+            }
+            static class Probe {
+                static func Run() -> int => Value().Number
+            }
+            """));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void QualifiedConstructorInDelegationResolvesAcrossSyntaxTrees(bool reverse)

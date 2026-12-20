@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructor initializer binding and enforce accessibility (2026-12-20)
+
+Both implementations bind base, primary base and same-type calls against
+accessible instance constructors. A hidden match is used only to report
+RAV0500. Both reuse one instance-use walker per nonempty argument list,
+reset it between arguments and stop searching for a unique arity match
+as soon as they find a second candidate.
+
+The 168 baseline cases passed. Seven of nine additional cases failed before
+the fix, including two .NET MethodAccessException failures. Coverage also
+checks private same-type delegation, argument-level RAV0377 locations and
+a neoCLR diagnostic. The .NET 11 C# and hybrid hosts passed identical sets
+of 177 focused and 7,452 parity cases. The IL-verified hybrid combined the
+Raven initializer, constructor lookup, method body binder and out parameter
+analysis. It used the C# BlockBinder and overload resolver. No native neoCLR
+execution or standalone self-build was run.
+
 ## Reconcile typed sequence segment capture with main (2026-12-20)
 
 Main f614afb2f and published port 4f77cd88b add captured sequence segments
