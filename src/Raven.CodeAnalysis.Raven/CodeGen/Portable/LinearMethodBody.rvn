@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class LinearMethodBody(
+    instructions: ImmutableArray<LinearInstruction>,
+    private val localTypes: ImmutableArray<EmissionType>,
+    private val labelCount: int,
+    internal val Functions: ImmutableArray<(Expression: BoundFunctionExpression, Syntax: SyntaxNode)>) {
+    private val _instructions: ImmutableArray<LinearInstruction> = ReachableInstructions(instructions)
+
+    internal func Emit(builder: ILinearMethodBuilder) -> unit {
+        for type in localTypes {
+            builder.DeclareLocal(type)
+        }
+        for i in 0..labelCount {
+            builder.DefineLabel()
+        }
+        for instruction in _instructions {
+            builder.Emit(instruction)
+        }
+    }
+
+    internal static func HasSupportedSignature(method: MethodSymbol) -> bool =>
+        CallableSignature.TryCreate(method, out _)
+
+    private static func HasGenericValueReturn(method: MethodSymbol) -> bool =>
+        method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
+            (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol
+
+    internal static func ReturnsValue(method: MethodSymbol) -> bool =>
+        HasGenericValueReturn(method) ||
+        CallableSignature.TryType(method.ReturnType, true, out let result) && result.Primitive != EmissionPrimitiveType.NoResult
+
+    // Keep every label identity, including labels in unreachable arms.
+    private static func ReachableInstructions(instructions: ImmutableArray<LinearInstruction>) -> ImmutableArray<LinearInstruction> {
+        if instructions.IsEmpty {
+            return instructions
+        }
+
+        let labels = Dictionary<int, int>()
+        for i in 0..instructions.Length {
+            if instructions[i].Kind == LinearInstructionKind.Label {
+                labels.Add(instructions[i].Integer, i)
+            }
+        }
+
+        var retained = labels.Count
+        let reachable = bool[](instructions.Length)
+        let pending = Stack<int>()
+        pending.Push(0)
+        while pending.TryPop(out let index) {
+            if index >= instructions.Length || reachable[index] {
+                continue
+            }
+            reachable[index] = true
+            let instruction = instructions[index]
+            if instruction.Kind != LinearInstructionKind.Label {
+                retained += 1
+            }
+            if instruction.Kind is LinearInstructionKind.Branch or LinearInstructionKind.BranchTrue or LinearInstructionKind.BranchFalse {
+                pending.Push(labels[instruction.Integer])
+            }
+            if instruction.Kind is not (LinearInstructionKind.Branch or LinearInstructionKind.Return or LinearInstructionKind.CompilerFailure) {
+                pending.Push(index + 1)
+            }
+        }
+
+        if retained == instructions.Length {
+            return instructions
+        }
+
+        let result = ImmutableArray.CreateBuilder<LinearInstruction>(retained)
+        for i in 0..instructions.Length {
+            if reachable[i] || instructions[i].Kind == LinearInstructionKind.Label {
+                result.Add(instructions[i])
+            }
+        }
+        return result.MoveToImmutable()
+    }
+}

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable method-body plans and reachability (2026-12-20)
+
+Port the immutable method-body plan, signature checks and backend replay.
+Both implementations prune unreachable source during construction, keep every
+label identity and reuse the original array when all entries survive. When
+pruning is necessary, allocate the exact retained size. The C# builder shares
+the generic return check with the plan. Translating bound bodies into these
+plans in TryLower remains a separate step.
+
+On .NET 11, 7,136 C# parity cases and 140 focused code-generation cases
+passed. The same seven new C# tests passed against an isolated Raven plan
+built with the Raven dependency snapshot. IL verification passed. This checks
+shared behavior without claiming a self-build or native neoCLR execution.
+
 ## Lowering entry points and async return handling (2026-12-20)
 
 Port LowerBlock, LowerStatement, LowerExpression, iterator dispatch, nested

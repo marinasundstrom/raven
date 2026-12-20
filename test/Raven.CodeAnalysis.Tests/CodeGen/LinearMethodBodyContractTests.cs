@@ -1,0 +1,107 @@
+using Raven.CodeAnalysis.CodeGen.Portable;
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
+namespace Raven.CodeAnalysis.Tests.CodeGen;
+
+[Trait("Target", "Shared")]
+public sealed class LinearMethodBodyContractTests
+{
+    [Fact]
+    public void EmptyBodyCanBeReplayed()
+    {
+        var body = new LinearMethodBody([], [], 0, []);
+        var builder = new CoverageBuilder();
+        body.Emit(builder);
+        body.Emit(builder);
+        Assert.Empty(builder.Sources);
+        Assert.Empty(body.Functions);
+    }
+
+    [Fact]
+    public void StraightLineBodyPreservesSourceAcrossBackends()
+    {
+        var source = SyntaxFactory.IdentifierName("result");
+        var body = new LinearMethodBody([new(LinearInstructionKind.Return, source)], [], 0, []);
+        var first = new CoverageBuilder();
+        var second = new CoverageBuilder();
+        body.Emit(first);
+        body.Emit(second);
+        Assert.Same(source, Assert.Single(first.Sources));
+        Assert.Same(source, Assert.Single(second.Sources));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LoopKeepsBothPathsAndLabelIdentitiesWithoutDeadSource(bool onTrue)
+    {
+        var entry = SyntaxFactory.IdentifierName("entry");
+        var repeat = SyntaxFactory.IdentifierName("repeat");
+        var exit = SyntaxFactory.IdentifierName("exit");
+        var unusedLabel = SyntaxFactory.IdentifierName("unusedLabel");
+        var dead = SyntaxFactory.IdentifierName("dead");
+        var body = new LinearMethodBody([
+            new(LinearInstructionKind.Label, entry, 0),
+            new(onTrue ? LinearInstructionKind.BranchTrue : LinearInstructionKind.BranchFalse, entry, 2),
+            new(LinearInstructionKind.Branch, repeat, 0),
+            new(LinearInstructionKind.Label, unusedLabel, 1),
+            new(LinearInstructionKind.Return, dead),
+            new(LinearInstructionKind.Label, entry, 2),
+            new(LinearInstructionKind.Return, exit),
+            new(LinearInstructionKind.Return, dead)
+        ], [new(EmissionPrimitiveType.Int32)], 3, []);
+
+        var builder = new CoverageBuilder();
+        body.Emit(builder);
+        Assert.Equal(3, builder.LabelCount);
+        Assert.Equal(EmissionPrimitiveType.Int32, Assert.Single(builder.Locals).Primitive);
+        Assert.True(builder.Sources.SetEquals([entry, repeat, unusedLabel, exit]));
+    }
+
+    [Fact]
+    public void CompilerFailureEndsFallthrough()
+    {
+        var failure = SyntaxFactory.IdentifierName("failure");
+        var dead = SyntaxFactory.IdentifierName("dead");
+        var body = new LinearMethodBody([
+            new(LinearInstructionKind.CompilerFailure, failure),
+            new(LinearInstructionKind.Return, dead)
+        ], [], 0, []);
+
+        var builder = new CoverageBuilder();
+        body.Emit(builder);
+        Assert.Same(failure, Assert.Single(builder.Sources));
+    }
+
+    [Theory]
+    [InlineData("Func", true)]
+    [InlineData("Action", false)]
+    public void GenericDelegateProjectionDistinguishesValueAndVoid(string name, bool returnsValue)
+    {
+        var owner = Make<NamedTypeSymbol>(SymbolKind.Type, name, TypeKind.Delegate);
+        var original = Make<MethodSymbol>(SymbolKind.Method, "Invoke");
+        Set(original, "get_ReturnType", Make<TypeParameterSymbol>(SymbolKind.TypeParameter, "T"));
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Invoke");
+        Set(method, "get_ContainingType", owner);
+        Set(method, "get_OriginalDefinition", original);
+        var result = Named("Core", "System.Void");
+        Set(result, "get_IsNullable", false);
+        Set(result, "get_SpecialType", SpecialType.System_Void);
+        Set(method, "get_ReturnType", result);
+        Assert.Equal(returnsValue, LinearMethodBody.ReturnsValue(method));
+    }
+
+    private sealed class CoverageBuilder : ILinearMethodBuilder
+    {
+        internal HashSet<SyntaxNode> Sources { get; } = new(ReferenceEqualityComparer.Instance);
+        internal List<EmissionType> Locals { get; } = [];
+        internal int LabelCount { get; private set; }
+
+        public void DeclareLocal(EmissionType type) => Locals.Add(type);
+        public void DefineLabel() => LabelCount++;
+        public void Emit(LinearInstruction instruction) => Sources.Add(instruction.Syntax);
+    }
+}

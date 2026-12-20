@@ -11,22 +11,35 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 // Build an instruction plan from the compiler-lowered body before touching a backend.
 // Unsupported .NET bodies stay on the general generator; native emission reports the
 // source-located boundary. Language rewrites remain owned by the existing Lowerer.
-internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instructions, ImmutableArray<EmissionType> localTypes, int labelCount, ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> functions)
+internal sealed class LinearMethodBody(
+    ImmutableArray<LinearInstruction> instructions,
+    ImmutableArray<EmissionType> localTypes,
+    int labelCount,
+    ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> functions)
 {
+    private readonly ImmutableArray<LinearInstruction> _instructions = ReachableInstructions(instructions);
+
     internal ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> Functions { get; } = functions;
+
     internal void Emit(ILinearMethodBuilder builder)
     {
         foreach (var type in localTypes)
             builder.DeclareLocal(type);
-        for (var i = 0; i < labelCount; i++) builder.DefineLabel();
-        foreach (var instruction in instructions) builder.Emit(instruction);
+        for (var i = 0; i < labelCount; i++)
+            builder.DefineLabel();
+        foreach (var instruction in _instructions)
+            builder.Emit(instruction);
     }
 
     internal static bool HasSupportedSignature(MethodSymbol method)
         => CallableSignature.TryCreate(method, out _);
 
+    private static bool HasGenericValueReturn(MethodSymbol method)
+        => method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
+            (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol;
+
     internal static bool ReturnsValue(MethodSymbol method)
-        => (method.ContainingType?.TypeKind != TypeKind.Delegate || method.ContainingType.Name == "Func") && (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol ||
+        => HasGenericValueReturn(method) ||
             CallableSignature.TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult;
 
     // Lowered match/conditional bodies can retain jumps after a terminating arm.
@@ -37,6 +50,8 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
         var labels = new Dictionary<int, int>();
         for (var i = 0; i < instructions.Length; i++)
             if (instructions[i].Kind == LinearInstructionKind.Label) labels.Add(instructions[i].Integer, i);
+
+        var retained = labels.Count;
         var reachable = new bool[instructions.Length];
         var pending = new Stack<int>();
         pending.Push(0);
@@ -45,12 +60,22 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             if (index >= instructions.Length || reachable[index]) continue;
             reachable[index] = true;
             var instruction = instructions[index];
+            if (instruction.Kind != LinearInstructionKind.Label)
+                retained++;
             if (instruction.Kind is LinearInstructionKind.Branch or LinearInstructionKind.BranchTrue or LinearInstructionKind.BranchFalse)
                 pending.Push(labels[instruction.Integer]);
             if (instruction.Kind is not (LinearInstructionKind.Branch or LinearInstructionKind.Return or LinearInstructionKind.CompilerFailure))
                 pending.Push(index + 1);
         }
-        return [.. instructions.Where((instruction, index) => reachable[index] || instruction.Kind == LinearInstructionKind.Label)];
+
+        if (retained == instructions.Length)
+            return instructions;
+
+        var result = ImmutableArray.CreateBuilder<LinearInstruction>(retained);
+        for (var i = 0; i < instructions.Length; i++)
+            if (reachable[i] || instructions[i].Kind == LinearInstructionKind.Label)
+                result.Add(instructions[i]);
+        return result.MoveToImmutable();
     }
 
     internal static bool TryLower(MethodSymbol source, SemanticModel model, SyntaxNode bodySyntax,
@@ -64,7 +89,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             capabilities?.AllowsFunctionReturnProjection == true && method.OriginalDefinition is { DeclaredFunctionType: null, ReturnType: FunctionReturnTypeSymbol } ? true :
             method.ContainingType is { TypeKind: TypeKind.Delegate } callable && capabilities is not null &&
                 CallableSignature.TryFunction(callable, out var callableShape, capabilities) ? callableShape.ReturnsValue :
-            (method.ContainingType?.TypeKind != TypeKind.Delegate || method.ContainingType.Name == "Func") && (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol ||
+            HasGenericValueReturn(method) ||
             TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult ||
             capabilities?.AllowsImportedCompositionCalls == true && method.ReturnType is (IntersectionTypeSymbol or StructuralUnionTypeSymbol) &&
                 TrySignature(method, out var signature) && signature.ReturnsValue;
@@ -233,7 +258,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 }
             }
         }
-        lowered = success ? new(ReachableInstructions(instructions.ToImmutable()), localTypes.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
+        lowered = success ? new(instructions.ToImmutable(), localTypes.ToImmutable(), nextLabel, functions.ToImmutable()) : null;
         failure = rejected;
         return success;
 
