@@ -22,16 +22,20 @@ public class PartialBaseListOverrideQueryOrderTests : CompilationTestBase
         => VerifyQueryOrder(order, withMetadataSeed);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
     [Trait("Target", "Shared")]
-    public void BaseHeaderUsesImportsFromItsOwnPartialFile(bool reverseTrees)
+    public void BaseHeaderUsesImportsFromItsOwnPartialFile(bool reverseTrees, bool nested)
     {
+        string Wrap(string declaration) => nested ? $"partial class Container {{ {declaration} }}" : declaration;
+
         var sources = new[]
         {
             "namespace Parents\npublic open class Base { virtual func Value() -> int => 1 }",
-            "namespace Parts\nimport Parents.*\nopen partial class Derived : Base { }",
-            "namespace Parts\npartial class Derived { override func Value() -> int => 2 }"
+            "namespace Parts\nimport Parents.*\n" + Wrap("open partial class Derived : Base { }"),
+            "namespace Parts\n" + Wrap("partial class Derived { override func Value() -> int => 2 }")
         };
         var trees = sources.Select((source, index) => SyntaxTree.ParseText(source, path: $"scope{index}.rvn")).ToArray();
         var compilation = CreateCompilation(reverseTrees ? trees.Reverse() : trees);

@@ -2596,10 +2596,10 @@ public partial class SemanticModel
 
                 case TypeDeclarationSyntax typeDecl when IsNominalTypeDeclaration(typeDecl):
                     {
-                        if (!Compilation.TryGetDeclaredTypeSymbol(typeDecl, out _))
+                        if (!Compilation.TryGetDeclaredTypeSymbol(typeDecl, out var typeSymbol))
                             break;
 
-                        BindNominalTypeDeclaration(typeDecl, parentBinder, objectType, classBinders);
+                        BindNominalTypeDeclaration(typeDecl, typeSymbol, parentBinder, objectType, classBinders);
                         break;
                     }
 
@@ -2755,12 +2755,12 @@ public partial class SemanticModel
 
     private void BindNominalTypeDeclaration(
         TypeDeclarationSyntax declaration,
+        SourceNamedTypeSymbol typeSymbol,
         Binder parentBinder,
         NamedTypeSymbol? objectType,
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders)
     {
-        var declarationBinder = BindNominalTypeHeader(declaration, parentBinder, objectType);
-        var typeSymbol = GetDeclaredTypeSymbol(declaration);
+        var declarationBinder = BindNominalTypeHeader(declaration, typeSymbol, parentBinder, objectType);
         if (typeSymbol.DeclaringSyntaxReferences.Length > 1 &&
             SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, objectType) &&
             _partialTypeHeadersBeingBound.Add(typeSymbol))
@@ -2780,7 +2780,7 @@ public partial class SemanticModel
 
                     var otherModel = Compilation.GetSemanticModel(otherDeclaration.SyntaxTree);
                     if (otherModel.GetBinderForIncrementalSemanticQuery(otherDeclaration) is ClassDeclarationBinder otherBinder)
-                        otherModel.BindNominalTypeHeader(otherDeclaration, otherBinder.ParentBinder!, objectType, otherBinder);
+                        otherModel.BindNominalTypeHeader(otherDeclaration, typeSymbol, otherBinder.ParentBinder!, objectType, otherBinder);
                 }
             }
             finally
@@ -2816,7 +2816,7 @@ public partial class SemanticModel
                 // completing member bodies here would re-enter override binding.
                 using var suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
                 if (model.GetBinderForIncrementalSemanticQuery(declaration) is ClassDeclarationBinder binder)
-                    model.BindNominalTypeHeader(declaration, binder.ParentBinder!,
+                    model.BindNominalTypeHeader(declaration, sourceType, binder.ParentBinder!,
                         Compilation.GetSpecialType(SpecialType.System_Object), binder);
             }
             finally
@@ -2831,11 +2831,11 @@ public partial class SemanticModel
 
     private ClassDeclarationBinder BindNominalTypeHeader(
         TypeDeclarationSyntax declaration,
+        SourceNamedTypeSymbol typeSymbol,
         Binder parentBinder,
         NamedTypeSymbol? objectType,
         ClassDeclarationBinder? existingBinder = null)
     {
-        var typeSymbol = GetDeclaredTypeSymbol(declaration);
         var declarationBinder = existingBinder ?? new ClassDeclarationBinder(parentBinder, typeSymbol, declaration);
         declarationBinder.EnsureTypeParameterConstraintTypesResolved(typeSymbol.TypeParameters);
         var effectiveDeclaration = GetEffectiveNominalTypeDeclaration(declaration);
@@ -2871,15 +2871,16 @@ public partial class SemanticModel
     {
         var effectiveDeclaration = declaration;
 
-        foreach (var attribute in declaration.AttributeLists.SelectMany(static list => list.Attributes))
+        foreach (var list in declaration.AttributeLists)
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
-
-            if (GetMacroExpansion(attribute)?.ReplacementDeclaration is TypeDeclarationSyntax replacement &&
-                IsNominalTypeDeclaration(replacement))
+            foreach (var attribute in list.Attributes)
             {
-                effectiveDeclaration = replacement;
+                if (attribute.IsMacroAttribute() &&
+                    GetMacroExpansion(attribute)?.ReplacementDeclaration is TypeDeclarationSyntax replacement &&
+                    IsNominalTypeDeclaration(replacement))
+                {
+                    effectiveDeclaration = replacement;
+                }
             }
         }
 

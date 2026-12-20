@@ -33,6 +33,9 @@ public open partial class Compilation {
         return Interlocked.CompareExchange(ref _sourceCoreSpecialTypes, index, null) ?? index
     }
 
+    internal func IsSourceObjectRoot(type: NamedTypeSymbol) -> bool =>
+        _target.RuntimeContract.UsesSourceObjectRoot && IsSelectedObjectRoot(type)
+
     internal func IsSelectedObjectRoot(type: NamedTypeSymbol) -> bool => object.ReferenceEquals(type, _sourceObjectRoot)
 
     internal func ValidateSourceObjectRoot() -> string? {

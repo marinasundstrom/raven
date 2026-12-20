@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nominal headers and cross-file base resolution (2026-12-20)
+
+Header binding now reuses the known source symbol across partial declarations
+and traverses macro attributes without a flattened iterator. Each part binds
+its base list in its own import scope. The Raven port keeps the recursive
+header guard on the declaring model and suppresses member completion during
+intermediate base lookup. The configured source object root keeps no base.
+
+Both new nested import-scope cases also passed on the prior compiler. C# and
+the IL-verified Raven hybrid matched on 110 override cases, 111 macro, record
+and root cases, 262 adjacent cases and 7,494 parity cases on .NET 11. No
+standalone bootstrap or native execution was exercised.
+
 ## Port top-level and nested nominal type declarations (2026-12-20)
 
 Classes, structs and records now share symbol creation and partial declaration

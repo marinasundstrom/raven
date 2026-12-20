@@ -1,0 +1,151 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _partialTypeHeadersBeingBound = HashSet<SourceNamedTypeSymbol>(ReferenceEqualityComparer.Instance)
+
+    private func BindNominalTypeDeclaration(
+        declaration: TypeDeclarationSyntax,
+        typeSymbol: SourceNamedTypeSymbol,
+        parentBinder: Binder,
+        objectType: NamedTypeSymbol?,
+        classBinders: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>
+    ) {
+        let declarationBinder = BindNominalTypeHeader(declaration, typeSymbol, parentBinder, objectType)
+        if typeSymbol.DeclaringSyntaxReferences.Length > 1 &&
+            SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, objectType) &&
+            _partialTypeHeadersBeingBound.Add(typeSymbol) {
+            try {
+                // A part containing overrides need not repeat the base list.
+                // Resolve it in the import scope of the part that declares it.
+                for reference in typeSymbol.DeclaringSyntaxReferences {
+                    if !SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, objectType) {
+                        break
+                    }
+                    let other: TypeDeclarationSyntax = reference.GetSyntax() else {
+                        continue
+                    }
+                    if Object.ReferenceEquals(other, declaration) || GetBaseList(other) is null {
+                        continue
+                    }
+
+                    let otherModel = Compilation.GetSemanticModel(reference.SyntaxTree)
+                    if let binder: ClassDeclarationBinder = otherModel.GetBinderForIncrementalSemanticQuery(other) {
+                        otherModel.BindNominalTypeHeader(other, typeSymbol, binder.ParentBinder!, objectType, binder)
+                    }
+                }
+            } finally {
+                _partialTypeHeadersBeingBound.Remove(typeSymbol)
+            }
+        }
+
+        classBinders.Add((declaration, declarationBinder))
+    }
+
+    private func EnsureSourceBaseHeaderDeclared(receiverType: NamedTypeSymbol) {
+        let source: SourceNamedTypeSymbol = (receiverType as SourceNamedTypeSymbol) ??
+            (receiverType.ConstructedFrom as SourceNamedTypeSymbol) else {
+            return
+        }
+        if source.BaseType is { SpecialType: not SpecialType.System_Object } {
+            return
+        }
+
+        for reference in source.DeclaringSyntaxReferences {
+            let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if !IsNominalTypeDeclaration(declaration) || GetBaseList(declaration) is null {
+                continue
+            }
+
+            let declaringModel = Compilation.GetSemanticModel(reference.SyntaxTree)
+            if !declaringModel._partialTypeHeadersBeingBound.Add(source) {
+                continue
+            }
+
+            try {
+                // Only complete the intermediate base header. Binding member bodies
+                // here would re-enter override lookup.
+                use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+                if let binder: ClassDeclarationBinder = declaringModel.GetBinderForIncrementalSemanticQuery(declaration) {
+                    declaringModel.BindNominalTypeHeader(declaration, source, binder.ParentBinder!,
+                        Compilation.GetSpecialType(SpecialType.System_Object), binder)
+                }
+            } finally {
+                declaringModel._partialTypeHeadersBeingBound.Remove(source)
+            }
+
+            if source.BaseType is { SpecialType: not SpecialType.System_Object } {
+                break
+            }
+        }
+    }
+
+    private func BindNominalTypeHeader(
+        declaration: TypeDeclarationSyntax,
+        typeSymbol: SourceNamedTypeSymbol,
+        parentBinder: Binder,
+        objectType: NamedTypeSymbol?,
+        existingBinder: ClassDeclarationBinder? = null
+    ) -> ClassDeclarationBinder {
+        let binder = existingBinder ?? ClassDeclarationBinder(parentBinder, typeSymbol, declaration)
+        binder.EnsureTypeParameterConstraintTypesResolved(typeSymbol.TypeParameters)
+        let effective = GetEffectiveNominalTypeDeclaration(declaration)
+        let valueType = Compilation.GetSpecialType(SpecialType.System_ValueType)
+        let defaultBase: NamedTypeSymbol? = if Compilation.IsSourceObjectRoot(typeSymbol) {
+            null
+        } else {
+            GetDefaultBaseTypeForNominalDeclaration(effective, objectType, valueType)
+        }
+        let shape = binder.BindNominalTypeShape(effective, defaultBase, GetDefaultNominalInterfaces(typeSymbol))
+        if let baseType: NamedTypeSymbol = shape.BaseType {
+            if !SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, baseType) &&
+                (typeSymbol.BaseType is null || SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, defaultBase)) {
+                typeSymbol.SetBaseType(baseType)
+            }
+        }
+
+        if !shape.Interfaces.IsDefaultOrEmpty {
+            typeSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(typeSymbol.Interfaces, shape.Interfaces))
+        }
+
+        CacheBinder(declaration, binder)
+        RegisterClassSymbol(declaration, typeSymbol)
+        if typeSymbol.IsSealedHierarchy {
+            SealedHierarchyBinding.ResolvePermits(declaration, typeSymbol, binder, _declarationDiagnostics)
+        }
+        return binder
+    }
+
+    private func GetEffectiveNominalTypeDeclaration(declaration: TypeDeclarationSyntax) -> TypeDeclarationSyntax {
+        var effective = declaration
+        for list in declaration.AttributeLists {
+            for attribute in list.Attributes {
+                if !attribute.IsMacroAttribute() {
+                    continue
+                }
+                if let replacement: TypeDeclarationSyntax = GetMacroExpansion(attribute)?.ReplacementDeclaration {
+                    if IsNominalTypeDeclaration(replacement) {
+                        effective = replacement
+                    }
+                }
+            }
+        }
+        return effective
+    }
+
+    private static func GetBaseList(declaration: TypeDeclarationSyntax) -> BaseListSyntax? =>
+        declaration match {
+            ClassDeclarationSyntax type => type.BaseList
+            RecordDeclarationSyntax type => type.BaseList
+            StructDeclarationSyntax type => type.BaseList
+            _ => null
+        }
+}
