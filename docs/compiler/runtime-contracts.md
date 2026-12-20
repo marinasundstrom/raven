@@ -1,3 +1,11 @@
+> **Portable assignments, 2026-12-20.** An instance field needs a
+> containing type. Ordinary field writes evaluate the receiver before the
+> assigned value. When a generated async state machine assigns to its own
+> field, lowering reloads its receiver after the value because execution
+> may resume inside that expression. A value constructor initializes its
+> own auto-property backing field directly to avoid exposing a partially
+> initialized receiver. Other property and indexer writes use the setter.
+
 > **Portable operand lowering, 2026-12-20.** Numeric promotion requires
 > a typed operand. Reject an untyped operand at its source before evaluation.
 > A spill reserves storage only after evaluating its operand successfully.

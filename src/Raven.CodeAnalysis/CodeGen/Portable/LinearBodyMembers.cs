@@ -9,8 +9,11 @@ internal readonly struct LinearBodyMembers(MethodSymbol source, LinearBodyTypes 
 {
     private EmissionCapabilities? Capabilities => types.Capabilities;
 
-    internal bool SupportsField(FieldSymbol member)
+    internal bool SupportsField(FieldSymbol member) => TryFieldStorage(member, out _);
+
+    internal bool TryFieldStorage(FieldSymbol member, out EmissionType storage)
     {
+        storage = default;
         var target = Capabilities;
         if (member.IsStatic && target?.AllowsStaticFields != true)
             return false;
@@ -18,7 +21,7 @@ internal readonly struct LinearBodyMembers(MethodSymbol source, LinearBodyTypes 
         if (owner is { Arity: > 0 } && target is { AllowsConstructedFieldReferences: false } &&
             !SymbolEqualityComparer.Default.Equals(owner, source.ContainingType))
             return false;
-        return types.TryType(member.Type, false, out var storage) && target?.Allows(storage) != false;
+        return types.TryType(member.Type, false, out storage) && target?.Allows(storage) != false;
     }
 
     internal bool SupportsTypeArguments(MethodSymbol method)

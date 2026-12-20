@@ -3,8 +3,29 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearLocalEmitter
+internal partial struct LinearBodyLowering : LinearLocalEmitter, LinearAssignmentEmitter
 {
+    bool LinearAssignmentEmitter.AssignedValue(BoundExpression expression, TypeSymbol? expected, bool atStatementBoundary) =>
+        LowerValue(expression, expected, atStatementBoundary);
+
+    bool LinearAssignmentEmitter.AssignmentReceiver(BoundExpression? receiver, NamedTypeSymbol owner, SyntaxNode syntax) =>
+        Receiver(receiver, owner, syntax);
+
+    bool LinearAssignmentEmitter.AssignmentPropertyReceiver(BoundExpression? receiver, MethodSymbol setter, SyntaxNode syntax) =>
+        PropertyReceiver(receiver, setter, syntax);
+
+    bool LinearAssignmentEmitter.AssignmentIndexer(BoundIndexerAccessExpression access, MethodSymbol setter) =>
+        LowerIndexerReceiverAndArguments(access, setter, true);
+
+    bool LinearAssignmentEmitter.AssignmentAddress(BoundExpression reference) =>
+        LowerIndirectAddress(reference);
+
+    SyntaxNode LinearAssignmentEmitter.AssignmentSyntax(BoundNode node) =>
+        Syntax(node);
+
+    bool LinearAssignmentEmitter.RejectAssignment(string detail, SyntaxNode syntax) =>
+        Reject(detail, syntax);
+
     SyntaxNode LinearLocalEmitter.LocalSyntax(BoundNode node) => Syntax(node);
 
     bool LinearLocalEmitter.LocalInitializer(BoundExpression expression, TypeSymbol expected, bool atStatementBoundary) =>
@@ -123,110 +144,30 @@ internal partial struct LinearBodyLowering : LinearLocalEmitter
                 }
                 continue;
             }
-            if (memberAssignment is BoundIndexerAssignmentExpression indexerAssignment)
+            switch (memberAssignment)
             {
-                var access = indexerAssignment.Left;
-                if (access.Indexer.SetMethod is not { } setter || !LowerIndexerReceiverAndArguments(access, setter, true) || !LowerValue(indexerAssignment.Right, access.Indexer.Type))
-                    return Reject("unsupported indexed property assignment", Syntax(statement));
-                Add(setter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(setter, access.Receiver), Syntax(statement), method: setter);
-                continue;
-            }
-            if (memberAssignment is BoundArrayAssignmentExpression arrayAssignment)
-            {
-                if (!arrays.Store(ref this, arrayAssignment, Syntax(arrayAssignment.Left), Syntax(statement), atStatementBoundary))
-                    return false;
-                continue;
-            }
-            // An owned auto-property has no setter behavior to preserve. Initialize
-            // its backing field directly while a value receiver is under construction;
-            // calling a method here would escape the uninitialized receiver.
-            if (source.MethodKind == MethodKind.Constructor && source.ContainingType?.IsValueType == true &&
-                memberAssignment is BoundPropertyAssignmentExpression
-                {
-                    Property: SourcePropertySymbol { IsAutoProperty: true, BackingField: { } backingField },
-                    Receiver: null or BoundSelfExpression
-                } initializer &&
-                SymbolEqualityComparer.Default.Equals(backingField.ContainingType, source.ContainingType))
-                memberAssignment = new BoundFieldAssignmentExpression(initializer.Receiver, backingField,
-                    initializer.Right, model.Compilation.GetSpecialType(SpecialType.System_Unit));
-            if (memberAssignment is BoundFieldAssignmentExpression fieldAssignment)
-            {
-                if (fieldAssignment.Receiver?.Type is TupleTypeSymbol && capabilities?.Allows(LinearInstructionKind.NewTuple) == true)
-                {
-                    if (!LowerTupleAssignment(fieldAssignment, atStatementBoundary)) return false;
+                case BoundIndexerAssignmentExpression indexed:
+                    if (!assignments.Indexer(ref this, indexed, Syntax(statement))) return false;
                     continue;
-                }
-                var owner = fieldAssignment.Field.ContainingType!;
-                if (!memberAccess.SupportsField(fieldAssignment.Field))
-                    return Reject("unsupported instance field assignment", Syntax(statement));
-                if (fieldAssignment.Field.IsStatic)
-                {
-                    if (!LowerValue(fieldAssignment.Right, fieldAssignment.Field.Type, atStatementBoundary)) return false;
-                }
-                else if (owner.IsReferenceType)
-                {
-                    // Async dispatch can resume inside the RHS. Reload the generated
-                    // self receiver afterwards instead of relying on a pre-await local.
-                    // Ordinary receivers must still be evaluated before the value.
-                    var reloadSelf = owner.OriginalDefinition is SynthesizedAsyncStateMachineTypeSymbol &&
-                        fieldAssignment.Receiver is null or BoundSelfExpression;
-                    if (!TryType(owner, false, out var receiverType) ||
-                        !TryType(fieldAssignment.Field.Type, false, out var valueType))
-                        return Reject("unsupported field assignment storage", Syntax(statement));
-                    var receiverSlot = -1;
-                    if (!reloadSelf)
-                    {
-                        if (!Receiver(fieldAssignment.Receiver, owner, Syntax(statement))) return false;
-                        receiverSlot = locals.Reserve(receiverType);
-                        Add(LinearInstructionKind.StoreLocal, Syntax(statement), receiverSlot);
-                    }
-                    if (!LowerValue(fieldAssignment.Right, fieldAssignment.Field.Type, atStatementBoundary)) return false;
-                    var valueSlot = locals.Reserve(valueType);
-                    Add(LinearInstructionKind.StoreLocal, Syntax(statement), valueSlot);
-                    if (reloadSelf)
-                    {
-                        if (!Receiver(fieldAssignment.Receiver, owner, Syntax(statement))) return false;
-                    }
-                    else Add(LinearInstructionKind.LoadLocal, Syntax(statement), receiverSlot);
-                    Add(LinearInstructionKind.LoadLocal, Syntax(statement), valueSlot);
-                }
-                else if (!Receiver(fieldAssignment.Receiver, owner, Syntax(statement)) ||
-                    !LowerValue(fieldAssignment.Right, fieldAssignment.Field.Type)) return false;
-                instructions.Add(new(LinearInstructionKind.StoreField, Syntax(statement), Field: fieldAssignment.Field));
-                continue;
-            }
-            if (memberAssignment is BoundPropertyAssignmentExpression propertyAssignment)
-            {
-                if (propertyAssignment.Property.SetMethod is not { } setter || !memberAccess.SupportsPropertyCall(setter) ||
-                    !PropertyReceiver(propertyAssignment.Receiver, setter, Syntax(statement)) || !LowerValue(propertyAssignment.Right, propertyAssignment.Property.Type))
-                    return Reject("unsupported property assignment", Syntax(statement));
-                Add(setter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(setter, propertyAssignment.Receiver), Syntax(statement), method: setter);
-                continue;
-            }
-            var referenceAssignment = statement switch
-            {
-                BoundAssignmentStatement { Expression: BoundByRefAssignmentExpression write } => write,
-                BoundExpressionStatement { Expression: BoundByRefAssignmentExpression write } => write,
-                _ => null
-            };
-            if (referenceAssignment is not null)
-            {
-                if (!LowerIndirectAddress(referenceAssignment.Reference) || !LowerValue(referenceAssignment.Right)) return false;
-                instructions.Add(new(LinearInstructionKind.StoreIndirect, Syntax(statement), Type: referenceAssignment.ElementType));
-                continue;
-            }
-            var assignment = statement switch
-            {
-                BoundAssignmentStatement { Expression: BoundLocalAssignmentExpression localAssignment } => localAssignment,
-                BoundExpressionStatement { Expression: BoundLocalAssignmentExpression localAssignment } => localAssignment,
-                _ => null
-            };
-            if (assignment is not null)
-            {
-                if (!locals.TryGetSlot(assignment.Local, out var slot)) return Reject("undeclared local", Syntax(statement));
-                if (!LowerValue(assignment.Right, assignment.Local.Type, atStatementBoundary)) return false;
-                Add(LinearInstructionKind.StoreLocal, Syntax(assignment), slot);
-                continue;
+                case BoundArrayAssignmentExpression array:
+                    if (!arrays.Store(ref this, array, Syntax(array.Left), Syntax(statement), atStatementBoundary)) return false;
+                    continue;
+                case BoundFieldAssignmentExpression tuple when tuple.Receiver?.Type is TupleTypeSymbol &&
+                    capabilities?.Allows(LinearInstructionKind.NewTuple) == true:
+                    if (!LowerTupleAssignment(tuple, atStatementBoundary)) return false;
+                    continue;
+                case BoundFieldAssignmentExpression field:
+                    if (!assignments.Field(ref this, field.Receiver, field.Field, field.Right, Syntax(statement), atStatementBoundary)) return false;
+                    continue;
+                case BoundPropertyAssignmentExpression property:
+                    if (!assignments.Property(ref this, property, Syntax(statement), atStatementBoundary)) return false;
+                    continue;
+                case BoundByRefAssignmentExpression indirect:
+                    if (!assignments.Indirect(ref this, indirect, Syntax(statement))) return false;
+                    continue;
+                case BoundLocalAssignmentExpression local:
+                    if (!assignments.Local(ref this, local, statement, atStatementBoundary)) return false;
+                    continue;
             }
             if (statement is BoundExpressionStatement { Expression: BoundInvocationExpression call })
             {

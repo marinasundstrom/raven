@@ -8,7 +8,10 @@ import Raven.CodeAnalysis.Symbols.*
 internal readonly struct LinearBodyMembers(private val source: MethodSymbol, private val types: LinearBodyTypes) {
     private val Capabilities: EmissionCapabilities? => types.Capabilities
 
-    internal func SupportsField(member: FieldSymbol) -> bool {
+    internal func SupportsField(member: FieldSymbol) -> bool => TryFieldStorage(member, out _)
+
+    internal func TryFieldStorage(member: FieldSymbol, out storage: EmissionType) -> bool {
+        storage = default
         let target = Capabilities
         if member.IsStatic && target?.AllowsStaticFields != true {
             return false
@@ -18,7 +21,7 @@ internal readonly struct LinearBodyMembers(private val source: MethodSymbol, pri
             !SymbolEqualityComparer.Default.Equals(owner, source.ContainingType) {
             return false
         }
-        return types.TryType(member.Type, false, out let storage) && target?.Allows(storage) != false
+        return types.TryType(member.Type, false, out storage) && target?.Allows(storage) != false
     }
 
     internal func SupportsTypeArguments(method: MethodSymbol) -> bool {

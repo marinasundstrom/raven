@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearAssignments(private val source: MethodSymbol, private val types: LinearBodyTypes,
+    private val members: LinearBodyMembers, private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder) {
+    internal func Field<T>(ref emitter: T, receiver: BoundExpression?, member: FieldSymbol, value: BoundExpression,
+        syntax: SyntaxNode, atStatementBoundary: bool) -> bool where T: LinearAssignmentEmitter {
+        if !members.TryFieldStorage(member, out let valueType) {
+            return emitter.RejectAssignment("unsupported instance field assignment", syntax)
+        }
+        let expected = member.Type
+        if member.IsStatic {
+            if !emitter.AssignedValue(value, expected, atStatementBoundary) {
+                return false
+            }
+        } else {
+            let owner: NamedTypeSymbol = member.ContainingType else {
+                return emitter.RejectAssignment("unsupported instance field assignment", syntax)
+            }
+            if owner.IsReferenceType {
+                // Async dispatch can resume inside the value. Reload generated self
+                // afterwards, but evaluate ordinary receivers before the value.
+                let reloadSelf = owner.OriginalDefinition is SynthesizedAsyncStateMachineTypeSymbol &&
+                    receiver is null or BoundSelfExpression
+                if !types.TryType(owner, false, out let receiverType) {
+                    return emitter.RejectAssignment("unsupported field assignment storage", syntax)
+                }
+                var receiverSlot = -1
+                if !reloadSelf {
+                    if !emitter.AssignmentReceiver(receiver, owner, syntax) {
+                        return false
+                    }
+                    receiverSlot = LinearOperands.Store(builder, locals, receiverType, syntax)
+                }
+                if !emitter.AssignedValue(value, expected, atStatementBoundary) {
+                    return false
+                }
+                let valueSlot = LinearOperands.Store(builder, locals, valueType, syntax)
+                if reloadSelf {
+                    if !emitter.AssignmentReceiver(receiver, owner, syntax) {
+                        return false
+                    }
+                } else {
+                    builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiverSlot)
+                }
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, valueSlot)
+            } else if !emitter.AssignmentReceiver(receiver, owner, syntax) || !emitter.AssignedValue(value, expected, false) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.StoreField, syntax, Field: member))
+        return true
+    }
+
+    private func CallSetter(setter: MethodSymbol, receiver: BoundExpression?, syntax: SyntaxNode) -> unit {
+        let kind = if setter.IsStatic {
+            LinearInstructionKind.Call
+        } else {
+            LinearBodyMembers.InstanceCallKind(setter, receiver)
+        }
+        builder.Emit(kind, syntax, method: setter)
+    }
+
+    internal func Property<T>(ref emitter: T, assignment: BoundPropertyAssignmentExpression, syntax: SyntaxNode,
+        atStatementBoundary: bool) -> bool where T: LinearAssignmentEmitter {
+        let property = assignment.Property
+        let receiver = assignment.Receiver
+        // Calling a setter here would expose the uninitialized value receiver.
+        if source.MethodKind == MethodKind.Constructor && source.ContainingType?.IsValueType == true &&
+            property is SourcePropertySymbol { IsAutoProperty: true, BackingField: {} backing } &&
+            (receiver is null or BoundSelfExpression) && SymbolEqualityComparer.Default.Equals(backing.ContainingType, source.ContainingType) {
+            return Field<T>(ref emitter, receiver, backing, assignment.Right, syntax, atStatementBoundary)
+        }
+        if property.SetMethod is not {} setter || !members.SupportsPropertyCall(setter) ||
+            !emitter.AssignmentPropertyReceiver(receiver, setter, syntax) || !emitter.AssignedValue(assignment.Right, property.Type, false) {
+            return emitter.RejectAssignment("unsupported property assignment", syntax)
+        }
+        CallSetter(setter, receiver, syntax)
+        return true
+    }
+
+    internal func Indexer<T>(ref emitter: T, assignment: BoundIndexerAssignmentExpression, syntax: SyntaxNode) -> bool where T: LinearAssignmentEmitter {
+        let access = assignment.Left
+        if access.Indexer.SetMethod is not {} setter || !emitter.AssignmentIndexer(access, setter) ||
+            !emitter.AssignedValue(assignment.Right, access.Indexer.Type, false) {
+            return emitter.RejectAssignment("unsupported indexed property assignment", syntax)
+        }
+        CallSetter(setter, access.Receiver, syntax)
+        return true
+    }
+
+    internal func Indirect<T>(ref emitter: T, assignment: BoundByRefAssignmentExpression, syntax: SyntaxNode) -> bool where T: LinearAssignmentEmitter {
+        if !emitter.AssignmentAddress(assignment.Reference) || !emitter.AssignedValue(assignment.Right, null, false) {
+            return false
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.StoreIndirect, syntax, Type: assignment.ElementType))
+        return true
+    }
+
+    internal func Local<T>(ref emitter: T, assignment: BoundLocalAssignmentExpression, statement: BoundStatement,
+        atStatementBoundary: bool) -> bool where T: LinearAssignmentEmitter {
+        let local = assignment.Local
+        if !locals.TryGetSlot(local, out let slot) {
+            return emitter.RejectAssignment("undeclared local", emitter.AssignmentSyntax(statement))
+        }
+        if !emitter.AssignedValue(assignment.Right, local.Type, atStatementBoundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.StoreLocal, emitter.AssignmentSyntax(assignment), slot)
+        return true
+    }
+}

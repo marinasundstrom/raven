@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearAssignmentEmitter {
+    func AssignedValue(expression: BoundExpression, expected: TypeSymbol?, atStatementBoundary: bool) -> bool
+
+    func AssignmentReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool
+
+    func AssignmentPropertyReceiver(receiver: BoundExpression?, setter: MethodSymbol, syntax: SyntaxNode) -> bool
+
+    func AssignmentIndexer(access: BoundIndexerAccessExpression, setter: MethodSymbol) -> bool
+
+    func AssignmentAddress(reference: BoundExpression) -> bool
+
+    func AssignmentSyntax(node: BoundNode) -> SyntaxNode
+
+    func RejectAssignment(detail: string, syntax: SyntaxNode) -> bool
+}

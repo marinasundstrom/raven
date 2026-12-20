@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable assignment lowering (2026-12-20)
+
+Ported field, property, indexer, indirect and local stores to parallel
+`LinearAssignments` helpers. Both implementations reuse the validated field
+storage type and reject missing instance owners before evaluation. Value
+constructors write owned auto-property backing fields directly without
+allocating an intermediate assignment. Ordinary receivers precede the
+assigned value. Generated async self can be reloaded after suspension.
+
+On .NET 11 all 207 baseline cases, 227 focused C# cases and 7,315 C#
+parity cases passed. The nine new shared cases passed against the isolated
+Raven component. A temporary hybrid host redirected 193 references and
+passed the 207 baseline cases. Both component assemblies passed IL
+verification. Native neoCLR execution and self-hosting remain unverified.
+
 ## Portable local declarations (2026-12-20)
 
 Moved local storage selection and declaration lowering into parallel

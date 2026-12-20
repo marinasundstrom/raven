@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable assignment lowering now reports an instance field with no
+  containing type as unsupported before evaluating the receiver or value.
+
 - Portable lowering now rejects untyped operator operands before
   evaluation and skips return-signature analysis for non-unit call
   results during unit materialization.
