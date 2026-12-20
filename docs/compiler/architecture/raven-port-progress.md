@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lowerer visitor and expression dispatch (2026-12-20)
+
+Port the visitor state, temporary and label creation and ten overrides for
+binary constants, dictionaries, patterns, union cases, indexers, tuple
+storage and invocations. Both visitors take BoundNodeTypeProvider and an
+optional trace sink. C# resolves the source compilation at visitor creation
+and passes it to portable loop planning with tracing disabled. Remaining
+compilation-dependent visitors and the static lowering entry points still
+need their Raven implementations.
+
+On .NET 11, 7,110 C# parity cases and 237 focused tests passed. The Raven
+visitor compiled unchanged against the earlier integrated snapshot, passed
+IL verification and ran 106 shared cases including all five new visitor
+tests. This did not rebuild the full Raven library or run native neoCLR.
+
 ## Function expression lowering and replay attachment (2026-12-20)
 
 Port FunctionExpressionLowerer and the unbound replay attachment. Both

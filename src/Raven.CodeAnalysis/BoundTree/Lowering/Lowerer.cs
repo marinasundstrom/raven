@@ -11,14 +11,16 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 {
     private static int s_lowererInstanceSeed;
     private readonly Symbol _containingSymbol;
+    private readonly BoundNodeTypeProvider _types;
     private readonly ILoweringTraceSink? _loweringTrace;
     private readonly int _lowererInstanceId;
     private int _labelCounter;
     private int _tempCounter;
 
-    private Lowerer(Symbol containingSymbol, ILoweringTraceSink? loweringTrace)
+    internal Lowerer(Symbol containingSymbol, BoundNodeTypeProvider types, ILoweringTraceSink? loweringTrace)
     {
         _containingSymbol = containingSymbol;
+        _types = types;
         _loweringTrace = loweringTrace;
         _lowererInstanceId = Interlocked.Increment(ref s_lowererInstanceSeed);
     }
@@ -84,16 +86,11 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
     private static Lowerer CreateLowerer(Symbol containingSymbol)
     {
-        var loweringTrace = TryGetLoweringTrace(containingSymbol);
-        return new Lowerer(containingSymbol, loweringTrace);
-    }
+        if (containingSymbol.ContainingAssembly is not SourceAssemblySymbol sourceAssembly)
+            throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
-    private static ILoweringTraceSink? TryGetLoweringTrace(Symbol containingSymbol)
-    {
-        if (containingSymbol.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
-            return sourceAssembly.Compilation.LoweringTrace;
-
-        return null;
+        var compilation = sourceAssembly.Compilation;
+        return new Lowerer(containingSymbol, compilation, compilation.LoweringTrace);
     }
 
     private LabelSymbol CreateLabel(string prefix)
@@ -114,13 +111,8 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
             [Location.None], Array.Empty<SyntaxReference>());
     }
 
-    private Compilation GetCompilation()
-    {
-        if (_containingSymbol.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
-            return sourceAssembly.Compilation;
-
-        throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
-    }
+    private Compilation GetCompilation() =>
+        _types as Compilation ?? throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
     private static BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol targetType, Compilation compilation)
     {

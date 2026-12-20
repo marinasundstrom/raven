@@ -8,11 +8,16 @@ internal sealed partial class Lowerer : LoopLoweringServices
     private bool _lowerPortableRanges;
 
     internal static BoundBlockStatement LowerPortableLoops(MethodSymbol owner, BoundBlockStatement body, bool arrays, bool ranges)
-        => (BoundBlockStatement)new PortableLoopRewriter(owner, arrays, ranges).VisitStatement(body)!;
-
-    private sealed class PortableLoopRewriter(MethodSymbol owner, bool arrays, bool ranges) : BoundTreeRewriter
     {
-        private readonly Lowerer lowerer = new(owner, null) { _lowerPortableArrays = arrays, _lowerPortableRanges = ranges };
+        if (owner.ContainingAssembly is not Symbols.SourceAssemblySymbol assembly)
+            return body;
+
+        return (BoundBlockStatement)new PortableLoopRewriter(owner, assembly.Compilation, arrays, ranges).VisitStatement(body)!;
+    }
+
+    private sealed class PortableLoopRewriter(MethodSymbol owner, BoundNodeTypeProvider types, bool arrays, bool ranges) : BoundTreeRewriter
+    {
+        private readonly Lowerer lowerer = new(owner, types, null) { _lowerPortableArrays = arrays, _lowerPortableRanges = ranges };
 
         public override BoundNode? VisitForStatement(BoundForStatement node)
             => lowerer.CanLowerPortableFor(node) ? lowerer.Loops.ExpandFor(node) : base.VisitForStatement(node);

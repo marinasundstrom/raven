@@ -267,6 +267,21 @@ parameter inference diagnostics. Replaying a candidate can use the original
 parameter defaults without repeating validation. If inference fails, RAV2200
 still identifies the original parameter and source location.
 
+## Lowering visitor
+
+Each lowering visitor owns its label and temporary counters. The source
+compilation supplies canonical unit, null and error types through
+`BoundNodeTypeProvider`. Calls and patterns use that provider directly.
+The ordinary visitor receives the configured trace sink. Late portable loop
+planning uses the same types with tracing disabled and skips owners without
+a source assembly.
+
+The visitor delegates expression rewrites to the individual lowering
+components. They visit nested expressions through the same visitor, so a
+dictionary entry, for example, applies the same conditional-call rules as
+a standalone expression. Other C# lowering paths still need the compilation
+for conversions, runtime contracts and synthesized members.
+
 ## Function expression lowering
 
 Lower a lambda body under its own symbol when available. For block bodies,

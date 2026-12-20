@@ -5,8 +5,8 @@ internal sealed partial class Lowerer : InvocationLoweringServices
     public override BoundNode? VisitInvocationExpression(BoundInvocationExpression node) =>
         new InvocationLowering(this, this).Lower(node);
 
-    TypeSymbol InvocationLoweringServices.UnitType => GetCompilation().UnitTypeSymbol;
-    TypeSymbol InvocationLoweringServices.ErrorType => GetCompilation().ErrorTypeSymbol;
+    TypeSymbol InvocationLoweringServices.UnitType => _types.UnitTypeSymbol;
+    TypeSymbol InvocationLoweringServices.ErrorType => _types.ErrorTypeSymbol;
     Symbol InvocationLoweringServices.Owner => _containingSymbol;
     ILoweringTraceSink? InvocationLoweringServices.Trace => _loweringTrace;
 

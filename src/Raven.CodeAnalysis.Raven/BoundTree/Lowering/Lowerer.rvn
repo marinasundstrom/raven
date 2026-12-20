@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis
+
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
+    private static field s_lowererInstanceSeed: int
+
+    private readonly field _containingSymbol: Symbol
+
+    private readonly field _types: BoundNodeTypeProvider
+
+    private readonly field _loweringTrace: ILoweringTraceSink?
+
+    private readonly field _lowererInstanceId: int
+
+    private field _labelCounter: int
+
+    private field _tempCounter: int
+
+    internal init(containingSymbol: Symbol, types: BoundNodeTypeProvider, loweringTrace: ILoweringTraceSink?) {
+        _containingSymbol = containingSymbol
+        _types = types
+        _loweringTrace = loweringTrace
+        _lowererInstanceId = Interlocked.Increment(ref s_lowererInstanceSeed)
+    }
+
+    private func CreateLabel(prefix: string) -> LabelSymbol {
+        let name = "${prefix}_${_lowererInstanceId}_${_labelCounter}"
+        _labelCounter++
+        return LabelSymbolImplementation(name, _containingSymbol, _containingSymbol.ContainingType as NamedTypeSymbol,
+            _containingSymbol.ContainingNamespace, [Location.None], [])
+    }
+
+    private func CreateTempLocal(nameHint: string, type: TypeSymbol, isMutable: bool) -> SourceLocalSymbol {
+        let name = "<${nameHint}>__${_lowererInstanceId}_${_tempCounter}"
+        _tempCounter++
+        return SourceLocalSymbol(name, type, isMutable, _containingSymbol, _containingSymbol.ContainingType as NamedTypeSymbol,
+            _containingSymbol.ContainingNamespace, [Location.None], [])
+    }
+
+    override func VisitBinaryExpression(node: BoundBinaryExpression) -> BoundNode? =>
+        NumericConstantLowering.Fold((BoundBinaryExpression)base.VisitBinaryExpression(node)!)
+
+    override func VisitDictionaryExpression(node: BoundDictionaryExpression) -> BoundNode? =>
+        DictionaryLowering(self).Lower(node, visitSymbols: true)
+
+    override func VisitIsPatternExpression(node: BoundIsPatternExpression) -> BoundNode? =>
+        PatternLowering(self, _types.NullTypeSymbol).RewriteIs(node)
+
+    override func VisitUnionCaseExpression(node: BoundUnionCaseExpression) -> BoundNode? =>
+        UnionLowering.CreateCase(node, self)
+
+    override func VisitIndexerAccessExpression(node: BoundIndexerAccessExpression) -> BoundNode? =>
+        StorageAccessLowering(self).RewriteIndexer(node) ?? base.VisitIndexerAccessExpression(node)
+
+    override func VisitIndexerAssignmentExpression(node: BoundIndexerAssignmentExpression) -> BoundNode? =>
+        StorageAccessLowering(self).RewriteIndexerAssignment(node) ?? base.VisitIndexerAssignmentExpression(node)
+
+    override func VisitMemberAccessExpression(node: BoundMemberAccessExpression) -> BoundNode? =>
+        StorageAccessLowering(self).RewriteMember(node) ?? base.VisitMemberAccessExpression(node)
+
+    override func VisitFieldAccess(node: BoundFieldAccess) -> BoundNode? =>
+        StorageAccessLowering(self).RewriteField(node) ?? base.VisitFieldAccess(node)
+
+    override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode? =>
+        StorageAccessLowering(self).RewriteFieldAssignment(node) ?? base.VisitFieldAssignmentExpression(node)
+
+    override func VisitInvocationExpression(node: BoundInvocationExpression) -> BoundNode? =>
+        InvocationLowering(self, self).Lower(node)
+
+    val InvocationLoweringServices.UnitType: TypeSymbol => _types.UnitTypeSymbol
+
+    val InvocationLoweringServices.ErrorType: TypeSymbol => _types.ErrorTypeSymbol
+
+    val InvocationLoweringServices.Owner: Symbol => _containingSymbol
+
+    val InvocationLoweringServices.Trace: ILoweringTraceSink? => _loweringTrace
+
+    func InvocationLoweringServices.Temporary(name: string, type: TypeSymbol) -> LocalSymbol =>
+        CreateTempLocal(name, type, false)
+}
