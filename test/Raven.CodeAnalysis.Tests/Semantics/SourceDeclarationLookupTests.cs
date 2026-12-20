@@ -268,6 +268,32 @@ public sealed class SourceDeclarationLookupTests
         return (compilation.GetSemanticModel(tree), declaration);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void DelegateParameterUsesInvokeSymbol(bool nested, bool diagnosticsFirst)
+    {
+        const string source = "delegate Transform<T>(ref value: T, other: T) -> T";
+        var tree = SyntaxTree.ParseText(nested ? $"class Container {{ {source} }}" : source);
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = Assert.Single(tree.GetRoot().DescendantNodes().OfType<DelegateDeclarationSyntax>());
+        if (diagnosticsFirst)
+            model.GetDiagnostics();
+
+        var parameters = syntax.ParameterList.Parameters;
+        var second = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(parameters[1]));
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(syntax));
+        var invoke = Assert.Single(type.GetMembers("Invoke").OfType<MethodSymbol>());
+        Assert.Same(invoke, second.ContainingSymbol);
+        Assert.Same(invoke.Parameters[1], second);
+        Assert.Same(invoke.Parameters[0], model.GetDeclaredSymbol(parameters[0]));
+        Assert.Equal(RefKind.Ref, invoke.Parameters[0].RefKind);
+        Assert.Same(Assert.Single(type.TypeParameters), second.Type);
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

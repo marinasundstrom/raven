@@ -7,6 +7,16 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private func RegisterDeclaredTypeSymbol(node: SyntaxNode, symbol: SourceNamedTypeSymbol) {
+        Compilation.RegisterDeclaredTypeSymbol(node, symbol)
+
+        node match {
+            TypeDeclarationSyntax type => RegisterClassSymbol(type, symbol)
+            UnionDeclarationSyntax decl when symbol is SourceUnionSymbol unionSymbol => RegisterUnionSymbol(decl, unionSymbol)
+            _ => {}
+        }
+    }
+
     internal func TryDeclareAvailableSourceTypeSymbol(node: SyntaxNode, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool {
         if Compilation.TryGetDeclaredTypeSymbol(node, out symbol) {
             return true

@@ -430,6 +430,11 @@ type parameters on the method. Declaration lookup counts these parameters
 when matching the method. Querying an operand first returns the same
 parameter instance exposed by the method’s `Parameters` collection.
 
+For a delegate declaration, `GetDeclaredSymbol` returns the delegate type.
+For a parameter in its signature, the same API returns the parameter owned
+by the delegate’s `Invoke` method. This holds for nested delegates and for
+queries made before diagnostics.
+
 For a generic type or method, `GetDeclaredSymbol` on a type parameter
 returns the corresponding symbol in the owner's `TypeParameters`.
 For example, the method `Map<U>` in an extension of `Box<T>` has type

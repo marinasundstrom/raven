@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port delegate declaration and declared type registration (2026-12-20)
+
+Nested and namespace-level delegates share a declaration path in both
+compilers. It retains the respective modifier checks and accessibility
+defaults. File-scoped delegates reuse the computed metadata name and
+accept a missing syntax tree when recording the file path. Parameter
+queries resolve against the registered delegate’s Invoke signature.
+
+The .NET 11 baseline passed 264 cases. Four new shared tests failed before
+the fix. C# and the IL-verified hybrid passed identical sets of 268 focused
+and 7,482 parity cases. The hybrid ran Raven declaration and registration
+with C# services for validation and name mangling. This slice did not run
+a standalone compiler or native neoCLR.
+
 ## Port available parameter recovery and correct extension method offsets (2026-12-20)
 
 Both compilers use ParameterSyntaxUtilities.GetRefKind for provisional

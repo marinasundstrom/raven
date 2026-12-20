@@ -1730,99 +1730,48 @@ public partial class SemanticModel
                         break;
                     }
 
-                case DelegateDeclarationSyntax delegateDecl:
-                    {
-                        if (TryReuseDeclaredTypeSymbol(
-                            delegateDecl,
-                            delegateDecl.Identifier.ValueText,
-                            supportsPartial: false,
-                            isPartial: false,
-                            delegateDecl.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(delegateDecl, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(delegateDecl, _declarationDiagnostics);
-
-                        var delegateAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            delegateDecl.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-
-                        var delegateSymbol = new SourceNamedTypeSymbol(
-                            delegateDecl.Identifier.ValueText,
-                            Compilation.GetSpecialType(SpecialType.System_MulticastDelegate)!,
-                            TypeKind.Delegate,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [delegateDecl.GetLocation()],
-                            [delegateDecl.GetReference()],
-                            isSealed: true,
-                            isAbstract: true,
-                            isStatic: false,
-                            declaredAccessibility: delegateAccessibility,
-                            metadataName: GetFileScopedMetadataName(delegateDecl, delegateDecl.Identifier.ValueText));
-
-                        if (HasFileScopeModifier(delegateDecl.Modifiers))
-                            delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
-
-                        TypeParameterInitializer.InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
-                        RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
-                        break;
-                    }
+                case DelegateDeclarationSyntax callback:
+                    DeclareDelegateSymbol(callback, parentType);
+                    break;
             }
         }
     }
 
-    private void DeclareDelegateSymbol(DelegateDeclarationSyntax delegateDecl, NamespaceSymbol parentNamespace)
+    private void DeclareDelegateSymbol(DelegateDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
     {
-        if (TryReuseDeclaredTypeSymbol(
-            delegateDecl,
-            delegateDecl.Identifier.ValueText,
-            supportsPartial: false,
-            isPartial: false,
-            delegateDecl.Identifier.GetLocation(),
-            out _))
-        {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, identifier.GetLocation(), out _))
             return;
+
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
+        {
+            ReportExternalTypeRedeclaration(ns, identifier, declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics);
+            owner = ns.AsSourceNamespace()
+                ?? throw new InvalidOperationException("Delegate declarations require a source namespace.");
+        }
+        else
+        {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
         }
 
-        ReportInvalidTypeModifiers(delegateDecl, isNestedType: false, _declarationDiagnostics);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers,
+            AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var metadataName = GetFileScopedMetadataName(declaration, name);
+        var symbol = new SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_MulticastDelegate),
+            TypeKind.Delegate, owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, isStatic: false,
+            declaredAccessibility: accessibility, metadataName: metadataName);
 
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            delegateDecl.Identifier,
-            delegateDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
+        if (metadataName is not null)
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
 
-        var baseType = Compilation.GetSpecialType(SpecialType.System_MulticastDelegate);
-
-        var delegateAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            delegateDecl.Modifiers,
-            Accessibility.Internal);
-
-        var delegateSymbol = new SourceNamedTypeSymbol(
-            delegateDecl.Identifier.ValueText,
-            baseType!,
-            TypeKind.Delegate,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { delegateDecl.GetLocation() },
-            new[] { delegateDecl.GetReference() },
-            isSealed: true,
-            isAbstract: true,
-            isStatic: false,
-            declaredAccessibility: delegateAccessibility,
-            metadataName: GetFileScopedMetadataName(delegateDecl, delegateDecl.Identifier.ValueText));
-
-        if (HasFileScopeModifier(delegateDecl.Modifiers))
-            delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
-
-        TypeParameterInitializer.InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+        RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
     private void DeclareInterfaceSymbol(InterfaceDeclarationSyntax interfaceDecl, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)

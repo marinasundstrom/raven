@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed delegate parameter queries to return the corresponding `Invoke`
+  parameter for both nested and namespace-level delegates.
+
 - Fixed extension method lookup to count the implicit `self` parameter only
   on instance methods. Generic method type parameters now resolve to their
   own symbols inside generic extensions.

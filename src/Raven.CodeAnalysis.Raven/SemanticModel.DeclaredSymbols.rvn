@@ -64,7 +64,7 @@ public open partial class SemanticModel {
     }
 
     private static func RequiresCompleteSourceDeclarationSymbol(node: SyntaxNode) -> bool =>
-        node is TypeDeclarationSyntax or UnionDeclarationSyntax or CaseDeclarationSyntax or
+        node is TypeDeclarationSyntax or DelegateDeclarationSyntax or UnionDeclarationSyntax or CaseDeclarationSyntax or
             MethodDeclarationSyntax or ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or
             FunctionStatementSyntax or MacroDeclarationSyntax or PropertyDeclarationSyntax or
             IndexerDeclarationSyntax or EventDeclarationSyntax or AccessorDeclarationSyntax or
@@ -73,6 +73,7 @@ public open partial class SemanticModel {
 
     private func TryResolveAvailableDeclaredSymbol(node: SyntaxNode, [NotNullWhen(true)] out symbol: Symbol?) -> bool {
         symbol = node match {
+            DelegateDeclarationSyntax callback when Compilation.TryGetDeclaredTypeSymbol(callback, out let delegateType) => delegateType
             TypeDeclarationSyntax type when TryGetClassSymbol(type, out let typeSymbol) => typeSymbol
             UnionDeclarationSyntax decl when TryGetUnionSymbol(decl, out let unionSymbol) => unionSymbol
             CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out let caseSymbol) => caseSymbol

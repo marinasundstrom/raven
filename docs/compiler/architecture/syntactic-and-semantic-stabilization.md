@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Delegate parameter ownership (2026-12-20)
+
+Early parameter lookup skipped delegate signatures and could construct a
+provisional symbol owned by the enclosing type or global namespace. The
+semantic model now finds the registered delegate and matches the parameter
+on its `Invoke` method by syntax tree and span. The shared regression
+`SourceDeclarationLookupTests.DelegateParameterUsesInvokeSymbol` checks
+generic parameter types, by-reference parameters and symbol identity for
+nested and namespace-level delegates in both query orders.
+
 ## Extension method receiver and type parameter offsets (2026-12-20)
 
 The method symbol includes receiver type parameters before its own declared

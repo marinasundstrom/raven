@@ -47,6 +47,8 @@ public open partial class SemanticModel {
 
     private func TryResolveParameterSymbolFast(syntax: ParameterSyntax, [NotNullWhen(true)] out symbol: ParameterSymbol?) -> bool {
         let owner: Symbol? = syntax.Parent?.Parent match {
+            DelegateDeclarationSyntax callback when Compilation.TryGetDeclaredTypeSymbol(callback, out let delegateType) &&
+                delegateType is SourceNamedTypeSymbol delegateOwner => delegateOwner.GetDelegateInvokeMethod()
             TypeDeclarationSyntax type when TryGetClassSymbol(type, out let containingType) => containingType
             BaseMethodDeclarationSyntax method when TryResolveMethodSymbolForDeclaration(method, out let declared) => declared
             CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out let unionCase) => unionCase

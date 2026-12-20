@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareDelegateSymbol(declaration: DelegateDeclarationSyntax, container: NamespaceOrTypeSymbol) {
+        let identifier = declaration.Identifier
+        let name = identifier.ValueText
+        if TryReuseDeclaredTypeSymbol(declaration, name, false, false, identifier.GetLocation(), out _) {
+            return
+        }
+
+        let parentType = container as NamedTypeSymbol
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics)
+        var owner: NamespaceOrTypeSymbol = container
+        if let ns: NamespaceSymbol = container {
+            ReportExternalTypeRedeclaration(ns, identifier, declaration.TypeParameterList?.Parameters.Count ?? 0, _declarationDiagnostics)
+            owner = NamespaceSymbolExtensions.AsSourceNamespace(ns) ??
+                throw InvalidOperationException("Delegate declarations require a source namespace.")
+        } else {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics)
+        }
+
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers,
+            AccessibilityUtilities.GetDefaultTypeAccessibility(container))
+        let metadataName = GetFileScopedMetadataName(declaration, name)
+        let symbol = SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_MulticastDelegate),
+            TypeKind.Delegate, owner, parentType, (owner as NamespaceSymbol) ?? owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, isStatic: false,
+            declaredAccessibility: accessibility, metadataName: metadataName)
+
+        if metadataName is not null {
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath)
+        }
+
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses)
+        RegisterDeclaredTypeSymbol(declaration, symbol)
+    }
+}

@@ -9057,6 +9057,7 @@ public partial class SemanticModel : MacroLoweringServices
 
     private static bool RequiresCompleteSourceDeclarationSymbol(SyntaxNode node)
         => node is TypeDeclarationSyntax
+            or DelegateDeclarationSyntax
             or UnionDeclarationSyntax
             or CaseDeclarationSyntax
             or MethodDeclarationSyntax
@@ -9080,6 +9081,7 @@ public partial class SemanticModel : MacroLoweringServices
     {
         symbol = node switch
         {
+            DelegateDeclarationSyntax callback when Compilation.TryGetDeclaredTypeSymbol(callback, out var delegateType) => delegateType,
             TypeDeclarationSyntax typeDeclaration
                 when TryGetClassSymbol(typeDeclaration, out var typeSymbol) => typeSymbol,
             UnionDeclarationSyntax unionDeclaration
@@ -11178,6 +11180,8 @@ public partial class SemanticModel : MacroLoweringServices
     {
         Symbol? owner = syntax.Parent?.Parent switch
         {
+            DelegateDeclarationSyntax callback when Compilation.TryGetDeclaredTypeSymbol(callback, out var delegateType)
+                => delegateType.GetDelegateInvokeMethod(),
             TypeDeclarationSyntax type when TryGetClassSymbol(type, out var containingType) => containingType,
             BaseMethodDeclarationSyntax method when TryResolveMethodSymbolForDeclaration(method, out var declared) => declared,
             CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out var unionCase) => unionCase,
