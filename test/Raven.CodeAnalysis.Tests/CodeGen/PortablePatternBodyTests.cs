@@ -8,6 +8,38 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class PortablePatternBodyTests
 {
     [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("[1, ...let segment, 9]", "[4, 5]")]
+    [InlineData("[...let segment, 9]", "[]")]
+    [InlineData("[1, ...let segment]", "[4, 5]")]
+    [InlineData("[..., ..2 let segment, 9]", "[4, 5]")]
+    public void NeoClrCapturedArraySegmentCanBeMatchedAgain(string pattern, string nested)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public static class Consumer {
+                public static func Read(input: int[]) -> bool {
+                    if input is {{pattern}} {
+                        return segment is {{nested}}
+                    }
+                    return false
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NativeArraySegment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR)
+                .WithMetadataImportOptions(new MetadataImportOptions()));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsArrays: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+    }
+
+    [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("== expected", true, false, false, true)]
     [InlineData("!= expected", false, true, true, false)]

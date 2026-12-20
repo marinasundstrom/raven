@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile typed sequence segment capture with main (2026-12-20)
+
+Main f614afb2f and published port 4f77cd88b add captured sequence segments
+to neoCLR portable lowering. Both implementations retain the split pattern
+emitter and inherited getter lookup. The copy loop reuses validated length
+and array storage types for its temporaries. Discarded gaps skip the copy.
+
+A fresh .NET 11 baseline passed 306 focused tests. Four new neoCLR cases
+failed on the previous compiler with unsupported array patterns. They now
+lower a second match on leading, middle, trailing and fixed-width captures.
+C# and the IL-verified hybrid compiler passed identical sets of 310 focused
+and 7,452 parity cases. The hybrid used Raven portable body lowering,
+including LinearPatterns and LinearBodyTypes. These tests establish lowering
+support. Native execution and a standalone bootstrap were not run here.
+
 ## Port method body binding and async return validation (2026-12-20)
 
 Both method body binders now rebind blocks and expression bodies directly
