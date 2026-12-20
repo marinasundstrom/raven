@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct LinearBodyMembers(private val source: MethodSymbol, private val types: LinearBodyTypes) {
+    private val Capabilities: EmissionCapabilities? => types.Capabilities
+
+    internal func SupportsField(member: FieldSymbol) -> bool {
+        let target = Capabilities
+        if member.IsStatic && target?.AllowsStaticFields != true {
+            return false
+        }
+        let owner = member.ContainingType
+        if owner is { Arity: > 0 } && target is { AllowsConstructedFieldReferences: false } &&
+            !SymbolEqualityComparer.Default.Equals(owner, source.ContainingType) {
+            return false
+        }
+        return types.TryType(member.Type, false, out let storage) && target?.Allows(storage) != false
+    }
+
+    internal func SupportsTypeArguments(method: MethodSymbol) -> bool {
+        let target: EmissionCapabilities = Capabilities else {
+            return true
+        }
+        if !AllowsArguments(method.TypeArguments, target) {
+            return false
+        }
+        if let owner: NamedTypeSymbol = method.ContainingType {
+            return AllowsArguments(owner.TypeArguments, target)
+        }
+        return true
+    }
+
+    private func AllowsArguments(arguments: ImmutableArray<TypeSymbol>, target: EmissionCapabilities) -> bool {
+        for argument in arguments {
+            if !types.TryType(argument, false, out let storage) || !target.Allows(storage) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal static func InstanceCallKind(method: MethodSymbol, receiver: BoundExpression? = null) -> LinearInstructionKind {
+        if BoundReceiverFacts.IsBaseReceiver(receiver) {
+            return LinearInstructionKind.DirectInstanceCall
+        }
+        return method.ContainingType match {
+            { IsValueType: true } => LinearInstructionKind.ValueInstanceCall
+            { TypeKind: TypeKind.Interface } => LinearInstructionKind.InterfaceCall
+            _ => LinearInstructionKind.InstanceCall
+        }
+    }
+
+    private func SupportsSignature(method: MethodSymbol) -> bool {
+        if !types.TrySignature(method, out let signature) || !SupportsTypeArguments(method) {
+            return false
+        }
+        if let target: EmissionCapabilities = Capabilities {
+            return signature is {} shape && target.Allows(shape)
+        }
+        return true
+    }
+
+    private func AllowsExternalCall(owner: NamedTypeSymbol) -> bool =>
+        Capabilities is { AllowsExternalInstanceCalls: true } target &&
+            CallableSignature.IsExternalReference(owner, target.AllowsNestedExternalTypes, target.AllowsInternalExternalSymbols)
+
+    private func SupportsInterfaceCall(method: MethodSymbol, owner: NamedTypeSymbol) -> bool =>
+        Capabilities is { AllowsInterfaceDispatch: true } target &&
+        method.IsAbstract && (!method.IsGenericMethod || target.AllowsGenericInterfaceMethods) &&
+        owner.TypeKind == TypeKind.Interface &&
+        ((owner.Arity == 0 || target.AllowsConstructedInterfaceInheritance && SupportsTypeArguments(method)) &&
+            SourceInterfacePlan.HasSupportedIdentity(owner, target) || AllowsExternalCall(owner)) &&
+        types.TrySignature(method, out let signature) && signature is {} shape && target.Allows(shape)
+
+    private func SupportsValueInstanceCall(method: MethodSymbol, owner: NamedTypeSymbol) -> bool =>
+        Capabilities is { AllowsExternalValueInstanceCalls: true, AllowsManagedReferences: true } target &&
+        (!method.IsGenericMethod || target.AllowsGenericInstanceMethods) && !method.IsAbstract &&
+        (method.DeclaredAccessibility == Accessibility.Public ||
+            target.AllowsInternalExternalSymbols && method.DeclaredAccessibility == Accessibility.Internal) &&
+        CallableSignature.IsExternalValue(owner, target.AllowsNestedExternalTypes, target.AllowsInternalExternalSymbols) &&
+        SupportsSignature(method)
+
+    private static func IsObjectSlot(method: MethodSymbol) -> bool =>
+        method is { IsStatic: false, IsVirtual: true, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } &&
+            method.ContainingType?.SpecialType == SpecialType.System_Object
+
+    private static func IsEqualsSignature(method: MethodSymbol) -> bool =>
+        method.Parameters is [{ RefKind: RefKind.None, Type: var argument }] &&
+            argument.GetNonNullableType().SpecialType == SpecialType.System_Object &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean
+
+    internal func SupportsObjectEqualsCall(method: MethodSymbol) -> bool =>
+        Capabilities?.Allows(EmissionDeclarationKind.ReferenceObjectOverride) == true &&
+            method.Name == "Equals" && IsObjectSlot(method) && IsEqualsSignature(method)
+
+    private func SupportsObjectCall(method: MethodSymbol) -> bool =>
+        method.Name match {
+            "ToString" => Capabilities?.AllowsObjectDisplayDispatch == true && IsObjectSlot(method) &&
+                method.Parameters.IsEmpty && method.ReturnType.GetNonNullableType().SpecialType == SpecialType.System_String
+            "GetHashCode" => Capabilities?.AllowsObjectHashDispatch == true && IsObjectSlot(method) &&
+                method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_Int32
+            "Equals" => SupportsObjectEqualsCall(method)
+            _ => false
+        }
+
+    private func SupportsObjectOverride(method: MethodSymbol, owner: NamedTypeSymbol) -> bool {
+        let kind = if owner.IsValueType {
+            EmissionDeclarationKind.ValueObjectOverride
+        } else {
+            EmissionDeclarationKind.ReferenceObjectOverride
+        }
+        if Capabilities?.Allows(kind) != true {
+            return false
+        }
+        if SourceCallablePlan.ClassifyOverride(method) != EmissionOverrideKind.None {
+            return true
+        }
+        if method.ContainingAssembly is not ImportedAssemblySymbol { ResolvedArtifact: not null } ||
+            method is not { IsOverride: true, IsStatic: false, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } {
+            return false
+        }
+        return method.Name match {
+            "ToString" => method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_String
+            "GetHashCode" => method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_Int32
+            "Equals" => IsEqualsSignature(method)
+            _ => false
+        }
+    }
+
+    internal func SupportsInstanceCall(method: MethodSymbol) -> bool {
+        if method.IsStatic {
+            return false
+        }
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return false
+        }
+        if SupportsInterfaceCall(method, owner) || SupportsValueInstanceCall(method, owner) {
+            return true
+        }
+        if (method.IsVirtual || method.IsOverride) && !SourceCallablePlan.IsClassVirtualSlot(method, Capabilities) &&
+            !SupportsObjectCall(method) && !SupportsObjectOverride(method, owner) {
+            return method.IsFinal && AllowsExternalCall(owner) && SupportsSignature(method)
+        }
+        return (SourceTypePlan.TryCreate(owner, out _, Capabilities) || AllowsExternalCall(owner)) && SupportsSignature(method)
+    }
+
+    internal func SupportsPropertyCall(method: MethodSymbol) -> bool {
+        if Capabilities?.Allows(EmissionDeclarationKind.PropertyAccessor) == false {
+            return false
+        }
+        if !method.IsStatic {
+            return SupportsInstanceCall(method)
+        }
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return false
+        }
+        return (SourceTypePlan.TryCreate(owner, out _, Capabilities) ||
+            !method.IsAbstract && Capabilities?.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody) == true &&
+                SourceInterfacePlan.HasSupportedIdentity(owner, Capabilities) ||
+            Capabilities is { AllowsExternalReferenceSignatures: true } referenceTarget &&
+                CallableSignature.IsExternalReference(owner, referenceTarget.AllowsNestedExternalTypes, referenceTarget.AllowsInternalExternalSymbols) ||
+            Capabilities is { AllowsExternalValueSignatures: true } valueTarget &&
+                CallableSignature.IsExternalValue(owner, valueTarget.AllowsNestedExternalTypes, valueTarget.AllowsInternalExternalSymbols)) &&
+            SupportsSignature(method)
+    }
+}

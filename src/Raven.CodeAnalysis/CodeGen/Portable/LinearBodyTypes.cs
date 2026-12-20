@@ -6,6 +6,8 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 
 internal readonly struct LinearBodyTypes(LoweringContext context, EmissionCapabilities? capabilities)
 {
+    internal EmissionCapabilities? Capabilities => capabilities;
+
     internal static bool HasGenericValueReturn(MethodSymbol method)
         => method.ContainingType is not { TypeKind: TypeKind.Delegate, Name: not "Func" } &&
             (method.OriginalDefinition ?? method).ReturnType is TypeParameterSymbol;

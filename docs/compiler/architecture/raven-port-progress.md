@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable member access and dispatch (2026-12-20)
+
+Extract LinearBodyMembers from TryLower and port field, accessor, instance,
+interface and Object dispatch policies. Use the same capability profile as
+LinearBodyTypes. Traverse method and owner type arguments directly without a
+concatenated sequence. Check a final external receiver once when its virtual
+slot is otherwise unsupported.
+
+On .NET 11 the C# build, 7,183 parity cases, 425 focused cases and all
+72 isolated Raven cases passed. A temporary C# compiler copy using the Raven
+helpers at 256 call sites passed 353 cases including generic class storage,
+interface dispatch and static and instance accessors. Both component builds
+passed IL verification. Native neoCLR execution remains unverified.
+
 ## Portable instruction planning and target validation (2026-12-20)
 
 Port LinearBodyBuilder and use it throughout the C# lowering driver.

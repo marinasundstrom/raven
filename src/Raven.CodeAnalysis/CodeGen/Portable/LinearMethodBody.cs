@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 
-using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -80,6 +79,7 @@ internal sealed class LinearMethodBody(
     {
         var frame = new LinearBodyFrame(source, functionBody, forceFunctionInstance);
         var bodyTypes = new LinearBodyTypes(model.Compilation, capabilities);
+        var memberAccess = new LinearBodyMembers(source, bodyTypes);
         bool ReturnsValue(MethodSymbol method) => bodyTypes.ReturnsValue(method);
         bool TryType(TypeSymbol type, bool result, out EmissionType value) => bodyTypes.TryType(type, result, out value);
         bool TrySignature(MethodSymbol method, [NotNullWhen(true)] out CallableSignature? signature)
@@ -309,7 +309,7 @@ internal sealed class LinearMethodBody(
             {
                 var objectType = model.Compilation.GetSpecialType(SpecialType.System_Object);
                 var objectEquals = objectType.GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
-                    SupportedObjectEqualsCall(m));
+                    memberAccess.SupportsObjectEqualsCall(m));
                 if (objectEquals is null || !TryType(objectType, false, out var objectStorage) ||
                     !capabilities.Allows(LinearInstructionKind.ReferenceIsNull) || !capabilities.Allows(LinearInstructionKind.BoxToObject))
                     return Reject("runtime value pattern requires Object equality", syntax);
@@ -331,7 +331,7 @@ internal sealed class LinearMethodBody(
                 Add(LinearInstructionKind.Label, syntax, nonNull);
                 Add(LinearInstructionKind.LoadLocal, syntax, left);
                 Add(LinearInstructionKind.LoadLocal, syntax, right);
-                Add(InstanceCallKind(objectEquals), syntax, method: objectEquals);
+                Add(LinearBodyMembers.InstanceCallKind(objectEquals), syntax, method: objectEquals);
                 Add(LinearInstructionKind.Label, syntax, compared);
                 if (equality.Operator == BoundComparisonPatternOperator.NotEquals) Add(LinearInstructionKind.Not, syntax);
                 Add(LinearInstructionKind.BranchFalse, syntax, fail);
@@ -392,7 +392,7 @@ internal sealed class LinearMethodBody(
                 var equals = ((NamedTypeSymbol)input).GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
                     !m.IsStatic && m.Arity == 0 && m.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Char }] &&
                     m.ReturnType.SpecialType == SpecialType.System_Boolean);
-                if (equals is null || !SupportedInstanceCall(equals) || !TryType(input, false, out var characterType))
+                if (equals is null || !memberAccess.SupportsInstanceCall(equals) || !TryType(input, false, out var characterType))
                     return Reject("grapheme equality contract unavailable", syntax);
                 var characterReceiver = locals.Reserve(characterType);
                 Add(LinearInstructionKind.StoreLocal, syntax, characterReceiver);
@@ -467,10 +467,10 @@ internal sealed class LinearMethodBody(
                         if (!PatternPayload(propertyMember.Type, propertyMember.Pattern, fail, syntax)) return false;
                         continue;
                     }
-                    if (propertyMember.Member is not PropertySymbol { GetMethod: { IsStatic: false } accessor } || !SupportedInstanceCall(accessor))
+                    if (propertyMember.Member is not PropertySymbol { GetMethod: { IsStatic: false } accessor } || !memberAccess.SupportsInstanceCall(accessor))
                         return Reject("unsupported property pattern member", syntax);
                     instructions.Add(new(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiverSlot, Type: propertyPattern.ReceiverType));
-                    Add(InstanceCallKind(accessor), syntax, method: accessor);
+                    Add(LinearBodyMembers.InstanceCallKind(accessor), syntax, method: accessor);
                     if (!PatternPayload(propertyMember.Type, propertyMember.Pattern, fail, syntax)) return false;
                 }
                 if (propertyPattern.Designator is { } designator)
@@ -536,7 +536,7 @@ internal sealed class LinearMethodBody(
                 _ => null
             };
             if (tryGet is null || !SymbolEqualityComparer.Default.Equals(input, tryGet.ContainingType) ||
-                !SupportedInstanceCall(tryGet) || tryGet.Parameters is not [{ RefKind: RefKind.Out } output] ||
+                !memberAccess.SupportsInstanceCall(tryGet) || tryGet.Parameters is not [{ RefKind: RefKind.Out } output] ||
                 !TryType(input, false, out var inputType) || !TryType(output.Type, false, out var caseType) ||
                 capabilities?.Allows(inputType) != true || !capabilities.Allows(caseType))
                 return Reject("unsupported pattern " + pattern.GetType().Name + " from " + input.ToDisplayString() + " to " + pattern.Type.ToDisplayString(), syntax);
@@ -545,7 +545,7 @@ internal sealed class LinearMethodBody(
             var payload = locals.Reserve(caseType);
             Add(input.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiver);
             Add(LinearInstructionKind.LocalAddress, syntax, payload);
-            Add(InstanceCallKind(tryGet), syntax, method: tryGet);
+            Add(LinearBodyMembers.InstanceCallKind(tryGet), syntax, method: tryGet);
             Add(LinearInstructionKind.BranchFalse, syntax, fail);
             if (pattern is BoundUnionMemberPattern member)
             {
@@ -565,9 +565,9 @@ internal sealed class LinearMethodBody(
                 var name = casePattern.CaseSymbol.ConstructorParameters[i].Name;
                 var propertyName = name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..];
                 var property = casePattern.CaseSymbol.GetMembers(propertyName).OfType<PropertySymbol>().SingleOrDefault();
-                if (property?.GetMethod is not { } getter || !SupportedInstanceCall(getter)) return Reject("unsupported case payload accessor", syntax);
+                if (property?.GetMethod is not { } getter || !memberAccess.SupportsInstanceCall(getter)) return Reject("unsupported case payload accessor", syntax);
                 Add(output.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, payload);
-                Add(InstanceCallKind(getter), syntax, method: getter);
+                Add(LinearBodyMembers.InstanceCallKind(getter), syntax, method: getter);
                 if (!PatternPayload(property.Type, casePattern.Arguments[i], fail, syntax)) return false;
             }
             if (casePattern.Designator is not null)
@@ -584,7 +584,7 @@ internal sealed class LinearMethodBody(
         {
             outputs = [];
             var method = pattern.DeconstructMethod;
-            if (method.IsStatic || method.IsExtensionMethod || !SupportedInstanceCall(method) ||
+            if (method.IsStatic || method.IsExtensionMethod || !memberAccess.SupportsInstanceCall(method) ||
                 method.Parameters.Length != pattern.Arguments.Length ||
                 !TryType(pattern.ReceiverType, false, out var receiverType) || capabilities?.Allows(receiverType) != true ||
                 !capabilities.Allows(LinearInstructionKind.LocalAddress))
@@ -601,7 +601,7 @@ internal sealed class LinearMethodBody(
                 outputs[index] = locals.Reserve(outputType);
                 Add(LinearInstructionKind.LocalAddress, syntax, outputs[index]);
             }
-            Add(InstanceCallKind(method), syntax, method: method);
+            Add(LinearBodyMembers.InstanceCallKind(method), syntax, method: method);
             if (ReturnsValue(method)) Add(LinearInstructionKind.Pop, syntax);
             return true;
         }
@@ -621,7 +621,7 @@ internal sealed class LinearMethodBody(
             if (source.ContainingType is SynthesizedAsyncStateMachineTypeSymbol machine &&
                 machine.TryGetHoistedLocalField(variable.Local, out var field))
             {
-                if (!SupportedField(field) || !Receiver(null, machine, syntax))
+                if (!memberAccess.SupportsField(field) || !Receiver(null, machine, syntax))
                     return Reject("unsupported hoisted pattern binding", syntax);
                 Add(LinearInstructionKind.LoadLocal, syntax, slot);
                 instructions.Add(new(LinearInstructionKind.StoreField, syntax, Field: field));
@@ -789,7 +789,7 @@ internal sealed class LinearMethodBody(
                     var access = indexerAssignment.Left;
                     if (access.Indexer.SetMethod is not { } setter || !LowerIndexerReceiverAndArguments(access, setter, true) || !LowerValue(indexerAssignment.Right, access.Indexer.Type))
                         return Reject("unsupported indexed property assignment", Syntax(statement));
-                    Add(setter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(setter, access.Receiver), Syntax(statement), method: setter);
+                    Add(setter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(setter, access.Receiver), Syntax(statement), method: setter);
                     continue;
                 }
                 if (memberAssignment is BoundArrayAssignmentExpression arrayAssignment)
@@ -835,7 +835,7 @@ internal sealed class LinearMethodBody(
                         continue;
                     }
                     var owner = fieldAssignment.Field.ContainingType!;
-                    if (!SupportedField(fieldAssignment.Field))
+                    if (!memberAccess.SupportsField(fieldAssignment.Field))
                         return Reject("unsupported instance field assignment", Syntax(statement));
                     if (fieldAssignment.Field.IsStatic)
                     {
@@ -875,10 +875,10 @@ internal sealed class LinearMethodBody(
                 }
                 if (memberAssignment is BoundPropertyAssignmentExpression propertyAssignment)
                 {
-                    if (propertyAssignment.Property.SetMethod is not { } setter || !SupportedPropertyCall(setter) ||
+                    if (propertyAssignment.Property.SetMethod is not { } setter || !memberAccess.SupportsPropertyCall(setter) ||
                         !PropertyReceiver(propertyAssignment.Receiver, setter, Syntax(statement)) || !LowerValue(propertyAssignment.Right, propertyAssignment.Property.Type))
                         return Reject("unsupported property assignment", Syntax(statement));
-                    Add(setter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(setter, propertyAssignment.Receiver), Syntax(statement), method: setter);
+                    Add(setter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(setter, propertyAssignment.Receiver), Syntax(statement), method: setter);
                     continue;
                 }
                 var referenceAssignment = statement switch
@@ -947,64 +947,6 @@ internal sealed class LinearMethodBody(
             return true;
         }
 
-        bool SupportedField(FieldSymbol field) => (!field.IsStatic || capabilities?.AllowsStaticFields == true) &&
-            (field.ContainingType?.Arity is not > 0 || capabilities is null || capabilities.AllowsConstructedFieldReferences ||
-                SymbolEqualityComparer.Default.Equals(field.ContainingType, source.ContainingType)) &&
-            TryType(field.Type, false, out var type) && (capabilities is null || capabilities.Allows(type));
-        bool SupportedTypeArguments(MethodSymbol method) => capabilities is null ||
-            method.TypeArguments.Concat(method.ContainingType?.TypeArguments ?? []).All(t => TryType(t, false, out var type) && capabilities.Allows(type));
-        bool SupportedInterfaceCall(MethodSymbol method) => !method.IsStatic && (!method.IsGenericMethod || capabilities?.AllowsGenericInterfaceMethods == true) && method.IsAbstract &&
-            method.ContainingType is { TypeKind: TypeKind.Interface } owner &&
-            ((owner.Arity == 0 || capabilities?.AllowsConstructedInterfaceInheritance == true && SupportedTypeArguments(method)) && SourceInterfacePlan.HasSupportedIdentity(owner, capabilities) ||
-             capabilities?.AllowsExternalInstanceCalls == true && CallableSignature.IsExternalReference(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true)) &&
-            capabilities?.AllowsInterfaceDispatch == true && TrySignature(method, out var signature) && capabilities.Allows(signature);
-        LinearInstructionKind InstanceCallKind(MethodSymbol method, BoundExpression? receiver = null) => BoundReceiverFacts.IsBaseReceiver(receiver)
-            ? LinearInstructionKind.DirectInstanceCall : method.ContainingType?.IsValueType == true
-            ? LinearInstructionKind.ValueInstanceCall : method.ContainingType?.TypeKind == TypeKind.Interface
-                ? LinearInstructionKind.InterfaceCall : LinearInstructionKind.InstanceCall;
-        bool SupportedValueInstanceCall(MethodSymbol method) => capabilities?.AllowsExternalValueInstanceCalls == true &&
-            capabilities.AllowsManagedReferences && !method.IsStatic && (!method.IsGenericMethod || capabilities.AllowsGenericInstanceMethods) && !method.IsAbstract &&
-            (method.DeclaredAccessibility == Accessibility.Public || capabilities?.AllowsInternalExternalSymbols == true && method.DeclaredAccessibility == Accessibility.Internal) &&
-            method.ContainingType is { } owner && CallableSignature.IsExternalValue(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
-            TrySignature(method, out var signature) && SupportedTypeArguments(method) && capabilities.Allows(signature);
-        bool SupportedObjectDisplayCall(MethodSymbol method) => capabilities?.AllowsObjectDisplayDispatch == true &&
-            method is { Name: "ToString", IsStatic: false, IsVirtual: true, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } &&
-            method.ContainingType?.SpecialType == SpecialType.System_Object && method.Parameters.Length == 0 &&
-            method.ReturnType.GetNonNullableType().SpecialType == SpecialType.System_String;
-        bool SupportedObjectHashCall(MethodSymbol method) => capabilities?.AllowsObjectHashDispatch == true &&
-            method is { Name: "GetHashCode", IsStatic: false, IsVirtual: true, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } &&
-            method.ContainingType?.SpecialType == SpecialType.System_Object && method.Parameters.Length == 0 &&
-            method.ReturnType.SpecialType == SpecialType.System_Int32;
-        bool SupportedObjectEqualsCall(MethodSymbol method) => capabilities?.Allows(EmissionDeclarationKind.ReferenceObjectOverride) == true &&
-            method is { Name: "Equals", IsStatic: false, IsVirtual: true, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } &&
-            method.ContainingType?.SpecialType == SpecialType.System_Object && method.Parameters is [{ RefKind: RefKind.None, Type: var argument }] &&
-            argument.GetNonNullableType().SpecialType == SpecialType.System_Object && method.ReturnType.SpecialType == SpecialType.System_Boolean;
-        bool SupportedObjectOverrideCall(MethodSymbol method) =>
-            capabilities?.Allows(method.ContainingType?.IsValueType == true ? EmissionDeclarationKind.ValueObjectOverride : EmissionDeclarationKind.ReferenceObjectOverride) == true &&
-            (SourceCallablePlan.ClassifyOverride(method) != EmissionOverrideKind.None ||
-             method.ContainingAssembly is ImportedAssemblySymbol { ResolvedArtifact: not null } &&
-             method is { IsOverride: true, IsStatic: false, IsAbstract: false, IsGenericMethod: false, DeclaredAccessibility: Accessibility.Public } &&
-             (method.Name == "ToString" && method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_String ||
-              method.Name == "GetHashCode" && method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_Int32 ||
-              method.Name == "Equals" && method.Parameters is [{ RefKind: RefKind.None, Type: var parameter }] &&
-              parameter.GetNonNullableType().SpecialType == SpecialType.System_Object && method.ReturnType.SpecialType == SpecialType.System_Boolean));
-        bool SupportedInstanceCall(MethodSymbol method) => SupportedInterfaceCall(method) || SupportedValueInstanceCall(method) || !method.IsStatic && (!method.IsVirtual && !method.IsOverride || SourceCallablePlan.IsClassVirtualSlot(method, capabilities) || SupportedObjectDisplayCall(method) || SupportedObjectHashCall(method) || SupportedObjectEqualsCall(method) || SupportedObjectOverrideCall(method) || method.IsFinal && capabilities?.AllowsExternalInstanceCalls == true && method.ContainingType is { } externalOwner && CallableSignature.IsExternalReference(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true)) &&
-            method.ContainingType is { } owner && (SourceTypePlan.TryCreate(owner, out _, capabilities) ||
-                capabilities?.AllowsExternalInstanceCalls == true && CallableSignature.IsExternalReference(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true)) &&
-            TrySignature(method, out var signature) && SupportedTypeArguments(method) && (capabilities is null || capabilities.Allows(signature));
-        bool SupportedPropertyCall(MethodSymbol method) =>
-            (capabilities is null || capabilities.Allows(EmissionDeclarationKind.PropertyAccessor)) &&
-            (method.IsStatic
-                ? method.ContainingType is { } owner && (SourceTypePlan.TryCreate(owner, out _, capabilities) ||
-                  !method.IsAbstract && capabilities?.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody) == true &&
-                  SourceInterfacePlan.HasSupportedIdentity(owner, capabilities) ||
-                  capabilities?.AllowsExternalReferenceSignatures == true &&
-                  CallableSignature.IsExternalReference(owner, capabilities.AllowsNestedExternalTypes, capabilities.AllowsInternalExternalSymbols) ||
-                  capabilities?.AllowsExternalValueSignatures == true &&
-                  CallableSignature.IsExternalValue(owner, capabilities.AllowsNestedExternalTypes, capabilities.AllowsInternalExternalSymbols)) &&
-                  TrySignature(method, out var signature) && SupportedTypeArguments(method) &&
-                  (capabilities is null || capabilities.Allows(signature))
-                : SupportedInstanceCall(method));
         bool PropertyReceiver(BoundExpression? receiver, MethodSymbol accessor, SyntaxNode syntax) =>
             accessor.IsStatic
                 ? receiver is null or BoundTypeExpression || Reject("static property receiver must be a type", syntax)
@@ -1107,7 +1049,7 @@ internal sealed class LinearMethodBody(
         bool LowerIndexerReceiverAndArguments(BoundIndexerAccessExpression access, MethodSymbol accessor, bool setter)
         {
             var arguments = access.Arguments.ToArray();
-            if (!SupportedPropertyCall(accessor) || capabilities is not null && !capabilities.Allows(EmissionDeclarationKind.IndexerAccessor) ||
+            if (!memberAccess.SupportsPropertyCall(accessor) || capabilities is not null && !capabilities.Allows(EmissionDeclarationKind.IndexerAccessor) ||
                 arguments.Length != accessor.Parameters.Length - (setter ? 1 : 0) - (access.Indexer.IsExtensionProperty ? 1 : 0))
                 return Reject("unsupported indexed property accessor or arguments", Syntax(access));
             if (access.Indexer.IsExtensionProperty)
@@ -1143,7 +1085,7 @@ internal sealed class LinearMethodBody(
             if (index.Type is not NamedTypeSymbol indexType || indexType.ToFullyQualifiedMetadataName() != "System.Index" ||
                 indexType.GetMembers("GetOffset").OfType<MethodSymbol>().FirstOrDefault(m => !m.IsStatic &&
                     m.Parameters is [{ Type.SpecialType: SpecialType.System_Int32 }] &&
-                    m.ReturnType.SpecialType == SpecialType.System_Int32) is not { } getOffset || !SupportedInstanceCall(getOffset) ||
+                    m.ReturnType.SpecialType == SpecialType.System_Int32) is not { } getOffset || !memberAccess.SupportsInstanceCall(getOffset) ||
                 !TryType(access.Receiver.Type, false, out var arrayType))
                 return Reject("only Int32 or System.Index vector indexes", Syntax(access));
             if (!LowerValue(access.Receiver)) return false;
@@ -1153,7 +1095,7 @@ internal sealed class LinearMethodBody(
             if (!TemporaryReceiver(index, Syntax(access))) return false;
             Add(LinearInstructionKind.LoadLocal, Syntax(access), arraySlot);
             Add(LinearInstructionKind.ArrayLength, Syntax(access));
-            Add(InstanceCallKind(getOffset), Syntax(access), method: getOffset);
+            Add(LinearBodyMembers.InstanceCallKind(getOffset), Syntax(access), method: getOffset);
             return true;
         }
         bool ArrayElementAddress(BoundArrayAccessExpression access)
@@ -1318,7 +1260,7 @@ internal sealed class LinearMethodBody(
         bool FieldAddress(BoundExpression? receiver, FieldSymbol field, SyntaxNode syntax)
         {
             if (capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || field.IsReadOnly ||
-                field.ContainingType?.OriginalDefinition is not SourceNamedTypeSymbol || !SupportedField(field))
+                field.ContainingType?.OriginalDefinition is not SourceNamedTypeSymbol || !memberAccess.SupportsField(field))
                 return Reject("unsupported mutable source field address", syntax);
             if (!Receiver(receiver, field.ContainingType, syntax)) return false;
             instructions.Add(new(LinearInstructionKind.FieldAddress, syntax, Field: field));
@@ -1542,7 +1484,7 @@ internal sealed class LinearMethodBody(
                     var tryPresent = access.ResultTryGetValueForOkCaseMethod ?? access.OptionTryGetValueMethod;
                     var getPayload = access.ReceiverResultOkValueGetter ?? access.OptionSomeValueGetter;
                     if (tryPresent is not { Parameters: [{ RefKind: RefKind.Out } present] } ||
-                        getPayload is null || !SupportedInstanceCall(tryPresent) || !SupportedInstanceCall(getPayload) ||
+                        getPayload is null || !memberAccess.SupportsInstanceCall(tryPresent) || !memberAccess.SupportsInstanceCall(getPayload) ||
                         !TryType(access.ResultType, false, out var carrierType) || !capabilities.Allows(carrierType) ||
                         !TryType(present.Type, false, out var presentType) || !capabilities.Allows(presentType) ||
                         !TryType(access.PayloadType, false, out var payloadType) || !capabilities.Allows(payloadType))
@@ -1555,10 +1497,10 @@ internal sealed class LinearMethodBody(
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), carrierSlot);
                     Add(access.ResultType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), carrierSlot);
                     Add(LinearInstructionKind.LocalAddress, Syntax(access), presentSlot);
-                    Add(InstanceCallKind(tryPresent), Syntax(access), method: tryPresent);
+                    Add(LinearBodyMembers.InstanceCallKind(tryPresent), Syntax(access), method: tryPresent);
                     Add(LinearInstructionKind.BranchFalse, Syntax(access), carrierJoin);
                     Add(present.Type.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, Syntax(access), presentSlot);
-                    Add(InstanceCallKind(getPayload), Syntax(access), method: getPayload);
+                    Add(LinearBodyMembers.InstanceCallKind(getPayload), Syntax(access), method: getPayload);
                     Add(LinearInstructionKind.StoreLocal, Syntax(access), payloadSlot);
                     locals.Bind(access.PayloadLocal, payloadSlot);
                     if (!LowerValue(access.WhenPresent)) return false;
@@ -1665,7 +1607,7 @@ internal sealed class LinearMethodBody(
                     return rangeConstructor is not null && LowerValue(new BoundObjectCreationExpression(rangeConstructor, [range.Left, range.Right]));
                 case BoundIndexerAccessExpression indexer when indexer.Indexer.GetMethod is { } indexGetter:
                     if (!LowerIndexerReceiverAndArguments(indexer, indexGetter, false)) return false;
-                    Add(indexGetter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(indexGetter, indexer.Receiver), Syntax(expression), method: indexGetter); return true;
+                    Add(indexGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(indexGetter, indexer.Receiver), Syntax(expression), method: indexGetter); return true;
                 case BoundArrayCreationExpression arrayCreation when SupportedArray(arrayCreation.Type):
                     if (!LowerValue(arrayCreation.Length)) return false;
                     instructions.Add(new(LinearInstructionKind.NewArray, Syntax(expression), Type: arrayCreation.ArrayType.ElementType));
@@ -1703,7 +1645,7 @@ internal sealed class LinearMethodBody(
                         return Reject("unsupported structural function receiver conversion", Syntax(expression));
                     instructions.Add(new(functionConversion, Syntax(expression), Type: functionAccess.Receiver.Type is TypeParameterSymbol
                         ? functionAccess.Receiver.Type : functionBinding.Resolver.Parameters[0].Type));
-                    Add(InstanceCallKind(functionBinding.Resolver), Syntax(expression), method: functionBinding.Resolver);
+                    Add(LinearBodyMembers.InstanceCallKind(functionBinding.Resolver), Syntax(expression), method: functionBinding.Resolver);
                     return true;
                 case BoundMemberAccessExpression { Member: PropertySymbol { Name: "Length", IsStatic: false, Type.SpecialType: SpecialType.System_Int32, GetMethod.Parameters.Length: 0 } lengthProperty } length
                     when SupportedArray(length.Receiver.Type) && (lengthProperty.ContainingType?.SpecialType == SpecialType.System_Array ||
@@ -1764,7 +1706,7 @@ internal sealed class LinearMethodBody(
                     (SourceTypePlan.TryCreate(creation.Constructor.ContainingType!, out var createdType, capabilities) && !createdType!.IsStatic ||
                      capabilities?.AllowsExternalConstructors == true && (creation.Constructor.DeclaredAccessibility == Accessibility.Public || capabilities.AllowsInternalExternalSymbols && creation.Constructor.DeclaredAccessibility == Accessibility.Internal) &&
                      creation.Constructor.ContainingType is { } externalOwner && (CallableSignature.IsExternalValue(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) || CallableSignature.IsExternalReference(externalOwner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true))) &&
-                    TrySignature(creation.Constructor, out var constructorSignature) && SupportedTypeArguments(creation.Constructor) &&
+                    TrySignature(creation.Constructor, out var constructorSignature) && memberAccess.SupportsTypeArguments(creation.Constructor) &&
                     (capabilities is null || capabilities.Allows(constructorSignature)):
                     var constructorArguments = creation.Arguments.ToArray();
                     if (constructorArguments.Length != creation.Constructor.Parameters.Length) return Reject("optional/expanded constructor arguments", Syntax(expression));
@@ -1814,18 +1756,18 @@ internal sealed class LinearMethodBody(
                     instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(constantValue))); return true;
                 case BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true, Type.SpecialType: SpecialType.System_Double } constantMember } when constantMember.GetConstantValue() is double memberValue:
                     instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(memberValue))); return true;
-                case BoundFieldAccess field when SupportedField(field.Field):
+                case BoundFieldAccess field when memberAccess.SupportsField(field.Field):
                     if (!field.Field.IsStatic && !Receiver(field.Receiver, field.Field.ContainingType!, Syntax(expression))) return false;
                     instructions.Add(new(LinearInstructionKind.LoadField, Syntax(expression), Field: field.Field)); return true;
-                case BoundMemberAccessExpression { Member: FieldSymbol memberField } fieldAccess when SupportedField(memberField):
+                case BoundMemberAccessExpression { Member: FieldSymbol memberField } fieldAccess when memberAccess.SupportsField(memberField):
                     if (!memberField.IsStatic && !Receiver(fieldAccess.Receiver, memberField.ContainingType!, Syntax(expression))) return false;
                     instructions.Add(new(LinearInstructionKind.LoadField, Syntax(expression), Field: memberField)); return true;
-                case BoundPropertyAccess property when property.Property.GetMethod is { } getter && SupportedPropertyCall(getter):
+                case BoundPropertyAccess property when property.Property.GetMethod is { } getter && memberAccess.SupportsPropertyCall(getter):
                     if (!PropertyReceiver(null, getter, Syntax(expression))) return false;
-                    Add(getter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(getter), Syntax(expression), method: getter); return true;
-                case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access when memberProperty.GetMethod is { } memberGetter && SupportedPropertyCall(memberGetter):
+                    Add(getter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(getter), Syntax(expression), method: getter); return true;
+                case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access when memberProperty.GetMethod is { } memberGetter && memberAccess.SupportsPropertyCall(memberGetter):
                     if (!PropertyReceiver(access.Receiver, memberGetter, Syntax(expression))) return false;
-                    Add(memberGetter.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(memberGetter, access.Receiver), Syntax(expression), method: memberGetter); return true;
+                    Add(memberGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(memberGetter, access.Receiver), Syntax(expression), method: memberGetter); return true;
                 case BoundAsExpression safeCast when
                     capabilities?.Allows(LinearInstructionKind.TypeTest) == true &&
                     capabilities.Allows(LinearInstructionKind.ReferenceConvert) &&
@@ -1873,7 +1815,7 @@ internal sealed class LinearMethodBody(
                         return Reject("unsupported runtime typeof contract or operand", Syntax(expression));
                     Add(LinearInstructionKind.Call, Syntax(expression), method: typeOfBinding.CurrentGetter);
                     instructions.Add(new(LinearInstructionKind.LoadTypeToken, Syntax(expression), Type: typeOf.OperandType));
-                    Add(InstanceCallKind(typeOfBinding.Resolver), Syntax(expression), method: typeOfBinding.Resolver);
+                    Add(LinearBodyMembers.InstanceCallKind(typeOfBinding.Resolver), Syntax(expression), method: typeOfBinding.Resolver);
                     return true;
                 case BoundLiteralExpression { Value: System.Text.Rune scalar } when model.Compilation.Options.UseGraphemeChar:
                     return LowerGrapheme(scalar.ToString(), Syntax(expression));
@@ -1967,7 +1909,7 @@ internal sealed class LinearMethodBody(
                 case BoundConversionExpression { IsUserDefined: true, MethodSymbol: { IsStatic: true, Parameters: [{ RefKind: RefKind.None } parameter] } conversionMethod } conversion when
                     CallableSignature.SameStorageType(parameter.Type, conversion.Expression.Type) &&
                     CallableSignature.SameStorageType(conversionMethod.ReturnType, conversion.Type) &&
-                    TrySignature(conversionMethod, out var conversionSignature) && SupportedTypeArguments(conversionMethod) &&
+                    TrySignature(conversionMethod, out var conversionSignature) && memberAccess.SupportsTypeArguments(conversionMethod) &&
                     (capabilities is null || capabilities.Allows(conversionSignature)):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     Add(LinearInstructionKind.Call, Syntax(expression), method: conversionMethod);
@@ -2078,7 +2020,7 @@ internal sealed class LinearMethodBody(
                     return true;
                 case BoundBinaryExpression { Operator.MethodSymbol: { IsStatic: true } binaryMethod } binary when
                     binaryMethod.Parameters.Length == 2 && binaryMethod.Parameters.All(p => p.RefKind == RefKind.None) &&
-                    TrySignature(binaryMethod, out var binarySignature) && SupportedTypeArguments(binaryMethod) &&
+                    TrySignature(binaryMethod, out var binarySignature) && memberAccess.SupportsTypeArguments(binaryMethod) &&
                     (capabilities is null || capabilities.Allows(binarySignature)):
                     // Operator calls have the same ordered operand/early-exit
                     // contract as ordinary calls, including late async blocks.
@@ -2093,7 +2035,7 @@ internal sealed class LinearMethodBody(
                     var characterEquals = characterOwner.GetMembers("Equals").OfType<MethodSymbol>().SingleOrDefault(m =>
                         !m.IsStatic && m.Arity == 0 && m.Parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Char }] &&
                         m.ReturnType.SpecialType == SpecialType.System_Boolean);
-                    if (characterEquals is null || !SupportedInstanceCall(characterEquals) || !TryType(characterOwner, false, out var characterStorage))
+                    if (characterEquals is null || !memberAccess.SupportsInstanceCall(characterEquals) || !TryType(characterOwner, false, out var characterStorage))
                         return Reject("grapheme equality contract unavailable", Syntax(expression));
                     var characterSlot = locals.Reserve(characterStorage);
                     if (!LowerValue(characterComparison.Left)) return false;
@@ -2267,7 +2209,7 @@ internal sealed class LinearMethodBody(
                 case BoundDelegateCreationExpression creation when capabilities?.AllowsFunctionValues == true &&
                     creation.Method is { } target &&
                     (!target.IsGenericMethod || capabilities.AllowsGenericMethods) &&
-                    (target.IsStatic || target.ContainingType is { IsReferenceType: true } && SupportedInstanceCall(target) &&
+                    (target.IsStatic || target.ContainingType is { IsReferenceType: true } && memberAccess.SupportsInstanceCall(target) &&
                         (creation.Receiver is not BoundBaseExpression || !target.IsVirtual && !target.IsOverride)
                         || target.ContainingType?.TypeKind == TypeKind.Interface && capabilities.AllowsInterfaceDispatch) &&
                     (target.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericClassOwners) &&
@@ -2301,10 +2243,10 @@ internal sealed class LinearMethodBody(
                     return CompleteCallValue(call, materializeUnit);
                 case BoundInvocationExpression call when call.ExtensionReceiver is null &&
                     (call.Method.IsStatic && call.Receiver is null or BoundTypeExpression ||
-                     call.Method.MethodKind is (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator) && SupportedInstanceCall(call.Method)):
+                     call.Method.MethodKind is (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator) && memberAccess.SupportsInstanceCall(call.Method)):
                     if (!TrySignature(call.Method, out var callSignature)) return Reject("only supported value signatures and unconstrained generics (Unit only as result): " + call.Method.Name, Syntax(expression));
                     if (capabilities is not null && (!capabilities.Allows(callSignature) ||
-                        !SupportedTypeArguments(call.Method)))
+                        !memberAccess.SupportsTypeArguments(call.Method)))
                         return Reject("target does not support call signature types", Syntax(expression));
                     var arguments = call.Arguments.ToArray();
                     if (arguments.Length != call.Method.Parameters.Length) return Reject("optional/expanded arguments", Syntax(expression));
@@ -2332,7 +2274,7 @@ internal sealed class LinearMethodBody(
                                     atStatementBoundary && call.Method.IsStatic && i == 0)) return false;
                         }
                     }
-                    Add(call.Method.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(call.Method, call.Receiver), Syntax(expression), method: call.Method);
+                    Add(call.Method.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(call.Method, call.Receiver), Syntax(expression), method: call.Method);
                     return CompleteCallValue(call, materializeUnit);
                 case BoundInvocationExpression rejectedCall:
                     return Reject("invocation " + rejectedCall.Method.ToDisplayString(), Syntax(expression));
