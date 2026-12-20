@@ -13,13 +13,13 @@ internal partial class Lowerer : LoopLoweringServices {
         let assembly: SourceAssemblySymbol = owner.ContainingAssembly else {
             return body
         }
-        let context: PortableLoopContext = assembly.Services else {
+        let context: LoweringContext = assembly.Services else {
             return body
         }
         return LowerPortableLoops(owner, context, body, arrays, ranges)
     }
 
-    internal static func LowerPortableLoops(owner: MethodSymbol, context: PortableLoopContext,
+    internal static func LowerPortableLoops(owner: MethodSymbol, context: LoweringContext,
         body: BoundBlockStatement, arrays: bool, ranges: bool) -> BoundBlockStatement {
         let lowerer = Lowerer(owner, context, null)
         lowerer._lowerPortableArrays = arrays

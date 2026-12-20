@@ -11,16 +11,16 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 {
     private static int s_lowererInstanceSeed;
     private readonly Symbol _containingSymbol;
-    private readonly BoundNodeTypeProvider _types;
+    private readonly LoweringContext _context;
     private readonly ILoweringTraceSink? _loweringTrace;
     private readonly int _lowererInstanceId;
     private int _labelCounter;
     private int _tempCounter;
 
-    internal Lowerer(Symbol containingSymbol, BoundNodeTypeProvider types, ILoweringTraceSink? loweringTrace)
+    internal Lowerer(Symbol containingSymbol, LoweringContext context, ILoweringTraceSink? loweringTrace)
     {
         _containingSymbol = containingSymbol;
-        _types = types;
+        _context = context;
         _loweringTrace = loweringTrace;
         _lowererInstanceId = Interlocked.Increment(ref s_lowererInstanceSeed);
     }
@@ -36,7 +36,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
         var lowerer = CreateLowerer(containingSymbol);
         var lowered = (BoundBlockStatement)lowerer.VisitStatement(block);
-        if (lowerer.GetCompilation().Options.RuntimeDisposalContract is { UseExceptionHandling: false })
+        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
             lowered = (BoundBlockStatement)lowerer.RewriteScopeExitCleanup(lowered);
         return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
     }
@@ -69,7 +69,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
         var lowerer = CreateLowerer(containingSymbol);
         var lowered = (BoundStatement)lowerer.VisitStatement(statement);
-        if (lowerer.GetCompilation().Options.RuntimeDisposalContract is { UseExceptionHandling: false })
+        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
             lowered = (BoundStatement)lowerer.RewriteScopeExitCleanup(lowered);
         return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
     }
@@ -79,7 +79,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         expression = ConditionalCallRewriter.Rewrite(expression);
         var lowerer = CreateLowerer(containingSymbol);
         var lowered = (BoundExpression)lowerer.VisitExpression(expression)!;
-        if (lowerer.GetCompilation().Options.RuntimeDisposalContract is { UseExceptionHandling: false })
+        if (lowerer._context.DisposalContract is { UseExceptionHandling: false })
             lowered = (BoundExpression)lowerer.RewriteScopeExitCleanup(lowered);
         return BoundTreeOptimizer.Optimize(containingSymbol, lowered);
     }
@@ -112,7 +112,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
     }
 
     private Compilation GetCompilation() =>
-        _types as Compilation ?? throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
+        _context as Compilation ?? throw new InvalidOperationException("Lowering requires a source assembly containing symbol.");
 
     private static BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol? targetType, BinaryOperatorServices compilation)
     {
@@ -193,7 +193,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         return false;
     }
 
-    private ObjectCreationLowering ObjectCreation => new(this, this, GetCompilation());
+    private ObjectCreationLowering ObjectCreation => new(this, this, _context.Operators);
 
     public override BoundExpression? VisitObjectCreationExpression(BoundObjectCreationExpression node) =>
         ObjectCreation.Lower(node);
@@ -202,7 +202,7 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         CreateTempLocal(name, type, mutable);
 
     BoundExpression ObjectCreationLoweringServices.ConvertValue(BoundExpression value, TypeSymbol type) =>
-        ApplyConversionIfNeeded(value, type, GetCompilation());
+        ApplyConversionIfNeeded(value, type, _context.Operators);
 
-    TypeSymbol ObjectCreationLoweringServices.UnitType => GetCompilation().UnitTypeSymbol;
+    TypeSymbol ObjectCreationLoweringServices.UnitType => _context.UnitTypeSymbol;
 }

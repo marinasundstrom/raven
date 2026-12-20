@@ -5,21 +5,8 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class LowererLoopVisitorTests
 {
-    private sealed class Context : PortableLoopContext
-    {
-        public BinaryOperatorServices Operators { get; } = new PortableLoopLoweringContractTests.Services();
-        public bool HasIterationContract => false;
-        public ILoweringTraceSink? LoweringTrace => null;
-        public RuntimeDisposalContract? DisposalContract => null;
-        public NamedTypeSymbol UnitTypeSymbol => GetSpecialType(SpecialType.System_Unit);
-        public TypeSymbol NullTypeSymbol => throw new NotSupportedException();
-        public TypeSymbol ErrorTypeSymbol => throw new NotSupportedException();
-        public NamedTypeSymbol? GetDisposalType(string metadataName, string? assemblyName = null) => null;
-        public NamedTypeSymbol GetSpecialType(SpecialType specialType) => Operators.GetSpecialType(specialType);
-    }
-
     private readonly MethodSymbol _owner = Make<MethodSymbol>(SymbolKind.Method, "Owner");
-    private readonly Context _context = new();
+    private readonly LowererTestContext _context = new();
 
     [Theory]
     [InlineData(true)]

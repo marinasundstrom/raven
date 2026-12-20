@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+internal interface LoweringContext : UseLoweringServices {
+    val Operators: BinaryOperatorServices { get; }
+
+    val HasIterationContract: bool { get; }
+
+    val HasPropagationContract: bool { get; }
+
+    val LoweringTrace: ILoweringTraceSink? { get; }
+
+    func GetLockMethods() -> LockMethods?
+}
+
+internal partial class Lowerer : BlockLoweringServices, ScopeExitServices, ObjectCreationLoweringServices {
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
+        return BlockLowering(self, self).Lower(node, ObjectCreation,
+            UseDeclarationLowering(_context, DisposalMode()),
+            usesPropagationContract: _context.HasPropagationContract,
+            useExceptionHandling: _context.DisposalContract is not { UseExceptionHandling: false })
+    }
+
+    private func DisposalMode() -> UseDisposalMode {
+        return if _containingSymbol is MethodSymbol { IsAsync: true } {
+            UseDisposalMode.Blocking
+        } else {
+            UseDisposalMode.Synchronous
+        }
+    }
+
+    func BlockLoweringServices.CreateBranchLabel(prefix: string) -> LabelSymbol => CreateLabel(prefix)
+
+    override func VisitIfStatement(node: BoundIfStatement) -> BoundNode? => BlockLowering(self, self).LowerIf(node)
+
+    // Run after propagation and structural control flow, before optimization erases scopes.
+    private func RewriteScopeExitCleanup(body: BoundNode) -> BoundNode => ScopeExitCleanupRewriter.Rewrite(self, body)
+
+    func ScopeExitServices.CreateTemporary(name: string, type: TypeSymbol) -> LocalSymbol =>
+        CreateTempLocal(name, type, isMutable: false)
+
+    func ScopeExitServices.CreateSkipLabel() -> LabelSymbol => CreateLabel("useSkipCleanup")
+
+    func ScopeExitServices.LowerCleanup(resource: BoundVariableDeclarator) -> BoundStatement? {
+        let cleanup: BoundStatement = UseDeclarationLowering(_context, DisposalMode()).Cleanup(resource) else {
+            return null
+        }
+        return VisitStatement(cleanup)
+    }
+
+    private val ObjectCreation: ObjectCreationLowering => ObjectCreationLowering(self, self, _context.Operators)
+
+    override func VisitObjectCreationExpression(node: BoundObjectCreationExpression) -> BoundNode? => ObjectCreation.Lower(node)
+
+    func ObjectCreationLoweringServices.Temporary(name: string, type: TypeSymbol, mutable: bool) -> LocalSymbol =>
+        CreateTempLocal(name, type, mutable)
+
+    func ObjectCreationLoweringServices.ConvertValue(value: BoundExpression, type: TypeSymbol) -> BoundExpression =>
+        ApplyConversionIfNeeded(value, type, _context.Operators)
+
+    val ObjectCreationLoweringServices.UnitType: TypeSymbol => _context.UnitTypeSymbol
+
+    override func VisitWithExpression(node: BoundWithExpression) -> BoundNode? =>
+        WithExpressionLowering(self, self, _context.ErrorTypeSymbol).Lower(node)
+
+    override func VisitLockStatement(node: BoundLockStatement) -> BoundNode? {
+        // Binding reports an unsupported monitor contract at the lock expression.
+        let methods: LockMethods = _context.GetLockMethods() else {
+            return node
+        }
+        return LockLowering(self, self).Lower(node, methods)
+    }
+}

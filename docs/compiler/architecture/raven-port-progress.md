@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Block, propagation and resource lowering visitors (2026-12-20)
+
+Port block and conditional statement dispatch, scope-exit cleanup services,
+object creation, with expressions, locks, propagation and assignment handling.
+Generalize PortableLoopContext to LoweringContext so these paths use the
+same operator, type and runtime services without downcasting to Compilation.
+Reuse immutable indexer captures before appending the assignment. The Raven
+host still needs to supply the context and run cleanup at its entry points.
+
+On .NET 11, 7,120 C# parity cases and 213 focused tests passed. Two isolated
+Raven builds passed IL verification. The visitor ran 209 shared tests against
+the earlier Raven snapshot with current loop helpers. A second build used
+current C# bound nodes and the Raven visitor, block, lock, with and object
+creation implementations for 116 tests including compound initializers.
+Both probes renamed superseded types in temporary reference copies.
+These overlapping runs do not establish full self-hosting or neoCLR execution.
+
 ## Loop visitor and portable expansion (2026-12-20)
 
 Port the loop overrides, late portable visitor, receiver conversion and

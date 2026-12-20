@@ -270,8 +270,9 @@ still identifies the original parameter and source location.
 ## Lowering visitor
 
 Each lowering visitor owns its label and temporary counters. The source
-compilation supplies canonical unit, null and error types through
-`BoundNodeTypeProvider`. Calls and patterns use that provider directly.
+compilation supplies `LoweringContext`, which extends `UseLoweringServices`
+and provides canonical unit, null and error types through `BoundNodeTypeProvider`.
+Calls and patterns use those types directly.
 The ordinary visitor receives the configured trace sink. Late portable loop
 planning uses the same types with tracing disabled and skips owners without
 a source assembly.
@@ -282,6 +283,20 @@ dictionary entry, for example, applies the same conditional-call rules as
 a standalone expression. Other C# lowering paths still need the compilation
 for conversions, runtime contracts and synthesized members.
 
+### Blocks and resource cleanup
+
+The visitor uses the context’s operator services for initializer conversions
+and propagation. Captured indexer inputs execute once in source order before
+the assignment. A propagating local assignment keeps the failure return
+outside the write. Lock lowering uses the target’s monitor methods and
+preserves the original node when binding has already reported missing methods.
+
+Block lowering consults the runtime disposal contract. With exception
+handling enabled, a `use` declaration can require cleanup even if its
+initializer is unchanged. With exception handling disabled, scope-exit
+cleanup runs after control-flow lowering and before optimization. Both
+paths preserve the block’s scope flag.
+
 ### Loop control and portable planning
 
 The loop visitor tracks the innermost transfer targets and restores them
@@ -290,7 +305,7 @@ after visiting each body. A retained `for` handles its own unlabelled
 Expression transfers in a retained loop become statement transfers inside
 a block expression so the emitter can resolve the loop labels.
 
-`PortableLoopContext` supplies the operator, disposal, iteration and trace
+`LoweringContext` supplies the operator, disposal, iteration and trace
 services for loop expansion. Ordinary .NET lowering retains array and range
 loops. The portable planner expands supported forms only when enabled and
 leaves nested functions for their own pass. Disposable enumerators need

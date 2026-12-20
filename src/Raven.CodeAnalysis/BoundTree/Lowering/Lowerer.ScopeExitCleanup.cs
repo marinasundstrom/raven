@@ -13,7 +13,7 @@ internal sealed partial class Lowerer : ScopeExitServices
 
     BoundStatement? ScopeExitServices.LowerCleanup(BoundVariableDeclarator resource)
     {
-        var cleanup = new UseDeclarationLowering(GetCompilation(), DisposalMode()).Cleanup(resource);
+        var cleanup = new UseDeclarationLowering(_context, DisposalMode()).Cleanup(resource);
         return cleanup is null ? null : (BoundStatement)VisitStatement(cleanup)!;
     }
 }

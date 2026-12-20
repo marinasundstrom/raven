@@ -9,13 +9,13 @@ internal sealed partial class Lowerer : LoopLoweringServices
 
     internal static BoundBlockStatement LowerPortableLoops(MethodSymbol owner, BoundBlockStatement body, bool arrays, bool ranges)
     {
-        if (owner.ContainingAssembly is not Symbols.SourceAssemblySymbol { Services: PortableLoopContext context })
+        if (owner.ContainingAssembly is not Symbols.SourceAssemblySymbol { Services: LoweringContext context })
             return body;
 
         return LowerPortableLoops(owner, context, body, arrays, ranges);
     }
 
-    internal static BoundBlockStatement LowerPortableLoops(MethodSymbol owner, PortableLoopContext context,
+    internal static BoundBlockStatement LowerPortableLoops(MethodSymbol owner, LoweringContext context,
         BoundBlockStatement body, bool arrays, bool ranges)
     {
         var lowerer = new Lowerer(owner, context, null) { _lowerPortableArrays = arrays, _lowerPortableRanges = ranges };

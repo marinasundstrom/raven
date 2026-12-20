@@ -6,18 +6,89 @@ using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 namespace Raven.CodeAnalysis.Tests.BoundTree;
 
+internal sealed class LowererTestContext : LoweringContext
+{
+    public BinaryOperatorServices Operators { get; } = new PortableLoopLoweringContractTests.Services();
+    public bool HasIterationContract => false;
+    public bool HasPropagationContract => false;
+    public ILoweringTraceSink? LoweringTrace => null;
+    public RuntimeDisposalContract? DisposalContract { get; init; }
+    public NamedTypeSymbol UnitTypeSymbol => GetSpecialType(SpecialType.System_Unit);
+    public TypeSymbol NullTypeSymbol { get; } = Make<TypeSymbol>(SymbolKind.Type, "null", TypeKind.Null);
+    public TypeSymbol ErrorTypeSymbol { get; } = Named("Core", "Error");
+    public NamedTypeSymbol? GetDisposalType(string metadataName, string? assemblyName = null) => null;
+    public NamedTypeSymbol GetSpecialType(SpecialType specialType) => Operators.GetSpecialType(specialType);
+    public Targets.LockMethods? GetLockMethods() => null;
+}
+
 [Trait("Target", "Shared")]
 public sealed class LowererVisitorTests
 {
-    private sealed class Types : BoundNodeTypeProvider
+    private readonly LowererTestContext _types = new();
+    private readonly MethodSymbol _owner = Make<MethodSymbol>(SymbolKind.Method, "Owner");
+
+    public LowererVisitorTests() => Set(_owner, "get_IsAsync", false);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BlockRoutesPinnedCleanupAccordingToRuntimeContract(bool exceptionHandling)
     {
-        public NamedTypeSymbol UnitTypeSymbol { get; } = Named("Core", "Unit");
-        public TypeSymbol NullTypeSymbol { get; } = Make<TypeSymbol>(SymbolKind.Type, "null", TypeKind.Null);
-        public TypeSymbol ErrorTypeSymbol { get; } = Named("Core", "Error");
+        var context = new LowererTestContext
+        {
+            DisposalContract = new RuntimeDisposalContract("Core", "IDisposable", exceptionHandling)
+        };
+        var local = Make<LocalSymbol>(SymbolKind.Local, "pin");
+        var type = Named("Core", "System.Object");
+        Set(type, "get_SpecialType", SpecialType.System_Object);
+        Set(local, "get_Type", type);
+        Set(local, "get_IsMutable", false);
+        Set(local, "get_IsConst", false);
+        Set(local, "get_Locations", ImmutableArray<Location>.Empty);
+        Set(local, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
+        var item = new BoundVariableDeclarator(local, null, fixedPinnedLocal: local);
+        var block = new BoundBlockStatement([new BoundLocalDeclarationStatement([item], true)], [local], false);
+
+        var visitor = new Lowerer(_owner, context, null);
+        var output = Assert.IsType<BoundBlockStatement>(visitor.VisitStatement(block));
+        Assert.False(output.IntroduceILScope);
+        if (exceptionHandling)
+            Assert.Empty(output.LocalsToDispose);
+        else
+            Assert.Same(local, Assert.Single(output.LocalsToDispose));
     }
 
-    private readonly Types _types = new();
-    private readonly MethodSymbol _owner = Make<MethodSymbol>(SymbolKind.Method, "Owner");
+    [Fact]
+    public void IndexerStatementPreservesCaptureOrderAndWritesOnce()
+    {
+        var visitor = new Lowerer(_owner, _types, null);
+        var type = Named("App", "Value");
+        var indexer = Make<PropertySymbol>(SymbolKind.Property, "Item");
+        Set(indexer, "get_Type", type);
+        var value = new BoundDefaultValueExpression(type);
+        var first = new BoundUnitExpression(_types.UnitTypeSymbol);
+        var second = new BoundUnitExpression(_types.UnitTypeSymbol);
+        var access = new BoundIndexerAccessExpression(value, [], indexer,
+            [new BoundExpressionStatement(first), new BoundExpressionStatement(second)]);
+        var input = new BoundAssignmentStatement(new BoundIndexerAssignmentExpression(access, value, _types.UnitTypeSymbol));
+
+        var block = Assert.IsType<BoundBlockStatement>(visitor.VisitStatement(input));
+        var statements = block.Statements.ToArray();
+        Assert.Equal(3, statements.Length);
+        Assert.Same(first, Assert.IsType<BoundExpressionStatement>(statements[0]).Expression);
+        Assert.Same(second, Assert.IsType<BoundExpressionStatement>(statements[1]).Expression);
+        var write = Assert.IsType<BoundIndexerAssignmentExpression>(Assert.IsType<BoundAssignmentStatement>(statements[2]).Expression);
+        Assert.Empty(write.Left.Captures);
+        Assert.Same(value, write.Right);
+    }
+
+    [Fact]
+    public void MissingMonitorContractKeepsBindingErrorNode()
+    {
+        var visitor = new Lowerer(_owner, _types, null);
+        var node = new BoundLockStatement(new BoundUnitExpression(_types.UnitTypeSymbol), new BoundBlockStatement([]));
+        Assert.Same(node, visitor.VisitStatement(node));
+    }
 
     [Theory]
     [InlineData(true)]

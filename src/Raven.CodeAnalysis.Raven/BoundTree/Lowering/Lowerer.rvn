@@ -8,7 +8,7 @@ internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
 
     private readonly field _containingSymbol: Symbol
 
-    private readonly field _types: BoundNodeTypeProvider
+    private readonly field _context: LoweringContext
 
     private readonly field _loweringTrace: ILoweringTraceSink?
 
@@ -18,9 +18,9 @@ internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
 
     private field _tempCounter: int
 
-    internal init(containingSymbol: Symbol, types: BoundNodeTypeProvider, loweringTrace: ILoweringTraceSink?) {
+    internal init(containingSymbol: Symbol, context: LoweringContext, loweringTrace: ILoweringTraceSink?) {
         _containingSymbol = containingSymbol
-        _types = types
+        _context = context
         _loweringTrace = loweringTrace
         _lowererInstanceId = Interlocked.Increment(ref s_lowererInstanceSeed)
     }
@@ -46,7 +46,7 @@ internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
         DictionaryLowering(self).Lower(node, visitSymbols: true)
 
     override func VisitIsPatternExpression(node: BoundIsPatternExpression) -> BoundNode? =>
-        PatternLowering(self, _types.NullTypeSymbol).RewriteIs(node)
+        PatternLowering(self, _context.NullTypeSymbol).RewriteIs(node)
 
     override func VisitUnionCaseExpression(node: BoundUnionCaseExpression) -> BoundNode? =>
         UnionLowering.CreateCase(node, self)
@@ -69,9 +69,9 @@ internal partial class Lowerer : BoundTreeRewriter, InvocationLoweringServices {
     override func VisitInvocationExpression(node: BoundInvocationExpression) -> BoundNode? =>
         InvocationLowering(self, self).Lower(node)
 
-    val InvocationLoweringServices.UnitType: TypeSymbol => _types.UnitTypeSymbol
+    val InvocationLoweringServices.UnitType: TypeSymbol => _context.UnitTypeSymbol
 
-    val InvocationLoweringServices.ErrorType: TypeSymbol => _types.ErrorTypeSymbol
+    val InvocationLoweringServices.ErrorType: TypeSymbol => _context.ErrorTypeSymbol
 
     val InvocationLoweringServices.Owner: Symbol => _containingSymbol
 

@@ -2,16 +2,8 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Symbols.*
 
-internal interface PortableLoopContext : UseLoweringServices {
-    val Operators: BinaryOperatorServices { get; }
-
-    val HasIterationContract: bool { get; }
-
-    val LoweringTrace: ILoweringTraceSink? { get; }
-}
-
 internal partial class Lowerer : PortableLoopLoweringServices {
-    private val PortableLoops: PortableLoopLowering => PortableLoopLowering(self, ((PortableLoopContext)_types).Operators)
+    private val PortableLoops: PortableLoopLowering => PortableLoopLowering(self, _context.Operators)
 
     func PortableLoopLoweringServices.Temporary(name: string, type: TypeSymbol, mutable: bool) -> LocalSymbol =>
         CreateTempLocal(name, type, mutable)
@@ -24,7 +16,7 @@ internal partial class Lowerer : PortableLoopLoweringServices {
         Loops.VisitBody(body, end, next)
 
     func PortableLoopLoweringServices.ConvertReceiver(receiver: BoundExpression, type: TypeSymbol) -> BoundExpression =>
-        ApplyConversionIfNeeded(receiver, type, ((PortableLoopContext)_types).Operators)
+        ApplyConversionIfNeeded(receiver, type, _context.Operators)
 
     private static func ApplyConversionIfNeeded(expression: BoundExpression, targetType: TypeSymbol?,
         compilation: BinaryOperatorServices) -> BoundExpression {
@@ -44,16 +36,13 @@ internal partial class Lowerer : PortableLoopLoweringServices {
     }
 
     private func CanLowerPortableFor(node: BoundForStatement) -> bool {
-        let context: PortableLoopContext = _types else {
-            return false
-        }
         return node.Iteration.Kind match {
             ForIterationKind.Array => _lowerPortableArrays && PortableLoopLowering.SupportsArray(node)
             ForIterationKind.Range => _lowerPortableRanges && PortableLoopLowering.SupportsRange(node)
             // Materialize the iterator before scope-exit cleanup so enclosing use scopes retain their order.
-            ForIterationKind.Generic => context.DisposalContract is { UseExceptionHandling: false } &&
-                context.HasIterationContract && PortableLoopLowering.SupportsEnumeration(node) &&
-                UseDisposalUtilities.SupportsUseDisposal(context, node.Iteration.GetEnumeratorMethod!.ReturnType, preferAsync: false)
+            ForIterationKind.Generic => _context.DisposalContract is { UseExceptionHandling: false } &&
+                _context.HasIterationContract && PortableLoopLowering.SupportsEnumeration(node) &&
+                UseDisposalUtilities.SupportsUseDisposal(_context, node.Iteration.GetEnumeratorMethod!.ReturnType, preferAsync: false)
             _ => false
         }
     }
@@ -71,7 +60,7 @@ internal partial class Lowerer : PortableLoopLoweringServices {
         let assembly: SourceAssemblySymbol = owner.ContainingAssembly else {
             return false
         }
-        let context: PortableLoopContext = assembly.Services else {
+        let context: LoweringContext = assembly.Services else {
             return false
         }
         if !PortableLoopLowering.SupportsEnumeration(node) {

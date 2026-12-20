@@ -1,6 +1,4 @@
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
+using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis;
 
@@ -13,45 +11,44 @@ internal sealed partial class Lowerer : PropagationInitializerServices
             return node;
 
         lowering.Statements.Add(new BoundExpressionStatement(lowering.SuccessExpression));
-        return new BoundBlockExpression(lowering.Statements, GetCompilation().UnitTypeSymbol);
+        return new BoundBlockExpression(lowering.Statements, _context.UnitTypeSymbol);
     }
 
     public override BoundNode? VisitAssignmentStatement(BoundAssignmentStatement node)
     {
-        if (node.Expression is BoundIndexerAssignmentExpression { Left: { } access } indexer && access.Captures.Any())
+        switch (node.Expression)
         {
-            var target = new BoundIndexerAccessExpression(access.Receiver, access.Arguments, access.Indexer);
-            var indexerAssignment = new BoundIndexerAssignmentExpression(target, indexer.Right, indexer.UnitType);
-            return VisitStatement(new BoundBlockStatement(access.Captures.Append(new BoundAssignmentStatement(indexerAssignment))));
-        }
+            case BoundIndexerAssignmentExpression indexer:
+                var access = indexer.Left;
+                var captures = access.Captures.ToImmutableArray();
+                if (captures.IsEmpty)
+                    break;
 
-        // A local target has no receiver or index evaluation to preserve before
-        // the right-hand side. Keep residual returns outside its assignment.
-        if (node.Expression is BoundLocalAssignmentExpression assignment
-            && RewritePropagatingInitializer(assignment.Right) is { } lowering)
-        {
-            lowering.Statements.Add(new BoundAssignmentStatement(
-                new BoundLocalAssignmentExpression(assignment.Local, assignment.Left,
-                    lowering.SuccessExpression, assignment.UnitType)));
-            return new BoundBlockStatement(lowering.Statements);
+                var target = new BoundIndexerAccessExpression(access.Receiver, access.Arguments, access.Indexer);
+                var write = new BoundIndexerAssignmentExpression(target, indexer.Right, indexer.UnitType);
+                return VisitStatement(new BoundBlockStatement(captures.Add(new BoundAssignmentStatement(write))));
+
+            // A local target has no receiver or index to evaluate before the right-hand side.
+            case BoundLocalAssignmentExpression assignment
+                when new PropagationInitializers(this, this).Rewrite(assignment.Right) is { } lowering:
+                lowering.Statements.Add(new BoundAssignmentStatement(
+                    new BoundLocalAssignmentExpression(assignment.Local, assignment.LocalAccess,
+                        lowering.SuccessExpression, assignment.UnitType)));
+                return new BoundBlockStatement(lowering.Statements);
         }
 
         return base.VisitAssignmentStatement(node);
     }
 
-    private PropagateLowering? RewritePropagatingInitializer(BoundExpression? expression)
-        => new PropagationInitializers(this, this).Rewrite(expression);
-
-    TypeSymbol PropagationInitializerServices.UnitType => GetCompilation().UnitTypeSymbol;
+    TypeSymbol PropagationInitializerServices.UnitType => _context.UnitTypeSymbol;
 
     PropagateLowering? PropagationInitializerServices.RewritePropagation(BoundPropagateExpression node)
         => RewritePropagateExpression(node);
 
     private PropagateLowering? RewritePropagateExpression(BoundPropagateExpression propagate)
     {
-        var compilation = GetCompilation();
-        return new PropagationRewriter(this, this, compilation.GetSpecialType(SpecialType.System_Unit),
-            compilation.GetSpecialType(SpecialType.System_Exception), compilation.Options.RuntimePropagationContract is null)
+        return new PropagationRewriter(this, this, _context.GetSpecialType(SpecialType.System_Unit),
+            _context.GetSpecialType(SpecialType.System_Exception), !_context.HasPropagationContract)
             .Rewrite(propagate);
     }
 
@@ -59,8 +56,8 @@ internal sealed partial class Lowerer : PropagationInitializerServices
         => CreateTempLocal(name, type, isMutable);
 
     Conversion PropagationServices.Classify(TypeSymbol source, TypeSymbol target, bool includeUserDefined)
-        => GetCompilation().ClassifyConversion(source, target, includeUserDefined);
+        => _context.Operators.ClassifyConversion(source, target, includeUserDefined);
 
     BoundExpression PropagationServices.ConvertIfNeeded(BoundExpression expression, TypeSymbol target)
-        => ApplyConversionIfNeeded(expression, target, GetCompilation());
+        => ApplyConversionIfNeeded(expression, target, _context.Operators);
 }
