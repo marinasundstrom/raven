@@ -106,29 +106,12 @@ public partial class SemanticModel
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            SyntaxNode? fragment = region.Kind switch
-            {
-                MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan),
-                MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan),
-                MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan),
-                _ => null
-            };
+            var fragment = ParseMacroFragment(context, region);
             if (fragment is null)
                 continue;
 
             var binder = new MacroFragmentBinder(parentBinder, region.Locals, visibleSymbols, SyntaxTree);
-            switch (fragment)
-            {
-                case ExpressionSyntax fragmentExpression when region.TargetType is { } targetType:
-                    binder.BindExpressionWithTargetTypeForSemanticQuery(fragmentExpression, targetType);
-                    break;
-                case ExpressionSyntax fragmentExpression:
-                    binder.BindExpression(fragmentExpression);
-                    break;
-                case StatementSyntax fragmentStatement:
-                    binder.BindStatement(fragmentStatement);
-                    break;
-            }
+            binder.BindFragment(fragment, region.TargetType);
 
             annotations.AddRange(binder.GetInferredTypeAnnotations());
         }
@@ -183,29 +166,12 @@ public partial class SemanticModel
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            SyntaxNode? fragment = region.Kind switch
-            {
-                MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan),
-                MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan),
-                MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan),
-                _ => null
-            };
+            var fragment = ParseMacroFragment(context, region);
             if (fragment is null)
                 continue;
 
             var binder = new MacroFragmentBinder(parentBinder, region.Locals, visibleSymbols, SyntaxTree);
-            switch (fragment)
-            {
-                case ExpressionSyntax fragmentExpression when region.TargetType is { } targetType:
-                    binder.BindExpressionWithTargetTypeForSemanticQuery(fragmentExpression, targetType);
-                    break;
-                case ExpressionSyntax fragmentExpression:
-                    binder.BindExpression(fragmentExpression);
-                    break;
-                case StatementSyntax fragmentStatement:
-                    binder.BindStatement(fragmentStatement);
-                    break;
-            }
+            binder.BindFragment(fragment, region.TargetType);
 
             var classification = SemanticClassifier.Classify(fragment, this, allowBinding: false);
             foreach (var pair in classification.Tokens)
@@ -285,13 +251,7 @@ public partial class SemanticModel
         var region = snapshot.FindFragmentRegion(position);
         if (region is not null && nestingDepth < MaxMacroFragmentNestingDepth)
         {
-            SyntaxNode? fragment = region.Kind switch
-            {
-                MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan),
-                MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan),
-                MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan),
-                _ => null
-            };
+            var fragment = ParseMacroFragment(context, region);
             if (fragment is not null)
             {
                 var searchPosition = Math.Clamp(position, fragment.FullSpan.Start, fragment.FullSpan.End);
@@ -332,39 +292,16 @@ public partial class SemanticModel
         cancellationToken.ThrowIfCancellationRequested();
 
         var context = CreateTokenTreeMacroContext(syntax, cancellationToken);
-        SyntaxNode fragment;
-        switch (region.Kind)
-        {
-            case MacroFragmentKind.Expression:
-                fragment = context.ParseExpression(region.BodyRelativeSpan);
-                break;
-            case MacroFragmentKind.Statement:
-                fragment = context.ParseStatement(region.BodyRelativeSpan);
-                break;
-            case MacroFragmentKind.Block:
-                fragment = context.ParseBlock(region.BodyRelativeSpan);
-                break;
-            default:
-                return null;
-        }
+        var fragment = ParseMacroFragment(context, region);
+        if (fragment is null)
+            return null;
 
         var binder = new MacroFragmentBinder(
             parentBinder,
             region.Locals,
             visibleSymbols,
             SyntaxTree);
-        switch (fragment)
-        {
-            case ExpressionSyntax fragmentExpression:
-                if (region.TargetType is { } targetType)
-                    binder.BindExpressionWithTargetTypeForSemanticQuery(fragmentExpression, targetType);
-                else
-                    binder.BindExpression(fragmentExpression);
-                break;
-            case StatementSyntax fragmentStatement:
-                binder.BindStatement(fragmentStatement);
-                break;
-        }
+        binder.BindFragment(fragment, region.TargetType);
 
         var searchPosition = Math.Clamp(position, fragment.FullSpan.Start, fragment.FullSpan.End);
         if (searchPosition == fragment.FullSpan.End && searchPosition > fragment.FullSpan.Start)
@@ -535,6 +472,15 @@ public partial class SemanticModel
 
         return best;
     }
+
+    private static SyntaxNode? ParseMacroFragment(TokenTreeMacroContext context, MacroFragmentRegion region)
+        => region.Kind switch
+        {
+            MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan),
+            MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan),
+            MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan),
+            _ => null
+        };
 
     private TokenTreeMacroContext CreateTokenTreeMacroContext(
         SyntaxNode syntax,

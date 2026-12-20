@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro fragment classifications and inferred types (2026-12-20)
+
+Ported all three carrier overloads for each query plus context creation
+and region parsing. Token lookup, semantic queries, annotations and
+classification now share one region parser in C#. The binder handles
+target-typed expressions, other expressions and statements in both
+sources. Raven uses an explicit `if let` capture for the nullable target
+because a null test alone does not narrow storage by default.
+
+All 135 focused .NET tests passed on the baseline, the revised C# compiler
+and a temporary host routing 24 semantic-model methods and the fragment
+binder through Raven. Coverage included markup, query and member tooling.
+Both the hybrid assembly and a separate build with the Raven visible-symbol
+record passed IL verification. All 7,426 C# parity tests passed. Nested
+position queries and the underlying block binder still use C# in this host.
+
 ## Port the macro fragment binder (2026-12-20)
 
 Ported the fragment binder and its visible-symbol record. Both versions

@@ -99,6 +99,22 @@ internal sealed class MacroFragmentBinder : BlockBinder
         }
     }
 
+    internal void BindFragment(SyntaxNode fragment, TypeSymbol? targetType)
+    {
+        switch (fragment)
+        {
+            case ExpressionSyntax expression when targetType is not null:
+                BindExpressionWithTargetTypeForSemanticQuery(expression, targetType);
+                break;
+            case ExpressionSyntax expression:
+                BindExpression(expression);
+                break;
+            case StatementSyntax statement:
+                BindStatement(statement);
+                break;
+        }
+    }
+
     public override BoundBlockStatement BindBlockStatement(BlockStatementSyntax block)
     {
         if (TryGetCachedBoundNode(block) is BoundBlockStatement cached)

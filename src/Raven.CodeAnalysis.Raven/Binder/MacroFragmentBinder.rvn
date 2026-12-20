@@ -82,6 +82,22 @@ internal class MacroFragmentBinder : BlockBinder {
         }
     }
 
+    internal func BindFragment(fragment: SyntaxNode, targetType: TypeSymbol?) {
+        match fragment {
+            ExpressionSyntax expression => {
+                if let target: TypeSymbol = targetType {
+                    BindExpressionWithTargetTypeForSemanticQuery(expression, target)
+                } else {
+                    BindExpression(expression)
+                }
+            }
+            StatementSyntax statement => {
+                BindStatement(statement)
+            }
+            _ => ()
+        }
+    }
+
     override func BindBlockStatement(block: BlockStatementSyntax) -> BoundBlockStatement {
         if let cached: BoundBlockStatement = TryGetCachedBoundNode(block) {
             // Replay cached statements to restore the position-sensitive

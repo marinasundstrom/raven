@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func GetMacroFragmentInferredTypeAnnotations(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentInferredTypeAnnotation> =>
+        GetMacroFragmentInferredTypeAnnotationsCore(expression, cancellationToken)
+
+    func GetMacroFragmentInferredTypeAnnotations(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentInferredTypeAnnotation> =>
+        GetMacroFragmentInferredTypeAnnotationsCore(declaration, cancellationToken)
+
+    func GetMacroFragmentInferredTypeAnnotations(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentInferredTypeAnnotation> =>
+        GetMacroFragmentInferredTypeAnnotationsCore(member, cancellationToken)
+
+    private func GetMacroFragmentInferredTypeAnnotationsCore(syntax: SyntaxNode,
+        cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentInferredTypeAnnotation> {
+        ValidateMacroInvocationSyntax(syntax)
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        let regions = GetMacroInputSnapshotCore(syntax, cancellationToken).FragmentRegions
+        if regions.IsDefaultOrEmpty {
+            return ImmutableArray<MacroFragmentInferredTypeAnnotation>.Empty
+        }
+
+        let annotations = ImmutableArray.CreateBuilder<MacroFragmentInferredTypeAnnotation>()
+        let context = CreateTokenTreeMacroContext(syntax, cancellationToken)
+        let parentBinder = GetBinder(syntax)
+        let visibleSymbols = MacroFragmentBinder.CreateVisibleSymbols(GetVisibleValueSymbols(syntax, allowBindingFallback: true))
+
+        for region in regions {
+            cancellationToken.ThrowIfCancellationRequested()
+            let fragment: SyntaxNode = ParseMacroFragment(context, region) else {
+                continue
+            }
+
+            let binder = MacroFragmentBinder(parentBinder, region.Locals, visibleSymbols, SyntaxTree)
+            binder.BindFragment(fragment, region.TargetType)
+
+            annotations.AddRange(binder.GetInferredTypeAnnotations())
+        }
+
+        return annotations.ToImmutable()
+    }
+
+    func GetMacroFragmentClassifications(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> SemanticClassificationResult =>
+        GetMacroFragmentClassificationsCore(expression, cancellationToken)
+
+    func GetMacroFragmentClassifications(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> SemanticClassificationResult =>
+        GetMacroFragmentClassificationsCore(declaration, cancellationToken)
+
+    func GetMacroFragmentClassifications(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> SemanticClassificationResult =>
+        GetMacroFragmentClassificationsCore(member, cancellationToken)
+
+    private func GetMacroFragmentClassificationsCore(syntax: SyntaxNode,
+        cancellationToken: CancellationToken) -> SemanticClassificationResult {
+        ValidateMacroInvocationSyntax(syntax)
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        let regions = GetMacroInputSnapshotCore(syntax, cancellationToken).FragmentRegions
+        if regions.IsDefaultOrEmpty {
+            return SemanticClassificationResult([], [])
+        }
+
+        let tokenMap = Dictionary<SyntaxToken, SemanticClassification>()
+        let triviaMap = Dictionary<SyntaxTrivia, SemanticClassification>()
+        let context = CreateTokenTreeMacroContext(syntax, cancellationToken)
+        let parentBinder = GetBinder(syntax)
+        let visibleSymbols = MacroFragmentBinder.CreateVisibleSymbols(GetVisibleValueSymbols(syntax, allowBindingFallback: true))
+
+        for region in regions {
+            cancellationToken.ThrowIfCancellationRequested()
+            let fragment: SyntaxNode = ParseMacroFragment(context, region) else {
+                continue
+            }
+
+            let binder = MacroFragmentBinder(parentBinder, region.Locals, visibleSymbols, SyntaxTree)
+            binder.BindFragment(fragment, region.TargetType)
+
+            let classification = SemanticClassifier.Classify(fragment, self, allowBinding: false)
+            for pair in classification.Tokens {
+                tokenMap[pair.Key] = pair.Value
+            }
+            for token in fragment.DescendantTokens() {
+                if !tokenMap.ContainsKey(token) && SyntaxFacts.IsOverloadableOperatorToken(token.Kind) {
+                    tokenMap[token] = SemanticClassification.Operator
+                }
+            }
+            for pair in classification.Trivia {
+                triviaMap[pair.Key] = pair.Value
+            }
+        }
+
+        return SemanticClassificationResult(tokenMap, triviaMap)
+    }
+
+    private static func ParseMacroFragment(context: TokenTreeMacroContext, region: MacroFragmentRegion) -> SyntaxNode? =>
+        region.Kind match {
+            MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan)
+            MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan)
+            MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan)
+            _ => null
+        }
+
+    private func CreateTokenTreeMacroContext(syntax: SyntaxNode, cancellationToken: CancellationToken) -> TokenTreeMacroContext =>
+        syntax match {
+            FreestandingMacroExpressionSyntax expression => TokenTreeMacroContext(Compilation, self, expression, cancellationToken)
+            FreestandingMacroMemberDeclarationSyntax member => TokenTreeMacroContext(Compilation, self, member, cancellationToken)
+            FreestandingMacroDeclarationSyntax declaration => TokenTreeMacroContext(Compilation, self, declaration, cancellationToken)
+            _ => throw ArgumentException("Syntax is not a supported token-tree macro carrier.", nameof(syntax))
+        }
+}
