@@ -42,6 +42,14 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `TypeMemberBinder.BindPropertyDeclaration` looks up same-name members
+  for declaration reuse and again for duplicate diagnostics. Measure the cost
+  on partial types with generated properties. The first lookup can merge
+  declarations and registering the property can change the member set.
+  Only reuse candidates if those mutations and recursive binding preserve
+  duplicate detection. Check `ExplicitPropertyIdentityTests`,
+  `PartialPropertyTests` and `PropertyOverrideChainQueryOrderTests`.
+
 - `TypeMemberBinder.FindInheritedMethod` asks the semantic model to admit
   a matching member before inspecting each base type. Profile how often
   `TryEnsureSourceTypeMemberSignatureDeclared` scans both value members

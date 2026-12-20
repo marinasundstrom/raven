@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed async extension getters incorrectly reporting `RAV2704` for valid
+  task-like property types. The compiler now checks the declared return type.
+
 - Fixed shorthand property overrides bypassing checks for missing, nonvirtual
   or final accessors. The semantic model now links implicit overrides to their
   base accessors and preserves shorthand interface accessor identity on rebind.

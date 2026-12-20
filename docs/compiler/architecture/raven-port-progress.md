@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the property declaration binder and validate async extension getters (2026-12-20)
+
+The C# and Raven binders share one accessor path for arrow getters,
+accessor lists and extension properties. Bind the receiver and property
+type against each accessor's own type parameters. Reuse that receiver for
+accessibility checks and construct the short parameter lists directly.
+The arrow remains the body binder key. Async validation now checks the
+declared task-like type instead of the extension marker's object type.
+
+The 302 baseline cases passed. The new .NET async getter case reproduced
+RAV2704 before the fix. Generic array receiver tests verify parameter
+identity on arrow getters and separate getter and setter signatures.
+The .NET 11 C# and hybrid hosts passed identical sets of 322 focused and
+7,449 parity cases. The hybrid host routed BindPropertyDeclaration through
+the IL-verified Raven implementation. These tests cover .NET execution
+and neoCLR symbol contracts. No native neoCLR execution or self-build
+was performed.
+
 ## Reconcile neoCLR string map binding through bf1b51bb3 (2026-12-20)
 
 Published port 8134619bd carries main's target-typed string map behavior

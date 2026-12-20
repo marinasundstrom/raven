@@ -198,6 +198,11 @@ extensions, mirroring the method rules. Extension properties are accessor-only:
 they cannot declare backing storage, and both accessors must be implemented
 with bodies or expression clauses.
 
+In a generic extension, each accessor binds the receiver and property type
+using its own type parameters. An `async get` follows the same return-type
+rules as an ordinary async getter. For example, on .NET a property declared
+as `Task<int>` can return an awaited integer from its getter.
+
 ```raven
 extension ListExt for List<int> {
     var CountPlusOne: int {

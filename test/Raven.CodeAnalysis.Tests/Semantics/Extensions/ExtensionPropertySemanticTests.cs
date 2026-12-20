@@ -10,6 +10,49 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ExtensionPropertySemanticTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetAsyncExtensionGetterUsesDeclaredTaskType()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            import System.Threading.Tasks.*
+
+            extension Values<T> for T[] {
+                val CountAsync: Task<int> {
+                    async get => await Task.FromResult(1)
+                }
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        var property = Assert.IsAssignableFrom<PropertySymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(property.GetMethod);
+        Assert.True(getter.IsAsync);
+        Assert.Equal("Task", getter.ReturnType.Name);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("val First: T => self[0]")]
+    [InlineData("var First: T { get => self[0]; set => self[0] = value }")]
+    public void GenericExtensionAccessorsOwnTheirSignatures(string member)
+    {
+        var (compilation, tree) = CreateCompilation("extension Values<T> for T[] { " + member + " }");
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        var property = Assert.IsAssignableFrom<PropertySymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(property.GetMethod);
+        var item = Assert.Single(getter.TypeParameters);
+        Assert.Same(item, getter.ReturnType);
+        Assert.Same(item, Assert.IsAssignableFrom<ArrayTypeSymbol>(Assert.Single(getter.Parameters).Type).ElementType);
+        if (declaration.AccessorList is not null)
+        {
+            var setter = Assert.IsAssignableFrom<MethodSymbol>(property.SetMethod);
+            var setterItem = Assert.Single(setter.TypeParameters);
+            Assert.NotSame(item, setterItem);
+            Assert.Same(setterItem, Assert.IsAssignableFrom<ArrayTypeSymbol>(setter.Parameters[0].Type).ElementType);
+            Assert.Same(setterItem, setter.Parameters[1].Type);
+        }
+    }
+
     [Theory, Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
