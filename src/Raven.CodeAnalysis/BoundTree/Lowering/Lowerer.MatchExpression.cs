@@ -1,7 +1,4 @@
 using System.Collections.Immutable;
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
@@ -13,10 +10,10 @@ internal sealed partial class Lowerer : MatchLoweringServices
     public override BoundNode? VisitMatchExpression(BoundMatchExpression node)
         => new MatchLowering(this, this).RewriteExpression(node);
 
-    TypeSymbol MatchLoweringServices.NullType => GetCompilation().NullTypeSymbol;
-    TypeSymbol MatchLoweringServices.ErrorType => GetCompilation().ErrorTypeSymbol;
-    TypeSymbol MatchLoweringServices.BooleanType => GetCompilation().GetSpecialType(SpecialType.System_Boolean);
-    TypeSymbol MatchLoweringServices.UnitType => GetCompilation().GetSpecialType(SpecialType.System_Unit);
+    TypeSymbol MatchLoweringServices.NullType => _context.NullTypeSymbol;
+    TypeSymbol MatchLoweringServices.ErrorType => _context.ErrorTypeSymbol;
+    TypeSymbol MatchLoweringServices.BooleanType => _context.GetSpecialType(SpecialType.System_Boolean);
+    TypeSymbol MatchLoweringServices.UnitType => _context.GetSpecialType(SpecialType.System_Unit);
 
     LocalSymbol MatchLoweringServices.CreateLocal(string name, TypeSymbol type, bool isMutable)
         => CreateTempLocal(name, type, isMutable);
@@ -24,20 +21,24 @@ internal sealed partial class Lowerer : MatchLoweringServices
     LabelSymbol MatchLoweringServices.CreateEndLabel() => CreateLabel("match_end");
 
     BoundExpression MatchLoweringServices.ConvertResult(BoundExpression expression, TypeSymbol type)
-        => ApplyConversionIfNeeded(expression, type, GetCompilation());
+        => ApplyConversionIfNeeded(expression, type, _context.Operators);
 
     BoundStatement MatchLoweringServices.CreateFallback()
     {
-        var compilation = GetCompilation();
-        var exceptionType = compilation.GetTypeByMetadataName("System.InvalidOperationException") as NamedTypeSymbol;
-        var constructor = exceptionType?
-            .Constructors
-            .FirstOrDefault(static ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
+        const string failure = "Non-exhaustive match";
+        if (_context.MatchFailureType is { } exceptionType)
+        {
+            foreach (var constructor in exceptionType.Constructors)
+            {
+                if (!constructor.IsStatic && constructor.Parameters.IsEmpty)
+                {
+                    var creation = new BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty);
+                    return new BoundThrowStatement(creation, compilerFailure: failure);
+                }
+            }
+        }
 
-        if (constructor is null)
-            return new BoundThrowStatement(new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception)), compilerFailure: "Non-exhaustive match");
-
-        var creation = new BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty);
-        return new BoundThrowStatement(creation, compilerFailure: "Non-exhaustive match");
+        return new BoundThrowStatement(new BoundDefaultValueExpression(_context.GetSpecialType(SpecialType.System_Exception)),
+            compilerFailure: failure);
     }
 }

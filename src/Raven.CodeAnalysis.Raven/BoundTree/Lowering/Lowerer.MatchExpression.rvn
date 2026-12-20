@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal partial class Lowerer : MatchLoweringServices {
+    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode? =>
+        MatchLowering(self, self).RewriteStatement(node)
+
+    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode? =>
+        MatchLowering(self, self).RewriteExpression(node)
+
+    val MatchLoweringServices.NullType: TypeSymbol => _context.NullTypeSymbol
+
+    val MatchLoweringServices.ErrorType: TypeSymbol => _context.ErrorTypeSymbol
+
+    val MatchLoweringServices.BooleanType: TypeSymbol => _context.GetSpecialType(SpecialType.System_Boolean)
+
+    val MatchLoweringServices.UnitType: TypeSymbol => _context.GetSpecialType(SpecialType.System_Unit)
+
+    func MatchLoweringServices.CreateLocal(name: string, type: TypeSymbol, isMutable: bool) -> LocalSymbol =>
+        CreateTempLocal(name, type, isMutable)
+
+    func MatchLoweringServices.CreateEndLabel() -> LabelSymbol => CreateLabel("match_end")
+
+    func MatchLoweringServices.ConvertResult(expression: BoundExpression, type: TypeSymbol) -> BoundExpression =>
+        ApplyConversionIfNeeded(expression, type, _context.Operators)
+
+    func MatchLoweringServices.CreateFallback() -> BoundStatement {
+        let failure = "Non-exhaustive match"
+        if let exceptionType: NamedTypeSymbol = _context.MatchFailureType {
+            for constructor in exceptionType.Constructors {
+                if !constructor.IsStatic && constructor.Parameters.IsEmpty {
+                    let creation = BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+                    return BoundThrowStatement(creation, compilerFailure: failure)
+                }
+            }
+        }
+
+        return BoundThrowStatement(BoundDefaultValueExpression(_context.GetSpecialType(SpecialType.System_Exception)),
+            compilerFailure: failure)
+    }
+}

@@ -297,6 +297,17 @@ initializer is unchanged. With exception handling disabled, scope-exit
 cleanup runs after control-flow lowering and before optimization. Both
 paths preserve the block’s scope flag.
 
+### Match failure handling
+
+A guarded final arm can fail its guard. Both statement and expression
+lowering keep a failure path unless the final arm unconditionally matches.
+The lowering context supplies the failure type. When a parameterless
+instance constructor is available, the .NET path constructs
+`InvalidOperationException`. Otherwise it retains a default exception
+operand. Both forms carry the same compiler-failure marker, which the
+neoCLR backend maps to terminal `Fail`. Ordinary user throws do not
+receive this marker.
+
 ### Loop control and portable planning
 
 The loop visitor tracks the innermost transfer targets and restores them

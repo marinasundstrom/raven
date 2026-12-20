@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match visitor and unmatched value handling (2026-12-20)
+
+Port statement and expression match dispatch and provide result conversions
+and the optional match failure type through LoweringContext. Both visitors
+select the parameterless instance constructor directly and retain the same
+compiler-failure marker even when no such constructor exists.
+
+On .NET 11, 7,125 C# parity cases and 66 focused cases passed, including
+the default union carrier runtime tests. The isolated Raven build passed
+IL verification and 232 tests using the earlier snapshot and current loop
+helper. The shared tests cover the marker consumed by portable lowering.
+They do not establish native neoCLR execution or a full Raven host build.
+
 ## Lambda conversions and expression tree dispatch (2026-12-20)
 
 Port conversion dispatch and expression tree services to the Raven visitor.

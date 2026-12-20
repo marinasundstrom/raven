@@ -13,6 +13,8 @@ internal interface LoweringContext : UseLoweringServices {
 
     func GetLockMethods() -> LockMethods?
 
+    val MatchFailureType: NamedTypeSymbol? { get; }
+
     val ExpressionFactoryType: NamedTypeSymbol? { get; }
 
     val ExpressionParameterType: NamedTypeSymbol? { get; }

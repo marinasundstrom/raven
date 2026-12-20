@@ -19,6 +19,7 @@ internal sealed class LowererTestContext : LoweringContext
     public NamedTypeSymbol? GetDisposalType(string metadataName, string? assemblyName = null) => null;
     public NamedTypeSymbol GetSpecialType(SpecialType specialType) => Operators.GetSpecialType(specialType);
     public Targets.LockMethods? GetLockMethods() => null;
+    public NamedTypeSymbol? MatchFailureType { get; init; }
     public NamedTypeSymbol? ExpressionFactoryType => throw new NotSupportedException();
     public NamedTypeSymbol? ExpressionParameterType => throw new NotSupportedException();
     public TypeSymbol CreateArrayTypeSymbol(TypeSymbol elementType, int rank, int? fixedLength) => throw new NotSupportedException();
@@ -31,6 +32,40 @@ public sealed class LowererVisitorTests
     private readonly MethodSymbol _owner = Make<MethodSymbol>(SymbolKind.Method, "Owner");
 
     public LowererVisitorTests() => Set(_owner, "get_IsAsync", false);
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void GuardedMatchPreservesFailureContract(bool expression, bool hasConstructor)
+    {
+        var failureType = Named("Core", "InvalidOperationException");
+        var initializer = Make<MethodSymbol>(SymbolKind.Method, ".cctor");
+        Set(initializer, "get_IsStatic", true);
+        var constructor = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+        Set(constructor, "get_IsStatic", false);
+        Set(constructor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        Set(constructor, "get_ContainingType", failureType);
+        ImmutableArray<MethodSymbol> constructors = hasConstructor ? [initializer, constructor] : [initializer];
+        Set(failureType, "get_Constructors", constructors);
+        var context = new LowererTestContext { MatchFailureType = failureType };
+        var visitor = new Lowerer(_owner, context, null);
+        var type = context.GetSpecialType(SpecialType.System_Boolean);
+        var input = new BoundDefaultValueExpression(type);
+        var arm = new BoundMatchArm(new BoundDiscardPattern(type), input, input);
+        var statements = expression
+            ? Assert.IsType<BoundBlockExpression>(visitor.VisitExpression(new BoundMatchExpression(input, [arm], type))).Statements
+            : Assert.IsType<BoundBlockStatement>(visitor.VisitStatement(new BoundMatchStatement(input, [arm]))).Statements;
+
+        var failure = Assert.Single(statements.OfType<BoundThrowStatement>());
+        Assert.Equal("Non-exhaustive match", failure.CompilerFailure);
+        if (hasConstructor)
+            Assert.Same(constructor, Assert.IsType<BoundObjectCreationExpression>(failure.Expression).Constructor);
+        else
+            Assert.Same(context.GetSpecialType(SpecialType.System_Exception),
+                Assert.IsType<BoundDefaultValueExpression>(failure.Expression).Type);
+    }
 
     [Fact]
     public void ObjectConversionSkipsExpressionTreeFactories()
