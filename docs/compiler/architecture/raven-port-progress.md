@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port explicit constructor declaration binding (2026-12-20)
+
+Both implementations look up constructors by metadata name, kind and
+declaring tree/span. Check signatures before creating a lifecycle symbol,
+since creation registers the member. Keep instance initializer resolution
+deferred for forward references. Exact-size signature and variadic arrays
+replace the intermediate resolved-parameter list and LINQ projection.
+Build the immutable parameters once, retaining defaults, scope and ref kinds.
+
+The .NET 11 baseline passed 220 tests. The C# and hybrid hosts passed
+identical sets of 220 focused tests, 128 adjacent tests and 7,444 parity
+cases. The Raven binder passed IL verification and the hybrid host routed
+constructor binding through it. Coverage includes self and base delegation,
+partial types, parameter identity, diagnostics and neoCLR semantic queries
+on .NET. No native neoCLR execution or standalone self-build.
+
 ## Preserve delegate defaults through binding and .NET emission (2026-12-20)
 
 Both binders now retain optional arguments on Invoke and replay missing
