@@ -1,10 +1,6 @@
 using System;
-using System.Collections.Generic;
-
-using Microsoft.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -116,168 +112,15 @@ internal static class AsyncLowerer
         return new AsyncRewriteResult(rewrittenBody, stateMachine, analysis);
     }
 
-    private static BoundBlockStatement LowerBeforeAsyncRewrite(Compilation compilation, Symbol symbol, BoundBlockStatement body)
-    {
-        if (symbol is null)
-            throw new ArgumentNullException(nameof(symbol));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        body = ConditionalCallRewriter.Rewrite(body);
-        body = AsyncForLowerer.Rewrite(symbol, body, compilation, compilation,
+    private static BoundBlockStatement LowerBeforeAsyncRewrite(Compilation compilation, MethodSymbol owner, BoundBlockStatement body) =>
+        new BodyPreparation(owner, compilation).Rewrite(body, compilation, compilation.IsRuntimeAsyncEnabled,
             useExceptionHandling: compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false });
-        if (!compilation.IsRuntimeAsyncEnabled)
-        {
-            var stateMachineHasUsingDeclaration = AsyncCleanupAnalysis.Inspect(body).HasUsingDeclaration;
-            var preStateMachineExpressionLowerer = new AsyncControlFlowExpressionLowerer(compilation, symbol);
-            var preStateMachineExpressionsLowered = preStateMachineExpressionLowerer.Rewrite(body);
 
-            // For state-machine async we must still preserve implicit returns (last expression in a block)
-            // without lowering `use` declarations into try/finally (which would dispose too early on suspension).
-            var withImplicitReturn = RewriteImplicitReturnIfNeeded(compilation, symbol, preStateMachineExpressionsLowered);
-            return stateMachineHasUsingDeclaration
-                ? withImplicitReturn
-                : Lowerer.LowerBlock(symbol, withImplicitReturn);
-        }
-
-        var hadUsingDeclaration = AsyncCleanupAnalysis.Inspect(body).HasUsingDeclaration;
-        var normalizedUseDeclarations = hadUsingDeclaration
-            ? new AsyncUseDeclarationLowerer(compilation).Rewrite(body)
-            : body;
-
-        // Normalize using declarations into try/finally before await/state-machine
-        // rewriting so dispatch guards are computed against final protected regions.
-        // Match and propagation expressions must expose their control flow before
-        // async rewriting plans resume dispatch and completion cleanup.
-        var expressionLowerer = new AsyncControlFlowExpressionLowerer(compilation, symbol);
-        var withExpressionsLowered = expressionLowerer.Rewrite(normalizedUseDeclarations);
-
-        // Lower propagate and other general block constructs after the async pre-normalization
-        // steps so introduced locals/flow align with the final pre-state-machine shape.
-        if (hadUsingDeclaration)
-            return withExpressionsLowered;
-
-        return Lowerer.LowerBlock(symbol, withExpressionsLowered);
-    }
-
-    private static BoundBlockStatement RewriteImplicitReturnIfNeeded(Compilation compilation, Symbol symbol, BoundBlockStatement body)
+    private sealed class BodyPreparation(MethodSymbol owner, UseLoweringServices disposal) : AsyncBodyPreparation(owner, disposal)
     {
-        TypeSymbol? returnType = symbol switch
-        {
-            MethodSymbol m => m.ReturnType,
-            _ => null
-        };
-
-        if (returnType is null)
-            return body;
-
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-
-        return ImplicitReturnRewriter.RewriteIfNeeded(returnType, unitType, body);
-    }
-
-    private sealed class AsyncControlFlowExpressionLowerer(Compilation compilation, Symbol containingSymbol) : BoundTreeRewriter
-    {
-        private int _rewriteOrdinal;
-        private int _awaitCount;
-
-        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
-
-        public BoundBlockStatement Rewrite(BoundBlockStatement body)
-        {
-            return (BoundBlockStatement)VisitStatement(body)!;
-        }
-
-        public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
-        {
-            _awaitCount++;
-            return base.VisitAwaitExpression(node);
-        }
-
-        public override BoundNode? VisitBinaryExpression(BoundBinaryExpression node)
-        {
-            var left = (BoundExpression)Visit(node.Left)!;
-            var beforeRight = _awaitCount;
-            var right = (BoundExpression)Visit(node.Right)!;
-            if (beforeRight == _awaitCount ||
-                node.Operator.OperatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr ||
-                left.Type is null || right.Type is null)
-                return node.Update(left, node.Operator, right);
-
-            // MoveNext resumes with an empty evaluation stack. Snapshot even local
-            // reads before the right side can mutate them, then let capture analysis
-            // hoist only the values that live across suspension.
-            var first = Temporary("left", left.Type);
-            var second = Temporary("right", right.Type);
-            return new BoundBlockExpression([
-                new BoundLocalDeclarationStatement([new BoundVariableDeclarator(first, left)]),
-                new BoundLocalDeclarationStatement([new BoundVariableDeclarator(second, right)]),
-                new BoundExpressionStatement(node.Update(new BoundLocalAccess(first), node.Operator, new BoundLocalAccess(second)))
-            ], compilation.GetSpecialType(SpecialType.System_Unit));
-
-            SourceLocalSymbol Temporary(string name, TypeSymbol type) => new(
-                $"<{name}>__async{_rewriteOrdinal++}", type, false, containingSymbol,
-                containingSymbol.ContainingType, containingSymbol.ContainingNamespace, [Location.None], []);
-        }
-
-        public override BoundNode? VisitMatchStatement(BoundMatchStatement node)
-        {
-            var rewritten = (BoundMatchStatement?)base.VisitMatchStatement(node) ?? node;
-            var lowered = Lowerer.LowerStatement(containingSymbol, rewritten);
-            return RewriteLoweredLabels(lowered);
-        }
-
-        public override BoundNode? VisitMatchExpression(BoundMatchExpression node)
-        {
-            var rewritten = (BoundMatchExpression?)base.VisitMatchExpression(node) ?? node;
-            var lowered = Lowerer.LowerExpression(containingSymbol, rewritten);
-            return (BoundExpression)RewriteLoweredLabels(lowered);
-        }
-
-        public override BoundNode? VisitPropagateExpression(BoundPropagateExpression node)
-        {
-            // Propagation introduces early returns and protected regions. Expose
-            // them before await rewriting so suspension dispatch and resource
-            // cleanup see the same control flow as explicit source returns.
-            var rewritten = (BoundPropagateExpression?)base.VisitPropagateExpression(node) ?? node;
-            var lowered = Lowerer.LowerExpression(containingSymbol, rewritten);
-            return (BoundExpression)RewriteLoweredLabels(lowered);
-        }
-
-        private BoundNode RewriteLoweredLabels(BoundNode lowered)
-        {
-            var rewriter = new LoweredLabelUniquifier(_rewriteOrdinal++);
-            return rewriter.Visit(lowered)!;
-        }
-
-        private sealed class LoweredLabelUniquifier : BoundTreeRewriter
-        {
-            private readonly int _ordinal;
-            private readonly Dictionary<LabelSymbol, LabelSymbol> _labelMap = new(SymbolEqualityComparer.Default);
-
-            public LoweredLabelUniquifier(int ordinal)
-            {
-                _ordinal = ordinal;
-            }
-
-            public override LabelSymbol VisitLabel(LabelSymbol label)
-            {
-                if (_labelMap.TryGetValue(label, out var mapped))
-                    return mapped;
-
-                var containingType = label.ContainingType as NamedTypeSymbol;
-                var renamed = new LabelSymbolImplementation(
-                    $"{label.Name}__async{_ordinal}",
-                    label.ContainingSymbol,
-                    containingType,
-                    label.ContainingNamespace,
-                    [Location.None],
-                    Array.Empty<SyntaxReference>());
-
-                _labelMap[label] = renamed;
-                return renamed;
-            }
-        }
+        protected override BoundStatement LowerStatement(BoundStatement statement) => Lowerer.LowerStatement(Owner, statement);
+        protected override BoundExpression LowerExpression(BoundExpression expression) => Lowerer.LowerExpression(Owner, expression);
+        protected override BoundBlockStatement LowerBlock(BoundBlockStatement block) => Lowerer.LowerBlock(Owner, block);
     }
 
     private static AsyncRewriteResult RewriteMethod(

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- When lowering matches and propagation in async code, retain each branch
+  label’s owner or use the enclosing method or lambda if it was missing.
+
 - Avoid storing the receiver and arguments twice when starting a classic
   async method with a heap state machine.
 

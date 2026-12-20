@@ -283,6 +283,14 @@ Sample project:
 
 ### Classic lowering vs runtime-async
 
+Both paths use `AsyncBodyPreparation` to remove omitted calls, prepare loops
+and expose control flow from matches and propagation before planning suspension.
+Each lowered expression gets distinct branch labels. A label without a
+declaring symbol inherits the enclosing method or lambda. For eager binary
+operators, the left operand is saved before the right operand can suspend. Logical `&&`
+and `||` retain short-circuit evaluation. Runtime async can expand `use` scopes
+during preparation. Classic lowering keeps them until await rewriting.
+
 Classic async lowering (runtime-async off):
 
 - Raven synthesizes async state-machine types and rewrites `await` into explicit awaiter calls.

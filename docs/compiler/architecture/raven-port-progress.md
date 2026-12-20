@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async body preparation before suspension (2026-12-20)
+
+Port AsyncBodyPreparation in both sources. Share the preparation order for
+methods and lambdas, preserving the distinct timing of use expansion and
+implicit returns. Leave general expression, statement and block lowering
+behind three overrides. Reuse the label map within a body, clearing it for
+each lowered construct. Preserve each label owner and use the enclosing
+callable when the symbol lacks one.
+
+On .NET 11, 7,084 C# parity tests and 281 focused tests passed. The isolated
+Raven component passed IL verification and 289 shared tests with the earlier
+dictionary visitor adapter. Nine new cases cover disposal and return handling,
+short-circuit and eager operands, and separate branch targets with and without
+a label owner. Full Raven integration and native neoCLR execution remain
+unverified.
+
 ## Async kickoff and builder registration (2026-12-20)
 
 Port AsyncKickoffLowering in C# and Raven. Heap constructors capture the
