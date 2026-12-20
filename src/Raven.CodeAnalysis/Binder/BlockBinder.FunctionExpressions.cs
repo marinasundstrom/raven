@@ -822,9 +822,8 @@ partial class BlockBinder : LambdaReturnServices
 
             if (!containsAwait && !asyncLambda.IsIterator)
             {
-                var description = AsyncDiagnosticUtilities.GetAsyncMemberDescription(asyncLambda);
                 var location = asyncKeywordToken?.GetLocation() ?? syntax.GetLocation();
-                _diagnostics.ReportAsyncLacksAwait(description, location);
+                _diagnostics.ReportAsyncLacksAwait("lambda expression", location);
             }
 
             AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncLambda, asyncLambda.IteratorKind, _diagnostics);

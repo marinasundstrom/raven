@@ -251,7 +251,9 @@ directly to the caller.
 * Returning a value from an async function whose return type is `Task` or
   `ValueTask` reports `RAV2705`.
 * An async body with no `await` reports warning `RAV2706` because it runs
-  synchronously.
+  synchronously. The warning highlights `async` and identifies the source
+  declaration. For example, an async getter on `Value` is described as the
+  getter for `Value`.
 
 ### Await inside synchronous iteration
 

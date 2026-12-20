@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `RAV2706` now distinguishes functions, local functions and methods. It names
+  property and indexer accessors using source terms such as `getter for 'Value'`
+  instead of generated names such as `get_Value`.
+
 - `SemanticModel.GetTypeInfo` now resolves target-typed parameter defaults
   such as `.Ready` and `default` before diagnostics run.
 

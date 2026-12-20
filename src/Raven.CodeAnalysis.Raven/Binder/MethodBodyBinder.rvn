@@ -191,9 +191,7 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
             RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, _diagnostics)
         } else if !(asyncMethod.IsIterator &&
             AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)) {
-            let description = AsyncDiagnosticUtilities.GetAsyncMemberDescription(asyncMethod)
-            let location = AsyncDiagnosticUtilities.GetAsyncKeywordLocation(asyncMethod, bodySyntax)
-            DiagnosticBagExtensions.ReportAsyncLacksAwait(_diagnostics, description, location)
+            AsyncDiagnosticUtilities.ReportLacksAwait(_diagnostics, asyncMethod, bodySyntax)
         }
         AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics)
     }

@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class AsyncDiagnosticUtilities {
+    internal static func ReportLacksAwait(diagnostics: DiagnosticBag, method: MethodSymbol, fallback: SyntaxNode) {
+        let references = method.DeclaringSyntaxReferences
+        let syntax = if references.IsDefaultOrEmpty then fallback else references[0].GetSyntax()
+        let modifiers = syntax match {
+            MethodDeclarationSyntax member => member.Modifiers
+            FunctionStatementSyntax function => function.Modifiers
+            AccessorDeclarationSyntax accessor => accessor.Modifiers
+            _ => SyntaxTokenList.Empty
+        }
+
+        DiagnosticBagExtensions.ReportAsyncLacksAwait(diagnostics, Describe(method, syntax), GetKeywordLocation(modifiers, syntax))
+    }
+
+    private static func Describe(method: MethodSymbol, syntax: SyntaxNode) -> string {
+        // Source functions may share the ordinary method representation.
+        if let accessor: AccessorDeclarationSyntax = syntax {
+            let role = if accessor.Keyword.Kind == SyntaxKind.GetKeyword then "getter" else "setter"
+            return (accessor.Parent?.Parent) match {
+                PropertyDeclarationSyntax property => "$role for '${property.Identifier.ValueText}'"
+                IndexerDeclarationSyntax => "indexer $role"
+                _ => "accessor"
+            }
+        }
+
+        let kind = syntax match {
+            FunctionStatementSyntax { Parent: GlobalStatementSyntax } => "function"
+            FunctionStatementSyntax => "local function"
+            MethodDeclarationSyntax => "method"
+            _ when method.MethodKind == MethodKind.Constructor => "constructor"
+            _ => "function"
+        }
+        let display = method.ToDisplayString(SymbolDisplayFormat.RavenShortErrorMessageFormat)
+        return if string.IsNullOrWhiteSpace(display) then kind else "$kind '$display'"
+    }
+
+    private static func GetKeywordLocation(modifiers: SyntaxTokenList, fallback: SyntaxNode) -> Location {
+        for i in 0..modifiers.Count {
+            let token = modifiers[i]
+            if token.Kind == SyntaxKind.AsyncKeyword && !token.IsMissing {
+                return token.GetLocation()
+            }
+        }
+
+        return fallback.GetLocation()
+    }
+}

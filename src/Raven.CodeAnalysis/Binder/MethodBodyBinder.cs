@@ -248,10 +248,7 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
         if (!containsAwait && !(asyncMethod.IsIterator &&
                     AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)))
         {
-            var memberDescription = AsyncDiagnosticUtilities.GetAsyncMemberDescription(asyncMethod);
-            var location = AsyncDiagnosticUtilities.GetAsyncKeywordLocation(asyncMethod, bodySyntax);
-
-            _diagnostics.ReportAsyncLacksAwait(memberDescription, location);
+            AsyncDiagnosticUtilities.ReportLacksAwait(_diagnostics, asyncMethod, bodySyntax);
         }
 
         AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics);

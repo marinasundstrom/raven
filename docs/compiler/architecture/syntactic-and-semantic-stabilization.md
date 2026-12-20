@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Async warning descriptions (2026-12-20)
+
+Top-level and local functions can both have ordinary method symbols.
+`RAV2706` now uses the declaring syntax to distinguish them from methods.
+Accessor warnings name the property or identify an indexer, and lambda
+warnings omit the generated method name. The binder reads the declaration
+once for the description and keyword location. A missing keyword falls
+back to the declaration span. The conditions for issuing the warning,
+including iterator handling, are unchanged.
+
 ## Parameter defaults before diagnostic collection (2026-12-20)
 
 A first `GetTypeInfo` query on `.Ready` or `default` could return an error

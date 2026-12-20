@@ -9315,9 +9315,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 if (!containsAwait && !(asyncMethod.IsIterator &&
                     AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)))
                 {
-                    var description = AsyncDiagnosticUtilities.GetAsyncMemberDescription(asyncMethod);
-                    var location = AsyncDiagnosticUtilities.GetAsyncKeywordLocation(asyncMethod, function.ExpressionBody);
-                    _diagnostics.ReportAsyncLacksAwait(description, location);
+                    AsyncDiagnosticUtilities.ReportLacksAwait(_diagnostics, asyncMethod, function.ExpressionBody);
                 }
             }
 

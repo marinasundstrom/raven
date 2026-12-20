@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port async warning reporting and identify source declarations (2026-12-20)
+
+Both implementations use the declaration syntax to identify the source
+member and locate the async modifier for RAV2706. They share one syntax
+lookup per warning and scan the token list by index. The C# lambda binder
+already has the keyword and uses a fixed description without formatting a
+generated name. Preserve that shortcut when porting lambda binding.
+
+The .NET 11 baseline passed 173 cases. Six of eight initial regression cases
+reproduced misleading descriptions. Adding a setter and an indexer brought
+the focused suite to 183 cases. C# and the IL-verified hybrid passed those
+same cases and 7,452 parity cases. The hybrid ran Raven async diagnostics
+and method body binding with the C# block and lambda binders. No standalone
+self-build or native neoCLR execution was performed.
+
 ## Port macro declaration and body binding (2026-12-20)
 
 Both binders use primary constructors. The declaration binder resolves the

@@ -11,6 +11,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class AsyncMethodTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("async func Make() -> Task<int> => 1", "function 'Make'")]
+    [InlineData("async func Make() -> Task<int> { return 1 }", "function 'Make'")]
+    [InlineData("class Data { public static async func Make() -> Task<int> => 1 }", "method 'Make'")]
+    [InlineData("class Data { func Run() { async func Make() -> Task<int> => 1 } }", "local function 'Make'")]
+    [InlineData("class Data { func Run() { async func Make() -> Task<int> { return 1 } } }", "local function 'Make'")]
+    [InlineData("class Data { val Value: Task<int> { async get => 1 } }", "getter for 'Value'")]
+    [InlineData("class Data { val Value: Task<int> { async get { return 1 } } }", "getter for 'Value'")]
+    [InlineData("class Data { var Value: int { get => 1; async set { } } }", "setter for 'Value'")]
+    [InlineData("class Data { var self[i: int]: Task<int> { async get => i } }", "indexer getter")]
+    [InlineData("class Data { func Run() { let f: Func<Task<int>> = async () => 1 } }", "lambda expression")]
+    public void MissingAwaitNamesSourceMemberAndHighlightsKeyword(string declaration, string description)
+    {
+        var source = "import System.*\nimport System.Threading.Tasks.*\n" + declaration;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var warning = Assert.Single(diagnostics.Where(d => d.Id == "RAV2706"));
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+        Assert.Same(tree, warning.Location.SourceTree);
+        Assert.Equal(source.IndexOf("async", StringComparison.Ordinal), warning.Location.SourceSpan.Start);
+        Assert.Equal("async".Length, warning.Location.SourceSpan.Length);
+        Assert.Contains($"This async {description} has no 'await'", warning.GetMessage());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
