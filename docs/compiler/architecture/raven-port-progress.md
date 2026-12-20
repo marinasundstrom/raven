@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable scalar literals and constant fields (2026-12-20)
+
+Ported scalar literal and constant field lowering to LinearConstants.
+Direct field reads and member reads now share the same constant lookup,
+receiver handling and field access path. Both implementations retain the
+target enum check, preserve floating point bits and leave character and
+decimal handling to their dedicated paths.
+
+On .NET 11, 201 focused C# cases and 7,358 C# parity cases passed.
+The same ten new C# tests passed against the isolated Raven component.
+The hybrid host passed the 191 baseline cases with 160 references
+redirected. Both Raven component builds passed IL verification.
+Native neoCLR and a full compiler self-rebuild remain untested.
+
 ## Portable index and range values (2026-12-20)
 
 Ported index factories, open and bounded ranges, and checked inclusive

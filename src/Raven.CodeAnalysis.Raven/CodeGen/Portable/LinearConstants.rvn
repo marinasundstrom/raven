@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LinearConstants {
+    internal static func TryField(member: FieldSymbol, target: EmissionCapabilities?, builder: LinearBodyBuilder, syntax: SyntaxNode) -> bool {
+        if !member.IsConst {
+            return false
+        }
+        let type = member.Type
+        if type.TypeKind == TypeKind.Enum {
+            if target?.Allows(EmissionDeclarationKind.Enum) != true {
+                return false
+            }
+            let number: int = member.GetConstantValue() else {
+                return false
+            }
+            builder.Emit(LinearInstructionKind.Constant, syntax, number)
+            builder.Add(LinearInstruction(LinearInstructionKind.EnumFromInt32, syntax, Type: type))
+            return true
+        }
+        match type.SpecialType {
+            SpecialType.System_Int32 => {
+                let number: int = member.GetConstantValue() else {
+                    return false
+                }
+                builder.Emit(LinearInstructionKind.Constant, syntax, number)
+            }
+            SpecialType.System_Single => {
+                let number: float = member.GetConstantValue() else {
+                    return false
+                }
+                SingleValue(builder, syntax, number)
+            }
+            SpecialType.System_Double => {
+                let number: double = member.GetConstantValue() else {
+                    return false
+                }
+                DoubleValue(builder, syntax, number)
+            }
+            _ => {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func SingleValue(builder: LinearBodyBuilder, syntax: SyntaxNode, number: float) -> unit {
+        builder.Add(LinearInstruction(LinearInstructionKind.ConstantSingle, syntax, Integer: BitConverter.SingleToInt32Bits(number)))
+    }
+
+    private static func DoubleValue(builder: LinearBodyBuilder, syntax: SyntaxNode, number: double) -> unit {
+        builder.Add(LinearInstruction(LinearInstructionKind.ConstantDouble, syntax, Long: BitConverter.DoubleToInt64Bits(number)))
+    }
+
+    internal static func TryScalar(value: object?, type: TypeSymbol?, target: EmissionCapabilities?,
+        builder: LinearBodyBuilder, syntax: SyntaxNode) -> bool {
+        match value {
+            string item => {
+                builder.Emit(LinearInstructionKind.String, syntax, text: item)
+            }
+            bool item => {
+                builder.Emit(LinearInstructionKind.Boolean, syntax, if item { 1 } else { 0 })
+            }
+            float item => {
+                SingleValue(builder, syntax, item)
+            }
+            double item => {
+                DoubleValue(builder, syntax, item)
+            }
+            nint item => {
+                builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: (long)item))
+                builder.Emit(LinearInstructionKind.ConvertNativeInt, syntax)
+            }
+            nuint item => {
+                builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: unchecked((long)(ulong)item)))
+                builder.Emit(LinearInstructionKind.ConvertNativeUInt, syntax)
+            }
+            long item => {
+                builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: item))
+            }
+            ulong item => {
+                builder.Add(LinearInstruction(LinearInstructionKind.Constant64, syntax, Long: unchecked((long)item)))
+            }
+            uint item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, unchecked((int)item))
+            }
+            sbyte item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, item)
+            }
+            short item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, item)
+            }
+            ushort item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, item)
+            }
+            byte item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, item)
+            }
+            int item => {
+                builder.Emit(LinearInstructionKind.Constant, syntax, item)
+                if type?.TypeKind == TypeKind.Enum && target?.Allows(EmissionDeclarationKind.Enum) == true {
+                    builder.Add(LinearInstruction(LinearInstructionKind.EnumFromInt32, syntax, Type: type))
+                }
+            }
+            _ => {
+                return false
+            }
+        }
+        return true
+    }
+}

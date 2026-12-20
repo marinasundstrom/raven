@@ -24,6 +24,19 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
     bool LinearConditionalEmitter.RejectConditional(string detail, BoundNode node) =>
         Reject(detail, Syntax(node));
 
+    private bool LowerFieldValue(BoundExpression expression, FieldSymbol member, BoundExpression? receiver)
+    {
+        var syntax = Syntax(expression);
+        if (LinearConstants.TryField(member, capabilities, instructions, syntax))
+            return true;
+        if (!memberAccess.SupportsField(member))
+            return Reject("lowered expression " + expression.GetType().Name, syntax);
+        if (!member.IsStatic && !Receiver(receiver, member.ContainingType!, syntax))
+            return false;
+        instructions.Add(new(LinearInstructionKind.LoadField, syntax, Field: member));
+        return true;
+    }
+
     private bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
     {
         if (capabilities?.AllowsDecimalValueContracts == true &&
@@ -149,32 +162,10 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 Add(LinearInstructionKind.Receiver, Syntax(expression));
                 if (self.Type.IsValueType) instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: self.Type));
                 return true;
-            case BoundFieldAccess { Field: { IsConst: true, Type.TypeKind: TypeKind.Enum } enumField } when
-                capabilities?.Allows(EmissionDeclarationKind.Enum) == true && enumField.GetConstantValue() is int enumValue:
-                Add(LinearInstructionKind.Constant, Syntax(expression), enumValue);
-                instructions.Add(new(LinearInstructionKind.EnumFromInt32, Syntax(expression), Type: enumField.Type)); return true;
-            case BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true, Type.TypeKind: TypeKind.Enum } enumMember } when
-                capabilities?.Allows(EmissionDeclarationKind.Enum) == true && enumMember.GetConstantValue() is int enumMemberValue:
-                Add(LinearInstructionKind.Constant, Syntax(expression), enumMemberValue);
-                instructions.Add(new(LinearInstructionKind.EnumFromInt32, Syntax(expression), Type: enumMember.Type)); return true;
-            case BoundFieldAccess { Field: { IsConst: true, Type.SpecialType: SpecialType.System_Int32 } intConstant } when intConstant.GetConstantValue() is int intValue:
-                Add(LinearInstructionKind.Constant, Syntax(expression), intValue); return true;
-            case BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true, Type.SpecialType: SpecialType.System_Int32 } intMember } when intMember.GetConstantValue() is int intMemberValue:
-                Add(LinearInstructionKind.Constant, Syntax(expression), intMemberValue); return true;
-            case BoundFieldAccess { Field: { IsConst: true, Type.SpecialType: SpecialType.System_Single } singleField } when singleField.GetConstantValue() is float singleValue:
-                instructions.Add(new(LinearInstructionKind.ConstantSingle, Syntax(expression), Integer: BitConverter.SingleToInt32Bits(singleValue))); return true;
-            case BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true, Type.SpecialType: SpecialType.System_Single } singleMember } when singleMember.GetConstantValue() is float singleMemberValue:
-                instructions.Add(new(LinearInstructionKind.ConstantSingle, Syntax(expression), Integer: BitConverter.SingleToInt32Bits(singleMemberValue))); return true;
-            case BoundFieldAccess { Field: { IsConst: true, Type.SpecialType: SpecialType.System_Double } constantField } when constantField.GetConstantValue() is double constantValue:
-                instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(constantValue))); return true;
-            case BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true, Type.SpecialType: SpecialType.System_Double } constantMember } when constantMember.GetConstantValue() is double memberValue:
-                instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(memberValue))); return true;
-            case BoundFieldAccess field when memberAccess.SupportsField(field.Field):
-                if (!field.Field.IsStatic && !Receiver(field.Receiver, field.Field.ContainingType!, Syntax(expression))) return false;
-                instructions.Add(new(LinearInstructionKind.LoadField, Syntax(expression), Field: field.Field)); return true;
-            case BoundMemberAccessExpression { Member: FieldSymbol memberField } fieldAccess when memberAccess.SupportsField(memberField):
-                if (!memberField.IsStatic && !Receiver(fieldAccess.Receiver, memberField.ContainingType!, Syntax(expression))) return false;
-                instructions.Add(new(LinearInstructionKind.LoadField, Syntax(expression), Field: memberField)); return true;
+            case BoundFieldAccess field:
+                return LowerFieldValue(field, field.Field, field.Receiver);
+            case BoundMemberAccessExpression { Member: FieldSymbol memberField } access:
+                return LowerFieldValue(access, memberField, access.Receiver);
             case BoundPropertyAccess property when property.Property.GetMethod is { } getter && memberAccess.SupportsPropertyCall(getter):
                 if (!PropertyReceiver(null, getter, Syntax(expression))) return false;
                 Add(getter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(getter), Syntax(expression), method: getter); return true;
@@ -233,39 +224,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 (model.Compilation.Options.UseGraphemeChar || characterValue is GraphemeLiteralValue) &&
                 LinearGrapheme.Text(characterValue) is { } characterText:
                 return LowerGrapheme(characterText, Syntax(expression));
-            case BoundLiteralExpression { Value: string text }:
-                Add(LinearInstructionKind.String, Syntax(expression), text: text); return true;
-            case BoundLiteralExpression { Value: bool boolean }:
-                Add(LinearInstructionKind.Boolean, Syntax(expression), boolean ? 1 : 0); return true;
-            case BoundLiteralExpression { Value: float single }:
-                instructions.Add(new(LinearInstructionKind.ConstantSingle, Syntax(expression), Integer: BitConverter.SingleToInt32Bits(single))); return true;
-            case BoundLiteralExpression { Value: double floating }:
-                instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(floating))); return true;
-            case BoundLiteralExpression { Value: nint native }:
-                instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: (long)native));
-                Add(LinearInstructionKind.ConvertNativeInt, Syntax(expression)); return true;
-            case BoundLiteralExpression { Value: nuint native }:
-                instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: unchecked((long)(ulong)native)));
-                Add(LinearInstructionKind.ConvertNativeUInt, Syntax(expression)); return true;
-            case BoundLiteralExpression { Value: long value64 }:
-                instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: value64)); return true;
-            case BoundLiteralExpression { Value: ulong unsigned64 }:
-                instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: unchecked((long)unsigned64))); return true;
-            case BoundLiteralExpression { Value: uint unsigned32 }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), unchecked((int)unsigned32)); return true;
-            case BoundLiteralExpression { Value: sbyte signed8 }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), signed8); return true;
-            case BoundLiteralExpression { Value: short signed16 }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), signed16); return true;
-            case BoundLiteralExpression { Value: ushort unsigned16 }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), unsigned16); return true;
-            case BoundLiteralExpression { Value: byte valueByte }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), valueByte); return true;
-            case BoundLiteralExpression { Value: int enumLiteral, Type.TypeKind: TypeKind.Enum } when capabilities?.Allows(EmissionDeclarationKind.Enum) == true:
-                Add(LinearInstructionKind.Constant, Syntax(expression), enumLiteral);
-                instructions.Add(new(LinearInstructionKind.EnumFromInt32, Syntax(expression), Type: expression.Type)); return true;
-            case BoundLiteralExpression { Value: int value }:
-                Add(LinearInstructionKind.Constant, Syntax(expression), value); return true;
+            case BoundLiteralExpression literal when
+                LinearConstants.TryScalar(literal.Value, literal.Type, capabilities, instructions, Syntax(expression)):
+                return true;
             case BoundLocalAccess local:
                 var captureIndex = frame.CaptureIndex(local.Local);
                 if (captureIndex >= 0)
