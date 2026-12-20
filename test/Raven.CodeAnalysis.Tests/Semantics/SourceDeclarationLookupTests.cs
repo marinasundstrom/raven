@@ -195,6 +195,32 @@ public sealed class SourceDeclarationLookupTests
         }
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("static func +(left: Box<T>, right: T) -> Box<T> => left", false)]
+    [InlineData("static func +(left: Box<T>, right: T) -> Box<T> => left", true)]
+    [InlineData("static func implicit(value: Box<T>) -> T => value.Value", false)]
+    [InlineData("static func implicit(value: Box<T>) -> T => value.Value", true)]
+    public void GenericExtensionParametersBelongToDeclaredMethod(string member, bool declarationFirst)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Box<T>(val Value: T) {}
+            extension BoxOps<T> for Box<T> {
+                {{member}}
+            }
+            """);
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<BaseMethodDeclarationSyntax>());
+        var method = declarationFirst ? Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration)) : null;
+        var syntax = declaration.ParameterList.Parameters.Last();
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(syntax));
+        method ??= Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+
+        Assert.Single(method.TypeParameters);
+        Assert.Same(method, parameter.ContainingSymbol);
+        Assert.Same(method.Parameters[^1], parameter);
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

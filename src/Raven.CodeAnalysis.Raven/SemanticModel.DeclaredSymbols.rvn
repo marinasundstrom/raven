@@ -72,6 +72,8 @@ public open partial class SemanticModel {
             CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out let caseSymbol) => caseSymbol
             MethodDeclarationSyntax method when TryGetMethodSymbol(method, out let methodSymbol) => methodSymbol
             MacroDeclarationSyntax macroDecl when TryGetMacroSymbol(macroDecl, out let macroSymbol) => macroSymbol
+            BaseMethodDeclarationSyntax special when special is (OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax) &&
+                TryResolveMethodSymbolForDeclaration(special, out let specialMethod) => specialMethod
             ConstructorDeclarationSyntax ctor when TryGetMethodSymbol(ctor, out let ctorSymbol) => ctorSymbol
             ParameterlessConstructorDeclarationSyntax initDecl when TryGetMethodSymbol(initDecl, out let initSymbol) => initSymbol
             PropertyDeclarationSyntax prop when TryGetPropertySymbol(prop, out let propertySymbol) => propertySymbol

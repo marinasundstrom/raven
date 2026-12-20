@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -227,16 +228,25 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
             owner is FunctionStatementSyntax or MacroDeclarationSyntax)
             symbol = semanticModel.GetDeclaredSymbol(owner);
 
-        if (owner is CaseDeclarationSyntax && symbol is UnionCaseTypeSymbol unionCase)
-            return unionCase.ConstructorParameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax));
+        return LookupParameter(symbol, syntax);
+    }
 
-        return symbol switch
+    internal static ParameterSymbol? LookupParameter(Symbol? owner, ParameterSyntax syntax)
+    {
+        if (owner is NamedTypeSymbol type && owner is not UnionCaseTypeSymbol)
+            return LookupConstructorParameter(type, syntax);
+
+        var parameters = owner switch
         {
-            NamedTypeSymbol type => LookupConstructorParameter(type, syntax),
-            MethodSymbol method => method.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax)),
-            MacroDeclarationSymbol macro => macro.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax)),
-            _ => null
+            UnionCaseTypeSymbol unionCase => unionCase.ConstructorParameters,
+            MethodSymbol method => method.Parameters,
+            MacroDeclarationSymbol macro => macro.Parameters,
+            _ => ImmutableArray<ParameterSymbol>.Empty
         };
+        foreach (var parameter in parameters)
+            if (SymbolDeclarationUtilities.HasDeclaringSpan(parameter, syntax))
+                return parameter;
+        return null;
     }
 
     private bool TryLookupKnownDeclaredSymbolFast(SyntaxNode node, out Symbol? symbol)
@@ -402,13 +412,22 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
         if (semanticModel.GetDeclaredSymbol(containingTypeSyntax) is not NamedTypeSymbol containingType)
             return null;
 
-        var parameterCount = methodDeclaration.ParameterList?.Parameters.Count ?? 0;
-        var arity = methodDeclaration.TypeParameterList?.Parameters.Count ?? 0;
+        return LookupMethod(containingType, methodDeclaration, methodDeclaration.Identifier.ValueText);
+    }
+
+    internal static MethodSymbol? LookupMethod(NamedTypeSymbol containingType, BaseMethodDeclarationSyntax declaration, string name)
+    {
+        var parameterCount = declaration.ParameterList?.Parameters.Count ?? 0;
+        var arity = declaration is MethodDeclarationSyntax ordinary ? ordinary.TypeParameterList?.Parameters.Count ?? 0 : 0;
+        // Generic extensions project their receiver parameters onto each method.
+        if (declaration.Parent is ExtensionDeclarationSyntax)
+            arity += containingType.TypeParameters.Length;
+
         MethodSymbol? skeleton = null;
-        foreach (var member in containingType.GetMembers(methodDeclaration.Identifier.ValueText))
+        foreach (var member in containingType.GetMembers(name))
         {
             if (member is not MethodSymbol method || method.Parameters.Length != parameterCount ||
-                method.Arity != arity || !SymbolDeclarationUtilities.HasDeclaringSpan(method, methodDeclaration))
+                method.Arity != arity || !SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration))
                 continue;
 
             if (method is not SourceMethodSymbol { IsSignatureSkeleton: true })

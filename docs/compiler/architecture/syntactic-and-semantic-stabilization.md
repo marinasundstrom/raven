@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Generic extension operator parameter identity (2026-12-20)
+
+Operator and conversion declarations have no explicit method type parameter
+list, but their symbols include the extension’s receiver type parameters.
+Recovery assumed zero arity and could synthesize a parameter owned by the
+global namespace or lose the method after a parameter query. Both compilers
+now account for the receiver parameters in the same declaration lookup
+used by method and parameter queries. The shared regression
+`SourceDeclarationLookupTests.GenericExtensionParametersBelongToDeclaredMethod`
+covers both query orders for an operator and a conversion.
+
 ## Static initializer body ownership (2026-12-20)
 
 Early body binding looked for `.ctor` even for a `static init` declaration.

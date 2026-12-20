@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -182,16 +183,26 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
         if symbol is null && owner is (FunctionStatementSyntax or MacroDeclarationSyntax) {
             symbol = semanticModel.GetDeclaredSymbol(owner)
         }
-        if owner is CaseDeclarationSyntax && symbol is UnionCaseTypeSymbol unionCase {
-            return unionCase.ConstructorParameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
+        return LookupParameter(symbol, syntax)
+    }
+
+    internal static func LookupParameter(owner: Symbol?, syntax: ParameterSyntax) -> ParameterSymbol? {
+        if owner is NamedTypeSymbol type && owner is not UnionCaseTypeSymbol {
+            return LookupConstructorParameter(type, syntax)
         }
 
-        return symbol match {
-            NamedTypeSymbol type => LookupConstructorParameter(type, syntax)
-            MethodSymbol method => method.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
-            MacroDeclarationSymbol macro => macro.Parameters.FirstOrDefault(p => SymbolDeclarationUtilities.HasDeclaringSpan(p, syntax))
-            _ => null
+        let parameters = owner match {
+            UnionCaseTypeSymbol unionCase => unionCase.ConstructorParameters
+            MethodSymbol method => method.Parameters
+            MacroDeclarationSymbol macroDecl => macroDecl.Parameters
+            _ => ImmutableArray<ParameterSymbol>.Empty
         }
+        for parameter in parameters {
+            if SymbolDeclarationUtilities.HasDeclaringSpan(parameter, syntax) {
+                return parameter
+            }
+        }
+        return null
     }
 
     private func LookupKnownDeclaredSymbolFast(node: SyntaxNode) -> Symbol? {
@@ -284,10 +295,24 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
         let containingType: NamedTypeSymbol = semanticModel.GetDeclaredSymbol(containingTypeSyntax) else {
             return null
         }
+        return LookupMethod(containingType, declaration, declaration.Identifier.ValueText)
+    }
+
+    internal static func LookupMethod(containingType: NamedTypeSymbol, declaration: BaseMethodDeclarationSyntax,
+        name: string) -> MethodSymbol? {
         let parameterCount = declaration.ParameterList?.Parameters.Count ?? 0
-        let arity = declaration.TypeParameterList?.Parameters.Count ?? 0
+        var arity = if let ordinary: MethodDeclarationSyntax = declaration {
+            ordinary.TypeParameterList?.Parameters.Count ?? 0
+        } else {
+            0
+        }
+        // Generic extensions project their receiver parameters onto each method.
+        if declaration.Parent is ExtensionDeclarationSyntax {
+            arity += containingType.TypeParameters.Length
+        }
+
         var skeleton: MethodSymbol? = null
-        for member in containingType.GetMembers(declaration.Identifier.ValueText) {
+        for member in containingType.GetMembers(name) {
             let method: MethodSymbol = member else {
                 continue
             }

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method declaration recovery and fast parameter lookup (2026-12-20)
+
+Both compilers use one scan for the declaring tree, span and signature.
+Completed methods take precedence over provisional signatures. Parameter
+lookup reuses the constructor scan and checks method, case and macro
+parameters without captured predicates. Generic extension operators and
+conversions include receiver type parameters in their method arity.
+
+The .NET 11 baseline passed 315 cases. Four new generic extension cases
+failed in both query orders before the fix. C# and the IL-verified hybrid
+passed the same 319 focused and 7,472 parity cases. Native execution and
+standalone bootstrapping remain unverified. Follow up on ordinary extension
+method recovery when the registered method is unavailable, since instance
+methods also carry a synthetic receiver parameter.
+
 ## Port accessor and initializer recovery (2026-12-20)
 
 Property and event queries now share a single member scan and select

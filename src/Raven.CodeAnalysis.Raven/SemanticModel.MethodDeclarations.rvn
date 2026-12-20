@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryResolveMethodSymbolForDeclaration(declaration: SyntaxNode,
+        [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool {
+        symbol = declaration match {
+            MethodDeclarationSyntax method when TryGetMethodSymbol(method, out let registered) => registered
+            MethodDeclarationSyntax method => LookupDeclaredMethod(method, method.Identifier.ValueText)
+            FunctionStatementSyntax function => ResolveFunctionStatementSymbol(function)
+            BaseConstructorDeclarationSyntax ctor =>
+                LookupDeclaredMethod(ctor, if HasStaticModifier(ctor.Modifiers) then ".cctor" else ".ctor")
+            ParameterlessConstructorDeclarationSyntax initializer
+                when TryResolveShallowParameterlessConstructorSymbol(initializer, out let constructor) => constructor
+            OperatorDeclarationSyntax op when OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) =>
+                LookupDeclaredMethod(op, info.MetadataName)
+            ConversionOperatorDeclarationSyntax conversion
+                when OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) => LookupDeclaredMethod(conversion, name)
+            AccessorDeclarationSyntax accessor when TryResolveShallowAccessorSymbol(accessor, out let accessorSymbol) => accessorSymbol
+            _ => null
+        }
+        return symbol is not null
+    }
+
+    private func ResolveFunctionStatementSymbol(function: FunctionStatementSyntax) -> MethodSymbol? {
+        if TryResolveAvailableFunctionStatementSymbol(function, out let available) {
+            return available
+        }
+
+        return if GetDeclaredSymbol(function) is MethodSymbol method && method is not SourceMethodSymbol { IsSignatureSkeleton: true } {
+            method
+        } else {
+            null
+        }
+    }
+
+    private func LookupDeclaredMethod(declaration: BaseMethodDeclarationSyntax, name: string) -> MethodSymbol? {
+        if declaration.Parent is SyntaxNode parent && Compilation.TryGetDeclaredTypeSymbol(parent, out let type) &&
+            type is SourceNamedTypeSymbol owner {
+            return DeclaredSymbolLookup.LookupMethod(owner, declaration, name)
+        }
+        return null
+    }
+
+    private func TryResolveParameterSymbolFast(syntax: ParameterSyntax, [NotNullWhen(true)] out symbol: ParameterSymbol?) -> bool {
+        let owner: Symbol? = syntax.Parent?.Parent match {
+            TypeDeclarationSyntax type when TryGetClassSymbol(type, out let containingType) => containingType
+            BaseMethodDeclarationSyntax method when TryResolveMethodSymbolForDeclaration(method, out let declared) => declared
+            CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out let unionCase) => unionCase
+            FunctionStatementSyntax function when TryResolveAvailableFunctionStatementSymbol(function, out let available) => available
+            MacroDeclarationSyntax macroDecl when TryGetMacroSymbol(macroDecl, out let macroSymbol) => macroSymbol
+            _ => null
+        }
+        symbol = DeclaredSymbolLookup.LookupParameter(owner, syntax)
+        return symbol is not null
+    }
+}

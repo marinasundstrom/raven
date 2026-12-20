@@ -9086,6 +9086,8 @@ public partial class SemanticModel : MacroLoweringServices
                 when TryGetMethodSymbol(methodDeclaration, out var methodSymbol) => methodSymbol,
             MacroDeclarationSyntax macroDeclaration
                 when TryGetMacroSymbol(macroDeclaration, out var macroSymbol) => macroSymbol,
+            BaseMethodDeclarationSyntax special when special is OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax &&
+                TryResolveMethodSymbolForDeclaration(special, out var specialMethod) => specialMethod,
             ConstructorDeclarationSyntax constructorDeclaration
                 when TryGetMethodSymbol(constructorDeclaration, out var constructorSymbol) => constructorSymbol,
             ParameterlessConstructorDeclarationSyntax constructorDeclaration
@@ -11168,54 +11170,19 @@ public partial class SemanticModel : MacroLoweringServices
         return null;
     }
 
-    private bool TryResolveParameterSymbolFast(ParameterSyntax parameterSyntax, out ParameterSymbol? parameterSymbol)
+    private bool TryResolveParameterSymbolFast(ParameterSyntax syntax, [NotNullWhen(true)] out ParameterSymbol? symbol)
     {
-        parameterSymbol = null;
-
-        if (parameterSyntax.Parent?.Parent is TypeDeclarationSyntax parameterContainingType &&
-            TryGetClassSymbol(parameterContainingType, out var containingType))
+        Symbol? owner = syntax.Parent?.Parent switch
         {
-            parameterSymbol = containingType
-                .GetMembers(".ctor")
-                .OfType<MethodSymbol>()
-                .SelectMany(method => method.Parameters)
-                .FirstOrDefault(parameter => SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return parameterSymbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is BaseMethodDeclarationSyntax methodDeclaration &&
-            TryResolveMethodSymbolForDeclaration(methodDeclaration, out var methodSymbol))
-        {
-            parameterSymbol = methodSymbol.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return parameterSymbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is CaseDeclarationSyntax caseDeclaration &&
-            TryGetUnionCaseSymbol(caseDeclaration, out var caseSymbol))
-        {
-            parameterSymbol = caseSymbol.ConstructorParameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return parameterSymbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is FunctionStatementSyntax functionStatement &&
-            TryResolveAvailableFunctionStatementSymbol(functionStatement, out var functionSymbol))
-        {
-            parameterSymbol = functionSymbol.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return parameterSymbol is not null;
-        }
-
-        if (parameterSyntax.Parent?.Parent is MacroDeclarationSyntax macroDeclaration &&
-            TryGetMacroSymbol(macroDeclaration, out var macroSymbol))
-        {
-            parameterSymbol = macroSymbol.Parameters.FirstOrDefault(parameter =>
-                SymbolDeclarationUtilities.HasDeclaringSpan(parameter, parameterSyntax));
-            return parameterSymbol is not null;
-        }
-
-        return false;
+            TypeDeclarationSyntax type when TryGetClassSymbol(type, out var containingType) => containingType,
+            BaseMethodDeclarationSyntax method when TryResolveMethodSymbolForDeclaration(method, out var declared) => declared,
+            CaseDeclarationSyntax clause when TryGetUnionCaseSymbol(clause, out var unionCase) => unionCase,
+            FunctionStatementSyntax function when TryResolveAvailableFunctionStatementSymbol(function, out var available) => available,
+            MacroDeclarationSyntax macro when TryGetMacroSymbol(macro, out var macroSymbol) => macroSymbol,
+            _ => null
+        };
+        symbol = DeclaredSymbolLookup.LookupParameter(owner, syntax);
+        return symbol is not null;
     }
 
     private bool TryResolveAvailableParameterSymbol(ParameterSyntax parameterSyntax, out ParameterSymbol? parameterSymbol)
@@ -12939,156 +12906,40 @@ public partial class SemanticModel : MacroLoweringServices
             : type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
     }
 
-    private bool TryResolveMethodSymbolForDeclaration(SyntaxNode declaration, out MethodSymbol methodSymbol)
+    private bool TryResolveMethodSymbolForDeclaration(SyntaxNode declaration, [NotNullWhen(true)] out MethodSymbol? symbol)
     {
-        return declaration switch
+        symbol = declaration switch
         {
-            MethodDeclarationSyntax methodDeclaration => TryResolveOrdinaryMethodSymbolForDeclaration(methodDeclaration, out methodSymbol),
-            FunctionStatementSyntax functionStatement => TryResolveFunctionStatementSymbolForDeclaration(functionStatement, out methodSymbol),
-            BaseConstructorDeclarationSyntax constructorDeclaration => TryResolveSpecialMethodSymbolForDeclaration(
-                constructorDeclaration,
-                HasStaticModifier(constructorDeclaration.Modifiers) ? ".cctor" : ".ctor",
-                constructorDeclaration.ParameterList?.Parameters.Count ?? 0,
-                arity: 0,
-                out methodSymbol),
-            ParameterlessConstructorDeclarationSyntax constructorDeclaration => TryResolveShallowParameterlessConstructorSymbol(constructorDeclaration, out methodSymbol),
-            OperatorDeclarationSyntax operatorDeclaration => TryResolveOperatorMethodSymbolForDeclaration(operatorDeclaration, out methodSymbol),
-            ConversionOperatorDeclarationSyntax conversionDeclaration => TryResolveConversionMethodSymbolForDeclaration(conversionDeclaration, out methodSymbol),
-            AccessorDeclarationSyntax accessorDeclaration => TryResolveShallowAccessorSymbol(accessorDeclaration, out methodSymbol),
-            _ => ReturnFalse(out methodSymbol)
+            MethodDeclarationSyntax method when TryGetMethodSymbol(method, out var registered) => registered,
+            MethodDeclarationSyntax method => LookupDeclaredMethod(method, method.Identifier.ValueText),
+            FunctionStatementSyntax function => ResolveFunctionStatementSymbol(function),
+            BaseConstructorDeclarationSyntax ctor => LookupDeclaredMethod(ctor, HasStaticModifier(ctor.Modifiers) ? ".cctor" : ".ctor"),
+            ParameterlessConstructorDeclarationSyntax initializer
+                when TryResolveShallowParameterlessConstructorSymbol(initializer, out var constructor) => constructor,
+            OperatorDeclarationSyntax op when OperatorFacts.TryGetUserDefinedOperatorInfo(op, out var info)
+                => LookupDeclaredMethod(op, info.MetadataName),
+            ConversionOperatorDeclarationSyntax conversion
+                when OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out var name) => LookupDeclaredMethod(conversion, name),
+            AccessorDeclarationSyntax accessor when TryResolveShallowAccessorSymbol(accessor, out var accessorSymbol) => accessorSymbol,
+            _ => null
         };
-
-        static bool ReturnFalse(out MethodSymbol symbol)
-        {
-            symbol = null!;
-            return false;
-        }
+        return symbol is not null;
     }
 
-    private bool TryResolveFunctionStatementSymbolForDeclaration(
-        FunctionStatementSyntax functionStatement,
-        out MethodSymbol methodSymbol)
+    private MethodSymbol? ResolveFunctionStatementSymbol(FunctionStatementSyntax function)
     {
-        if (TryResolveAvailableFunctionStatementSymbol(functionStatement, out var availableSymbol))
-        {
-            methodSymbol = availableSymbol;
-            return true;
-        }
+        if (TryResolveAvailableFunctionStatementSymbol(function, out var available))
+            return available;
 
-        if (GetDeclaredSymbol(functionStatement) is MethodSymbol symbol &&
-            symbol is not SourceMethodSymbol { IsSignatureSkeleton: true })
-        {
-            methodSymbol = symbol;
-            return true;
-        }
-
-        methodSymbol = null!;
-        return false;
+        return GetDeclaredSymbol(function) is MethodSymbol method && method is not SourceMethodSymbol { IsSignatureSkeleton: true }
+            ? method
+            : null;
     }
 
-    private bool TryResolveOrdinaryMethodSymbolForDeclaration(MethodDeclarationSyntax methodDeclaration, out MethodSymbol methodSymbol)
-    {
-        if (TryGetMethodSymbol(methodDeclaration, out methodSymbol))
-            return true;
-
-        if (methodDeclaration.Parent is TypeDeclarationSyntax containingTypeSyntax &&
-            TryGetClassSymbol(containingTypeSyntax, out var containingType))
-        {
-            var targetTree = methodDeclaration.SyntaxTree;
-            var targetSpan = methodDeclaration.Span;
-            var parameterCount = methodDeclaration.ParameterList?.Parameters.Count ?? 0;
-            var arity = methodDeclaration.TypeParameterList?.Parameters.Count ?? 0;
-
-            var exact = containingType
-                .GetMembers(methodDeclaration.Identifier.ValueText)
-                .OfType<MethodSymbol>()
-                .OrderBy(method => method is SourceMethodSymbol { IsSignatureSkeleton: true } ? 1 : 0)
-                .FirstOrDefault(method =>
-                    method.Parameters.Length == parameterCount &&
-                    method.Arity == arity &&
-                    method.DeclaringSyntaxReferences.Any(reference =>
-                        reference.SyntaxTree == targetTree &&
-                        reference.Span == targetSpan));
-
-            if (exact is not null)
-            {
-                methodSymbol = exact;
-                return true;
-            }
-        }
-
-        methodSymbol = null!;
-        return false;
-    }
-
-    private bool TryResolveOperatorMethodSymbolForDeclaration(OperatorDeclarationSyntax operatorDeclaration, out MethodSymbol methodSymbol)
-    {
-        var parameterCount = operatorDeclaration.ParameterList.Parameters.Count;
-        if (!OperatorFacts.TryGetUserDefinedOperatorInfo(operatorDeclaration, out var operatorInfo))
-        {
-            methodSymbol = null!;
-            return false;
-        }
-
-        return TryResolveSpecialMethodSymbolForDeclaration(
-            operatorDeclaration,
-            operatorInfo.MetadataName,
-            parameterCount,
-            arity: 0,
-            out methodSymbol);
-    }
-
-    private bool TryResolveConversionMethodSymbolForDeclaration(ConversionOperatorDeclarationSyntax conversionDeclaration, out MethodSymbol methodSymbol)
-    {
-        if (!OperatorFacts.TryGetConversionOperatorMetadataName(conversionDeclaration, out var metadataName))
-        {
-            methodSymbol = null!;
-            return false;
-        }
-
-        return TryResolveSpecialMethodSymbolForDeclaration(
-            conversionDeclaration,
-            metadataName,
-            conversionDeclaration.ParameterList.Parameters.Count,
-            arity: 0,
-            out methodSymbol);
-    }
-
-    private bool TryResolveSpecialMethodSymbolForDeclaration(
-        SyntaxNode declaration,
-        string metadataName,
-        int parameterCount,
-        int arity,
-        out MethodSymbol methodSymbol)
-    {
-        if (declaration.Parent is not { } containingDeclaration ||
-            !Compilation.TryGetDeclaredTypeSymbol(containingDeclaration, out var containingType))
-        {
-            methodSymbol = null!;
-            return false;
-        }
-
-        var targetTree = declaration.SyntaxTree;
-        var targetSpan = declaration.Span;
-        var exact = containingType
-            .GetMembers(metadataName)
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method =>
-                method.Parameters.Length == parameterCount &&
-                method.Arity == arity &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan));
-
-        if (exact is null)
-        {
-            methodSymbol = null!;
-            return false;
-        }
-
-        methodSymbol = exact;
-        return true;
-    }
+    private MethodSymbol? LookupDeclaredMethod(BaseMethodDeclarationSyntax declaration, string name)
+        => declaration.Parent is { } parent && Compilation.TryGetDeclaredTypeSymbol(parent, out var owner)
+            ? DeclaredSymbolLookup.LookupMethod(owner, declaration, name)
+            : null;
 
     internal void EnsureRootBinderCreated()
     {

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetDeclaredSymbol` for operators and conversions in generic extensions
+  so parameter queries preserve the declaring method regardless of query order.
+
 - Fixed semantic queries that could bind a `static init` body to the instance
   constructor when both initializers were present.
 

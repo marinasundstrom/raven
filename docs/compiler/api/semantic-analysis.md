@@ -425,6 +425,11 @@ model first checks for a registered constructor. Recovery searches static
 and instance constructors separately. An overloaded indexer requires a
 matching syntax tree and span even if only one candidate is available.
 
+Operators and conversions in a generic extension carry the extension’s
+type parameters on the method. Declaration lookup counts these parameters
+when matching the method. Querying an operand first returns the same
+parameter instance exposed by the method’s `Parameters` collection.
+
 For a generic type or method, `GetDeclaredSymbol` on a type parameter
 returns the symbol at that position in the owner's `TypeParameters`.
 A query can start with the last parameter before requesting the owner or
