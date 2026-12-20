@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async local storage and declaration order (2026-12-20)
+
+Port AsyncLocalStorage and use it in the C# await rewriter. Map each local
+by identity to its field and disposal flag. Keep the capture dictionary
+only during setup. Read existing field suffixes without allocating substrings
+and reuse unchanged declarations and disposal lists.
+
+Preserve initializer order for mixed storage, fixed-address information and
+receiver addressing. The Raven implementation captures the nullable field
+with a typed if let. Shared tests cover generic substitution, field numbering,
+same-named locals, cleanup filtering and both state-machine representations.
+
+On .NET 11, 447 combined binding and async tests and 7,033 C# parity tests
+passed. The isolated Raven build passed IL verification and all 240 tests.
+Native neoCLR execution was not tested.
+
 ## Nested constructor argument diagnostics (2026-12-20)
 
 The async storage port exposed a missing conversion diagnostic. A nested

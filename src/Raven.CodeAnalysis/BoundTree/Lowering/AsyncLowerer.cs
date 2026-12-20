@@ -630,19 +630,6 @@ internal static class AsyncLowerer
     private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
         AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
 
-    private static BoundFieldAssignmentExpression CreateStateMachineFieldAssignment(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SourceFieldSymbol field,
-        BoundExpression value)
-    {
-        return new BoundFieldAssignmentExpression(
-            new BoundSelfExpression(stateMachine),
-            field,
-            value,
-            stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit),
-            requiresReceiverAddress: stateMachine.IsValueType);
-    }
-
     private sealed class AwaitLoweringRewriter : BoundTreeRewriter
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
@@ -650,15 +637,11 @@ internal static class AsyncLowerer
         private readonly AsyncMethodExpressionSubstituter _substituter;
         private readonly TypeSymbol? _capturedSelf;
         private readonly List<AsyncResumePoint> _dispatches = new();
-        private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(ReferenceEqualityComparer.Instance);
-        private ImmutableDictionary<LocalSymbol, bool> _hoistableLocals =
-            ImmutableDictionary<LocalSymbol, bool>.Empty.WithComparers(ReferenceEqualityComparer.Instance);
+        private readonly AsyncLocalStorage _storage;
         private int _nextState;
-        private int _nextHoistedLocalId;
         private int _nextAwaitResultId;
         private int _nextAwaiterLocalId;
         private readonly Stack<BoundBlockStatement> _tryBlocks = new();
-        private readonly AsyncDisposalScopes _disposalScopes = new();
         private readonly Dictionary<BoundBlockStatement, BoundBlockStatement> _blockMap = new(ReferenceEqualityComparer.Instance);
 
         public AwaitLoweringRewriter(
@@ -673,7 +656,7 @@ internal static class AsyncLowerer
             _substituter = new AsyncMethodExpressionSubstituter(stateMachine);
             _capturedSelf = AsyncReceiverAnalysis.CapturedSelf(stateMachine.AsyncMethod);
             _builderMembers = builderMembers;
-            _nextHoistedLocalId = DetermineInitialHoistedLocalId(stateMachine);
+            _storage = new AsyncLocalStorage(stateMachine);
             _nextAwaitResultId = 0;
             _nextAwaiterLocalId = 0;
             if (deferCompletion)
@@ -711,31 +694,10 @@ internal static class AsyncLowerer
             if (body is null)
                 throw new ArgumentNullException(nameof(body));
 
-            _hoistableLocals = AwaitCaptureWalker.Analyze(body, out var declarationOrder, _disposalScopes);
-
-            foreach (var local in declarationOrder)
-                AddHoistedLocal(local);
-
+            _storage.Capture(body);
             var rewritten = RewriteBlockStatement(body, appendDisposeStatements: false);
             AsyncStateDispatch.RemapGuards(_dispatches, _blockMap);
             return rewritten;
-        }
-
-        private static int DetermineInitialHoistedLocalId(SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-        {
-            const string prefix = "<>local";
-            var next = 0;
-
-            foreach (var field in stateMachine.HoistedLocals)
-            {
-                if (!field.Name.StartsWith(prefix, StringComparison.Ordinal))
-                    continue;
-
-                if (int.TryParse(field.Name.Substring(prefix.Length), out var parsed) && parsed >= next)
-                    next = parsed + 1;
-            }
-
-            return next;
         }
 
         public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
@@ -751,8 +713,8 @@ internal static class AsyncLowerer
             bool appendDisposeStatements)
         {
             var statements = new List<BoundStatement>();
-            var disposalDepth = _disposalScopes.Count;
-            _disposalScopes.Enter(node.LocalsToDispose);
+            var disposalDepth = _storage.Scopes.Count;
+            _storage.Scopes.Enter(node.LocalsToDispose);
 
             foreach (var statement in node.Statements)
             {
@@ -771,8 +733,8 @@ internal static class AsyncLowerer
             if (appendDisposeStatements)
                 AppendScopeCleanup(statements, disposalDepth);
 
-            _disposalScopes.Exit(node.LocalsToDispose);
-            var localsToDispose = FilterLocalsToDispose(node.LocalsToDispose);
+            _storage.Scopes.Exit(node.LocalsToDispose);
+            var localsToDispose = _storage.FilterLocalsToDispose(node.LocalsToDispose);
             var rewrittenBlock = new BoundBlockStatement(statements, localsToDispose);
             _blockMap[node] = rewrittenBlock;
             return rewrittenBlock;
@@ -783,24 +745,14 @@ internal static class AsyncLowerer
         // cancellation cleanup cannot dispose them a second time.
         private void AppendScopeCleanup(List<BoundStatement> statements, int start)
         {
-            if (_hoistableLocals.Count == 0 || start == _disposalScopes.Count)
-                return;
-
             var cleanup = new AsyncCleanupLowering(_stateMachine.Compilation, _stateMachine);
-            for (var i = _disposalScopes.Count - 1; i >= start; i--)
-            {
-                var local = _disposalScopes.GetLocal(i);
-
-                if (_hoistableLocals.TryGetValue(local, out var dispose) && dispose &&
-                    _hoistedLocals.TryGetValue(local, out var field))
-                    cleanup.AppendResource(statements, field);
-            }
+            _storage.AppendCleanup(cleanup, statements, start);
         }
 
         private List<BoundStatement>? LeavingDisposalScope(LabelSymbol target)
         {
-            var depth = _disposalScopes.RetainedDepth(target);
-            if (depth == _disposalScopes.Count || _hoistableLocals.Count == 0)
+            var depth = _storage.Scopes.RetainedDepth(target);
+            if (depth == _storage.Scopes.Count)
                 return null;
 
             var statements = new List<BoundStatement>();
@@ -840,58 +792,8 @@ internal static class AsyncLowerer
             return ImmutableArray.Create(guards);
         }
 
-        public override BoundNode? VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)
-        {
-            if (node is null)
-                return null;
-
-            var hoistedStatements = new List<BoundStatement>();
-            var remainingDeclarators = new List<BoundVariableDeclarator>();
-
-            foreach (var declarator in node.Declarators)
-            {
-                var initializer = VisitExpression(declarator.Initializer) ?? declarator.Initializer;
-
-                if (_hoistedLocals.TryGetValue(declarator.Local, out var field))
-                {
-                    if (initializer is not null)
-                    {
-                        var receiver = new BoundSelfExpression(_stateMachine);
-                        var assignment = new BoundFieldAssignmentExpression(
-                            receiver,
-                            field,
-                            initializer,
-                            _stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit),
-                            requiresReceiverAddress: _stateMachine.IsValueType);
-                        hoistedStatements.Add(new BoundAssignmentStatement(assignment));
-                    }
-                }
-                else
-                {
-                    if (!ReferenceEquals(initializer, declarator.Initializer))
-                        remainingDeclarators.Add(new BoundVariableDeclarator(declarator.Local, initializer));
-                    else
-                        remainingDeclarators.Add(declarator);
-                }
-            }
-
-            if (remainingDeclarators.Count == 0)
-            {
-                return hoistedStatements.Count switch
-                {
-                    0 => new BoundBlockStatement(Array.Empty<BoundStatement>()),
-                    1 => hoistedStatements[0],
-                    _ => new BoundBlockStatement(hoistedStatements),
-                };
-            }
-
-            var declaration = new BoundLocalDeclarationStatement(remainingDeclarators, node.IsUsing);
-            if (hoistedStatements.Count == 0)
-                return declaration;
-
-            hoistedStatements.Add(declaration);
-            return new BoundBlockStatement(hoistedStatements);
-        }
+        public override BoundNode? VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node) =>
+            node is null ? null : _storage.RewriteDeclaration(this, node);
 
         public override BoundNode? VisitExpressionStatement(BoundExpressionStatement node)
         {
@@ -1642,7 +1544,7 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            if (_hoistedLocals.TryGetValue(node.Local, out var field))
+            if (_storage.Find(node.Local) is { } field)
                 return new BoundFieldAccess(field, node.Reason);
 
             return node;
@@ -1653,7 +1555,7 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            if (node.Symbol is LocalSymbol local && _hoistedLocals.TryGetValue(local, out var field))
+            if (node.Symbol is LocalSymbol local && _storage.Find(local) is { } field)
             {
                 var stateReceiver = new BoundSelfExpression(_stateMachine);
                 var fieldAccess = new BoundMemberAccessExpression(stateReceiver, field);
@@ -1770,7 +1672,7 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            if (_hoistedLocals.TryGetValue(node.Variable, out var field))
+            if (_storage.Find(node.Variable) is { } field)
                 return new BoundFieldAccess(field, node.Reason);
 
             return node;
@@ -1788,8 +1690,8 @@ internal static class AsyncLowerer
 
             var right = VisitExpression(node.Right) ?? node.Right;
 
-            if (_hoistedLocals.TryGetValue(node.Local, out var field))
-                return CreateStateMachineFieldAssignment(_stateMachine, field, right);
+            if (_storage.Find(node.Local) is { } field)
+                return _storage.Assign(field, right);
 
             if (!ReferenceEquals(right, node.Right))
             {
@@ -2281,20 +2183,6 @@ internal static class AsyncLowerer
             });
         }
 
-        private SourceFieldSymbol AddHoistedLocal(LocalSymbol local)
-        {
-            if (_hoistedLocals.TryGetValue(local, out var existing))
-                return existing;
-
-            var type = local.Type ?? _stateMachine.Compilation.ErrorTypeSymbol;
-            type = SubstituteAsyncMethodTypeParameters(type);
-            var fieldName = $"<>local{_nextHoistedLocalId++}";
-            var requiresDispose = _hoistableLocals.TryGetValue(local, out var dispose) && dispose;
-            var field = _stateMachine.AddHoistedLocal(fieldName, type, requiresDispose, local);
-            _hoistedLocals.Add(local, field);
-            return field;
-        }
-
         private TypeSymbol SubstituteAsyncMethodTypeParameters(TypeSymbol type)
         {
             if (type is null)
@@ -2347,30 +2235,6 @@ internal static class AsyncLowerer
             return new BoundConversionExpression(expression, targetType, conversion);
         }
 
-        private ImmutableArray<LocalSymbol> FilterLocalsToDispose(ImmutableArray<LocalSymbol> locals)
-        {
-            if (_hoistableLocals.Count == 0 || locals.IsDefaultOrEmpty)
-                return locals;
-
-            var builder = ImmutableArray.CreateBuilder<LocalSymbol>(locals.Length);
-            var removedHoistedLocal = false;
-
-            foreach (var local in locals)
-            {
-                if (_hoistableLocals.ContainsKey(local))
-                {
-                    removedHoistedLocal = true;
-                    continue;
-                }
-
-                builder.Add(local);
-            }
-
-            if (!removedHoistedLocal)
-                return locals;
-
-            return builder.ToImmutable();
-        }
     }
 
     internal readonly struct AsyncRewriteResult

@@ -293,6 +293,10 @@ Classic async lowering (runtime-async off):
   each protected region from the outside before jumping to the resume label.
   Inserting these branches preserves statement and expression block scopes
   and their disposal locals.
+- Classic .NET async lowering stores locals that survive suspension in
+  state-machine fields. It evaluates initializers in declaration order even
+  when only some locals move to fields. Rewriting an ordinary initializer
+  preserves its fixed-address and pinning information.
 - Classic .NET async lowering maps state-machine type parameters back to
   the original method through the generated bound-tree visitor. It preserves
   the payload local, propagation reason and conditional-call flag. When an

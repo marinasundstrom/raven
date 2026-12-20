@@ -234,8 +234,94 @@ public sealed class StateMachinePortContractTests
         Assert.Throws<ArgumentNullException>(() => new SynthesizedAsyncStateMachineTypeSymbol.TypeParameterMapping(source, null!));
     }
 
+    private sealed class InitializerVisitor : BoundTreeRewriter
+    {
+        public override BoundNode VisitDefaultValueExpression(BoundDefaultValueExpression node)
+            => new BoundDefaultValueExpression(node.Type!);
+    }
+
+    private static BoundExpressionStatement Suspend(TypeSymbol type) =>
+        new(new BoundAwaitExpression(new BoundDefaultValueExpression(type), type, type,
+            Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"), Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
+            Make<PropertySymbol>(SymbolKind.Property, "IsCompleted")));
+
+    [Fact]
+    public void AsyncStorageMapsGenericFieldsAndFiltersOnlyCapturedLocals()
+    {
+        var method = Method();
+        var parameter = new SourceTypeParameterSymbol("T", method, null, null, [], [], 0,
+            TypeParameterConstraintKind.None, [], VarianceKind.None);
+        method.SetTypeParameters([parameter]);
+        var machine = new SynthesizedAsyncStateMachineTypeSymbol(Services(false), method, "State");
+        machine.AddHoistedLocal("<>local8", parameter);
+        machine.AddHoistedLocal("<>awaiter20", parameter);
+        machine.AddHoistedLocal("<>localTemp", parameter);
+        var storage = new AsyncLocalStorage(machine);
+        var first = new SourceLocalSymbol("value", parameter, true, method, machine, null, [], []);
+        var second = new SourceLocalSymbol("second", parameter, true, method, machine, null, [], []);
+        var other = new SourceLocalSymbol("value", parameter, true, method, machine, null, [], []);
+        var declaration = new BoundLocalDeclarationStatement([new BoundVariableDeclarator(first, null), new BoundVariableDeclarator(second, null)]);
+        storage.Capture(new BoundBlockStatement([declaration, Suspend(parameter)], [second]));
+        var field = storage.Find(first)!;
+        Assert.Equal("<>local9", field.Name);
+        Assert.Same(Assert.Single(machine.TypeParameters), field.Type);
+        Assert.Equal("<>local10", storage.Find(second)!.Name);
+        Assert.Same(storage.Find(second), Assert.Single(machine.HoistedLocalsToDispose));
+        Assert.Null(storage.Find(other));
+        ImmutableArray<LocalSymbol> unchanged = [other];
+        Assert.True(unchanged == storage.FilterLocalsToDispose(unchanged));
+        Assert.Same(other, Assert.Single(storage.FilterLocalsToDispose([first, other, second])));
+        Assert.Same(other, Assert.Single(storage.FilterLocalsToDispose([other, first, second])));
+        Assert.Empty(storage.FilterLocalsToDispose([first, second]));
+        Assert.Empty(Assert.IsType<BoundBlockStatement>(storage.RewriteDeclaration(new InitializerVisitor(), declaration)).Statements);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AsyncStoragePreservesMixedDeclarationOrderAndFixedStorage(bool heap)
+    {
+        var method = Method();
+        var machine = new SynthesizedAsyncStateMachineTypeSymbol(Services(heap), method, "State");
+        var type = machine.Services.GetSpecialType(SpecialType.System_Int32);
+        var storage = new AsyncLocalStorage(machine);
+        var before = new SourceLocalSymbol("before", type, true, method, machine, null, [], []);
+        var captured = new SourceLocalSymbol("captured", type, true, method, machine, null, [], []);
+        var after = new SourceLocalSymbol("after", type, true, method, machine, null, [], []);
+        var middle = new BoundVariableDeclarator(captured, new BoundDefaultValueExpression(type));
+        storage.Capture(new BoundBlockStatement([new BoundLocalDeclarationStatement([middle]), Suspend(type)]));
+        var address = new BoundAddressOfExpression(before, type);
+        var first = new BoundVariableDeclarator(before, new BoundDefaultValueExpression(type), address, before);
+        var last = new BoundVariableDeclarator(after, null);
+        var visitor = new InitializerVisitor();
+        var unchanged = new BoundLocalDeclarationStatement([last]);
+        Assert.Same(unchanged, storage.RewriteDeclaration(visitor, unchanged));
+        var declaration = new BoundLocalDeclarationStatement([first, middle, last], isUsing: true);
+        var block = Assert.IsType<BoundBlockStatement>(storage.RewriteDeclaration(visitor, declaration));
+        var items = block.Statements.ToArray();
+        Assert.Equal(3, items.Length);
+        var leading = Assert.IsType<BoundLocalDeclarationStatement>(items[0]);
+        Assert.True(leading.IsUsing);
+        var updated = Assert.Single(leading.Declarators);
+        Assert.Same(before, updated.Local);
+        Assert.NotSame(first.Initializer, updated.Initializer);
+        Assert.Same(address, updated.FixedAddressInitializer);
+        Assert.Same(before, updated.FixedPinnedLocal);
+        var assignment = Assert.IsType<BoundFieldAssignmentExpression>(Assert.IsType<BoundAssignmentStatement>(items[1]).Expression);
+        Assert.Same(storage.Find(captured), assignment.Field);
+        Assert.Equal(machine.IsValueType, assignment.RequiresReceiverAddress);
+        var trailing = Assert.IsType<BoundLocalDeclarationStatement>(items[2]);
+        Assert.True(trailing.IsUsing);
+        Assert.Same(last, Assert.Single(trailing.Declarators));
+    }
+
     private static SourceMethodSymbol Method()
-        => new("Run", Named("Test", "Result"), [], Make<Symbol>(SymbolKind.Namespace, "Root"), null, null, [], [], isAsync: true);
+    {
+        var result = Named("Test", "Result");
+        Set(result, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+        Set(result, "get_Arity", 0);
+        return new("Run", result, [], Make<Symbol>(SymbolKind.Namespace, "Root"), null, null, [], [], isAsync: true);
+    }
 
     internal static StateMachineServices Services(bool heap)
     {

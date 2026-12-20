@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncLocalStorage(machine: SynthesizedAsyncStateMachineTypeSymbol) {
+    private readonly record struct Slot(Field: SourceFieldSymbol, Dispose: bool)
+
+    // Rewriting tracks declaration identity, even for same-named synthetic locals.
+    private val _slots = Dictionary<LocalSymbol, Slot>(ReferenceEqualityComparer.Instance)
+
+    internal val Scopes: AsyncDisposalScopes { get; } = AsyncDisposalScopes()
+
+    internal func Capture(body: BoundBlockStatement) {
+        let captures = AwaitCaptureWalker.Analyze(body, out let order, Scopes)
+        if order.IsEmpty {
+            return
+        }
+
+        let prefix = "<>local"
+        var next = 0
+        for existing in machine.HoistedLocals {
+            let name = existing.Name
+            if name.StartsWith(prefix, StringComparison.Ordinal) &&
+                int.TryParse(name.AsSpan(prefix.Length), out let id) && id >= next {
+                next = id + 1
+            }
+        }
+
+        for local in order {
+            let source: TypeSymbol? = local.Type
+            let type = machine.SubstituteAsyncMethodTypeParameters(source ?? machine.Services.ErrorTypeSymbol)
+            let dispose = captures[local]
+            let target = machine.AddHoistedLocal("${prefix}${next}", type, dispose, local)
+            next += 1
+            _slots.Add(local, Slot(target, dispose))
+        }
+    }
+
+    internal func Find(local: LocalSymbol) -> SourceFieldSymbol? {
+        return if _slots.TryGetValue(local, out let slot) {
+            slot.Field
+        } else {
+            null
+        }
+    }
+
+    internal func AppendCleanup(cleanup: AsyncCleanupLowering, statements: List<BoundStatement>, start: int) {
+        if _slots.Count == 0 {
+            return
+        }
+
+        var i = Scopes.Count
+        while i > start {
+            i -= 1
+            if _slots.TryGetValue(Scopes.GetLocal(i), out let slot) && slot.Dispose {
+                cleanup.AppendResource(statements, slot.Field)
+            }
+        }
+    }
+
+    internal func FilterLocalsToDispose(locals: ImmutableArray<LocalSymbol>) -> ImmutableArray<LocalSymbol> {
+        if _slots.Count == 0 || locals.IsDefaultOrEmpty {
+            return locals
+        }
+
+        for i in 0..locals.Length {
+            if !_slots.ContainsKey(locals[i]) {
+                continue
+            }
+
+            let remaining = ImmutableArray.CreateBuilder<LocalSymbol>(locals.Length - 1)
+            remaining.AddRange(locals, i)
+            for j in (i + 1)..locals.Length {
+                if !_slots.ContainsKey(locals[j]) {
+                    remaining.Add(locals[j])
+                }
+            }
+            return remaining.DrainToImmutable()
+        }
+        return locals
+    }
+
+    internal func Assign(target: SourceFieldSymbol, value: BoundExpression) -> BoundFieldAssignmentExpression =>
+        BoundFieldAssignmentExpression(BoundSelfExpression(machine), target, value, machine.Services.GetSpecialType(SpecialType.System_Unit),
+            requiresReceiverAddress: machine.IsValueType)
+
+    internal func RewriteDeclaration(visitor: BoundTreeRewriter, node: BoundLocalDeclarationStatement) -> BoundStatement {
+        let items = node.Declarators.ToImmutableArray()
+        var statements: List<BoundStatement>? = null
+        var start = 0
+        for i in 0..items.Length {
+            let item = items[i]
+            let value = visitor.VisitExpression(item.Initializer) ?? item.Initializer
+            let target = Find(item.Local)
+            if target is null && Object.ReferenceEquals(value, item.Initializer) {
+                continue
+            }
+
+            // Flush preceding declarations before emitting a field store or changed initializer.
+            let output = statements ?? List<BoundStatement>()
+            statements = output
+            if i > start {
+                output.Add(BoundLocalDeclarationStatement(items.Slice(start, i - start), node.IsUsing))
+            }
+            if let destination: SourceFieldSymbol = target {
+                if let expression: BoundExpression = value {
+                    output.Add(BoundAssignmentStatement(Assign(destination, expression)))
+                }
+            } else {
+                let updated = BoundVariableDeclarator(item.Local, value, item.FixedAddressInitializer, item.FixedPinnedLocal)
+                output.Add(BoundLocalDeclarationStatement([updated], node.IsUsing))
+            }
+            start = i + 1
+        }
+
+        let result: List<BoundStatement> = statements else {
+            return node
+        }
+        if start < items.Length {
+            result.Add(BoundLocalDeclarationStatement(items.Slice(start, items.Length - start), node.IsUsing))
+        }
+        return if result.Count == 1 {
+            result[0]
+        } else {
+            BoundBlockStatement(result)
+        }
+    }
+}
