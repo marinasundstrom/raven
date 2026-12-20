@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member signature binding and reuse receiver type parameters (2026-12-20)
+
+Both implementations now build a single signature substitution dictionary.
+The type parameter initializer already projects the receiver onto the method
+prefix. Reuse those parameters for signature lookup and the same cloning
+routine for accessors. This removes a second map and a duplicate cloning
+path. Preserve ordinary method shadowing and extension receiver precedence.
+
+The .NET 11 baseline passed 373 cases. Two new cases verified method-owned
+type parameter identity before and after diagnostics on the original host.
+The C# host and the host using Raven’s type member binder and type parameter
+initializer passed the same 375 focused and 7,444 parity cases. The Raven
+assembly passed IL verification. The four named neoCLR cases cover binding
+with host references, not native execution.
+
 ## Port lifecycle declaration binding (2026-12-20)
 
 Ported instance and static init, primary initializer blocks and finalizers.

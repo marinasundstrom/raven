@@ -43,6 +43,9 @@ internal static class TypeParameterInitializer
             macroSymbol.SetTypeParameters(Create(macroSymbol.DefinitionType, macroSymbol.DefinitionType, typeParameterList, constraintClauses, syntaxTree));
     }
 
+    internal static ImmutableArray<TypeParameterSymbol> CreateReceiverParameters(SourceMethodSymbol owner, NamedTypeSymbol containingType)
+        => Create(owner, containingType, null, default, null, containingType.TypeParameters);
+
     private static ImmutableArray<TypeParameterSymbol> Create(Symbol owner, NamedTypeSymbol containingType,
         TypeParameterListSyntax? list, SyntaxList<TypeParameterConstraintClauseSyntax> clauses, SyntaxTree? syntaxTree,
         ImmutableArray<TypeParameterSymbol> receiverParameters = default)

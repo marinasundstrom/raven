@@ -41,6 +41,9 @@ internal static class TypeParameterInitializer {
         }
     }
 
+    internal static func CreateReceiverParameters(owner: SourceMethodSymbol, containingType: NamedTypeSymbol) -> ImmutableArray<TypeParameterSymbol> =>
+        Create(owner, containingType, null, default, null, containingType.TypeParameters)
+
     private static func Create(owner: Symbol, containingType: NamedTypeSymbol, list: TypeParameterListSyntax?,
         clauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree?,
         receiverParameters: ImmutableArray<TypeParameterSymbol> = default) -> ImmutableArray<TypeParameterSymbol> {

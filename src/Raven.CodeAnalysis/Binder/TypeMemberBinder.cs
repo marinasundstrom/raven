@@ -38,21 +38,6 @@ internal partial class TypeMemberBinder : Binder
         => TypeScopeLookup.LocalType(_containingType, name)
             ?? base.LookupType(name);
 
-    private ImmutableArray<TypeParameterSymbol> CreateExtensionTypeParameters(SourceMethodSymbol methodSymbol)
-    {
-        if (!IsExtensionContainer || _containingType.TypeParameters.IsDefaultOrEmpty)
-            return ImmutableArray<TypeParameterSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(_containingType.TypeParameters.Length);
-        var receiverNamespace = CurrentNamespace!.AsSourceNamespace();
-        var ordinal = 0;
-
-        foreach (var typeParameter in _containingType.TypeParameters.OfType<SourceTypeParameterSymbol>())
-            builder.Add(CloneTypeParameter(typeParameter, methodSymbol, receiverNamespace, ordinal++));
-
-        return builder.ToImmutable();
-    }
-
     private TypeSymbol GetExtensionReceiverType()
     {
         if (!_extensionReceiverTypeComputed)
@@ -64,84 +49,6 @@ internal partial class TypeMemberBinder : Binder
         }
 
         return _extensionReceiverType ?? Compilation.ErrorTypeSymbol;
-    }
-
-    private TypeSymbol ResolveTypeSyntaxForSignature(
-        Binder binder,
-        TypeSyntax typeSyntax,
-        RefKind refKindHint,
-        Binder.TypeResolutionOptions? options = null)
-    {
-        return binder.BindTypeSyntaxAndReport(typeSyntax, options, refKindHint);
-    }
-
-    private TypeSymbol ResolveParameterTypeSyntaxForSignature(
-        Binder binder,
-        TypeSyntax typeSyntax,
-        RefKind refKind,
-        Binder.TypeResolutionOptions? options = null)
-    {
-        var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
-            ? byRefType.ElementType
-            : typeSyntax;
-
-        var resolvedType = ResolveTypeSyntaxForSignature(binder, boundTypeSyntax, RefKind.None, options);
-        return binder.EnsureTypeValidForStorageLocation(resolvedType, boundTypeSyntax.GetLocation());
-    }
-
-    private Binder.TypeResolutionOptions? CreateMemberSignatureTypeResolutionOptions(
-        ImmutableArray<TypeParameterSymbol> memberTypeParameters,
-        IReadOnlyDictionary<string, TypeSymbol>? additionalSubstitutions = null)
-    {
-        Dictionary<string, TypeSymbol>? map = null;
-
-        void Add(string name, TypeSymbol type, bool overwrite)
-        {
-            map ??= new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-            if (overwrite || !map.ContainsKey(name))
-                map[name] = type;
-        }
-
-        if (!_containingType.TypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var typeParameter in _containingType.TypeParameters)
-                Add(typeParameter.Name, typeParameter, overwrite: false);
-        }
-
-        if (!memberTypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var typeParameter in memberTypeParameters)
-                Add(typeParameter.Name, typeParameter, overwrite: true);
-        }
-
-        if (additionalSubstitutions is not null)
-        {
-            foreach (var (name, type) in additionalSubstitutions)
-                Add(name, type, overwrite: true);
-        }
-
-        if (map is null || map.Count == 0)
-            return null;
-
-        return new Binder.TypeResolutionOptions
-        {
-            TypeParameterSubstitutions = map,
-            SubstitutionPrecedence = Binder.SubstitutionPrecedence.OptionsWin
-        };
-    }
-
-    private void ReportParameterModifierByRefTypeConflictIfNeeded(ParameterSyntax parameterSyntax)
-    {
-        if (parameterSyntax.TypeAnnotation?.Type is not ByRefTypeSyntax)
-            return;
-
-        if (parameterSyntax.RefKindKeyword.Kind is not (SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword))
-            return;
-
-        _diagnostics.ReportParameterModifierCannotBeCombinedWithByRefType(
-            parameterSyntax.Identifier.ValueText,
-            parameterSyntax.RefKindKeyword.Text,
-            parameterSyntax.TypeAnnotation.Type.GetLocation());
     }
 
     private TypeSymbol ResolveExtensionReceiverTypeForMember(
@@ -777,55 +684,7 @@ internal partial class TypeMemberBinder : Binder
         if (isExtensionMember)
             methodSymbol.MarkDeclaredInExtension();
 
-        // Bind method-declared type parameters first (e.g. <B>)
         InitializeMethodTypeParameters(methodSymbol, methodDecl.TypeParameterList, methodDecl.ConstraintClauses, methodDecl.SyntaxTree);
-
-        // If we are inside an extension container, the lowering pipeline should already have
-        // projected the extension container type parameters onto the method as method-owned
-        // type parameters. We still need a substitution map so we can bind the receiver type
-        // syntax (e.g. IEnumerable<T>) against the *method's* type parameter identity.
-        IReadOnlyDictionary<string, TypeSymbol>? extensionTypeParameterSubstitutions = null;
-
-        if (IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty)
-        {
-            var methodTypeParameters = methodSymbol.TypeParameters;
-
-            // Expected invariant: lowered extension type params are the first method type params.
-            // Do not infer this from arity alone: a generic extension method like
-            // extension E<T> { func M<TResult>(...) } starts with TResult until the
-            // receiver type parameters are projected onto the method symbol.
-            if (StartsWithLoweredExtensionTypeParameters(methodTypeParameters))
-            {
-                var map = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-                for (int i = 0; i < _containingType.TypeParameters.Length; i++)
-                    map[_containingType.TypeParameters[i].Name] = methodTypeParameters[i];
-
-                extensionTypeParameterSubstitutions = map;
-            }
-            else
-            {
-                // Fallback: only if method doesn't already have the lowered extension TPs
-                var loweredExtensionTypeParameters = CreateExtensionTypeParameters(methodSymbol);
-                if (!loweredExtensionTypeParameters.IsDefaultOrEmpty)
-                {
-                    var existing = methodSymbol.TypeParameters;
-                    var merged = ImmutableArray.CreateBuilder<TypeParameterSymbol>(
-                        loweredExtensionTypeParameters.Length + existing.Length);
-
-                    merged.AddRange(loweredExtensionTypeParameters);
-                    merged.AddRange(existing);
-
-                    methodSymbol.SetTypeParameters(merged.ToImmutable());
-
-                    var map = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-                    var count = Math.Min(_containingType.TypeParameters.Length, loweredExtensionTypeParameters.Length);
-                    for (int i = 0; i < count; i++)
-                        map[_containingType.TypeParameters[i].Name] = loweredExtensionTypeParameters[i];
-
-                    extensionTypeParameterSubstitutions = map;
-                }
-            }
-        }
 
         var hasInvalidAsyncReturnType = false;
 
@@ -841,9 +700,7 @@ internal partial class TypeMemberBinder : Binder
             GetMemberDisplayName(displayName),
             _diagnostics);
 
-        var signatureTypeResolutionOptions = CreateMemberSignatureTypeResolutionOptions(
-            methodSymbol.TypeParameters,
-            extensionTypeParameterSubstitutions);
+        var signatureTypeResolutionOptions = CreateMemberSignatureTypeResolutionOptions(methodSymbol.TypeParameters);
 
         var returnType = methodDecl.ReturnType is null
             ? defaultReturnType
@@ -1243,23 +1100,6 @@ internal partial class TypeMemberBinder : Binder
         => left.MetadataIdentityEquals(right) ||
            SymbolEqualityComparer.Default.Equals(left, right) ||
            string.Equals(left.ToDisplayString(), right.ToDisplayString(), StringComparison.Ordinal);
-
-    private bool StartsWithLoweredExtensionTypeParameters(ImmutableArray<TypeParameterSymbol> methodTypeParameters)
-    {
-        if (methodTypeParameters.IsDefaultOrEmpty ||
-            methodTypeParameters.Length < _containingType.TypeParameters.Length)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < _containingType.TypeParameters.Length; i++)
-        {
-            if (!string.Equals(methodTypeParameters[i].Name, _containingType.TypeParameters[i].Name, StringComparison.Ordinal))
-                return false;
-        }
-
-        return true;
-    }
 
     public MethodBinder BindOperatorDeclaration(OperatorDeclarationSyntax operatorDecl)
     {
@@ -3846,70 +3686,5 @@ internal partial class TypeMemberBinder : Binder
         }
 
         return null;
-    }
-
-    private void InitializeMethodTypeParameters(
-        SourceMethodSymbol methodSymbol,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree)
-    {
-        TypeParameterInitializer.ReportUnknownConstraintClauseTypeParameters(
-            typeParameterList,
-            constraintClauses,
-            _diagnostics);
-
-        var hasDeclared = typeParameterList is { Parameters.Count: > 0 };
-        var hasExtension = IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty;
-
-        if (!hasDeclared && !hasExtension)
-            return;
-
-        var declaredCount = typeParameterList?.Parameters.Count ?? 0;
-        if (AreMethodTypeParametersInitialized(methodSymbol.TypeParameters, declaredCount, hasExtension))
-            return;
-
-        TypeParameterInitializer.InitializeMethodTypeParameters(methodSymbol, _containingType,
-            typeParameterList, constraintClauses, syntaxTree,
-            receiverParameters: hasExtension ? _containingType.TypeParameters : default);
-    }
-
-    private bool AreMethodTypeParametersInitialized(
-        ImmutableArray<TypeParameterSymbol> methodTypeParameters,
-        int declaredCount,
-        bool hasExtension)
-    {
-        if (methodTypeParameters.IsDefaultOrEmpty)
-            return false;
-
-        if (!hasExtension)
-            return methodTypeParameters.Length == declaredCount;
-
-        return methodTypeParameters.Length == _containingType.TypeParameters.Length + declaredCount &&
-               StartsWithLoweredExtensionTypeParameters(methodTypeParameters);
-    }
-
-    private SourceTypeParameterSymbol CloneTypeParameter(
-        SourceTypeParameterSymbol sourceTypeParameter,
-        SourceMethodSymbol methodSymbol,
-        SourceNamespaceSymbol containingNamespace,
-        int ordinal)
-    {
-        var clone = new SourceTypeParameterSymbol(
-            sourceTypeParameter.Name,
-            methodSymbol,
-            _containingType,
-            containingNamespace,
-            sourceTypeParameter.Locations.ToArray(),
-            sourceTypeParameter.DeclaringSyntaxReferences.ToArray(),
-            ordinal,
-            sourceTypeParameter.ConstraintKind,
-            sourceTypeParameter.ConstraintTypeReferences,
-            sourceTypeParameter.Variance);
-
-        if (sourceTypeParameter.HasResolvedConstraintTypes)
-            clone.SetConstraintTypes(sourceTypeParameter.ConstraintTypes);
-
-        return clone;
     }
 }

@@ -11,6 +11,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ExtensionDeclarationSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GenericExtensionSignatureUsesMethodOwnedParameters(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            extension Items<T> for T[] {
+                func SelectValue<TResult>(item: T, value: TResult) -> TResult => value
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Equal(2, method.TypeParameters.Length);
+        var receiver = method.TypeParameters[0];
+        var result = method.TypeParameters[1];
+        Assert.Same(method, receiver.ContainingSymbol);
+        Assert.Same(method, result.ContainingSymbol);
+        Assert.Same(receiver, Assert.IsAssignableFrom<ArrayTypeSymbol>(method.Parameters[0].Type).ElementType);
+        Assert.Same(receiver, method.Parameters[1].Type);
+        Assert.Same(result, method.Parameters[2].Type);
+        Assert.Same(result, method.ReturnType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Same(method, model.GetDeclaredSymbol(declaration));
+        Assert.Same(receiver, method.TypeParameters[0]);
+        Assert.Same(result, method.TypeParameters[1]);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

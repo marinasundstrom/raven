@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func CreateExtensionTypeParameters(methodSymbol: SourceMethodSymbol) -> ImmutableArray<TypeParameterSymbol> =>
+        if IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty {
+            TypeParameterInitializer.CreateReceiverParameters(methodSymbol, _containingType)
+        } else {
+            ImmutableArray<TypeParameterSymbol>.Empty
+        }
+
+    private func ResolveTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKindHint: RefKind,
+        options: Binder.TypeResolutionOptions? = null) -> TypeSymbol =>
+        binder.BindTypeSyntaxAndReport(typeSyntax, options, refKindHint)
+
+    private func ResolveParameterTypeSyntaxForSignature(binder: Binder, typeSyntax: TypeSyntax, refKind: RefKind,
+        options: Binder.TypeResolutionOptions? = null) -> TypeSymbol {
+        let boundTypeSyntax = if RefKindFacts.IsByRef(refKind) && typeSyntax is ByRefTypeSyntax byRefType {
+            byRefType.ElementType
+        } else {
+            typeSyntax
+        }
+
+        let resolvedType = ResolveTypeSyntaxForSignature(binder, boundTypeSyntax, RefKind.None, options)
+        return binder.EnsureTypeValidForStorageLocation(resolvedType, boundTypeSyntax.GetLocation())
+    }
+
+    private func CreateMemberSignatureTypeResolutionOptions(memberTypeParameters: ImmutableArray<TypeParameterSymbol>) -> Binder.TypeResolutionOptions? {
+        let container = _containingType.TypeParameters
+        if container.IsDefaultOrEmpty && memberTypeParameters.IsDefaultOrEmpty {
+            return null
+        }
+
+        let map = Dictionary<string, TypeSymbol>(StringComparer.Ordinal)
+        if !memberTypeParameters.IsDefaultOrEmpty {
+            for parameter in memberTypeParameters {
+                map[parameter.Name] = parameter
+            }
+        }
+
+        if !container.IsDefaultOrEmpty {
+            // The initializer projects receiver parameters onto the method prefix.
+            // These method-owned symbols win even if a later parameter hides one.
+            if IsExtensionContainer && !memberTypeParameters.IsDefaultOrEmpty && memberTypeParameters.Length >= container.Length {
+                for i in 0..container.Length {
+                    map[container[i].Name] = memberTypeParameters[i]
+                }
+            } else {
+                for parameter in container {
+                    map.TryAdd(parameter.Name, parameter)
+                }
+            }
+        }
+
+        return Binder.TypeResolutionOptions() { TypeParameterSubstitutions = map }
+    }
+
+    private func ReportParameterModifierByRefTypeConflictIfNeeded(parameterSyntax: ParameterSyntax) -> () {
+        let byRefType: ByRefTypeSyntax = parameterSyntax.TypeAnnotation?.Type else {
+            return
+        }
+
+        if parameterSyntax.RefKindKeyword.Kind is not (SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword) {
+            return
+        }
+
+        DiagnosticBagExtensions.ReportParameterModifierCannotBeCombinedWithByRefType(
+            _diagnostics, parameterSyntax.Identifier.ValueText, parameterSyntax.RefKindKeyword.Text, byRefType.GetLocation())
+    }
+
+    private func InitializeMethodTypeParameters(methodSymbol: SourceMethodSymbol, typeParameterList: TypeParameterListSyntax?,
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree) -> () {
+        TypeParameterInitializer.ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, _diagnostics)
+
+        let hasDeclared = typeParameterList is { Parameters: { Count: > 0 } }
+        let hasExtension = IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty
+        if !hasDeclared && !hasExtension {
+            return
+        }
+
+        let declaredCount = typeParameterList?.Parameters.Count ?? 0
+        if AreMethodTypeParametersInitialized(methodSymbol.TypeParameters, declaredCount, hasExtension) {
+            return
+        }
+
+        TypeParameterInitializer.InitializeMethodTypeParameters(methodSymbol, _containingType,
+            typeParameterList, constraintClauses, syntaxTree,
+            receiverParameters: if hasExtension then _containingType.TypeParameters else default)
+    }
+
+    private func AreMethodTypeParametersInitialized(methodTypeParameters: ImmutableArray<TypeParameterSymbol>,
+        declaredCount: int, hasExtension: bool) -> bool {
+        if methodTypeParameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        if !hasExtension {
+            return methodTypeParameters.Length == declaredCount
+        }
+
+        let container = _containingType.TypeParameters
+        if methodTypeParameters.Length != container.Length + declaredCount {
+            return false
+        }
+
+        for i in 0..container.Length {
+            if !string.Equals(methodTypeParameters[i].Name, container[i].Name, StringComparison.Ordinal) {
+                return false
+            }
+        }
+
+        return true
+    }
+}
