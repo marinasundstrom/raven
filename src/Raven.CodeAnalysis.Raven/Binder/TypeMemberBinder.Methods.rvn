@@ -1,0 +1,393 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    func BindMethodDeclaration(methodDecl: MethodDeclarationSyntax) -> MethodBinder {
+        let explicitInterfaceSpecifier = methodDecl.ExplicitInterfaceSpecifier
+        let identifierToken = ResolveExplicitInterfaceIdentifier(methodDecl.Identifier, explicitInterfaceSpecifier)
+        let name = if identifierToken.Kind == SyntaxKind.SelfKeyword then "Invoke" else identifierToken.ValueText
+        let location = identifierToken.GetLocation()
+        ReportMemberNameMatchesContainingTypeIfNeeded(name, location)
+        if methodDecl.FuncKeyword.IsMissing {
+            DiagnosticBagExtensions.ReportMethodDeclarationMissingFuncKeyword(_diagnostics, name, methodDecl.Identifier.GetLocation())
+        }
+
+        var explicitInterfaceType: NamedTypeSymbol? = null
+        var explicitInterfaceMember: MethodSymbol? = null
+        var metadataName = name
+        var displayName = name
+        let isExtensionContainer = IsExtensionContainer
+        if let specifier: ExplicitInterfaceSpecifierSyntax = explicitInterfaceSpecifier {
+            let resolved = ResolveNamedTypeSyntax(self, specifier.Name)
+            if resolved is NamedTypeSymbol { TypeKind: TypeKind.Interface } interfaceType {
+                explicitInterfaceType = interfaceType
+                let interfaceName = interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                metadataName = "${GetInterfaceMetadataName(interfaceType)}.${name}"
+                displayName = "${interfaceName}.${name}"
+                if !ImplementsInterface(interfaceType) {
+                    DiagnosticBagExtensions.ReportContainingTypeDoesNotImplementInterface(_diagnostics,
+                        _containingType.Name, interfaceName, specifier.Name.GetLocation())
+                }
+            } else {
+                DiagnosticBagExtensions.ReportExplicitInterfaceSpecifierMustBeInterface(_diagnostics, specifier.Name.GetLocation())
+            }
+        }
+
+        let hasImplementationBody = methodDecl.Body is not null || methodDecl.ExpressionBody is not null
+        let syntaxParameters = methodDecl.ParameterList.Parameters
+        for parameter in syntaxParameters {
+            ParameterSyntaxUtilities.ValidatePatternContext(parameter, hasImplementationBody, _diagnostics)
+            ReportParameterModifierByRefTypeConflictIfNeeded(parameter)
+            let keyword = parameter.BindingKeyword
+            if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_diagnostics, keyword.Text,
+                    parameter.Identifier.ValueText, keyword.GetLocation())
+            }
+        }
+
+        let modifiers = methodDecl.Modifiers
+        ReportOpenMemberModifier(modifiers, "method", name)
+        ReportRedundantPublicModifierIfNeeded(modifiers)
+        var hasStaticModifier = false
+        var isAsync = false
+        var isVirtual = false
+        var hasOverrideModifier = false
+        var isSealed = false
+        var isAbstract = _containingType.TypeKind == TypeKind.Interface && !hasImplementationBody
+        var isExtern = false
+        var isPartial = false
+        var hasNewModifier = false
+        var hasInternalModifier = false
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.StaticKeyword => hasStaticModifier = true
+                SyntaxKind.AsyncKeyword => isAsync = true
+                SyntaxKind.VirtualKeyword => isVirtual = true
+                SyntaxKind.OverrideKeyword => hasOverrideModifier = true
+                SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => isSealed = true
+                SyntaxKind.AbstractKeyword => isAbstract = true
+                SyntaxKind.ExternKeyword => isExtern = true
+                SyntaxKind.PartialKeyword => isPartial = true
+                SyntaxKind.NewKeyword => hasNewModifier = true
+                SyntaxKind.InternalKeyword => hasInternalModifier = true
+                _ => {}
+            }
+        }
+
+        var isStatic = hasStaticModifier
+        var isOverride = hasOverrideModifier
+        var methodAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        if isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true } {
+            DiagnosticBagExtensions.ReportPartialMethodRequiresPartialType(_diagnostics, name, location)
+        }
+
+        if isExtensionContainer {
+            isStatic = true
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            isAbstract = false
+            methodAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
+        }
+
+        if explicitInterfaceType is not null {
+            isStatic = false
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            isAbstract = false
+            methodAccessibility = Accessibility.Private
+        }
+
+        ReportInstanceMemberInStaticTypeIfNeeded(isStatic, displayName, location)
+        ValidateInheritanceModifiers(ref isAbstract, ref isVirtual, isOverride, ref isSealed, isStatic, displayName, location)
+        if isSealed && !isOverride && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportSealedMemberMustOverride(_diagnostics, name, location)
+            isSealed = false
+        }
+
+        if isAbstract && hasImplementationBody {
+            DiagnosticBagExtensions.ReportAbstractMemberCannotHaveBody(_diagnostics, name, location)
+        }
+
+        if isExtern && !isStatic {
+            DiagnosticBagExtensions.ReportExternMemberMustBeStatic(_diagnostics, name, location)
+            isStatic = true
+        }
+
+        if isExtern && hasImplementationBody {
+            DiagnosticBagExtensions.ReportExternMemberCannotHaveBody(_diagnostics, name, location)
+        }
+
+        ValidateAbstractMemberInNonAbstractType(isAbstract, displayName, location)
+        if isStatic && (isVirtual || isOverride) {
+            if isVirtual {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, name, "virtual", location)
+            }
+            if isOverride {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, name, "override", location)
+            }
+
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            isAbstract = false
+        }
+
+        if isVirtual && !isOverride && _containingType.IsClosed && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportVirtualMemberInClosedType(_diagnostics, name, _containingType.Name, location)
+            isVirtual = false
+        }
+
+        if isPartial {
+            if isExtensionContainer {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "extension method", name, location)
+            }
+
+            if explicitInterfaceType is not null {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "explicit interface method", name, location)
+            }
+
+            if _containingType.TypeKind == TypeKind.Interface {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "interface method", name, location)
+            }
+
+            if isAbstract {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "abstract method", name, location)
+            }
+
+            if isVirtual || isOverride || isSealed || isExtern || isAsync {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "method", name, location)
+            }
+        }
+
+        if explicitInterfaceType is null {
+            ValidateInterfaceMemberAccessibility(methodAccessibility, hasImplementationBody,
+                isStatic, isAbstract, ref isVirtual, isSealed, name, location)
+        }
+
+        var overriddenMethod: MethodSymbol? = null
+        let methodKind = if explicitInterfaceType is not null then MethodKind.ExplicitInterfaceImplementation else MethodKind.Ordinary
+        let defaultReturnType = Compilation!.GetSpecialType(if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
+
+        func CreateMethod() -> SourceMethodSymbol =>
+            SourceMethodSymbol(metadataName, defaultReturnType, ImmutableArray<SourceParameterSymbol>.Empty,
+                _containingType, _containingType, NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+                [methodDecl.GetLocation()], [methodDecl.GetReference()], isStatic: isStatic, methodKind: methodKind,
+                isAsync: isAsync, isVirtual: isVirtual, isOverride: isOverride, isSealed: isSealed, isAbstract: isAbstract,
+                isExtern: isExtern, declaredAccessibility: methodAccessibility)
+
+        var methodSymbol = SemanticModel.GetOrCreateMethodSymbolForBinding(methodDecl,
+            func() => FindReusableMethodSignatureSkeleton(metadataName, methodDecl) ?? CreateMethod())
+        // A definition can be revisited after merging. Keep the implementation signature intact.
+        if isPartial && !hasImplementationBody && methodSymbol.HasPartialImplementation {
+            methodSymbol = CreateMethod()
+        }
+
+        let hadPriorPartialSignature = methodSymbol.IsPartialMember
+        let priorPartialScopedKinds = if hadPriorPartialSignature {
+            methodSymbol.Parameters.Select(static func(parameter) => parameter.ScopedKind).ToImmutableArray()
+        } else {
+            ImmutableArray<ScopedKind>.Empty
+        }
+        let isExtensionMember = isExtensionContainer && !hasStaticModifier
+        if isExtensionMember {
+            methodSymbol.MarkDeclaredInExtension()
+        }
+
+        InitializeMethodTypeParameters(methodSymbol, methodDecl.TypeParameterList, methodDecl.ConstraintClauses, methodDecl.SyntaxTree)
+        var hasInvalidAsyncReturnType = false
+        let methodBinder = MethodBinder(methodSymbol, self)
+        methodBinder.EnsureTypeParameterConstraintTypesResolved(methodSymbol.TypeParameters)
+        let kindDisplay = GetMethodKindDisplay(methodKind)
+        let memberName = GetMemberDisplayName(displayName)
+        let declaredMethodTypeParameterCount = methodDecl.TypeParameterList?.Parameters.Count ?? 0
+        ValidateTypeParameterConstraintAccessibility(
+            methodSymbol.TypeParameters.Skip(methodSymbol.TypeParameters.Length - declaredMethodTypeParameterCount),
+            methodAccessibility, _containingType, kindDisplay, memberName, _diagnostics)
+
+        let options = CreateMemberSignatureTypeResolutionOptions(methodSymbol.TypeParameters)
+        var returnType: TypeSymbol = if let clause: ArrowTypeClauseSyntax = methodDecl.ReturnType {
+            ResolveTypeSyntaxForSignature(methodBinder, clause.Type, RefKind.None, options)
+        } else {
+            defaultReturnType
+        }
+
+        var functionOperand: TypeSymbol? = null
+        if let annotation: TypeAnnotationClauseSyntax = methodDecl.FunctionType {
+            let operand = ResolveTypeSyntaxForSignature(methodBinder, annotation.Type, RefKind.None, options)
+            if !Compilation!.SupportsFunctionTypeMethods ||
+                operand is not TypeParameterSymbol { ConstraintKind: TypeParameterConstraintKind.FunctionType } ||
+                isAsync || isVirtual || isOverride || isExtern || isExtensionMember || methodSymbol.TypeParameters.Length != 0 {
+                DiagnosticBagExtensions.ReportInvalidFunctionMethod(_diagnostics,
+                    "requires a nonvirtual neoCLR method and a declaring-type parameter constrained as func", annotation.GetLocation())
+            } else {
+                functionOperand = operand
+                methodSymbol.SetDeclaredFunctionType(operand)
+                returnType = FunctionReturnTypeSymbolImplementation(operand, Compilation!.GetSpecialType(SpecialType.System_Unit))
+                if methodDecl.ArgumentsBinding is null && !isAbstract {
+                    DiagnosticBagExtensions.ReportInvalidFunctionMethod(_diagnostics,
+                        "an implementation requires a with arguments binding", annotation.GetLocation())
+                }
+            }
+        }
+
+        if isAsync && methodDecl.ReturnType is ArrowTypeClauseSyntax annotatedReturn && !IsValidAsyncReturnType(returnType) {
+            let display = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation!, returnType)
+            DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_diagnostics, display, suggestion, annotatedReturn.Type.GetLocation())
+            returnType = Compilation!.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+            hasInvalidAsyncReturnType = true
+        }
+
+        // Reserve the first slot for an extension receiver. Resolve it after the declared
+        // parameters to preserve diagnostic order without inserting into a temporary list.
+        let offset = if isExtensionMember && _extensionReceiverTypeSyntax is not null then 1 else 0
+        let signatureArray = (TypeSymbol, RefKind)[](syntaxParameters.Count + offset)
+        let details = (string, bool)[](syntaxParameters.Count)
+        for i in 0..syntaxParameters.Count {
+            let syntax = syntaxParameters[i]
+            let paramName = ParameterSyntaxUtilities.GetParameterName(syntax, i)
+            let refKind = ParameterSyntaxUtilities.GetRefKind(syntax)
+            let declared: TypeSymbol = if let input: TypeSyntax = ParameterSyntaxUtilities.GetDeclaredTypeSyntax(syntax) {
+                ResolveParameterTypeSyntaxForSignature(methodBinder, input, refKind, options)
+            } else {
+                Compilation!.ErrorTypeSymbol
+            }
+            let type = VariadicParameters.Normalize(Compilation!, syntax, declared, paramName, _diagnostics, out let variadic)
+            signatureArray[i + offset] = (type, refKind)
+            details[i] = (paramName, variadic)
+        }
+
+        var receiverType: TypeSymbol? = null
+        if isExtensionMember && _extensionReceiverTypeSyntax is TypeSyntax receiver {
+            let resolved = ResolveTypeSyntaxForSignature(methodBinder, receiver, RefKind.None, options)
+            receiverType = resolved
+            signatureArray[0] = (resolved, RefKind.None)
+        }
+
+        ValidateTypeAccessibility(returnType, methodAccessibility, kindDisplay, memberName,
+            "return", methodDecl.ReturnType?.Type.GetLocation() ?? methodDecl.Identifier.GetLocation())
+        if receiverType is TypeSymbol receiverSymbol && _extensionReceiverTypeSyntax is TypeSyntax receiverSyntax {
+            ValidateTypeAccessibility(receiverSymbol, methodAccessibility, kindDisplay, memberName, "receiver", receiverSyntax.GetLocation())
+        }
+
+        for i in 0..syntaxParameters.Count {
+            let syntax = syntaxParameters[i]
+            ValidateTypeAccessibility(signatureArray[i + offset].Item1, methodAccessibility, kindDisplay, memberName,
+                "parameter '${details[i].Item1}'", syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation())
+        }
+
+        if let contract: NamedTypeSymbol = explicitInterfaceType {
+            explicitInterfaceMember = FindExplicitInterfaceImplementation(contract, name, returnType, signatureArray, methodSymbol.TypeArguments)
+            if explicitInterfaceMember is null {
+                DiagnosticBagExtensions.ReportExplicitInterfaceMemberNotFound(_diagnostics,
+                    contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), name, location)
+            }
+        }
+
+        if explicitInterfaceType is null && isOverride {
+            let candidate = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+                signatureArray, methodSymbol.TypeParameters, overrideReturnType: returnType)
+            if candidate is not MethodSymbol { IsVirtual: true } {
+                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, methodSymbol.ToDisplayString(), "method", location)
+                isOverride = false
+                isVirtual = false
+                isSealed = false
+            } else if candidate is MethodSymbol { IsFinal: true } sealedMethod {
+                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, name, sealedMethod.Name, location)
+                isOverride = false
+                isVirtual = false
+                isSealed = false
+            } else {
+                overriddenMethod = candidate
+                isVirtual = true
+            }
+        }
+
+        methodSymbol.UpdateModifiers(isVirtual, isOverride, isSealed, isAbstract)
+        if explicitInterfaceType is null && !isOverride && !hasOverrideModifier && !isExtensionContainer {
+            let hiddenMember = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+                signatureArray, methodSymbol.TypeParameters, overrideReturnType: null)
+            ReportMemberHidingIfNeeded(hiddenMember, name, hasNewModifier, location)
+        }
+
+        if let parent: MethodSymbol = overriddenMethod {
+            methodSymbol.SetOverriddenMethod(parent)
+        }
+
+        if let slot: MethodSymbol = explicitInterfaceMember {
+            methodSymbol.SetExplicitInterfaceImplementations(ImmutableArray.Create<MethodSymbol>(slot))
+        }
+
+        let argumentsBinding: FunctionArgumentsClauseSyntax? = if functionOperand is null then null else methodDecl.ArgumentsBinding
+        let capacity = signatureArray.Length + (if argumentsBinding is null then 0 else 1)
+        let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(capacity)
+        var seenOptionalParameter = false
+        if isExtensionMember && receiverType is TypeSymbol selfType && _extensionReceiverTypeSyntax is TypeSyntax selfSyntax {
+            parameters.Add(SourceParameterSymbol("self", selfType, methodSymbol, _containingType,
+                NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace), [selfSyntax.GetLocation()], [selfSyntax.GetReference()]))
+        }
+
+        for i in 0..syntaxParameters.Count {
+            let syntax = syntaxParameters[i]
+            let paramName = details[i].Item1
+            let isVarParams = details[i].Item2
+            let paramType = signatureArray[i + offset].Item1
+            let refKind = signatureArray[i + offset].Item2
+            let value = ParameterDefaults.Process(syntax, paramType, paramName, _diagnostics, ref seenOptionalParameter, context: self)
+            parameters.Add(SourceParameterSymbol(paramName, paramType, methodSymbol, _containingType,
+                NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+                [syntax.Pattern?.GetLocation() ?? syntax.Identifier.GetLocation()], [syntax.GetReference()], refKind,
+                value.HasExplicitDefaultValue, value.ExplicitDefaultValue, refKind is RefKind.Ref or RefKind.Out,
+                isVarParams, ParameterSyntaxUtilities.GetScopedKind(syntax, paramType, _diagnostics),
+                hasImplicitName: syntax.Pattern is not null))
+        }
+
+        if let binding: FunctionArgumentsClauseSyntax = argumentsBinding {
+            let nullableObject = NullableTypeSymbol(Compilation!.GetSpecialType(SpecialType.System_Object), null, null, null, [])
+            parameters.Add(SourceParameterSymbol(binding.Identifier.ValueText, Compilation!.CreateArrayTypeSymbol(nullableObject),
+                methodSymbol, _containingType, CurrentNamespace, [binding.Identifier.GetLocation()], [binding.GetReference()]))
+        }
+
+        methodSymbol.SetReturnType(returnType)
+        methodSymbol.SetParameters(parameters.MoveToImmutable())
+        if let baseMethod: MethodSymbol = overriddenMethod {
+            RefSafetyContractAnalyzer.ReportWeakenedParameterContracts(baseMethod, methodSymbol, syntaxParameters, _diagnostics)
+        }
+
+        if let interfaceMethod: MethodSymbol = explicitInterfaceMember {
+            RefSafetyContractAnalyzer.ReportWeakenedParameterContracts(interfaceMethod, methodSymbol, syntaxParameters, _diagnostics)
+        }
+
+        methodSymbol.MarkSignatureBindingComplete()
+        RemoveStaleMethodSignatureSkeletons(metadataName, methodDecl, methodSymbol)
+        if isPartial {
+            if hadPriorPartialSignature {
+                RefSafetyContractAnalyzer.ReportMismatchedPartialParameters(priorPartialScopedKinds, methodSymbol, syntaxParameters, _diagnostics)
+            }
+
+            if let merged: SourceMethodSymbol = MergePartialMethodDeclaration(methodDecl, methodSymbol, signatureArray, hasImplementationBody) {
+                if Object.ReferenceEquals(merged, methodSymbol) {
+                    return methodBinder
+                }
+
+                let mergedBinder = MethodBinder(merged, self)
+                mergedBinder.EnsureTypeParameterConstraintTypesResolved(merged.TypeParameters)
+                return mergedBinder
+            }
+        }
+
+        CheckForDuplicateSignature(metadataName, displayName, signatureArray, location, methodDecl, methodSymbol.TypeArguments)
+        if hasInvalidAsyncReturnType {
+            methodSymbol.MarkAsyncReturnTypeError()
+        }
+
+        return methodBinder
+    }
+}

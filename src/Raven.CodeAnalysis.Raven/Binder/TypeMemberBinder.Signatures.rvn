@@ -74,7 +74,7 @@ internal open partial class TypeMemberBinder {
     }
 
     private func InitializeMethodTypeParameters(methodSymbol: SourceMethodSymbol, typeParameterList: TypeParameterListSyntax?,
-        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree) -> () {
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree?) -> () {
         TypeParameterInitializer.ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, _diagnostics)
 
         let hasDeclared = typeParameterList is { Parameters: { Count: > 0 } }

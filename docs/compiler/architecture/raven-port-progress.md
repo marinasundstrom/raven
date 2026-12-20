@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method declaration binding (2026-12-20)
+
+Both implementations now collect method flags in one pass, reserve the
+extension receiver slot before filling a single signature array, and move
+the exactly sized parameter builder into immutable storage. Parameter
+types still resolve before the receiver. The declaration driver reuses
+signature skeletons, links overrides and explicit interface slots, checks
+scoped contracts and merges partial methods. Method type parameter
+initialization accepts a nullable syntax tree through both helper layers,
+preserving the existing parameter-location fallback for detached syntax.
+
+The .NET 11 C# baseline passed 425 focused cases. After the port, the C#
+and hybrid hosts passed identical sets of 425 focused, 200 additional
+parameter and receiver, and 7,447 parity cases. The hybrid host routed
+BindMethodDeclaration to the IL-verified Raven binder. The focused set
+includes neoCLR function-type compiler checks. Native neoCLR execution
+and a standalone self-rebuild remain unverified. No benchmark was run.
+
 ## Port explicit interface member lookup and signature matching (2026-12-20)
 
 The C# and Raven binders complete named source signatures across trees and

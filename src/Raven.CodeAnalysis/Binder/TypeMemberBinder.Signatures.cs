@@ -86,7 +86,7 @@ internal partial class TypeMemberBinder
         SourceMethodSymbol methodSymbol,
         TypeParameterListSyntax? typeParameterList,
         SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree)
+        SyntaxTree? syntaxTree)
     {
         TypeParameterInitializer.ReportUnknownConstraintClauseTypeParameters(
             typeParameterList,

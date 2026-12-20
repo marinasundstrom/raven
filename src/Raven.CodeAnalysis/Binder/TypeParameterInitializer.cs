@@ -28,7 +28,7 @@ internal static class TypeParameterInitializer
 
     public static void InitializeMethodTypeParameters(SourceMethodSymbol methodSymbol, NamedTypeSymbol containingType,
         TypeParameterListSyntax? typeParameterList, SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree, DiagnosticBag? diagnostics = null, ImmutableArray<TypeParameterSymbol> receiverParameters = default)
+        SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null, ImmutableArray<TypeParameterSymbol> receiverParameters = default)
     {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
         if (typeParameterList is { Parameters.Count: > 0 } || !receiverParameters.IsDefaultOrEmpty)
