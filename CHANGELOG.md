@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed generic extension accessors retaining the container’s type parameters
+  inside tuple receivers. The receiver now uses the accessor’s type parameters
+  and preserves tuple element names.
+
 - Fixed lost default values on delegate parameters. Calls can omit trailing
   optional arguments, and .NET consumers can read the defaults on `Invoke`.
 

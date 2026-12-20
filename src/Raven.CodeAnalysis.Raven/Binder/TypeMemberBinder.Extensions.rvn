@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private field _extensionReceiverType: TypeSymbol? = null
+
+    private field _extensionReceiverTypeComputed: bool = false
+
+    private func GetExtensionReceiverType() -> TypeSymbol {
+        if !_extensionReceiverTypeComputed {
+            if let syntax: TypeSyntax = _extensionReceiverTypeSyntax {
+                _extensionReceiverType = ResolveTypeSyntaxForSignature(self, syntax, RefKind.None)
+            }
+            _extensionReceiverTypeComputed = true
+        }
+
+        return _extensionReceiverType ?? Compilation!.ErrorTypeSymbol
+    }
+
+    private func ResolveExtensionReceiverTypeForMember(binder: Binder,
+        memberTypeParameters: ImmutableArray<TypeParameterSymbol>, options: Binder.TypeResolutionOptions? = null) -> TypeSymbol {
+        if _containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true, ExtensionReceiverType: {} receiver } {
+            return ProjectContainerTypeParametersToMember(receiver, memberTypeParameters)
+        }
+
+        let syntax: TypeSyntax = _extensionReceiverTypeSyntax else {
+            return Compilation!.ErrorTypeSymbol
+        }
+
+        return ResolveTypeSyntaxForSignature(binder, syntax, RefKind.None, options)
+    }
+
+    private func ProjectContainerTypeParametersToMember(type: TypeSymbol,
+        memberTypeParameters: ImmutableArray<TypeParameterSymbol>) -> TypeSymbol {
+        let containerTypeParameters = _containingType.TypeParameters
+        if containerTypeParameters.IsDefaultOrEmpty || memberTypeParameters.IsDefaultOrEmpty {
+            return type
+        }
+
+        let count = Math.Min(containerTypeParameters.Length, memberTypeParameters.Length)
+        let map = Dictionary<TypeParameterSymbol, TypeSymbol>(count, SymbolEqualityComparer.Default)
+        for i in 0..count {
+            map[containerTypeParameters[i]] = memberTypeParameters[i]
+        }
+
+        return SymbolExtensions.SubstituteTypeParameters(type, map)
+    }
+}

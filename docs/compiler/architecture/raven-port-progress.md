@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port extension receiver binding and preserve accessor-owned type parameters (2026-12-20)
+
+The C# and Raven member binders cache the receiver resolved in the
+container and project its type parameters onto each accessor. Both now
+use the shared symbol substitution implementation. The former binder
+copy left the container parameter in a named tuple receiver. Generic
+argument buffers are allocated only when a substitution changes an argument.
+
+The .NET 11 baseline passed 127 cases. Two new query-order regressions
+failed on the original C# binder and passed after the fix. The C# and
+hybrid hosts passed identical sets of 129 focused and 7,444 parity cases.
+The hybrid routed both receiver binding and symbol substitution through
+IL-verified Raven code. The focused run included neoCLR nullable receiver
+binding on .NET. Native execution and a self-build remain unverified.
+
 ## Port explicit constructor declaration binding (2026-12-20)
 
 Both implementations look up constructors by metadata name, kind and

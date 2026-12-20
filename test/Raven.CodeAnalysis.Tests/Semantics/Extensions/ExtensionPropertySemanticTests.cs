@@ -10,6 +10,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ExtensionPropertySemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TupleReceiverPreservesNamesAndAccessorOwnedParameters(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            extension Pair<T> for (first: int, second: T) {
+                val Number: int { get => 1 }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var property = Assert.IsAssignableFrom<PropertySymbol>(model.GetDeclaredSymbol(declaration));
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(property.GetMethod);
+        var parameter = Assert.Single(getter.TypeParameters);
+        var receiver = Assert.IsAssignableFrom<TupleTypeSymbol>(Assert.Single(getter.Parameters).Type);
+        Assert.Equal(["first", "second"], receiver.TupleElements.Select(element => element.Name));
+        Assert.Same(getter, parameter.ContainingSymbol);
+        Assert.Same(parameter, receiver.TupleElements[1].Type);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void ExtensionProperty_AccessingReceiverMember_DoesNotInspectIncompleteSynthesizedProperty()
     {

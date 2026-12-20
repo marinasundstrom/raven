@@ -15,8 +15,6 @@ internal partial class TypeMemberBinder : Binder
 
     private readonly NamedTypeSymbol _containingType;
     private readonly TypeSyntax? _extensionReceiverTypeSyntax;
-    private TypeSymbol? _extensionReceiverType;
-    private bool _extensionReceiverTypeComputed;
 
     public TypeMemberBinder(Binder parent, NamedTypeSymbol containingType, TypeSyntax? extensionReceiverTypeSyntax = null)
         : base(parent, parent.Diagnostics)
@@ -37,121 +35,6 @@ internal partial class TypeMemberBinder : Binder
     public override TypeSymbol? LookupType(string name)
         => TypeScopeLookup.LocalType(_containingType, name)
             ?? base.LookupType(name);
-
-    private TypeSymbol GetExtensionReceiverType()
-    {
-        if (!_extensionReceiverTypeComputed)
-        {
-            _extensionReceiverType = _extensionReceiverTypeSyntax is null
-                ? null
-                : ResolveTypeSyntaxForSignature(this, _extensionReceiverTypeSyntax, RefKind.None);
-            _extensionReceiverTypeComputed = true;
-        }
-
-        return _extensionReceiverType ?? Compilation.ErrorTypeSymbol;
-    }
-
-    private TypeSymbol ResolveExtensionReceiverTypeForMember(
-        Binder binder,
-        ImmutableArray<TypeParameterSymbol> memberTypeParameters,
-        Binder.TypeResolutionOptions? options = null)
-    {
-        if (_containingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true, ExtensionReceiverType: { } containerReceiver })
-            return ProjectContainerTypeParametersToMember(containerReceiver, memberTypeParameters);
-
-        if (_extensionReceiverTypeSyntax is null)
-            return Compilation.ErrorTypeSymbol;
-
-        return ResolveTypeSyntaxForSignature(binder, _extensionReceiverTypeSyntax, RefKind.None, options);
-    }
-
-    private TypeSymbol ProjectContainerTypeParametersToMember(
-        TypeSymbol type,
-        ImmutableArray<TypeParameterSymbol> memberTypeParameters)
-    {
-        var containerTypeParameters = _containingType.TypeParameters;
-        if (containerTypeParameters.IsDefaultOrEmpty || memberTypeParameters.IsDefaultOrEmpty)
-            return type;
-
-        var map = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-        var count = Math.Min(containerTypeParameters.Length, memberTypeParameters.Length);
-        for (int i = 0; i < count; i++)
-            map[containerTypeParameters[i]] = memberTypeParameters[i];
-
-        return SubstituteTypeParameters(type, map);
-    }
-
-    private static TypeSymbol SubstituteTypeParameters(
-        TypeSymbol type,
-        Dictionary<TypeParameterSymbol, TypeSymbol> map)
-    {
-        if (map.Count == 0)
-            return type;
-
-        if (type is TypeParameterSymbol typeParameter && map.TryGetValue(typeParameter, out var replacement))
-            return replacement;
-
-        if (type is NullableTypeSymbol nullableType)
-        {
-            var underlyingType = SubstituteTypeParameters(nullableType.UnderlyingType, map);
-            return SymbolEqualityComparer.Default.Equals(underlyingType, nullableType.UnderlyingType)
-                ? type
-                : underlyingType.ApplySubstitutedNullability(nullableType);
-        }
-
-        if (type is RefTypeSymbol refType)
-        {
-            var elementType = SubstituteTypeParameters(refType.ElementType, map);
-            return SymbolEqualityComparer.Default.Equals(elementType, refType.ElementType)
-                ? type
-                : new RefTypeSymbol(elementType);
-        }
-
-        if (type is AddressTypeSymbolImplementation addressType)
-        {
-            var referencedType = SubstituteTypeParameters(addressType.ReferencedType, map);
-            return SymbolEqualityComparer.Default.Equals(referencedType, addressType.ReferencedType)
-                ? type
-                : new AddressTypeSymbolImplementation(referencedType);
-        }
-
-        if (type is ArrayTypeSymbol arrayType)
-        {
-            var elementType = SubstituteTypeParameters(arrayType.ElementType, map);
-            return SymbolEqualityComparer.Default.Equals(elementType, arrayType.ElementType)
-                ? type
-                : new ArrayTypeSymbolImplementation(arrayType.BaseType, elementType, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
-        }
-
-        if (type is NamedTypeSymbol namedType)
-        {
-            var typeArguments = TypeSubstitution.GetShallowTypeArguments(namedType);
-            if (typeArguments.IsDefaultOrEmpty)
-                return type;
-
-            TypeSymbol[]? substituted = null;
-            for (int i = 0; i < typeArguments.Length; i++)
-            {
-                var original = typeArguments[i];
-                var rewritten = SubstituteTypeParameters(original, map);
-                if (substituted is null && !SymbolEqualityComparer.Default.Equals(rewritten, original))
-                {
-                    substituted = new TypeSymbol[typeArguments.Length];
-                    for (int j = 0; j < i; j++)
-                        substituted[j] = typeArguments[j];
-                }
-
-                if (substituted is not null)
-                    substituted[i] = rewritten;
-            }
-
-            return substituted is null
-                ? type
-                : TypeSubstitution.GetDefinitionForSubstitution(namedType).Construct(substituted);
-        }
-
-        return type;
-    }
 
     private NamedTypeSymbol? ResolveNamedTypeSyntax(Binder binder, TypeSyntax typeSyntax)
     {

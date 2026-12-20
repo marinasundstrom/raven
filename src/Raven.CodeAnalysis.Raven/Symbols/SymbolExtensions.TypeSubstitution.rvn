@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.Collections.Generic.*
+import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 
 public static partial class SymbolExtensions {
@@ -73,14 +74,20 @@ public static partial class SymbolExtensions {
             if arguments.IsDefaultOrEmpty {
                 return type
             }
-            let substituted = TypeSymbol[](arguments.Length)
-            var changed = false
-            for i in 0..substituted.Length {
+            var rewritten: TypeSymbol[]? = null
+            for i in 0..arguments.Length {
                 let original = arguments[i]
-                substituted[i] = SubstituteTypeParameters(original, map)
-                changed |= !SymbolEqualityComparer.Default.Equals(original, substituted[i])
+                let replacement = SubstituteTypeParameters(original, map)
+                if SymbolEqualityComparer.Default.Equals(original, replacement) {
+                    continue
+                }
+
+                let buffer = rewritten ?? arguments.ToArray()
+                buffer[i] = replacement
+                rewritten = buffer
             }
-            if !changed {
+
+            let substituted: TypeSymbol[] = rewritten else {
                 return type
             }
             return TypeSubstitution.GetDefinitionForSubstitution(named).Construct(substituted)

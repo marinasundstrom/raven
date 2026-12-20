@@ -82,18 +82,19 @@ public static partial class SymbolExtensions
             if (typeArguments.IsDefaultOrEmpty)
                 return type;
 
-            var substitutedArguments = new TypeSymbol[typeArguments.Length];
-            var changed = false;
-
-            for (int i = 0; i < substitutedArguments.Length; i++)
+            TypeSymbol[]? substitutedArguments = null;
+            for (var i = 0; i < typeArguments.Length; i++)
             {
                 var original = typeArguments[i];
                 var substituted = SubstituteTypeParameters(original, map);
+                if (SymbolEqualityComparer.Default.Equals(original, substituted))
+                    continue;
+
+                substitutedArguments ??= typeArguments.ToArray();
                 substitutedArguments[i] = substituted;
-                changed |= !SymbolEqualityComparer.Default.Equals(original, substituted);
             }
 
-            if (!changed)
+            if (substitutedArguments is null)
                 return type;
 
             return TypeSubstitution.GetDefinitionForSubstitution(namedType).Construct(substitutedArguments);

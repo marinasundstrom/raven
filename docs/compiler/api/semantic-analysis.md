@@ -579,6 +579,15 @@ nodes into `Operation` instances that mirror Roslyn's shape. The dedicated
 behavior, and current limitations.【F:src/Raven.CodeAnalysis/SemanticModel.Operations.cs†L1-L45】【F:docs/compiler/api/operations.md†L1-L55】
 
 
+### Generic extension accessor receivers
+
+An extension accessor owns the type parameters projected from its container.
+For an extension on `(first: int, second: T)`, the getter’s receiver retains the
+tuple names and its second element refers to the getter’s own `T`. This holds
+whether callers query the declared property before or after diagnostics.
+Property and indexer accessors use the shared type substitution logic when
+projecting the receiver, including parameters nested inside structural types.
+
 ### Incomplete extension properties
 
 Source extension property and indexer symbols retain their declared type while
