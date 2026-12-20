@@ -8,32 +8,16 @@ namespace Raven.CodeAnalysis;
 internal static class TypeParameterConstraintAnalyzer
 {
     public static (TypeParameterConstraintKind kind, ImmutableArray<SyntaxReference> typeRefs)
-        AnalyzeInline(TypeParameterSyntax parameter)
-    {
-        // Decide one consistent policy:
-        // If constraints.Count == 0 => None (no need to check ColonToken at all)
-        var constraints = parameter.Constraints;
-        if (constraints.Count == 0)
-            return (TypeParameterConstraintKind.None, ImmutableArray<SyntaxReference>.Empty);
-
-        return AnalyzeConstraintList(constraints);
-    }
+        AnalyzeInline(TypeParameterSyntax parameter) => AnalyzeConstraintList(parameter.Constraints);
 
     public static (TypeParameterConstraintKind kind, ImmutableArray<SyntaxReference> typeRefs)
-        AnalyzeClause(TypeParameterConstraintClauseSyntax clause)
-    {
-        var constraints = clause.Constraints;
-        if (constraints.Count == 0)
-            return (TypeParameterConstraintKind.None, ImmutableArray<SyntaxReference>.Empty);
-
-        return AnalyzeConstraintList(constraints);
-    }
+        AnalyzeClause(TypeParameterConstraintClauseSyntax clause) => AnalyzeConstraintList(clause.Constraints);
 
     private static (TypeParameterConstraintKind kind, ImmutableArray<SyntaxReference> typeRefs)
         AnalyzeConstraintList(SeparatedSyntaxList<TypeParameterConstraintSyntax> constraints)
     {
         var kind = TypeParameterConstraintKind.None;
-        var typeRefs = ImmutableArray.CreateBuilder<SyntaxReference>();
+        ImmutableArray<SyntaxReference>.Builder? typeRefs = null;
 
         foreach (var constraint in constraints)
         {
@@ -51,15 +35,14 @@ internal static class TypeParameterConstraintAnalyzer
                     kind |= TypeParameterConstraintKind.ValueType;
                     break;
 
-                case TypeConstraintSyntax typeConstraint:
-                    if (IsNotNullConstraint(typeConstraint))
-                    {
-                        kind |= TypeParameterConstraintKind.NotNull;
-                        break;
-                    }
+                case TypeConstraintSyntax { Type: IdentifierNameSyntax { Identifier.Text: "notnull" } }:
+                    kind |= TypeParameterConstraintKind.NotNull;
+                    break;
 
+                case TypeConstraintSyntax bound:
                     kind |= TypeParameterConstraintKind.TypeConstraint;
-                    AddTypeReferences(typeConstraint.Type, typeRefs);
+                    typeRefs ??= ImmutableArray.CreateBuilder<SyntaxReference>(constraints.Count);
+                    AddTypeReferences(bound.Type, typeRefs);
                     break;
 
                 case ConstructorConstraintSyntax:
@@ -72,13 +55,7 @@ internal static class TypeParameterConstraintAnalyzer
             }
         }
 
-        return (kind, typeRefs.ToImmutable());
-    }
-
-    private static bool IsNotNullConstraint(TypeConstraintSyntax typeConstraint)
-    {
-        return typeConstraint.Type is IdentifierNameSyntax identifier &&
-               string.Equals(identifier.Identifier.Text, "notnull", StringComparison.Ordinal);
+        return (kind, typeRefs?.DrainToImmutable() ?? ImmutableArray<SyntaxReference>.Empty);
     }
 
     private static void AddTypeReferences(TypeSyntax type, ImmutableArray<SyntaxReference>.Builder references)
@@ -100,20 +77,22 @@ internal static class TypeParameterConstraintAnalyzer
 
     internal static void ValidateStructuralConstraints(SourceTypeParameterSymbol parameter, DiagnosticBag diagnostics)
     {
-        if (parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) &&
-            (parameter.ContainingSymbol?.ContainingAssembly is not SourceAssemblySymbol assembly || !assembly.Compilation.UsesStructuralFunctions ||
-             parameter.ConstraintKind != TypeParameterConstraintKind.FunctionType))
+        var kind = parameter.ConstraintKind;
+        if (kind.HasFlag(TypeParameterConstraintKind.FunctionType) &&
+            (parameter.ContainingSymbol?.ContainingAssembly is not SourceAssemblySymbol assembly ||
+                !assembly.Compilation.UsesStructuralFunctions || kind != TypeParameterConstraintKind.FunctionType))
             diagnostics.ReportInvalidFunctionConstraint(parameter.Locations.FirstOrDefault() ?? Location.None);
 
-        if (!parameter.ConstraintTypeReferences.Any(reference =>
-                reference.GetSyntax().Ancestors().Any(node => node is IntersectionTypeSyntax)))
+        var references = parameter.ConstraintTypeReferences;
+        if (!references.Any(static reference => reference.GetSyntax().Parent?.FirstAncestorOrSelf<IntersectionTypeSyntax>() is not null))
             return;
 
+        var types = parameter.ConstraintTypes;
         TypeSymbol? classBound = null;
-        for (var i = 0; i < parameter.ConstraintTypes.Length; i++)
+        for (var i = 0; i < types.Length; i++)
         {
-            var type = parameter.ConstraintTypes[i];
-            var syntax = parameter.ConstraintTypeReferences[i].GetSyntax();
+            var type = types[i];
+            var syntax = references[i].GetSyntax();
             if (syntax is UnionTypeSyntax)
             {
                 diagnostics.ReportInvalidIntersectionConstraint(syntax.GetLocation());
@@ -124,15 +103,14 @@ internal static class TypeParameterConstraintAnalyzer
                 continue;
 
             if (type is NamedTypeSymbol { TypeKind: TypeKind.Class, IsClosed: false } &&
-                (parameter.ConstraintKind & TypeParameterConstraintKind.ValueType) == 0 &&
+                !kind.HasFlag(TypeParameterConstraintKind.ValueType) &&
                 (classBound is null || SymbolEqualityComparer.Default.Equals(classBound, type)))
             {
                 classBound = type;
                 continue;
             }
 
-            diagnostics.ReportInvalidIntersectionConstraint(
-                syntax.GetLocation());
+            diagnostics.ReportInvalidIntersectionConstraint(syntax.GetLocation());
         }
     }
 }

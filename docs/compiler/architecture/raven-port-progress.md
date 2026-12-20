@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port type parameter constraint analysis (2026-12-20)
+
+The Raven initializer can now call the Raven analyzer for inline bounds
+and where clauses. Both sources allocate a reference builder only for
+type bounds, flatten grouped intersection syntax in order, and use direct
+ancestor lookup to detect structural constraints. Function constraints
+still follow the compilation target.
+
+The 150 constraint tests passed before and after the C# cleanup. A combined
+221 cases including conditional access and generic invocation passed by
+name on .NET 11 with C# and a temporary host routing the three analyzer
+entry points through verified Raven IL. The port exposed an incorrect
+partial coverage warning on the notnull pattern followed by the general
+type constraint arm. That diagnostic is being handled separately.
+
 ## Preserve explicit type arguments after conditional access (2026-12-20)
 
 Porting constraint validation exposed RAV1501 on a conditional call to
