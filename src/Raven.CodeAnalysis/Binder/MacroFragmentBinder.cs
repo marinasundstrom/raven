@@ -22,6 +22,14 @@ internal sealed class MacroFragmentBinder : BlockBinder
             parent.ContainingSymbol ?? parent.Compilation.GlobalNamespace,
             parent)
     {
+        if (fragmentLocals.IsEmpty)
+        {
+            _fragmentSymbols = visibleSymbols;
+            return;
+        }
+
+        var owner = ContainingSymbol;
+        var containingNamespace = owner as NamespaceSymbol ?? owner.ContainingNamespace;
         var builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>(fragmentLocals.Length + visibleSymbols.Length);
         foreach (var local in fragmentLocals)
         {
@@ -32,25 +40,25 @@ internal sealed class MacroFragmentBinder : BlockBinder
                 ? new SourceParameterSymbol(
                     local.Name,
                     local.Type,
-                    ContainingSymbol,
-                    ContainingSymbol.ContainingType,
-                    ContainingSymbol as NamespaceSymbol ?? ContainingSymbol.ContainingNamespace,
+                    owner,
+                    owner.ContainingType,
+                    containingNamespace,
                     locations,
                     declaringSyntaxReferences: [])
                 : new SourceLocalSymbol(
                     local.Name,
                     local.Type,
                     isMutable: false,
-                    ContainingSymbol,
-                    ContainingSymbol.ContainingType,
-                    ContainingSymbol as NamespaceSymbol ?? ContainingSymbol.ContainingNamespace,
+                    owner,
+                    owner.ContainingType,
+                    containingNamespace,
                     locations,
                     declaringSyntaxReferences: []);
             builder.Add(new MacroFragmentVisibleSymbol(local.Name, symbol));
         }
 
         builder.AddRange(visibleSymbols);
-        _fragmentSymbols = builder.ToImmutable();
+        _fragmentSymbols = builder.MoveToImmutable();
     }
 
     public override Symbol? LookupSymbol(string name)
@@ -156,20 +164,30 @@ internal sealed class MacroFragmentBinder : BlockBinder
     {
         base.OnLocalDeclared(local, declaringSyntax);
 
-        if (declaringSyntax is VariableDeclaratorSyntax { TypeAnnotation: null } declarator &&
-            local.Type.TypeKind != TypeKind.Error &&
-            !_inferredTypeAnnotations.Any(annotation => annotation.Span == declarator.Identifier.Span))
+        if (local.Type.TypeKind == TypeKind.Error)
+            return;
+
+        switch (declaringSyntax)
         {
-            _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(declarator.Identifier.Span, local.Type));
+            case VariableDeclaratorSyntax { TypeAnnotation: null } declarator:
+                AddInferredLocal(declarator.Identifier, local.Type);
+                break;
+            case SingleVariableDesignationSyntax designation when IsInferredPatternDesignation(designation):
+                AddInferredLocal(designation.Identifier, local.Type);
+                break;
+        }
+    }
+
+    private void AddInferredLocal(SyntaxToken identifier, TypeSymbol type)
+    {
+        var span = identifier.Span;
+        foreach (var annotation in _inferredTypeAnnotations)
+        {
+            if (annotation.Span == span)
+                return;
         }
 
-        if (declaringSyntax is SingleVariableDesignationSyntax designation &&
-            IsInferredPatternDesignation(designation) &&
-            local.Type.TypeKind != TypeKind.Error &&
-            !_inferredTypeAnnotations.Any(annotation => annotation.Span == designation.Identifier.Span))
-        {
-            _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(designation.Identifier.Span, local.Type));
-        }
+        _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(span, type));
     }
 
     private static bool IsInferredPatternDesignation(SingleVariableDesignationSyntax designation)
@@ -181,8 +199,16 @@ internal sealed class MacroFragmentBinder : BlockBinder
             return false;
         }
 
-        return designation.Ancestors().Any(static ancestor => ancestor is PatternSyntax) &&
-            !designation.Ancestors().Any(static ancestor => ancestor is TypedVariableDesignationSyntax);
+        var inPattern = false;
+        foreach (var ancestor in designation.Ancestors())
+        {
+            if (ancestor is TypedVariableDesignationSyntax)
+                return false;
+            if (ancestor is PatternSyntax)
+                inPattern = true;
+        }
+
+        return inPattern;
     }
 
     internal ImmutableArray<MacroFragmentInferredTypeAnnotation> GetInferredTypeAnnotations()

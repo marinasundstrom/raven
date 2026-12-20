@@ -1,0 +1,190 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct MacroFragmentVisibleSymbol(Name: string, Symbol: Symbol)
+
+internal class MacroFragmentBinder : BlockBinder {
+    private readonly field _fragmentSymbols: ImmutableArray<MacroFragmentVisibleSymbol>
+
+    private readonly field _nestedMacroVisibleSymbols = Dictionary<(Start: int, Length: int), ImmutableArray<MacroFragmentVisibleSymbol>>()
+
+    private readonly field _inferredTypeAnnotations = List<MacroFragmentInferredTypeAnnotation>()
+
+    init(parent: Binder, fragmentLocals: ImmutableArray<MacroFragmentLocal>,
+        visibleSymbols: ImmutableArray<MacroFragmentVisibleSymbol>, syntaxTree: SyntaxTree)
+        : base(parent.ContainingSymbol ?? parent.Compilation.GlobalNamespace, parent) {
+        if fragmentLocals.IsEmpty {
+            _fragmentSymbols = visibleSymbols
+            return
+        }
+
+        let owner = ContainingSymbol
+        let containingNamespace = owner as NamespaceSymbol ?? owner.ContainingNamespace
+        let builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>(fragmentLocals.Length + visibleSymbols.Length)
+        for local in fragmentLocals {
+            let locations: Location[] = if let declarationSpan: TextSpan = local.DeclarationSpan {
+                [Location.Create(syntaxTree, declarationSpan)]
+            } else {
+                []
+            }
+            let symbol: Symbol = if local.IsParameter {
+                SourceParameterSymbol(local.Name, local.Type, owner, owner.ContainingType,
+                    containingNamespace, locations, declaringSyntaxReferences: [])
+            } else {
+                SourceLocalSymbol(local.Name, local.Type, false, owner, owner.ContainingType,
+                    containingNamespace, locations, declaringSyntaxReferences: [])
+            }
+            builder.Add(MacroFragmentVisibleSymbol(local.Name, symbol))
+        }
+
+        builder.AddRange(visibleSymbols)
+        _fragmentSymbols = builder.MoveToImmutable()
+    }
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for visibleSymbol in _fragmentSymbols {
+            if string.Equals(visibleSymbol.Name, name, StringComparison.Ordinal) &&
+                seen.Add(visibleSymbol.Symbol.GetLookupIdentityKey()) {
+                yield visibleSymbol.Symbol
+            }
+        }
+
+        for symbol in base.LookupSymbols(name) {
+            if seen.Add(symbol.GetLookupIdentityKey()) {
+                yield symbol
+            }
+        }
+    }
+
+    override func LookupAvailableSymbols() -> IEnumerable<Symbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for visibleSymbol in _fragmentSymbols {
+            if seen.Add(visibleSymbol.Symbol.GetLookupIdentityKey()) {
+                yield visibleSymbol.Symbol
+            }
+        }
+
+        for symbol in base.LookupAvailableSymbols() {
+            if seen.Add(symbol.GetLookupIdentityKey()) {
+                yield symbol
+            }
+        }
+    }
+
+    override func BindBlockStatement(block: BlockStatementSyntax) -> BoundBlockStatement {
+        if let cached: BoundBlockStatement = TryGetCachedBoundNode(block) {
+            // Replay cached statements to restore the position-sensitive
+            // local scope needed by nested macro tooling.
+            for statement in block.Statements {
+                BindStatement(statement)
+            }
+            return cached
+        }
+
+        return base.BindBlockStatement(block)
+    }
+
+    override func BindStatement(statement: StatementSyntax) -> BoundStatement {
+        for nestedMacro in statement.DescendantNodesAndSelf().OfType<FreestandingMacroExpressionSyntax>() {
+            CaptureNestedMacroVisibleSymbols(nestedMacro)
+        }
+
+        return base.BindStatement(statement)
+    }
+
+    protected override func OnFreestandingMacroExpressionBinding(syntax: FreestandingMacroExpressionSyntax) =>
+        CaptureNestedMacroVisibleSymbols(syntax)
+
+    protected override func GetFreestandingMacroExpansion(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult? =>
+        SemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax)
+
+    private func CaptureNestedMacroVisibleSymbols(syntax: FreestandingMacroExpressionSyntax) {
+        let builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>()
+        let localSymbols = HashSet<Symbol>(ReferenceEqualityComparer.Instance)
+        for entry in _locals {
+            let local = entry.Value.Symbol
+            builder.Add(MacroFragmentVisibleSymbol(entry.Key, local))
+            localSymbols.Add(local)
+        }
+
+        for symbol in LookupAvailableSymbols() {
+            if !localSymbols.Contains(symbol) {
+                builder.Add(MacroFragmentVisibleSymbol(symbol.Name, symbol))
+            }
+        }
+
+        _nestedMacroVisibleSymbols[(syntax.Span.Start, syntax.Span.Length)] = builder.ToImmutable()
+    }
+
+    internal func TryGetNestedMacroVisibleSymbols(syntax: FreestandingMacroExpressionSyntax,
+        out visibleSymbols: ImmutableArray<MacroFragmentVisibleSymbol>) -> bool =>
+        _nestedMacroVisibleSymbols.TryGetValue((syntax.Span.Start, syntax.Span.Length), out visibleSymbols)
+
+    protected override func OnComprehensionTargetBound(syntax: IdentifierNameSyntax, local: LocalSymbol) {
+        if local.Type.TypeKind != TypeKind.Error {
+            _inferredTypeAnnotations.Add(MacroFragmentInferredTypeAnnotation(syntax.Identifier.Span, local.Type))
+        }
+    }
+
+    protected override func OnLocalDeclared(local: LocalSymbol, declaringSyntax: SyntaxNode) {
+        base.OnLocalDeclared(local, declaringSyntax)
+        if local.Type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        declaringSyntax match {
+            VariableDeclaratorSyntax { TypeAnnotation: null } declarator =>
+                AddInferredLocal(declarator.Identifier, local.Type)
+            SingleVariableDesignationSyntax designation when IsInferredPatternDesignation(designation) =>
+                AddInferredLocal(designation.Identifier, local.Type)
+            _ => ()
+        }
+    }
+
+    private func AddInferredLocal(identifier: SyntaxToken, type: TypeSymbol) {
+        let span = identifier.Span
+        for annotation in _inferredTypeAnnotations {
+            if annotation.Span == span {
+                return
+            }
+        }
+
+        _inferredTypeAnnotations.Add(MacroFragmentInferredTypeAnnotation(span, type))
+    }
+
+    private static func IsInferredPatternDesignation(designation: SingleVariableDesignationSyntax) -> bool {
+        if designation.Identifier.IsMissing || string.IsNullOrEmpty(designation.Identifier.ValueText) ||
+            designation.Identifier.Text == "_" {
+            return false
+        }
+
+        var inPattern = false
+        for ancestor in designation.Ancestors() {
+            if ancestor is TypedVariableDesignationSyntax {
+                return false
+            }
+            if ancestor is PatternSyntax {
+                inPattern = true
+            }
+        }
+
+        return inPattern
+    }
+
+    internal func GetInferredTypeAnnotations() -> ImmutableArray<MacroFragmentInferredTypeAnnotation> =>
+        _inferredTypeAnnotations.ToImmutableArray()
+
+    internal static func CreateVisibleSymbols(symbols: IEnumerable<Symbol>) -> ImmutableArray<MacroFragmentVisibleSymbol> =>
+        symbols.Select(symbol => MacroFragmentVisibleSymbol(symbol.Name, symbol)).ToImmutableArray()
+}

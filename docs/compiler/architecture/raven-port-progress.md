@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the macro fragment binder (2026-12-20)
+
+Ported the fragment binder and its visible-symbol record. Both versions
+reuse the caller's immutable array when there are no fragment locals and
+transfer the exact-size builder otherwise. Inferred local annotations now
+check existing spans without a captured predicate. Pattern designations
+need one ancestor walk, preserving the typed-designation exclusion.
+
+All 111 focused .NET tests passed before and after the C# changes and
+again with the Raven binder and 14 Raven lookup/query methods in a temporary
+hybrid host. This included nested macro scope, inferred types, completion
+and fragment queries. The hybrid used the host visible-symbol record to
+preserve type identity at the assembly boundary. A separate compilation
+included the Raven record. Both assemblies passed IL verification.
+All 7,426 C# parity tests passed. The base BlockBinder still comes from
+the bootstrap compiler. No native neoCLR execution was attempted.
+
 ## Port macro argument and fragment semantic queries (2026-12-20)
 
 Ported argument validation and fragment type and symbol queries. The new
