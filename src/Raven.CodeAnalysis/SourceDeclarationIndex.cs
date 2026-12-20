@@ -142,7 +142,7 @@ internal sealed class SourceDeclarationIndex
         => compilationUnit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToValueString()
            ?? string.Empty;
 
-    private static string GetNamespaceDeclarationMetadataName(
+    internal static string GetNamespaceDeclarationMetadataName(
         string parentNamespaceMetadataName,
         BaseNamespaceDeclarationSyntax namespaceDeclaration)
     {

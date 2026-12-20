@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Escaped names in on-demand declarations (2026-12-20)
+
+Early namespace lookup appended the source spelling of each nested name to
+its parent. This could register a type under a different namespace from the
+one in the declaration index. Both compilers now use the index’s name helper
+for types and namespace functions. File-scoped names still reset the path.
+`SourceDeclarationLookupTests.ColdDeclarationUsesNestedNamespace` checks
+both escape forms and type identity across diagnostics.
+
 ## Null patterns on annotated generic references (2026-12-20)
 
 The declared-symbol lookup port exposed unverifiable .NET code in

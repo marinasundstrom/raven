@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port on-demand type and namespace function declarations (2026-12-20)
+
+The semantic model now uses the declaration index’s name helper for each
+enclosing namespace in both implementations. The source namespace service
+already handles the global namespace, so callers no longer check an
+unreachable failure path.
+
+The .NET 11 baseline passed 514 tests. Both new escape cases failed before
+the fix. C# and the IL-verified hybrid compiler then passed identical sets
+of 516 focused and 7,464 parity cases, including symbol identity across
+diagnostics. The hybrid ran the Raven declaration methods and name helper.
+Native neoCLR execution and a standalone bootstrap remain untested here.
+
 ## Port declared-symbol lookup and the declaration cache (2026-12-20)
 
 Both compilers resolve macro replacements before and after binder creation,

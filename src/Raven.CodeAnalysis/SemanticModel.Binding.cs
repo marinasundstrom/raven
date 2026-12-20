@@ -7761,65 +7761,43 @@ public partial class SemanticModel
         if (Compilation.TryGetDeclaredTypeSymbol(node, out symbol))
             return true;
 
-        if (!TryGetDeclarationNamespace(node, out var parentNamespace))
-            return false;
-
+        var parentNamespace = GetDeclarationNamespace(node);
         var objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object");
         switch (node)
         {
-            case TypeDeclarationSyntax typeDeclaration when IsNominalTypeDeclaration(typeDeclaration):
-                symbol = DeclareClassSymbol(typeDeclaration, parentNamespace, objectType);
-                DeclareClassMemberTypes(typeDeclaration, symbol);
+            case TypeDeclarationSyntax type when IsNominalTypeDeclaration(type):
+                symbol = DeclareClassSymbol(type, parentNamespace, objectType);
+                DeclareClassMemberTypes(type, symbol);
                 return true;
-
-            case InterfaceDeclarationSyntax interfaceDeclaration:
-                DeclareInterfaceSymbol(interfaceDeclaration, parentNamespace, objectType);
-                return Compilation.TryGetDeclaredTypeSymbol(interfaceDeclaration, out symbol);
-
-            case ExtensionDeclarationSyntax extensionDeclaration:
-                DeclareExtensionSymbol(extensionDeclaration, parentNamespace, objectType);
-                return Compilation.TryGetDeclaredTypeSymbol(extensionDeclaration, out symbol);
-
-            case EnumDeclarationSyntax enumDeclaration:
-                DeclareEnumSymbol(enumDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(enumDeclaration, out symbol);
-
-            case UnionDeclarationSyntax unionDeclaration:
-                DeclareUnionSymbol(unionDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(unionDeclaration, out symbol);
-
-            case DelegateDeclarationSyntax delegateDeclaration:
-                DeclareDelegateSymbol(delegateDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(delegateDeclaration, out symbol);
-
+            case InterfaceDeclarationSyntax contract:
+                DeclareInterfaceSymbol(contract, parentNamespace, objectType);
+                break;
+            case ExtensionDeclarationSyntax extension:
+                DeclareExtensionSymbol(extension, parentNamespace, objectType);
+                break;
+            case EnumDeclarationSyntax enumeration:
+                DeclareEnumSymbol(enumeration, parentNamespace);
+                break;
+            case UnionDeclarationSyntax union:
+                DeclareUnionSymbol(union, parentNamespace);
+                break;
+            case DelegateDeclarationSyntax callback:
+                DeclareDelegateSymbol(callback, parentNamespace);
+                break;
             default:
-                symbol = null;
                 return false;
         }
+
+        return Compilation.TryGetDeclaredTypeSymbol(node, out symbol);
     }
 
-    private bool TryGetDeclarationNamespace(SyntaxNode declaration, out NamespaceSymbol parentNamespace)
+    private SourceNamespaceSymbol GetDeclarationNamespace(SyntaxNode declaration)
     {
-        parentNamespace = Compilation.SourceGlobalNamespace;
+        var name = string.Empty;
+        foreach (var ns in declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse())
+            name = SourceDeclarationIndex.GetNamespaceDeclarationMetadataName(name, ns);
 
-        var namespaceName = string.Empty;
-        foreach (var namespaceDeclaration in declaration
-            .Ancestors()
-            .OfType<BaseNamespaceDeclarationSyntax>()
-            .Reverse())
-        {
-            namespaceName = namespaceDeclaration is FileScopedNamespaceDeclarationSyntax ||
-                string.IsNullOrEmpty(namespaceName)
-                    ? namespaceDeclaration.Name.ToValueString()
-                    : namespaceName + "." + namespaceDeclaration.Name;
-        }
-
-        if (string.IsNullOrEmpty(namespaceName))
-            return true;
-
-        parentNamespace = Compilation.GetOrCreateNamespaceSymbol(namespaceName)
-            ?? Compilation.SourceGlobalNamespace;
-        return true;
+        return Compilation.GetOrCreateNamespaceSymbol(name);
     }
 
     internal void RegisterClassSymbol(TypeDeclarationSyntax node, SourceNamedTypeSymbol symbol)

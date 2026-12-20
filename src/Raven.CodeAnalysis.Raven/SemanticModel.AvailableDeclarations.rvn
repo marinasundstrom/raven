@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryDeclareAvailableSourceTypeSymbol(node: SyntaxNode, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool {
+        if Compilation.TryGetDeclaredTypeSymbol(node, out symbol) {
+            return true
+        }
+
+        let parentNamespace = GetDeclarationNamespace(node)
+        let objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object")
+        node match {
+            TypeDeclarationSyntax type when IsNominalTypeDeclaration(type) => {
+                let declared = DeclareClassSymbol(type, parentNamespace, objectType)
+                DeclareClassMemberTypes(type, declared)
+                symbol = declared
+                return true
+            }
+            InterfaceDeclarationSyntax contract => DeclareInterfaceSymbol(contract, parentNamespace, objectType)
+            ExtensionDeclarationSyntax ext => DeclareExtensionSymbol(ext, parentNamespace, objectType)
+            EnumDeclarationSyntax enumeration => DeclareEnumSymbol(enumeration, parentNamespace)
+            UnionDeclarationSyntax decl => DeclareUnionSymbol(decl, parentNamespace)
+            DelegateDeclarationSyntax callback => DeclareDelegateSymbol(callback, parentNamespace)
+            _ => {
+                return false
+            }
+        }
+
+        return Compilation.TryGetDeclaredTypeSymbol(node, out symbol)
+    }
+
+    private func GetDeclarationNamespace(declaration: SyntaxNode) -> SourceNamespaceSymbol {
+        var name = string.Empty
+        for ns in declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse() {
+            name = SourceDeclarationIndex.GetNamespaceDeclarationMetadataName(name, ns)
+        }
+
+        return Compilation.GetOrCreateNamespaceSymbol(name)
+    }
+
+    private func TryGetAvailableNamespaceFunctionSymbol(functionStatement: FunctionStatementSyntax, [NotNullWhen(true)] out methodSymbol: MethodSymbol?) -> bool {
+        if Compilation.TryGetMethodSymbol(functionStatement, out methodSymbol) &&
+            methodSymbol is not null &&
+            methodSymbol is not SourceMethodSymbol { IsSignatureSkeleton: true } {
+            return true
+        }
+
+        let global: GlobalStatementSyntax = functionStatement.Parent else {
+            methodSymbol = null
+            return false
+        }
+        if !Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global) || Compilation.IsFileScopeLocalFunction(global) {
+            methodSymbol = null
+            return false
+        }
+
+        let parentNamespace = GetDeclarationNamespace(functionStatement)
+        Compilation.EnsureSourceTypeDeclarationsDeclared()
+        DeclareTopLevelFunctionSymbol(functionStatement, parentNamespace)
+        return Compilation.TryGetMethodSymbol(functionStatement, out methodSymbol) && methodSymbol is not null
+    }
+}

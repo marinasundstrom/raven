@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Early symbol queries now resolve escaped nested namespace names consistently
+  with full declaration binding.
+
 - .NET now emits verifiable null checks for reference-constrained `T?`
   in `is null` patterns and `??=` assignments.
 

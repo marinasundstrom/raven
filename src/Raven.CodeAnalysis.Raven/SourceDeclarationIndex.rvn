@@ -164,7 +164,7 @@ internal class SourceDeclarationIndex {
     private static func GetCompilationUnitNamespace(unit: CompilationUnitSyntax) -> string
         => unit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToValueString() ?? string.Empty
 
-    private static func GetNamespaceDeclarationMetadataName(parentName: string, declaration: BaseNamespaceDeclarationSyntax) -> string {
+    internal static func GetNamespaceDeclarationMetadataName(parentName: string, declaration: BaseNamespaceDeclarationSyntax) -> string {
         let declaredName = declaration.Name.ToValueString()
         if declaration is FileScopedNamespaceDeclarationSyntax || string.IsNullOrWhiteSpace(parentName) {
             return declaredName

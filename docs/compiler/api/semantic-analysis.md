@@ -420,6 +420,11 @@ syntax tree and span. Both `set` and `init` resolve to the property's
 `SetMethod`, with `MethodKind.InitOnly` distinguishing an initializer.
 Method lookup prefers a completed signature over a matching provisional one.
 
+When a query declares a source type or namespace function on demand, each
+enclosing namespace contributes its identifier value. For example, a class
+inside `namespace Outer { namespace @match { ... } }` belongs to `Outer.match`
+even before diagnostics run.
+
 When lookup reaches the declaration table, the symbol factory publishes
 one binding result per declaration key within a compilation. Concurrent
 queries share that result even when the binder returns no symbol.

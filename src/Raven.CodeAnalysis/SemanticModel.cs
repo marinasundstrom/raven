@@ -9182,12 +9182,7 @@ public partial class SemanticModel : MacroLoweringServices
             return false;
         }
 
-        if (!TryGetDeclarationNamespace(functionStatement, out var parentNamespace))
-        {
-            methodSymbol = null;
-            return false;
-        }
-
+        var parentNamespace = GetDeclarationNamespace(functionStatement);
         Compilation.EnsureSourceTypeDeclarationsDeclared();
         DeclareTopLevelFunctionSymbol(functionStatement, parentNamespace);
         return Compilation.TryGetMethodSymbol(functionStatement, out methodSymbol) && methodSymbol is not null;

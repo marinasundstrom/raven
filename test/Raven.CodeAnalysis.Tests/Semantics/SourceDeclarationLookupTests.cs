@@ -130,6 +130,24 @@ public sealed class SourceDeclarationLookupTests
         Assert.Null(compilation.SourceGlobalNamespace.LookupNamespace(spelling));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("@match", "match")]
+    [InlineData("`Price models`", "Price models")]
+    public void ColdDeclarationUsesNestedNamespace(string spelling, string name)
+    {
+        var tree = SyntaxTree.ParseText($"namespace Outer {{ namespace {spelling} {{ class Item {{}} }} }}");
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var node = Assert.Single(tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>());
+
+        Assert.True(model.TryDeclareAvailableSourceTypeSymbol(node, out var type));
+        Assert.Equal(name, type.ContainingNamespace!.Name);
+        Assert.Equal("Outer", type.ContainingNamespace.ContainingNamespace!.Name);
+        Assert.Same(type, model.GetDeclaredSymbol(node));
+        model.GetDiagnostics();
+        Assert.Same(type, model.GetDeclaredSymbol(node));
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 
