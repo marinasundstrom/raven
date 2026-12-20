@@ -6918,11 +6918,7 @@ public partial class SemanticModel : MacroLoweringServices
         var position = identifier.Span.Start;
         foreach (var scopeNode in EnumerateVisibleValueScopes(identifier))
         {
-            if (!_visibleValueScopeCache.TryGetValue(scopeNode, out var symbols))
-            {
-                symbols = GetOrCollectVisibleValueDeclarations(scopeNode);
-                _visibleValueScopeCache[scopeNode] = symbols;
-            }
+            var symbols = GetVisibleValueDeclarations(scopeNode);
 
             for (var i = 0; i < symbols.Length; i++)
             {
@@ -11565,11 +11561,6 @@ public partial class SemanticModel : MacroLoweringServices
         return true;
     }
 
-    internal Symbol? TryLookupVisibleValueSymbol(ExpressionSyntax expression)
-        => expression is IdentifierNameSyntax identifier
-            ? TryLookupVisibleValueSymbol(expression, identifier.Identifier.ValueText)
-            : null;
-
     internal TypeSymbol? GetMacroFragmentExpressionType(
         SyntaxNode invocation,
         ExpressionSyntax expression)
@@ -11620,112 +11611,6 @@ public partial class SemanticModel : MacroLoweringServices
         }
 
         return GetBinder(invocation).BindExpression(expression).GetSymbolInfo();
-    }
-
-    internal ImmutableArray<Symbol> GetVisibleValueSymbols(
-        SyntaxNode contextNode,
-        bool allowBindingFallback = false)
-    {
-        var position = contextNode.Span.Start;
-        var builder = ImmutableArray.CreateBuilder<Symbol>();
-        var seenDeclarations = new HashSet<SyntaxNode>();
-
-        foreach (var scopeNode in EnumerateVisibleValueScopes(contextNode))
-        {
-            if (!_visibleValueScopeCache.TryGetValue(scopeNode, out var symbols))
-            {
-                symbols = GetOrCollectVisibleValueDeclarations(scopeNode);
-                _visibleValueScopeCache[scopeNode] = symbols;
-            }
-
-            for (var i = 0; i < symbols.Length; i++)
-            {
-                var candidate = symbols[i];
-                if (candidate.Start > position || !seenDeclarations.Add(candidate.DeclarationNode))
-                    continue;
-
-                if (TryResolveVisibleValueSymbol(candidate, allowBindingFallback) is { } symbol)
-                    builder.Add(symbol);
-            }
-        }
-
-        return builder.ToImmutable();
-    }
-
-    internal Symbol? TryLookupVisibleValueSymbol(
-        SyntaxNode contextNode,
-        string name,
-        bool allowBindingFallback = false)
-    {
-        if (string.IsNullOrEmpty(name))
-            return null;
-
-        if (contextNode is ExpressionSyntax expression &&
-            TryResolveInterestLocalSymbol(expression) is { } interestSymbol &&
-            string.Equals(interestSymbol.Name, name, StringComparison.Ordinal))
-        {
-            return interestSymbol;
-        }
-
-        if (TryResolveEnclosingFunctionParameterSymbol(contextNode, name, out var functionParameterSymbol))
-            return functionParameterSymbol;
-
-        var position = contextNode.Span.Start;
-
-        foreach (var scopeNode in EnumerateVisibleValueScopes(contextNode))
-        {
-            if (!_visibleValueScopeCache.TryGetValue(scopeNode, out var symbols))
-            {
-                symbols = GetOrCollectVisibleValueDeclarations(scopeNode);
-                _visibleValueScopeCache[scopeNode] = symbols;
-            }
-
-            for (var i = 0; i < symbols.Length; i++)
-            {
-                var candidate = symbols[i];
-                if (!string.Equals(candidate.Name, name, StringComparison.Ordinal) ||
-                    candidate.Start > position)
-                {
-                    continue;
-                }
-
-                if (TryResolveVisibleValueSymbol(candidate, allowBindingFallback) is { } symbol)
-                    return symbol;
-            }
-        }
-
-        return null;
-    }
-
-    private bool TryResolveEnclosingFunctionParameterSymbol(
-        SyntaxNode contextNode,
-        string name,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ParameterSymbol? parameterSymbol)
-    {
-        parameterSymbol = null;
-
-        foreach (var ancestor in contextNode.Ancestors())
-        {
-            IEnumerable<ParameterSyntax> parameters = ancestor switch
-            {
-                SimpleFunctionExpressionSyntax { Parameter: { } parameter } => [parameter],
-                ParenthesizedFunctionExpressionSyntax { ParameterList: { } parameterList } => parameterList.Parameters,
-                _ => Enumerable.Empty<ParameterSyntax>()
-            };
-
-            foreach (var parameter in parameters)
-            {
-                if (!string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal))
-                    continue;
-
-                if (!TryResolveFunctionExpressionParameterSymbolFast(parameter, out parameterSymbol))
-                    return false;
-
-                return parameterSymbol is not null;
-            }
-        }
-
-        return false;
     }
 
     private Symbol? TryResolveInterestLocalSymbol(ExpressionSyntax expression)
@@ -12176,33 +12061,6 @@ public partial class SemanticModel : MacroLoweringServices
                 yield return iface;
         }
     }
-
-    private Symbol? TryResolveVisibleValueSymbol(
-        Compilation.VisibleValueDeclaration declaration,
-        bool allowBindingFallback = false)
-        => declaration.DeclarationNode switch
-        {
-            ParameterSyntax parameter => TryResolveFunctionExpressionParameterSymbolFast(parameter, out var fastFunctionParameter)
-                ? fastFunctionParameter
-                : parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any()
-                ? null
-                : TryResolveParameterSymbolFast(parameter, out var parameterSymbol)
-                ? parameterSymbol
-                : TryResolveAvailableParameterSymbol(parameter, out var availableParameterSymbol)
-                ? availableParameterSymbol
-                : null,
-            VariableDeclaratorSyntax variableDeclarator => IsLocalVariableDeclarator(variableDeclarator) &&
-                  TryGetAvailableLocalDeclarationSymbol(
-                      variableDeclarator,
-                      out var localSymbol,
-                      allowErrorType: true,
-                      allowInitializerBinding: true,
-                      allowBindingFallback)
-                ? localSymbol
-                : null,
-            SingleVariableDesignationSyntax => null,
-            _ => null
-        };
 
     private Symbol? TryGetAvailableContainingSymbol(SyntaxNode node)
     {

@@ -9,26 +9,140 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    internal Symbol? TryLookupVisibleValueSymbol(ExpressionSyntax expression)
+        => expression is IdentifierNameSyntax identifier
+            ? TryLookupVisibleValueSymbol(expression, identifier.Identifier.ValueText)
+            : null;
+
+    internal ImmutableArray<Symbol> GetVisibleValueSymbols(
+        SyntaxNode contextNode,
+        bool allowBindingFallback = false)
+    {
+        var position = contextNode.Span.Start;
+        var builder = ImmutableArray.CreateBuilder<Symbol>();
+        var seenDeclarations = new HashSet<SyntaxNode>();
+
+        foreach (var scopeNode in EnumerateVisibleValueScopes(contextNode))
+        {
+            var symbols = GetVisibleValueDeclarations(scopeNode);
+
+            for (var i = 0; i < symbols.Length; i++)
+            {
+                var candidate = symbols[i];
+                if (candidate.Start > position || !seenDeclarations.Add(candidate.DeclarationNode))
+                    continue;
+
+                if (TryResolveVisibleValueSymbol(candidate, allowBindingFallback) is { } symbol)
+                    builder.Add(symbol);
+            }
+        }
+
+        return builder.ToImmutable();
+    }
+
+    internal Symbol? TryLookupVisibleValueSymbol(
+        SyntaxNode contextNode,
+        string name,
+        bool allowBindingFallback = false)
+    {
+        if (string.IsNullOrEmpty(name))
+            return null;
+
+        if (contextNode is IdentifierNameSyntax expression &&
+            string.Equals(expression.Identifier.ValueText, name, StringComparison.Ordinal) &&
+            TryResolveInterestLocalSymbol(expression) is { } interestSymbol &&
+            string.Equals(interestSymbol.Name, name, StringComparison.Ordinal))
+        {
+            return interestSymbol;
+        }
+
+        if (ResolveEnclosingFunctionParameter(contextNode, name) is { } functionParameterSymbol)
+            return functionParameterSymbol;
+
+        var position = contextNode.Span.Start;
+
+        foreach (var scopeNode in EnumerateVisibleValueScopes(contextNode))
+        {
+            var symbols = GetVisibleValueDeclarations(scopeNode);
+
+            for (var i = 0; i < symbols.Length; i++)
+            {
+                var candidate = symbols[i];
+                if (candidate.Start > position ||
+                    !string.Equals(candidate.Name, name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (TryResolveVisibleValueSymbol(candidate, allowBindingFallback) is { } symbol)
+                    return symbol;
+            }
+        }
+
+        return null;
+    }
+
+    private ImmutableArray<Compilation.VisibleValueDeclaration> GetVisibleValueDeclarations(SyntaxNode scopeNode)
+    {
+        if (_visibleValueScopeCache.TryGetValue(scopeNode, out var symbols))
+            return symbols;
+
+        symbols = GetOrCollectVisibleValueDeclarations(scopeNode);
+        _visibleValueScopeCache[scopeNode] = symbols;
+        return symbols;
+    }
+
+    private ParameterSymbol? ResolveEnclosingFunctionParameter(SyntaxNode contextNode, string name)
+    {
+        foreach (var ancestor in contextNode.Ancestors())
+        {
+            if (ancestor is SimpleFunctionExpressionSyntax { Parameter: { } single } &&
+                string.Equals(single.Identifier.ValueText, name, StringComparison.Ordinal))
+            {
+                return TryResolveFunctionExpressionParameterSymbolFast(single, out var symbol) ? symbol : null;
+            }
+
+            if (ancestor is not ParenthesizedFunctionExpressionSyntax { ParameterList: { } list })
+                continue;
+
+            foreach (var parameter in list.Parameters)
+            {
+                if (string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal))
+                    return TryResolveFunctionExpressionParameterSymbolFast(parameter, out var symbol) ? symbol : null;
+            }
+        }
+
+        return null;
+    }
+
+    private Symbol? TryResolveVisibleValueSymbol(Compilation.VisibleValueDeclaration declaration, bool allowBindingFallback)
+    {
+        switch (declaration.DeclarationNode)
+        {
+            case ParameterSyntax parameter:
+                if (TryResolveFunctionExpressionParameterSymbolFast(parameter, out var fast))
+                    return fast;
+                if (parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any())
+                    return null;
+                if (TryResolveParameterSymbolFast(parameter, out var symbol))
+                    return symbol;
+                return TryResolveAvailableParameterSymbol(parameter, out var available) ? available : null;
+
+            case VariableDeclaratorSyntax variable:
+                return TryGetAvailableLocalDeclarationSymbol(variable, out var local,
+                    allowErrorType: true, allowInitializerBinding: true, allowBindingFallback) ? local : null;
+
+            default:
+                return null;
+        }
+    }
+
     private IEnumerable<SyntaxNode> EnumerateVisibleValueScopes(SyntaxNode contextNode)
     {
         for (SyntaxNode? current = contextNode; current is not null; current = current.Parent)
         {
-            switch (current)
-            {
-                case BlockStatementSyntax:
-                case CompilationUnitSyntax:
-                case FunctionStatementSyntax:
-                case MacroDeclarationSyntax:
-                case MethodDeclarationSyntax:
-                case AccessorDeclarationSyntax:
-                case ConstructorDeclarationSyntax:
-                case OperatorDeclarationSyntax:
-                case ConversionOperatorDeclarationSyntax:
-                case FunctionExpressionSyntax:
-                case ArrowExpressionClauseSyntax:
-                    yield return current;
-                    break;
-            }
+            if (current is CompilationUnitSyntax || IsNestedExecutableScope(current))
+                yield return current;
         }
     }
 

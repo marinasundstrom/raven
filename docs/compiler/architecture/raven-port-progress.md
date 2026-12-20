@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port visible value lookup and enumeration (2026-12-20)
+
+Centralize the per-model scope cache for single-name, enumeration and
+local-type queries. Check positions before comparing names, avoid an
+extra ancestor walk for local declarators and examine lambda parameters
+without creating a temporary collection. The new tests exercise both
+query orders, later declarations, nested scopes and both lambda forms.
+
+On .NET 11, 240 focused C# tests passed on the bootstrap and with ten
+scope methods redirected to an IL-verified Raven component. The hybrid
+still uses the host cache storage and low-level symbol resolvers.
+Native neoCLR was not run.
+
 ## Port visible declaration collection and rebase transferred locations (2026-12-20)
 
 A length-changing edit before an unchanged method moved the lookup key

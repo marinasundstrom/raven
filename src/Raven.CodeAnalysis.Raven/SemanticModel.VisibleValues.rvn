@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
@@ -8,6 +9,128 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 public open partial class SemanticModel {
+    private readonly field _visibleValueScopeCache = ConcurrentDictionary<SyntaxNode, ImmutableArray<Compilation.VisibleValueDeclaration>>()
+
+    internal func TryLookupVisibleValueSymbol(expression: ExpressionSyntax) -> Symbol? {
+        let identifier: IdentifierNameSyntax = expression else {
+            return null
+        }
+        return TryLookupVisibleValueSymbol(expression, identifier.Identifier.ValueText)
+    }
+
+    internal func GetVisibleValueSymbols(contextNode: SyntaxNode,
+        allowBindingFallback: bool = false) -> ImmutableArray<Symbol> {
+        let position = contextNode.Span.Start
+        let builder = ImmutableArray.CreateBuilder<Symbol>()
+        let seenDeclarations = HashSet<SyntaxNode>()
+
+        for scopeNode in EnumerateVisibleValueScopes(contextNode) {
+            let symbols = GetVisibleValueDeclarations(scopeNode)
+            for i in 0..symbols.Length {
+                let candidate = symbols[i]
+                if candidate.Start > position || !seenDeclarations.Add(candidate.DeclarationNode) {
+                    continue
+                }
+
+                if let symbol: Symbol = TryResolveVisibleValueSymbol(candidate, allowBindingFallback) {
+                    builder.Add(symbol)
+                }
+            }
+        }
+
+        return builder.ToImmutable()
+    }
+
+    internal func TryLookupVisibleValueSymbol(contextNode: SyntaxNode, name: string,
+        allowBindingFallback: bool = false) -> Symbol? {
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+
+        if contextNode is IdentifierNameSyntax expression &&
+            string.Equals(expression.Identifier.ValueText, name, StringComparison.Ordinal) &&
+            TryResolveInterestLocalSymbol(expression) is {} interestSymbol &&
+            string.Equals(interestSymbol.Name, name, StringComparison.Ordinal) {
+            return interestSymbol
+        }
+
+        if let parameter: ParameterSymbol = ResolveEnclosingFunctionParameter(contextNode, name) {
+            return parameter
+        }
+
+        let position = contextNode.Span.Start
+        for scopeNode in EnumerateVisibleValueScopes(contextNode) {
+            let symbols = GetVisibleValueDeclarations(scopeNode)
+            for i in 0..symbols.Length {
+                let candidate = symbols[i]
+                if candidate.Start > position || !string.Equals(candidate.Name, name, StringComparison.Ordinal) {
+                    continue
+                }
+
+                if let symbol: Symbol = TryResolveVisibleValueSymbol(candidate, allowBindingFallback) {
+                    return symbol
+                }
+            }
+        }
+
+        return null
+    }
+
+    private func GetVisibleValueDeclarations(scopeNode: SyntaxNode) -> ImmutableArray<Compilation.VisibleValueDeclaration> {
+        if _visibleValueScopeCache.TryGetValue(scopeNode, out let cached) {
+            return cached
+        }
+
+        let symbols = GetOrCollectVisibleValueDeclarations(scopeNode)
+        _visibleValueScopeCache[scopeNode] = symbols
+        return symbols
+    }
+
+    private func ResolveEnclosingFunctionParameter(contextNode: SyntaxNode, name: string) -> ParameterSymbol? {
+        for ancestor in contextNode.Ancestors() {
+            if ancestor is SimpleFunctionExpressionSyntax { Parameter: {} single } &&
+                string.Equals(single.Identifier.ValueText, name, StringComparison.Ordinal) {
+                return if TryResolveFunctionExpressionParameterSymbolFast(single, out let symbol) then symbol else null
+            }
+
+            if ancestor is not ParenthesizedFunctionExpressionSyntax { ParameterList: {} list } {
+                continue
+            }
+            for parameter in list.Parameters {
+                if string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal) {
+                    return if TryResolveFunctionExpressionParameterSymbolFast(parameter, out let symbol) then symbol else null
+                }
+            }
+        }
+
+        return null
+    }
+
+    private func TryResolveVisibleValueSymbol(declaration: Compilation.VisibleValueDeclaration,
+        allowBindingFallback: bool) -> Symbol? {
+        match declaration.DeclarationNode {
+            ParameterSyntax parameter => {
+                if TryResolveFunctionExpressionParameterSymbolFast(parameter, out let fast) {
+                    return fast
+                }
+                if parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any() {
+                    return null
+                }
+                if TryResolveParameterSymbolFast(parameter, out let symbol) {
+                    return symbol
+                }
+                return if TryResolveAvailableParameterSymbol(parameter, out let available) then available else null
+            }
+            VariableDeclaratorSyntax variable => {
+                return if TryGetAvailableLocalDeclarationSymbol(variable, out let local,
+                    allowErrorType: true, allowInitializerBinding: true, allowBindingFallback: allowBindingFallback) then local else null
+            }
+            _ => {
+                return null
+            }
+        }
+    }
+
     private func EnumerateVisibleValueScopes(contextNode: SyntaxNode) -> IEnumerable<SyntaxNode> {
         var current: SyntaxNode? = contextNode
         while let node: SyntaxNode = current {
