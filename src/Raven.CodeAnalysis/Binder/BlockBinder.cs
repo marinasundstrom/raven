@@ -14269,6 +14269,10 @@ partial class BlockBinder : Binder
             return expression;
         }
 
+        if (!inferArrayByDefault && (hasDictionaryElements || syntaxElements.Count == 0) &&
+            targetType is INamedTypeSymbol mapTarget && Compilation.ResolveMapLiteral(mapTarget) is { } mapBinding)
+            return BindMapLiteral(syntax, syntaxElements, mapTarget, mapBinding);
+
         // Empty collection: defer to target type if available
         if (syntaxElements.Count == 0)
         {
@@ -14679,6 +14683,45 @@ partial class BlockBinder : Binder
         }
 
         return false;
+    }
+
+    private BoundExpression BindMapLiteral(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements,
+        INamedTypeSymbol target, Targets.MapLiteralBinding binding)
+    {
+        var keyType = target.TypeArguments[0];
+        var valueType = target.TypeArguments[1];
+        // Copy through HashMap's checked bulk constructor so a duplicate key cannot silently overwrite a value.
+        var statements = new List<BoundStatement>();
+        BoundLocalAccess Capture(string name, BoundExpression expression)
+        {
+            var local = CreateTempLocal(name, expression.Type!, syntax);
+            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, expression)]));
+            return new BoundLocalAccess(local);
+        }
+
+        var items = Capture("entries", new BoundObjectCreationExpression(binding.ListConstructor, []));
+        foreach (var element in elements)
+        {
+            var entry = element switch
+            {
+                DictionaryElementSyntax item => BindDictionaryEntryElement(item.Key, item.Value, keyType, valueType),
+                DictionarySpreadElementSyntax item => BindDictionaryEntryElement(item.Key, item.Value, keyType, valueType),
+                _ => null
+            };
+            if (entry is null)
+            {
+                ReportCannotConvertFromTypeToType("collection spread or comprehension", target.ToDisplayString(), element.GetLocation());
+                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+            }
+
+            var key = Capture("key", entry.Key);
+            var value = Capture("value", entry.Value);
+            var itemPair = new BoundObjectCreationExpression(binding.PairConstructor, [key, value]);
+            statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(binding.AddPair, [itemPair], items)));
+        }
+        var result = new BoundObjectCreationExpression(binding.MapConstructor, [items, new BoundPropertyAccess(binding.Comparer)]);
+        statements.Add(new BoundExpressionStatement(ApplyConversion(result, target, Compilation.ClassifyConversion(result.Type!, target), syntax)));
+        return new BoundBlockExpression(statements, target);
     }
 
     private BoundExpression BindDictionaryExpressionCore(

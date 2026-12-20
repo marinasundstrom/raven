@@ -23424,3 +23424,20 @@ array without leaving them on the operand stack. A failed `?` returns its
 residual, and a failed `!` takes the terminal failure path. Neither evaluates
 later items. Existing array and local instructions suffice on both backends.
 Runtime Contract configuration and CLI bridge metadata are unchanged.
+
+### Target-typed string map literals (2026-12-20)
+
+When the target is neoCLR's read-only or mutable string map interface, the
+compiler resolves the collection types from the configured iteration assembly.
+It evaluates keys and values once in source order, collects typed pairs, and
+calls the checked HashMap constructor with StringComparer.Ordinal. A duplicate
+ordinal key faults during map construction. A propagated failure skips later
+entries and the constructor. An empty literal constructs an empty map.
+
+The CLI bridge and the native image encode existing locals, pair construction
+and ordinary calls. They do not retain literal syntax or add a runtime opcode.
+The concrete map can be replaced by a native intrinsic in a future backend
+provided it preserves evaluation order, key equality and duplicate behavior.
+This binding covers target-typed entries, including single-entry spreads.
+Whole-collection spreads, comprehensions and comparer arguments are outside
+this binding. The ordinary .NET dictionary path remains independent.

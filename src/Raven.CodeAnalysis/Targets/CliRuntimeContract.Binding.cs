@@ -1,5 +1,8 @@
 namespace Raven.CodeAnalysis.Targets;
 
+internal sealed record MapLiteralBinding(IMethodSymbol PairConstructor, IMethodSymbol ListConstructor,
+    IMethodSymbol AddPair, IMethodSymbol MapConstructor, IPropertySymbol Comparer);
+
 internal abstract partial class CliRuntimeContract
 {
     // Language availability is separate from runtime representation. Defaults
@@ -7,6 +10,7 @@ internal abstract partial class CliRuntimeContract
     internal virtual bool SupportsFunctionTypeMethods => false;
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;
+    internal virtual MapLiteralBinding? ResolveMapLiteral(INamedTypeSymbol target) => null;
     internal virtual bool SupportsCharKeyword => true;
     protected virtual string CharacterMetadataName => "System.Char";
 

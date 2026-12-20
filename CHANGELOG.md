@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-20: On neoCLR, dictionary entries can target `Map<string, V>` and
+  `MutableMap<string, V>` with ordinal string keys. Empty target-typed maps
+  and nested propagated values are supported.
+
 - Array literals can propagate failures and unwrap values while building
   nested call arguments. Elements execute once in source order. A failure skips
   the remaining items and the enclosing call.
