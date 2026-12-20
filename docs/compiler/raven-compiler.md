@@ -293,6 +293,11 @@ Classic async lowering (runtime-async off):
   each protected region from the outside before jumping to the resume label.
   Inserting these branches preserves statement and expression block scopes
   and their disposal locals.
+- `AsyncKickoffLowering` initializes the state machine and starts execution.
+  Heap state machines capture the receiver, when present, followed by the
+  parameters in declaration order in their constructor. Value-type machines
+  receive those fields directly. Both paths use the builder for the calling
+  method, which can differ from the builder inside a generic state machine.
 - `AsyncMoveNextBody` assembles classic .NET dispatch and completion. When
   a `use` declaration survives await rewriting, general lowering expands it
   before resume points are placed. A deferred completion runs outside the

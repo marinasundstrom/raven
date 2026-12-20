@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Avoid storing the receiver and arguments twice when starting a classic
+  async method with a heap state machine.
+
 - Preserve the original block scope when a classic .NET async method uses
   a block expression as a statement or return value.
 

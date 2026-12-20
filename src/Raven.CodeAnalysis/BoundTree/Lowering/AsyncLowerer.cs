@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
 
 using Microsoft.CodeAnalysis;
 
@@ -108,13 +106,13 @@ internal static class AsyncLowerer
 
         if (stateMachine.SetStateMachineBody is null)
         {
-            var setStateMachineBody = CreateSetStateMachineBody(stateMachine);
+            var setStateMachineBody = AsyncKickoffLowering.SetStateMachineBody(stateMachine);
             if (setStateMachineBody is not null)
                 stateMachine.SetSetStateMachineBody(setStateMachineBody);
         }
 
         var asyncMethod = stateMachine.AsyncMethod;
-        var rewrittenBody = RewriteAsyncBody(compilation, asyncMethod, stateMachine);
+        var rewrittenBody = AsyncKickoffLowering.Rewrite(stateMachine, asyncMethod);
         return new AsyncRewriteResult(rewrittenBody, stateMachine, analysis);
     }
 
@@ -316,31 +314,13 @@ internal static class AsyncLowerer
 
         if (asyncStateMachine.SetStateMachineBody is null)
         {
-            var setStateMachineBody = CreateSetStateMachineBody(asyncStateMachine);
+            var setStateMachineBody = AsyncKickoffLowering.SetStateMachineBody(asyncStateMachine);
             if (setStateMachineBody is not null)
                 asyncStateMachine.SetSetStateMachineBody(setStateMachineBody);
         }
 
-        var rewrittenBody = RewriteAsyncBody(compilation, method, asyncStateMachine);
+        var rewrittenBody = AsyncKickoffLowering.Rewrite(asyncStateMachine, method);
         return new AsyncRewriteResult(rewrittenBody, asyncStateMachine, analysis);
-    }
-
-    private static BoundBlockStatement RewriteLambdaBody(
-        Compilation compilation,
-        SourceLambdaSymbol lambda,
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        BoundBlockStatement body)
-    {
-        if (compilation is null)
-            throw new ArgumentNullException(nameof(compilation));
-        if (lambda is null)
-            throw new ArgumentNullException(nameof(lambda));
-        if (stateMachine is null)
-            throw new ArgumentNullException(nameof(stateMachine));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        return RewriteAsyncBody(compilation, lambda, stateMachine);
     }
 
     public static bool ShouldRewrite(SourceMethodSymbol method, BoundBlockStatement body)
@@ -369,105 +349,6 @@ internal static class AsyncLowerer
         new AsyncMoveNextBody(stateMachine, stateMachine.GetBuilderMembers(stateMachine.AsyncMethod),
             compilation, compilation, compilation.Options.PropagateAsyncCancellation).Build(Lowerer.LowerBlock);
 
-    private static BoundBlockStatement RewriteAsyncBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-    {
-        var statements = new List<BoundStatement>();
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-
-        var constructed = stateMachine.GetConstructedMembers(method);
-        var stateMachineType = constructed.StateMachineType;
-        var moveNextMethod = constructed.MoveNext;
-        var stateField = constructed.StateField;
-        var builderMembers = constructed.AsyncMethodBuilderMembers;
-        var builderField = builderMembers.BuilderField;
-        var thisField = constructed.ThisField;
-        var parameterFieldMap = constructed.ParameterFields;
-
-        var asyncLocal = new SourceLocalSymbol(
-            "<>async",
-            stateMachineType,
-            isMutable: true,
-            method,
-            method.ContainingType,
-            method.ContainingNamespace,
-            Array.Empty<Location>(),
-            Array.Empty<SyntaxReference>());
-
-        var constructorArguments = ImmutableArray.CreateBuilder<BoundExpression>();
-        if (!stateMachineType.IsValueType)
-        {
-            if (thisField is not null)
-                constructorArguments.Add(new BoundSelfExpression(thisField.Type));
-            foreach (var parameter in method.Parameters)
-                constructorArguments.Add(new BoundParameterAccess(parameter));
-        }
-        var declarator = new BoundVariableDeclarator(asyncLocal, initializer: stateMachineType.IsValueType ? null
-            : new BoundObjectCreationExpression(constructed.Constructor, constructorArguments.ToImmutable()));
-        statements.Add(new BoundLocalDeclarationStatement(new[] { declarator }));
-
-        if (thisField is not null)
-        {
-            var receiver = new BoundLocalAccess(asyncLocal);
-            var value = new BoundSelfExpression(thisField.Type);
-            var assignment = new BoundFieldAssignmentExpression(receiver, thisField, value, unitType, requiresReceiverAddress: stateMachineType.IsValueType);
-            statements.Add(new BoundAssignmentStatement(assignment));
-        }
-
-        foreach (var parameter in method.Parameters)
-        {
-            if (!parameterFieldMap.TryGetValue(parameter, out var field))
-                continue;
-
-            var receiver = new BoundLocalAccess(asyncLocal);
-            var value = new BoundParameterAccess(parameter);
-            var assignment = new BoundFieldAssignmentExpression(receiver, field, value, unitType, requiresReceiverAddress: stateMachineType.IsValueType);
-            statements.Add(new BoundAssignmentStatement(assignment));
-        }
-
-        var stateReceiver = new BoundLocalAccess(asyncLocal);
-        var initialState = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            -1,
-            stateField.Type);
-        var stateAssignment = new BoundFieldAssignmentExpression(stateReceiver, stateField, initialState, unitType, requiresReceiverAddress: stateMachineType.IsValueType);
-        statements.Add(new BoundAssignmentStatement(stateAssignment));
-
-        var builderInitialization = CreateBuilderInitializationStatement(stateMachine, asyncLocal, builderMembers, unitType);
-        if (builderInitialization is not null)
-            statements.Add(builderInitialization);
-
-        var builderStartStatement = CreateBuilderStartStatement(stateMachine, asyncLocal, builderMembers, stateMachineType);
-        if (builderStartStatement is not null)
-        {
-            statements.Add(builderStartStatement);
-        }
-        else
-        {
-            var moveNextInvocation = new BoundInvocationExpression(
-                moveNextMethod,
-                Array.Empty<BoundExpression>(),
-                receiver: new BoundLocalAccess(asyncLocal),
-                requiresReceiverAddress: stateMachineType.IsValueType);
-            statements.Add(new BoundExpressionStatement(moveNextInvocation));
-        }
-
-        BoundExpression? returnExpression = null;
-        if (method.ReturnType.SpecialType != SpecialType.System_Void)
-        {
-            returnExpression = CreateReturnExpression(method, builderMembers, asyncLocal);
-        }
-
-        statements.Add(new BoundReturnStatement(returnExpression));
-
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
-        AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
-
     internal readonly struct AsyncRewriteResult
     {
         public AsyncRewriteResult(
@@ -485,120 +366,6 @@ internal static class AsyncLowerer
         public SynthesizedAsyncStateMachineTypeSymbol? StateMachine { get; }
 
         public AsyncMethodAnalysis Analysis { get; }
-    }
-
-    private static BoundStatement? CreateBuilderInitializationStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SourceLocalSymbol asyncLocal,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        TypeSymbol unitType)
-    {
-        var createMethod = builderMembers.Create;
-        if (createMethod is null)
-            return null;
-
-        var invocation = new BoundInvocationExpression(createMethod, Array.Empty<BoundExpression>());
-        var receiver = new BoundLocalAccess(asyncLocal);
-        var assignment = new BoundFieldAssignmentExpression(
-            receiver,
-            builderMembers.BuilderField,
-            invocation,
-            unitType,
-            requiresReceiverAddress: stateMachine.IsValueType);
-        return new BoundAssignmentStatement(assignment);
-    }
-
-    private static BoundStatement? CreateBuilderStartStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SourceLocalSymbol asyncLocal,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        NamedTypeSymbol stateMachineType)
-    {
-        var startMethod = builderMembers.Start;
-        if (startMethod is null)
-            return null;
-
-        // Generic async kickoff currently routes through runtime generic method projection that can
-        // produce invalid member references. Emit direct MoveNext fallback for generic async methods.
-        if (stateMachine.AsyncMethod.IsGenericMethod)
-            return null;
-
-        var constructedStart = startMethod.IsGenericMethod
-            ? startMethod.Construct(stateMachineType)
-            : startMethod;
-
-        var builderAccess = new BoundMemberAccessExpression(new BoundLocalAccess(asyncLocal), builderMembers.BuilderField);
-        BoundExpression stateMachineReference = constructedStart.Parameters[0].RefKind == RefKind.None
-            ? new BoundLocalAccess(asyncLocal)
-            : new BoundAddressOfExpression(asyncLocal, stateMachineType);
-
-        var invocation = new BoundInvocationExpression(
-            constructedStart,
-            new BoundExpression[] { stateMachineReference },
-            builderAccess,
-            requiresReceiverAddress: builderMembers.BuilderField.Type.IsValueType);
-
-        return new BoundExpressionStatement(invocation);
-    }
-
-    private static BoundBlockStatement? CreateSetStateMachineBody(SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-    {
-        var builderMembers = stateMachine.GetBuilderMembers(stateMachine.AsyncMethod);
-        var setStateMachineMethod = builderMembers.SetStateMachine;
-        if (setStateMachineMethod is null)
-            return null;
-
-        setStateMachineMethod = stateMachine.SubstituteAsyncMethodTypeParameters(setStateMachineMethod);
-
-        var builderAccess = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), builderMembers.BuilderField);
-        var parameter = stateMachine.SetStateMachineMethod.Parameters.Length > 0
-            ? stateMachine.SetStateMachineMethod.Parameters[0]
-            : null;
-
-        if (parameter is null)
-            return null;
-
-        var invocation = new BoundInvocationExpression(
-            setStateMachineMethod,
-            new BoundExpression[] { new BoundParameterAccess(parameter) },
-            builderAccess,
-            requiresReceiverAddress: builderMembers.BuilderField.Type.IsValueType);
-
-        var assignment = CreateStateAssignment(stateMachine, -1);
-        return new BoundBlockStatement(new BoundStatement[]
-        {
-            assignment,
-            new BoundExpressionStatement(invocation)
-        });
-    }
-
-    private static BoundExpression CreateReturnExpression(
-        MethodSymbol method,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        SourceLocalSymbol asyncLocal)
-    {
-        var taskProperty = builderMembers.TaskProperty;
-        if (taskProperty is null)
-            return CreateNullLiteral(method.ReturnType);
-
-        var builderAccess = new BoundMemberAccessExpression(new BoundLocalAccess(asyncLocal), builderMembers.BuilderField);
-        var taskAccess = new BoundMemberAccessExpression(builderAccess, taskProperty);
-
-        if (!SymbolEqualityComparer.Default.Equals(taskProperty.Type, method.ReturnType))
-        {
-            var conversion = new Conversion(isImplicit: true, isIdentity: true);
-            return new BoundConversionExpression(taskAccess, method.ReturnType, conversion);
-        }
-
-        return taskAccess;
-    }
-
-    private static BoundLiteralExpression CreateNullLiteral(TypeSymbol type)
-    {
-        return new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NullLiteral,
-            null!,
-            type);
     }
 
     private static Compilation GetCompilation(Symbol symbol)

@@ -2037,11 +2037,12 @@ internal partial class MethodBodyGenerator
             else
             {
                 ILGenerator.Emit(OpCodes.Call, ResolveClrType(asyncStateMachine.BaseType!).GetConstructor(Type.EmptyTypes)!);
-                for (var index = 0; index < asyncStateMachine.ConstructorFields.Length; index++)
+                var fields = asyncStateMachine.ConstructorFields;
+                for (var index = 0; index < fields.Length; index++)
                 {
                     ILGenerator.Emit(OpCodes.Ldarg_0);
                     ILGenerator.Emit(OpCodes.Ldarg, index + 1);
-                    ILGenerator.Emit(OpCodes.Stfld, MethodGenerator.TypeGenerator.EnsureFieldBuilder(asyncStateMachine.ConstructorFields[index]));
+                    ILGenerator.Emit(OpCodes.Stfld, MethodGenerator.TypeGenerator.EnsureFieldBuilder(fields[index]));
                 }
             }
             ILGenerator.Emit(OpCodes.Ret);

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async kickoff and builder registration (2026-12-20)
+
+Port AsyncKickoffLowering in C# and Raven. Heap constructors capture the
+receiver and parameters once. Value-type machines still initialize fields
+directly. Allocate the argument builder only for heap machines and reuse
+the constructor field list during .NET emission. Retain the direct MoveNext
+fallback for generic methods pending generic Start projection work.
+
+On .NET 11, 7,075 C# parity tests and 252 focused tests passed, including
+neoCLR profile checks. Four shared cases exercise builder selection and
+registration. Two .NET runtime cases check receiver and parameter order
+after suspension. The isolated Raven component passed IL verification and
+280 shared tests with the earlier dictionary visitor adapter. The native
+neoCLR constructor mapping was reviewed. Native execution and full Raven
+integration remain unverified.
+
 ## Async MoveNext body assembly (2026-12-20)
 
 Extract AsyncMoveNextBody in C# and Raven. Pass general block lowering

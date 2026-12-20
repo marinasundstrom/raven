@@ -7674,6 +7674,15 @@ output streams at the emission boundary. No .NET behavior fix requires backporti
 
 ### Native heap state-machine emission (2026-10-05)
 
+**Kickoff update (2026-12-20).** The shared `AsyncKickoffLowering` passes
+the receiver, when present, and ordered arguments to the heap constructor
+once. The native `Int32Emitter` constructor body stores these inputs using
+`ConstructorFields`, as the .NET emitter does. Kickoff no longer repeats
+those stores. This leaves the native metadata format unchanged. The .NET
+runtime tests cover receiver and argument preservation across suspension.
+The native constructor mapping was inspected but native execution was
+not rerun for this update.
+
 The selected native async provider must also own the public, nongeneric
 `System.Runtime.CompilerServices.IAsyncStateMachine` interface. Task, builder and
 state-machine identities remain nominal references, not primitive storage mappings.
