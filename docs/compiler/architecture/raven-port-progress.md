@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port async declaration lowering and keep overloads distinct (2026-12-26)
+
+When an async overload with an await was lowered first, a sibling without
+an await could acquire its state machine by name and parameter count.
+Both semantic models now use the same declaration identity check as the
+synthesis cache. Block and expression bodies share the lowered lookup.
+The target's async policy still controls machine creation.
+
+The .NET 11 baseline passed 146 tests. Both new overload cases failed
+before the fix. C# and the IL-verified hybrid passed identical sets of
+148 async and 7,494 parity tests. The hybrid used Raven for declaration
+lowering, forced body binding and expression-body conversion. Native
+neoCLR execution and a standalone bootstrap remain unverified.
+
 ## Port match exhaustiveness queries and publish one null symbol per compilation (2026-12-20)
 
 All three match query overloads validate syntax ownership before binding.

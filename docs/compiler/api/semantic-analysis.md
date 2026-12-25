@@ -416,6 +416,11 @@ registered enum type. Querying an `EnumMemberDeclarationSyntax` returns
 the same constant field exposed by that type’s `GetMembers`, even when
 the member is the first declaration queried.
 
+When a declared async method is rebound, state machine lookup uses its
+declaration identity. Overloads with the same name and parameter count
+cannot share a state machine. The selected target still determines whether
+a method without `await` needs a state machine.
+
 For a matched partial method, `GetDeclaredSymbol` on either method
 declaration returns the implementation symbol. Corresponding value
 parameters also share one symbol, owned by that method. Generic signatures

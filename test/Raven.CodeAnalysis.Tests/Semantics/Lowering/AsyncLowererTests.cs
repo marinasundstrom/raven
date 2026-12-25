@@ -22,6 +22,37 @@ namespace Raven.CodeAnalysis.Semantics.Lowering.Tests;
 
 public sealed class AsyncLowererTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("{ return 42 }")]
+    [InlineData("=> 42")]
+    public void DotNetAwaitlessOverloadDoesNotInheritSiblingStateMachine(string body)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.Threading.Tasks.*
+
+            class C {
+                async func Compute(value: int) -> Task<int> {
+                    await Task.CompletedTask
+                    return value
+                }
+
+                async func Compute(value: string) -> Task<int> {{body}}
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        var suspending = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(declarations[0]));
+        var block = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(declarations[0].Body!, BoundTreeView.Original));
+        AsyncLowerer.Rewrite(suspending, block);
+        Assert.NotNull(suspending.AsyncStateMachine);
+        var immediate = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        model.EnsureAsyncLoweredForDeclaredMethod(declarations[1], immediate);
+        Assert.Null(immediate.AsyncStateMachine);
+        Assert.Same(suspending.AsyncStateMachine, Assert.Single(compilation.GetSynthesizedAsyncStateMachineTypes()));
+    }
+
     [Fact]
     public void Analyze_AsyncMethodWithAwait_RequiresStateMachine()
     {

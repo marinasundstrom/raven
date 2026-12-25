@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed async method lookup associating an overload with a sibling's state
+  machine when their names and parameter counts matched.
+
 - `SemanticModel.GetMatchExhaustiveness` now rejects foreign syntax before
   binding and identifies the offending match argument. Concurrent requests
   for a compilation's `NullTypeSymbol` now return the same instance.
