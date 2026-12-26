@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port public operation queries and operation creation (2026-12-26)
+
+The public GetOperation entry point now validates the tree and cancellation
+and enters the semantic access and binding scopes in Raven. Its readonly
+adapter supplies the existing generic core. The Raven factory handles source
+wrappers, bound expressions, statements, patterns and member references.
+
+A shared regression reproduced an invalid cast when projecting a stack
+allocation with enclosing syntax. Both factories preserve the kind and type
+without synthesizing a count operation. Conversion operations now read their
+type from the bound expression and read the lazy operand once per child query.
+
+On .NET 11 the C# and verified hybrid runs matched 290 operation and semantic
+tests, 60 conversion cases and 7,523 parity tests. The hybrid routes the
+public query, generic core, pattern owner search and factory, sharing the
+host model's cache. Concrete operation nodes and binder services still use
+the C# host. Native neoCLR execution was not tested.
+
 ## Port the public GetSymbolInfo dispatcher (2026-12-26)
 
 Moved the public entry point and authoritative fallback paths into matching

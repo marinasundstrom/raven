@@ -1,0 +1,251 @@
+namespace Raven.CodeAnalysis.Operations
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class OperationFactory {
+    static func Create(semanticModel: SemanticModel, syntax: SyntaxNode, bound: BoundNode) -> OperationBase? {
+        var source = syntax
+        while let grouped: ParenthesizedPatternSyntax = source {
+            source = grouped.Pattern
+        }
+
+        let node = OperationClassification.Unwrap(bound, source)
+        let isImplicit = node is BoundExpression expression && expression.Reason != BoundExpressionReason.None
+
+        if source is InterpolatedStringExpressionSyntax interpolatedString && node is BoundExpression boundExpression {
+            return InterpolatedStringOperationImplementation(semanticModel, boundExpression, interpolatedString, isImplicit)
+        }
+
+        if let text: InterpolatedStringTextSyntax = source {
+            return InterpolatedStringTextOperationImplementation(semanticModel, text, isImplicit)
+        }
+
+        if let interpolation: InterpolationSyntax = source {
+            return InterpolationOperationImplementation(semanticModel, interpolation, isImplicit)
+        }
+
+        if source is ArgumentSyntax argumentSyntax && node is BoundExpression boundArgument {
+            return ArgumentOperationImplementation(semanticModel, boundArgument, argumentSyntax, isImplicit)
+        }
+
+        return node match {
+            BoundBlockStatement block =>
+                BlockOperationImplementation(semanticModel, block, OperationKind.Block, source, block.LocalsToDispose, null, isImplicit)
+            BoundBlockExpression blockExpression =>
+                BlockOperationImplementation(semanticModel, blockExpression, OperationKind.BlockExpression, source, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit)
+            BoundExpressionStatement statement when source is AssignmentStatementSyntax assignmentStatement =>
+                AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, statement.Expression.Type, isImplicit)
+            BoundExpressionStatement statement =>
+                ExpressionStatementOperationImplementation(semanticModel, statement, source, isImplicit)
+            BoundFunctionStatement function =>
+                FunctionOperationImplementation(semanticModel, function, source, isImplicit)
+            BoundLocalDeclarationStatement declaration =>
+                VariableDeclarationOperationImplementation(semanticModel, declaration, source, isImplicit)
+            BoundVariableDeclarator declarator =>
+                VariableDeclaratorOperationImplementation(semanticModel, declarator, source, isImplicit)
+            BoundReturnStatement returnStatement =>
+                ReturnOperationImplementation(semanticModel, returnStatement, source, isImplicit)
+            BoundReturnExpression returnExpression =>
+                ReturnExpressionOperationImplementation(semanticModel, returnExpression, source, isImplicit)
+            BoundBreakExpression breakExpression =>
+                BreakExpressionOperationImplementation(semanticModel, breakExpression, source, isImplicit)
+            BoundContinueExpression continueExpression =>
+                ContinueExpressionOperationImplementation(semanticModel, continueExpression, source, isImplicit)
+            BoundYieldExpression yieldExpression =>
+                YieldExpressionOperationImplementation(semanticModel, yieldExpression, source, isImplicit)
+            BoundYieldStatement yieldStatement =>
+                YieldOperationImplementation(semanticModel, yieldStatement, source, isImplicit)
+            BoundThrowStatement throwStatement =>
+                ThrowOperationImplementation(semanticModel, throwStatement, source, isImplicit)
+            BoundThrowExpression throwExpression =>
+                ThrowExpressionOperationImplementation(semanticModel, throwExpression, source, isImplicit)
+            BoundBreakStatement breakStatement =>
+                BreakOperationImplementation(semanticModel, breakStatement, source, isImplicit)
+            BoundContinueStatement continueStatement =>
+                ContinueOperationImplementation(semanticModel, continueStatement, source, isImplicit)
+            BoundGotoStatement gotoStatement =>
+                GotoOperationImplementation(semanticModel, gotoStatement, source, isImplicit)
+            BoundConditionalGotoStatement conditionalGoto =>
+                ConditionalGotoOperationImplementation(semanticModel, conditionalGoto, source, isImplicit)
+            BoundLabeledStatement labeled =>
+                LabeledOperationImplementation(semanticModel, labeled, source, isImplicit)
+            BoundLiteralExpression literal =>
+                LiteralOperationImplementation(semanticModel, literal, source, isImplicit)
+            BoundDefaultValueExpression defaultValue =>
+                DefaultValueOperationImplementation(semanticModel, defaultValue, source, isImplicit)
+            BoundLocalAccess local =>
+                LocalReferenceOperationImplementation(semanticModel, local, source, isImplicit)
+            BoundVariableExpression variable =>
+                VariableReferenceOperationImplementation(semanticModel, variable, source, isImplicit)
+            BoundParameterAccess parameter =>
+                ParameterReferenceOperationImplementation(semanticModel, parameter, source, isImplicit)
+            BoundFieldAccess fieldAccess =>
+                FieldReferenceOperationImplementation(semanticModel, fieldAccess, source, isImplicit)
+            BoundPropertyAccess property =>
+                PropertyReferenceOperationImplementation(semanticModel, property, source, isImplicit)
+            BoundMethodGroupExpression methodGroup =>
+                MethodReferenceOperationImplementation(semanticModel, methodGroup, source, isImplicit)
+            BoundUnaryExpression unary =>
+                UnaryOperationImplementation(semanticModel, unary, source, isImplicit)
+            BoundBinaryExpression binary =>
+                BinaryOperationImplementation(semanticModel, binary, source, isImplicit)
+            BoundNullCoalesceExpression coalesce =>
+                CoalesceOperationImplementation(semanticModel, coalesce, source, isImplicit)
+            BoundNameOfExpression nameOf =>
+                NameOfOperationImplementation(semanticModel, nameOf, source, isImplicit)
+            BoundParenthesizedExpression parenthesized =>
+                ParenthesizedOperationImplementation(semanticModel, parenthesized, source, isImplicit)
+            BoundConversionExpression cast =>
+                ConversionOperationImplementation(semanticModel, cast, cast.Conversion, source, isImplicit)
+            BoundAsExpression asExpression =>
+                ConversionOperationImplementation(semanticModel, asExpression, asExpression.Conversion, source, isImplicit)
+            BoundPropagateExpression propagateExpression =>
+                PropagationOperationImplementation(semanticModel, propagateExpression, source, isImplicit)
+            BoundDereferenceExpression dereferenceExpression =>
+                DereferenceOperationImplementation(semanticModel, dereferenceExpression, source, isImplicit)
+            BoundConditionalReceiverExpression receiver =>
+                ConditionalAccessInstanceOperationImplementation(semanticModel, receiver, source)
+            BoundConditionalAccessExpression conditionalAccess =>
+                ConditionalAccessOperationImplementation(semanticModel, conditionalAccess, source, isImplicit)
+            BoundCarrierConditionalAccessExpression carrierConditionalAccess =>
+                ConditionalAccessOperationImplementation(semanticModel, carrierConditionalAccess, source, isImplicit)
+            BoundIfStatement conditionalStatement =>
+                ConditionalOperationImplementation(semanticModel, conditionalStatement, source, null, isImplicit)
+            BoundIfExpression conditionalExpression =>
+                ConditionalOperationImplementation(semanticModel, conditionalExpression, source, conditionalExpression.Type, isImplicit)
+            BoundTryExpression tryExpression =>
+                TryExpressionOperationImplementation(semanticModel, tryExpression, source, isImplicit)
+            BoundAwaitExpression awaitExpression =>
+                AwaitOperationImplementation(semanticModel, awaitExpression, source, isImplicit)
+            BoundWhileStatement whileStatement =>
+                WhileLoopOperationImplementation(semanticModel, whileStatement, source, isImplicit)
+            BoundLoopStatement loopStatement =>
+                LoopStatementOperationImplementation(semanticModel, loopStatement, source, isImplicit)
+            BoundLockStatement lockStatement =>
+                LockOperationImplementation(semanticModel, lockStatement, source, isImplicit)
+            BoundForStatement forStatement =>
+                ForLoopOperationImplementation(semanticModel, forStatement, source, isImplicit)
+            BoundInvocationExpression invocation =>
+                InvocationOperationImplementation(semanticModel, invocation, source, isImplicit)
+            BoundObjectCreationExpression creation =>
+                ObjectCreationOperationImplementation(semanticModel, creation, source, isImplicit)
+            BoundObjectInitializer initializer =>
+                ObjectInitializerOperationImplementation(semanticModel, initializer, source, isImplicit)
+            BoundObjectInitializerAssignmentEntry assignmentEntry =>
+                ObjectInitializerAssignmentOperationImplementation(semanticModel, assignmentEntry, source, isImplicit)
+            BoundObjectInitializerExpressionEntry expressionEntry =>
+                ObjectInitializerExpressionEntryOperationImplementation(semanticModel, expressionEntry, source, isImplicit)
+            BoundWithExpression withExpression =>
+                WithOperationImplementation(semanticModel, withExpression, source, isImplicit)
+            BoundAssignmentExpression assignmentExpression =>
+                AssignmentOperationImplementation(semanticModel, assignmentExpression, source, assignmentExpression.Type, isImplicit)
+            BoundAssignmentStatement assignmentStatement =>
+                AssignmentOperationImplementation(semanticModel, assignmentStatement.Expression, source, assignmentStatement.Expression.Type, isImplicit)
+            BoundDelegateCreationExpression delegateCreation =>
+                DelegateCreationOperationImplementation(semanticModel, delegateCreation, source, isImplicit)
+            BoundTupleExpression tuple =>
+                TupleOperationImplementation(semanticModel, tuple, source, isImplicit)
+            BoundFunctionExpression lambda =>
+                LambdaOperationImplementation(semanticModel, lambda, source, isImplicit)
+            BoundUnionCaseExpression unionCase =>
+                UnionCaseOperationImplementation(semanticModel, unionCase, source, isImplicit)
+            BoundAddressOfExpression addressOf =>
+                AddressOfOperationImplementation(semanticModel, addressOf, source, isImplicit)
+            BoundStackAllocExpression stackAlloc when source is StackAllocExpressionSyntax allocation =>
+                StackAllocOperationImplementation(semanticModel, stackAlloc, allocation, isImplicit)
+            BoundStackAllocExpression stackAlloc =>
+                SimpleOperationImplementation(semanticModel, OperationKind.StackAlloc, source, stackAlloc.Type, isImplicit)
+            BoundArrayAccessExpression arrayAccess =>
+                ElementAccessOperationImplementation(semanticModel, arrayAccess, OperationKind.ArrayElement, source, isImplicit)
+            BoundIndexerAccessExpression indexerAccess =>
+                ElementAccessOperationImplementation(semanticModel, indexerAccess, OperationKind.IndexerElement, source, isImplicit)
+            BoundIndexExpression indexExpression =>
+                IndexOperationImplementation(semanticModel, indexExpression, source, isImplicit)
+            BoundRangeExpression rangeExpression =>
+                RangeOperationImplementation(semanticModel, rangeExpression, source, isImplicit)
+            BoundTypeOfExpression typeOf =>
+                TypeOfOperationImplementation(semanticModel, typeOf, source, isImplicit)
+            BoundMatchExpression matchExpression =>
+                MatchOperationImplementation(semanticModel, matchExpression, source, isImplicit)
+            BoundMatchStatement matchStatement =>
+                MatchOperationImplementation(semanticModel, matchStatement, source, isImplicit)
+            BoundIsPatternExpression isPattern =>
+                IsPatternOperationImplementation(semanticModel, isPattern, source, isImplicit)
+            BoundCasePattern casePattern =>
+                CasePatternOperationImplementation(semanticModel, casePattern, source, isImplicit)
+            BoundDeclarationPattern declarationPattern =>
+                DeclarationPatternOperationImplementation(semanticModel, declarationPattern, source, isImplicit)
+            BoundConstantPattern constantPattern =>
+                ConstantPatternOperationImplementation(semanticModel, constantPattern, source, isImplicit)
+            BoundComparisonPattern relationalPattern =>
+                ComparisonPatternOperationImplementation(semanticModel, relationalPattern, source, isImplicit)
+            BoundPositionalPattern tuplePattern =>
+                PositionalPatternOperationImplementation(semanticModel, tuplePattern, source, isImplicit)
+            BoundDeconstructPattern deconstructPattern =>
+                RecursivePatternOperationImplementation(semanticModel, deconstructPattern, source, isImplicit)
+            BoundRangePattern rangePattern =>
+                RangePatternOperationImplementation(semanticModel, rangePattern, source, isImplicit)
+            BoundPropertyPattern propertyPattern =>
+                PropertyPatternOperationImplementation(semanticModel, propertyPattern, source, isImplicit)
+            BoundDictionaryPattern dictionaryPattern =>
+                DictionaryPatternOperationImplementation(semanticModel, dictionaryPattern, source, isImplicit)
+            BoundDiscardPattern discardPattern =>
+                DiscardPatternOperationImplementation(semanticModel, discardPattern, source, isImplicit)
+            BoundNotPattern notPattern =>
+                NotPatternOperationImplementation(semanticModel, notPattern, source, isImplicit)
+            BoundAndPattern andPattern =>
+                AndPatternOperationImplementation(semanticModel, andPattern, source, isImplicit)
+            BoundOrPattern orPattern =>
+                OrPatternOperationImplementation(semanticModel, orPattern, source, isImplicit)
+            BoundSingleVariableDesignator singleVariableDesignator =>
+                SingleVariableDesignatorOperationImplementation(semanticModel, singleVariableDesignator, source, isImplicit)
+            BoundDiscardDesignator discardDesignator =>
+                DiscardDesignatorOperationImplementation(semanticModel, discardDesignator, source, isImplicit)
+            BoundArrayCreationExpression array when source is InvocationExpressionSyntax invocation =>
+                ArrayCreationOperationImplementation(semanticModel, array, invocation, isImplicit)
+            BoundCollectionExpression collection =>
+                CollectionOperationImplementation(semanticModel, collection, source, isImplicit)
+            BoundDictionaryExpression dictionary =>
+                DictionaryOperationImplementation(semanticModel, dictionary, source, isImplicit)
+            BoundCollectionComprehensionExpression comprehension =>
+                CollectionComprehensionOperationImplementation(semanticModel, comprehension, source, isImplicit)
+            BoundEmptyCollectionExpression emptyCollection =>
+                EmptyCollectionOperationImplementation(semanticModel, emptyCollection, source, isImplicit)
+            BoundSpreadElement spreadElement =>
+                SpreadElementOperationImplementation(semanticModel, spreadElement, source, isImplicit)
+            BoundTypeExpression typeExpression =>
+                TypeOperationImplementation(semanticModel, typeExpression, source, isImplicit)
+            BoundNamespaceExpression namespaceExpression =>
+                NamespaceOperationImplementation(semanticModel, namespaceExpression, source, isImplicit)
+            BoundSelfExpression selfExpression =>
+                SelfOperationImplementation(semanticModel, selfExpression, source, isImplicit)
+            BoundTryStatement tryStatement =>
+                TryOperationImplementation(semanticModel, tryStatement, source, isImplicit)
+            BoundCatchClause catchClause =>
+                CatchClauseOperationImplementation(semanticModel, catchClause, source, isImplicit)
+            BoundUnitExpression unitExpression =>
+                UnitOperationImplementation(semanticModel, unitExpression, source, isImplicit)
+            BoundMemberAccessExpression member =>
+                CreateMemberReference(semanticModel, source, isImplicit, member.Member, member.Receiver, member.Type)
+            BoundPointerMemberAccessExpression pointer =>
+                CreateMemberReference(semanticModel, source, isImplicit, pointer.Member, pointer.PointerReceiver, pointer.Type)
+            BoundErrorExpression error =>
+                InvalidOperationImplementation(semanticModel, error, source, isImplicit)
+            BoundArrayCreationExpression array =>
+                SimpleOperationImplementation(semanticModel, OperationKind.ArrayCreation, source, array.Type, isImplicit)
+            _ =>
+                SimpleOperationImplementation(semanticModel, OperationKind.None, source, (node as BoundExpression)?.Type, isImplicit)
+        }
+    }
+
+    private static func CreateMemberReference(semanticModel: SemanticModel, syntax: SyntaxNode, isImplicit: bool,
+        member: Symbol, receiver: BoundExpression?, type: TypeSymbol?) -> OperationBase {
+        let kind = OperationClassification.Member(member)
+        return if kind == OperationKind.None {
+            SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)
+        } else {
+            MemberReferenceOperationImplementation(semanticModel, kind, syntax, member, type, receiver, isImplicit)
+        }
+    }
+}

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed an invalid cast when projecting a bound stack allocation with
+  enclosing syntax. The operation retains its kind, type and source location.
+
 - Fixed duplicate cache-hit counts for `GetSymbolInfo` on previously
   resolved symbols. Bound-node hits remain separate from symbol mapping hits.
 

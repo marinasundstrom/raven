@@ -947,9 +947,8 @@ internal sealed class ConversionOperationImplementation : OperationBase, Convers
         BoundExpression bound,
         Conversion conversion,
         SyntaxNode syntax,
-        TypeSymbol type,
         bool isImplicit)
-        : base(semanticModel, OperationKind.Conversion, syntax, type, isImplicit)
+        : base(semanticModel, OperationKind.Conversion, syntax, bound.Type, isImplicit)
     {
         _bound = bound;
         _conversion = conversion;
@@ -984,9 +983,7 @@ internal sealed class ConversionOperationImplementation : OperationBase, Convers
 
     protected override ImmutableArray<Operation> GetChildrenCore()
     {
-        return Operand is null
-            ? ImmutableArray<Operation>.Empty
-            : ImmutableArray.Create(Operand);
+        return Operand is { } operand ? [operand] : [];
     }
 }
 

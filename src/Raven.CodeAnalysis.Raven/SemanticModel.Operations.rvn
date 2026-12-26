@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.Collections.Concurrent.*
+import System.Threading.*
 import Raven.CodeAnalysis.Operations.*
 import Raven.CodeAnalysis.Syntax.*
 
@@ -18,6 +19,17 @@ internal interface OperationQueryServices {
 
 public open partial class SemanticModel {
     private readonly field _operationCache: ConcurrentDictionary<SyntaxNode, Operation> = ConcurrentDictionary<SyntaxNode, Operation>()
+
+    /// Gets the semantic operation corresponding to the specified syntax node.
+    func GetOperation(node: SyntaxNode, cancellationToken: CancellationToken = default) -> Operation? {
+        ValidateSyntaxNode(node, nameof(node))
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        cancellationToken.ThrowIfCancellationRequested()
+        return GetOperationCore(node, ModelOperationQuery(self))
+    }
 
     internal func GetOperationCore<TServices>(node: SyntaxNode, services: TServices) -> Operation? where TServices: OperationQueryServices {
         if _operationCache.TryGetValue(node, out let cached) {
@@ -70,5 +82,20 @@ public open partial class SemanticModel {
         }
 
         return null
+    }
+
+    private readonly struct ModelOperationQuery(private val model: SemanticModel) : OperationQueryServices {
+        func EnsureBindingReady() => model.EnsureBindingReadyForSemanticQuery()
+
+        func Lookup(node: SyntaxNode) -> BoundNode? => model.TryGetCachedBoundNode(node)
+
+        func BindOwner(owner: SyntaxNode) -> unit {
+            _ = model.GetBoundNode(owner)
+        }
+
+        func Bind(node: SyntaxNode) -> BoundNode? =>
+            if model.TryGetBoundNodeForSemanticQuery(node, out let bound) then bound else null
+
+        func Create(node: SyntaxNode, bound: BoundNode) -> Operation? => OperationFactory.Create(model, node, bound)
     }
 }

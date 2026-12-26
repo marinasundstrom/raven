@@ -82,6 +82,16 @@ contextual type once. Preserve the conversion already classified for a
 cast or an `as` expression. A successful type-syntax lookup can return its
 cached mapping directly.
 
+`GetOperation` checks syntax ownership and cancellation before returning
+a cached operation. Nested calls during binding can publish the operation
+first. Return that same instance to preserve parent and child identity.
+
+The operation factory sometimes receives enclosing syntax for a bound node.
+Project a full `StackAllocOperation` when the syntax supplies a count
+expression. Without that syntax, preserve `OperationKind.StackAlloc`, the
+type and the supplied location without inventing a count child. Array
+creation follows the same rule for missing invocation syntax.
+
 Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
 before using cached state. A matching span in a different tree cannot identify
 a symbol in this model.

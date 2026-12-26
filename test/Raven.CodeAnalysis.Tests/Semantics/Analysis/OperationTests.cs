@@ -1189,6 +1189,25 @@ class Test {
         operation.ChildOperations.Length.ShouldBe(1);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void StackAllocationWithEnclosingSyntaxPreservesKindAndType()
+    {
+        var (compilation, tree) = CreateCompilation("let length = 2");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var element = compilation.GetSpecialType(SpecialType.System_Int32);
+        var pointer = compilation.CreatePointerTypeSymbol(element);
+        var allocation = new BoundStackAllocExpression(element, new BoundDefaultValueExpression(element), pointer);
+
+        var operation = OperationFactory.Create(model, syntax, allocation);
+
+        Assert.NotNull(operation);
+        Assert.Equal(OperationKind.StackAlloc, operation.Kind);
+        Assert.Same(pointer, operation.Type);
+        Assert.Same(syntax, operation.Syntax);
+        Assert.Empty(operation.ChildOperations);
+    }
+
     [Fact]
     public void GetOperation_StackAllocExpression_ReturnsStackAllocOperation()
     {
