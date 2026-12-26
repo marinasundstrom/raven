@@ -23670,3 +23670,14 @@ Recompile existing record declarations and consumers to pick up the slot and
 its call sites. The [inherited record fixture](https://github.com/marinasundstrom/neoCLR/tree/b33e93883/docs/validation/record-copies-20261226)
 checks a base-property update followed by a derived-property update, fresh
 identity for each copy and unchanged earlier instances on both native engines.
+
+### Extending an imported record class
+
+A consumer-defined record overrides the virtual clone slot exported by its base
+library, retaining the slot's declared return type. Its copy constructor passes
+the original object to the accessible base copy constructor before copying its
+own fields. The runtime contract supplies the clone name on each target.
+Rebuild older libraries that emitted an internal copy constructor before deriving
+records in another assembly. The synthesized constructor on an inheritable
+record class is protected and the one on a sealed record class is private,
+following [C# record copying](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-9.0/records.md#copy-and-clone-members).

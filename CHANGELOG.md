@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-26: A record-class `with` update through a base-typed receiver now preserves the runtime subtype and its data on .NET and neoCLR. Recompile record declarations and callers to use virtual clone dispatch.
+- 2026-12-26: A record-class `with` update through a base-typed receiver now preserves the runtime subtype and its data on .NET and neoCLR. Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields. Synthesized copy constructors are protected on inheritable classes and private on sealed classes. Use `with { }` to copy from unrelated code and recompile existing record libraries and consumers.
 
 - 2026-12-26: Added the uninhabited type `!`. Direct .NET method returns use `[DoesNotReturn] void`, generic arguments use `Raven.Never` from Raven.Core, and neoCLR signatures use `System.Never`.
 

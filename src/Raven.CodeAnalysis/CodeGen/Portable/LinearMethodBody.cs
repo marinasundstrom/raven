@@ -163,10 +163,10 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             if (initializer is null && source.DeclaringSyntaxReferences.IsEmpty &&
                 source.ContainingType is SourceNamedTypeSymbol { IsRecord: true } record &&
                 source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, record) &&
-                parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true })
+                (parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
+                    SymbolExtensions.FindRecordClone(parent, model.Compilation.RuntimeRecordCloneMethodName) is not null))
             {
-                target = parent.Constructors.SingleOrDefault(m => !m.IsStatic && m.Parameters.Length == 1 &&
-                    SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), parent));
+                target = parent.InstanceConstructors.SingleOrDefault(m => m.IsRecordCopyConstructor(parent) && AccessibilityUtilities.IsAccessible(m, source));
                 arguments = [new BoundParameterAccess(source.Parameters[0])];
             }
             if (target is null || !SymbolEqualityComparer.Default.Equals(target.ContainingType, parent)) return Reject("direct base constructor unavailable", bodySyntax);

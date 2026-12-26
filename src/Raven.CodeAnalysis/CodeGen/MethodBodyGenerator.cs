@@ -2235,8 +2235,10 @@ internal partial class MethodBodyGenerator
     private void EmitRecordCopyConstructorPrelude(SourceNamedTypeSymbol recordType)
     {
         var baseType = recordType.BaseType;
-        var baseCopyCtorSymbol = baseType is SourceNamedTypeSymbol { IsRecord: true } sourceBase
-            ? sourceBase.InstanceConstructors.FirstOrDefault(c => c.IsRecordCopyConstructor(sourceBase))
+        var baseCopyCtorSymbol = baseType is not null &&
+            (baseType.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
+             SymbolExtensions.FindRecordClone(baseType, Compilation.RuntimeRecordCloneMethodName) is not null)
+            ? baseType.InstanceConstructors.FirstOrDefault(c => c.IsRecordCopyConstructor(baseType) && AccessibilityUtilities.IsAccessible(c, MethodSymbol))
             : null;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);

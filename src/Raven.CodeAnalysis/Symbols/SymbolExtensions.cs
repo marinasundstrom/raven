@@ -14,6 +14,12 @@ namespace Raven.CodeAnalysis;
 
 public static partial class SymbolExtensions
 {
+    internal static IMethodSymbol? FindRecordClone(INamedTypeSymbol? owner, string name)
+        => owner?.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(method =>
+            !method.IsStatic && !method.IsGenericMethod && method.Parameters.IsEmpty &&
+            method.DeclaredAccessibility == Accessibility.Public &&
+            (method.IsVirtual || method.IsOverride || method.IsAbstract) && method.ReturnType.IsReferenceType);
+
     internal static bool IsRecordCopyConstructor(this IMethodSymbol method, INamedTypeSymbol owner)
         => method.MethodKind == MethodKind.Constructor && !method.IsStatic &&
            method.Parameters is [{ RefKind: RefKind.None } parameter] &&
