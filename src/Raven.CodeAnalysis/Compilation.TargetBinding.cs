@@ -10,8 +10,24 @@ public partial class Compilation : BinderRuntime
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
 
     internal bool IsInterpolationTarget(TypeSymbol? type, RefKind refKind = RefKind.None) =>
-        (refKind == RefKind.None && IsInterpolationCapture(type)) ||
+        (refKind == RefKind.None && (type?.GetNonNullableType().SpecialType == SpecialType.System_String ||
+            IsInterpolationCapture(type) || IsFormattableInterpolationTarget(type))) ||
         (refKind is RefKind.None or RefKind.Ref or RefKind.In && IsInterpolationHandler(type));
+    internal bool IsFormattableInterpolationTarget(TypeSymbol? type) => _target.RuntimeContract.IsFormattableInterpolationTarget(type);
+
+    internal bool PrefersInterpolationTarget(TypeSymbol left, TypeSymbol right)
+    {
+        left = left.GetNonNullableType();
+        right = right.GetNonNullableType();
+        var prefersHandler = IsInterpolationCapture(left) || IsInterpolationHandler(left);
+        if (right.SpecialType == SpecialType.System_String)
+            return prefersHandler;
+        if (!IsFormattableInterpolationTarget(right))
+            return false;
+        return prefersHandler || left.SpecialType == SpecialType.System_String ||
+            (IsFormattableInterpolationTarget(left) && left.TypeKind == TypeKind.Class && right.TypeKind == TypeKind.Interface);
+    }
+
     internal bool IsInterpolationHandler(TypeSymbol? type) => _target.RuntimeContract.IsInterpolationHandler(type);
     internal bool IsInterpolationCapture(TypeSymbol? target) => _target.RuntimeContract.IsInterpolationCapture(target);
     internal NamedTypeSymbol? InterpolationWriter => _target.RuntimeContract.InterpolationWriter(this);

@@ -383,7 +383,8 @@ public sealed class OverloadSpecificityContractTests
     private sealed class Services : OverloadSpecificityServices
     {
         internal TypeSymbol? CaptureType { get; init; }
-        public bool IsInterpolationCapture(TypeSymbol? type) => type is not null && ReferenceEquals(type, CaptureType);
+        public bool PrefersInterpolationTarget(TypeSymbol left, TypeSymbol right) =>
+            ReferenceEquals(left, CaptureType) && right.SpecialType == SpecialType.System_String;
 
         internal HashSet<MethodSymbol> Extensions { get; } = new();
         internal HashSet<(TypeSymbol, TypeSymbol)> Conversions { get; } = new();

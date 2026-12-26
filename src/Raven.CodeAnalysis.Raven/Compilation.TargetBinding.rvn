@@ -17,8 +17,19 @@ public open partial class Compilation : BinderRuntime {
         AccessibilityUtilities.IsAccessible(symbol, within, filePath)
 
     internal func IsInterpolationTarget(type: TypeSymbol?, refKind: RefKind = RefKind.None) -> bool =>
-        (refKind == RefKind.None && IsInterpolationCapture(type)) ||
+        (refKind == RefKind.None && (type?.GetNonNullableType().SpecialType == SpecialType.System_String ||
+            IsInterpolationCapture(type) || _target.RuntimeContract.IsFormattableInterpolationTarget(type))) ||
         ((refKind == RefKind.None || refKind == RefKind.Ref || refKind == RefKind.In) && _target.RuntimeContract.IsInterpolationHandler(type))
+
+    internal func PrefersInterpolationTarget(leftType: TypeSymbol, rightType: TypeSymbol) -> bool {
+        let left = leftType.GetNonNullableType()
+        let right = rightType.GetNonNullableType()
+        let prefersHandler = IsInterpolationCapture(left) || _target.RuntimeContract.IsInterpolationHandler(left)
+        if right.SpecialType == SpecialType.System_String { return prefersHandler }
+        if !_target.RuntimeContract.IsFormattableInterpolationTarget(right) { return false }
+        return prefersHandler || left.SpecialType == SpecialType.System_String ||
+            (_target.RuntimeContract.IsFormattableInterpolationTarget(left) && left.TypeKind == TypeKind.Class && right.TypeKind == TypeKind.Interface)
+    }
 
     internal func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
         _target.RuntimeContract.IsInterpolationCapture(target)

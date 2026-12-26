@@ -129,7 +129,7 @@ internal sealed class OverloadResolver
 
     private sealed class InferenceServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => compilation.IsInterpolationTarget(type);
+        public bool PrefersInterpolationTarget(TypeSymbol left, TypeSymbol right) => compilation.PrefersInterpolationTarget(left, right);
 
         public bool HasExtensionReceiver(MethodSymbol method) => method.ExtensionMemberKind != ExtensionMemberKind.None;
 

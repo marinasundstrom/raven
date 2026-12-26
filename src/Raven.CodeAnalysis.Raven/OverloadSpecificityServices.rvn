@@ -1,7 +1,7 @@
 namespace Raven.CodeAnalysis
 
 internal interface OverloadSpecificityServices : TypeInferenceServices {
-    func IsInterpolationCapture(type: TypeSymbol?) -> bool
+    func PrefersInterpolationTarget(left: TypeSymbol, right: TypeSymbol) -> bool
 
     func HasExtensionReceiver(method: MethodSymbol) -> bool
 

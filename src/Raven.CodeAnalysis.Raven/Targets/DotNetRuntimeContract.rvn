@@ -6,6 +6,11 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class DotNetRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    internal override func IsFormattableInterpolationTarget(type: TypeSymbol?) -> bool =>
+        type?.GetNonNullableType() is NamedTypeSymbol named && named.Arity == 0 &&
+        (named.Name == "FormattableString" || named.Name == "IFormattable") &&
+        (named.ToFullyQualifiedMetadataName() == "System.FormattableString" || named.ToFullyQualifiedMetadataName() == "System.IFormattable")
+
     internal override func IsInterpolationHandler(type: TypeSymbol?) -> bool => (if type is RefTypeSymbol reference { reference.ElementType } else { type }) is NamedTypeSymbol named &&
         named.GetAttributes().Any(attribute => attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
             "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute")
