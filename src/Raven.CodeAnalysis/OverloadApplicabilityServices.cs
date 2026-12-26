@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis;
 
 internal interface OverloadApplicabilityServices : TypeInferenceServices
 {
+    bool IsInterpolationCapture(TypeSymbol? type);
     void ThrowIfCancellationRequested();
 
     bool TryEvaluateArgument(ParameterSymbol parameter, BoundExpression argument, RefKind argumentRefKind, ref int score);

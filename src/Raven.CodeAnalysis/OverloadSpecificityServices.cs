@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis;
 
 internal interface OverloadSpecificityServices : TypeInferenceServices
 {
+    bool IsInterpolationCapture(TypeSymbol? type);
     bool HasExtensionReceiver(MethodSymbol method);
 
     bool UsesInhabitedDelegateResults { get; }

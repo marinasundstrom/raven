@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
-- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging.
+- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
 
 - Fixed `GetSymbolInfo` returning a same-named type for an enum constant
   in a pattern before diagnostics ran.

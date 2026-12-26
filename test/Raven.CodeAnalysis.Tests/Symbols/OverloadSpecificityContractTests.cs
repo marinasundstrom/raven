@@ -362,6 +362,8 @@ public sealed class OverloadSpecificityContractTests
 
     private sealed class Services : OverloadSpecificityServices
     {
+        public bool IsInterpolationCapture(TypeSymbol? type) => false;
+
         internal HashSet<MethodSymbol> Extensions { get; } = new();
         internal HashSet<(TypeSymbol, TypeSymbol)> Conversions { get; } = new();
         internal HashSet<(TypeSymbol, TypeSymbol)> StandardConversions { get; } = new();
