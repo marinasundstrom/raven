@@ -115,6 +115,11 @@ public interface IInterpolatedStringTextOperation : IInterpolatedStringContentOp
 
 public interface IInterpolationOperation : IInterpolatedStringContentOperation
 {
+    /// <summary>The signed alignment, or null when omitted.</summary>
+    int? Alignment { get; }
+    IOperation? AlignmentExpression { get; }
+    /// <summary>The exact format text, including an explicit empty format, or null when omitted.</summary>
+    string? Format { get; }
     IOperation? Expression { get; }
 }
 

@@ -4620,3 +4620,5 @@ writer diagnostics and does not silently fall back. See the
 The intended end state is extended CLI by default for the neoCLR target, with
 redundant format options removed after full class-library/consumer qualification.
 This setting is not a permanent additional target axis.
+
+The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.

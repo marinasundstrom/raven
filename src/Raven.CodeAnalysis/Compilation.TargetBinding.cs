@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
+    internal INamedTypeSymbol? InterpolationWriter => _target.RuntimeContract.InterpolationWriter(this);
     internal bool SupportsFunctionTypeMethods => _target.RuntimeContract.SupportsFunctionTypeMethods;
     internal bool SupportsFunctionReturnTypeProjection => _target.RuntimeContract.SupportsFunctionReturnTypeProjection;
     internal bool SupportsIntersectionTypes => _target.RuntimeContract.SupportsIntersectionTypes;

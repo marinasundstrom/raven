@@ -1,10 +1,18 @@
 using System.Linq;
+
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class NeoClrCliRuntimeContract
 {
+    internal override INamedTypeSymbol? InterpolationWriter(Compilation compilation)
+    {
+        var type = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
+        return type is not null && type.ContainingAssembly.Name == Options.MetadataImportOptions?.ObjectAssemblyName
+            ? type : null;
+    }
+
     internal override bool SupportsFunctionTypeMethods => true;
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;

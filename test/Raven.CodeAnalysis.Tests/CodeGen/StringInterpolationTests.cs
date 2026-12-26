@@ -8,6 +8,53 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class StringInterpolationTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void FormattedArrayIsASingleValue()
+    {
+        var tree = SyntaxTree.ParseText("public class Example { static func Render(items: object[]) -> string => \"${items:}\" }");
+        var compilation = Compilation.Create("FormattedArray", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var emitted = compilation.Emit(output);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        Assert.Equal("System.Object[]", loaded.Assembly.GetType("Example")!.GetMethod("Render")!
+            .Invoke(null, [new object[] { "first" }]));
+    }
+
+    [Theory]
+    [InlineData(",")]
+    [InlineData(",value")]
+    [InlineData(",true")]
+    [InlineData(",3x:D2")]
+    public void InvalidAlignmentReportsDiagnostic(string clause)
+    {
+        var tree = SyntaxTree.ParseText("class Example { static func Render(value: int) -> string => \"${value" + clause + "}\" }");
+        var compilation = Compilation.Create("InvalidAlignment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("\"[${value,5:D2}]\"", "[   07]")]
+    [InlineData("\"${value,-4}x\"", "7   x")]
+    [InlineData("\"${value:D3}\"", "007")]
+    [InlineData("\"[${value,2+3:D2}]\"", "[   07]")]
+    [InlineData("\"[${value,-Width:D2}]\"", "[07   ]")]
+    public void FormattedHolesUseCompositeDisplay(string expression, string expected)
+    {
+        var tree = SyntaxTree.ParseText("public class Example { const Width: int = 5\n public static func Render(value: int) -> string => " + expression + " }");
+        var compilation = Compilation.Create("FormattedHole", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var emitted = compilation.Emit(output);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        Assert.Equal(expected, loaded.Assembly.GetType("Example")!.GetMethod("Render")!.Invoke(null, [7]));
+    }
+
     [Theory]
     [InlineData("\"Value: $value\"", "Value: 42")]
     [InlineData("\"${value}\"", "42")]

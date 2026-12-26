@@ -7,6 +7,7 @@ internal abstract partial class CliRuntimeContract
 {
     // Language availability is separate from runtime representation. Defaults
     // preserve .NET; concrete targets opt into exclusive language capabilities.
+    internal virtual INamedTypeSymbol? InterpolationWriter(Compilation compilation) => null;
     internal virtual bool SupportsFunctionTypeMethods => false;
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;

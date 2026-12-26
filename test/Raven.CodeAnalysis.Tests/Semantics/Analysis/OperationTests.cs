@@ -922,7 +922,7 @@ class C {
     {
         const string source = """
 func Message(name: string) -> string {
-    return "Hello ${name}"
+    return "Hello ${name,-8:}"
 }
 """;
 
@@ -938,6 +938,9 @@ func Message(name: string) -> string {
         operation.Contents.Length.ShouldBeGreaterThan(0);
 
         var interpolation = operation.Contents.OfType<IInterpolationOperation>().Single();
+        interpolation.Alignment.ShouldBe(-8);
+        interpolation.AlignmentExpression.ShouldNotBeNull();
+        interpolation.Format.ShouldBe(string.Empty);
         interpolation.Expression.ShouldNotBeNull();
         interpolation.Expression!.Kind.ShouldBe(OperationKind.ParameterReference);
     }
