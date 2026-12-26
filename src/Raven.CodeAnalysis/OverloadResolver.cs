@@ -2044,12 +2044,12 @@ internal sealed class OverloadResolver
 
             if (arguments[i].DirectInterpolation is not null)
             {
-                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationTarget(candParamType))
+                if (compilation.PrefersInterpolationTarget(candParamType, currentParamType))
                 {
                     better = true;
                     continue;
                 }
-                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationTarget(currentParamType))
+                if (compilation.PrefersInterpolationTarget(currentParamType, candParamType))
                     return false;
             }
 

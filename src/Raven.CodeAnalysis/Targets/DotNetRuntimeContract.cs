@@ -4,6 +4,10 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed class DotNetRuntimeContract(CompilationOptions options) : CliRuntimeContract(options)
 {
+    internal override bool IsFormattableInterpolationTarget(ITypeSymbol? type) =>
+        type?.GetNonNullableType() is INamedTypeSymbol { Name: "FormattableString" or "IFormattable", Arity: 0 } named &&
+        named.ToFullyQualifiedMetadataName() is "System.FormattableString" or "System.IFormattable";
+
     internal override bool IsInterpolationHandler(ITypeSymbol? type) => (type is Symbols.RefTypeSymbol reference ? reference.ElementType : type) is INamedTypeSymbol named &&
         named.GetAttributes().Any(attribute => attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
             "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute");

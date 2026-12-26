@@ -222,10 +222,23 @@ An append returning false skips subsequent parts. In either case the receiving
 method still runs with the constructed handler. See the [.NET handler
 pattern](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/performance/interpolated-string-handler).
 
-A handler controls evaluation at the call site. The .NET `FormattableString`
-contract instead stores a composite format and evaluated arguments for later
-rendering. Raven's handler conversion does not yet provide a conversion to
-`FormattableString`.
+On .NET, a `System.FormattableString` or `System.IFormattable` destination
+captures a composite format and its arguments. Each hole evaluates once, in
+source order, when the capture is created. Rendering can happen later and can
+use a different culture each time. Alignment, format clauses and literal braces
+are preserved.
+
+```raven
+let amount = 12.5
+let message: System.FormattableString = "cost ${amount:F2}"
+let french = message.ToString(System.Globalization.CultureInfo.GetCultureInfo("fr-FR"))
+```
+
+Among otherwise equally good overloads for a direct interpolation, a .NET
+handler takes precedence over `string`, then `FormattableString`, then
+`IFormattable`. An inferred string local renders immediately. Pass the
+interpolation directly or give the local an explicit capture type to retain
+the arguments.
 
 On neoCLR, an interpolation with holes can also bind to the core library's
 `System.Text.InterpolatedText` parameter. When applicable overloads are
