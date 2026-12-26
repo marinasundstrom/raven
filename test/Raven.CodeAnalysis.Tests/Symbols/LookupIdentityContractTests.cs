@@ -61,6 +61,21 @@ public sealed class LookupIdentityContractTests
         Assert.Equal("T:T:Example.Collections|Outer|Inner<T:|Int32>", SymbolExtensions.GetLookupIdentityKey(nested));
     }
 
+    [Fact]
+    public void PointerDepthDistinguishesOtherwiseIdenticalOverloads()
+    {
+        var element = Named("Char");
+        var pointer = new PointerTypeSymbolImplementation(element);
+        var nested = new PointerTypeSymbolImplementation(pointer);
+        var methods = new TypeSymbol[] { element, pointer, nested }
+            .Select(type => Method("Append", type, RefKind.None)).ToArray();
+        foreach (var method in methods)
+            MetadataSymbolFixture.Set(method, "get_ReturnType", element);
+
+        Assert.Equal(3, methods.Select(m => m.GetLookupIdentityKey()).Distinct().Count());
+        Assert.Equal(3, methods.Select(m => m.GetShallowLookupIdentityKey()).Distinct().Count());
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

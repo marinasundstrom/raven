@@ -120,6 +120,16 @@ Omitting flags includes base types. Passing `MemberLookupFlags.None` includes
 all supported member kinds on the receiver alone.
 
 
+## Pointer parameters in overload lookup
+
+Signature-based lookup retains each pointer level and the pointed-at type.
+A pointer symbol exposes the element as its original definition, so following
+that definition alone would collapse distinct overloads before argument
+matching. This rule applies to full and shallow signature keys on both targets.
+On .NET it keeps the character and pointer overloads of
+`StringBuilder.Append` available independently.
+
+
 ## Internal type identity facts
 
 `SymbolEqualityComparer` consumes internal provider contracts for nullable,

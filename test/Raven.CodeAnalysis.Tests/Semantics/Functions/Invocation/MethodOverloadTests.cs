@@ -12,6 +12,24 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MethodOverloadTests : CompilationTestBase
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AppendCharAndCountSurvivesPointerOverload()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            import System.Text.*
+            func Repeat(builder: StringBuilder) {
+                builder.Append(',', 2)
+            }
+            """);
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(call).Symbol);
+        Assert.Equal(SpecialType.System_Char, method.Parameters[0].Type.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, method.Parameters[1].Type.SpecialType);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

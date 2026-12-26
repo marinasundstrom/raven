@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed overload lookup dropping methods whose parameter types differ by
+  pointer depth. Calls such as `builder.Append(',', 2)` now select the
+  character overload on .NET.
+
 - 2026-12-26: Method inference can recover a missing type argument from a unique invariant interface bound on .NET and neoCLR. Such candidates participate in normal overload ranking. Native emission retains the method-scoped parameter of an imported unary interface bound.
 
 - Fixed array creation queries throwing when projected onto an invocation

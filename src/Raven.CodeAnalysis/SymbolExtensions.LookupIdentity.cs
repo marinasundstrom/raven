@@ -106,6 +106,9 @@ public static partial class SymbolExtensions
         if (type is StructuralTupleTypeSymbol tuple)
             return $"ST:[{string.Join(";", tuple.TupleElements.Select(element => GetTypeLookupIdentityKey(element.Type)))}]";
 
+        if (type is PointerTypeSymbol pointer)
+            return $"PTR:{GetTypeLookupIdentityKey(pointer.PointedAtType)}";
+
         if (type is ArrayTypeSymbol array)
             return $"A:{array.Rank}:{GetTypeLookupIdentityKey(array.ElementType)}";
 

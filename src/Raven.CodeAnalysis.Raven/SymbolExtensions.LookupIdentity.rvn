@@ -98,6 +98,9 @@ public static partial class SymbolExtensions {
         if let tuple: StructuralTupleTypeSymbol = type {
             return "ST:[${string.Join(";", tuple.TupleElements.Select(func(element) => GetTypeLookupIdentityKey(element.Type)))}]"
         }
+        if let pointer: PointerTypeSymbol = type {
+            return "PTR:${GetTypeLookupIdentityKey(pointer.PointedAtType)}"
+        }
         if let array: ArrayTypeSymbol = type {
             return "A:${array.Rank}:${GetTypeLookupIdentityKey(array.ElementType)}"
         }

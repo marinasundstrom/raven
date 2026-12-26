@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep pointer depth in overload lookup (2026-12-26)
+
+The runtime compiler port exposed RAV1501 on `StringBuilder.Append(',', 2)`.
+Looking through the pointer's original definition collapsed `char*` and
+`char` before overload resolution. Both implementations now encode the
+pointed-at type recursively in full and shallow lookup keys.
+
+Both regressions failed before the fix. On .NET the same 25 focused tests
+and 485 overload tests passed on the C# seed and a C# host forwarding both
+lookup entry points to IL-verified Raven code. The latter suite retained all
+484 baseline cases. The fix is shared. Native neoCLR execution was not tested.
+
 ## Port recursive type member lookup (2026-12-26)
 
 Both implementations now scan named members directly, read each candidate's
