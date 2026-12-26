@@ -167,6 +167,42 @@ func Main() {}
     }
 
     [Fact]
+    public void MacroExpansionDisplayService_ShowsMethodAtClauseName()
+    {
+        const string code = """
+            import Raven.LanguageServer.Tests.*
+            class Orders {
+                func Place(quantity: int) check! quantity > 0 { }
+            }
+            """;
+        var tree = SyntaxTree.ParseText(code, path: "/workspace/orders.rvn");
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddMacroReferences(new MacroReference(new CheckMacro()));
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var clause = root.DescendantNodes().OfType<MacroClauseSyntax>().Single();
+        var text = SourceText.From(code);
+
+        MacroExpansionDisplayService.TryCreateForOffset(text, model, root, clause.Name.Span.Start, out var display)
+            .ShouldBeTrue();
+        display.InvocationDisplay.ShouldBe("check!");
+        display.FullText.ShouldContain("Place");
+        display.FullText.ShouldNotContain("check!");
+        MacroExpansionDisplayService.TryCreateForOffset(text, model, root, clause.Carrier.Expression.Span.Start + 2, out _)
+            .ShouldBeFalse();
+    }
+
+    private sealed class CheckMacro : IMacroDefinition
+    {
+        public string Name => "check";
+        public MacroCarrierKinds CarrierKinds => MacroCarrierKinds.ExpressionHeader;
+
+        public MacroExpansionResult Expand(ExpressionSyntax condition, MethodDeclarationSyntax method)
+            => MacroExpansionResult.FromReplacement(method);
+    }
+
+    [Fact]
     public void MacroExpansionDisplayService_BuildsPreviewAtAttributePosition()
     {
         const string code = """

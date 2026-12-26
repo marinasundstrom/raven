@@ -394,6 +394,7 @@
       <Parameter Slot="ConstraintClauses" />
       <Default Slot="ExplicitInterfaceSpecifier" Null="true" />
       <Default Slot="TypeParameterList" Null="true" />
+      <Default Slot="MacroClauses" EmptyList="true" />
       <Default Slot="FunctionType" Null="true" />
       <Default Slot="ArgumentsBinding" Null="true" />
       <Default Slot="ReturnType" Null="true" />
@@ -411,6 +412,7 @@
       <Parameter Slot="Body" />
       <Default Slot="ExplicitInterfaceSpecifier" Null="true" />
       <Default Slot="TypeParameterList" Null="true" />
+      <Default Slot="MacroClauses" EmptyList="true" />
       <Default Slot="FunctionType" Null="true" />
       <Default Slot="ArgumentsBinding" Null="true" />
       <Default Slot="ReturnType" Null="true" />
@@ -427,6 +429,7 @@
       <Parameter Slot="ExpressionBody" />
       <Default Slot="ExplicitInterfaceSpecifier" Null="true" />
       <Default Slot="TypeParameterList" Null="true" />
+      <Default Slot="MacroClauses" EmptyList="true" />
       <Default Slot="FunctionType" Null="true" />
       <Default Slot="ArgumentsBinding" Null="true" />
       <Default Slot="ReturnType" Null="true" />

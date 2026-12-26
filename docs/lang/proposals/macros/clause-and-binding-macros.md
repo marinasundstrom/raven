@@ -1,6 +1,6 @@
 # Clause and binding forms for Raven macros
 
-**Status** — Design proposal. The invocation syntax and signatures below illustrate proposed compiler support. The three macro names and their behaviors are choices a library author makes.
+**Status** — Method clauses are implemented for block-bodied methods in type declarations. Binding forms remain proposed. The three macro names and their behaviors are choices a library author makes.
 
 ## What should the caller be able to say?
 
@@ -51,7 +51,7 @@ Keep the existing compact declaration and class provider as two ways to express 
 
 The method parser owns the clause and its boundary. In `requires! quantity > 0 { ReserveStock(quantity) }`, the opening brace starts the method body, even on the same line. Parse the condition as an ordinary expression in method-header scope. Parameters such as `quantity` are already in scope. Locals declared inside the body come later.
 
-For the first implementation, admit an attached expression-header macro on a block-bodied method. The compact signature identifies the attachment with `on`; the existing carrier attribute selects the expression header. Applying this combination to a method clause is proposed. It opts the definition into this spelling. An attribute-only macro keeps its existing applicability.
+For the first implementation, admit an attached expression-header macro on a block-bodied method. The compact signature identifies the attachment with `on`; the existing carrier attribute selects the expression header. This combination opts the definition into the clause spelling. An attribute-only macro keeps its existing applicability.
 
 **Compact macro**
 

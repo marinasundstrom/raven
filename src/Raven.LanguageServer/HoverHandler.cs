@@ -704,7 +704,7 @@ internal sealed class HoverHandler : IHoverHandler
             return null;
         }
 
-        var attribute = token.GetAncestor<AttributeSyntax>();
+        var attribute = token.GetAncestor<DeclarationAttachmentSyntax>();
         if (attribute is null ||
             !attribute.Name.Span.Contains(token.Span) ||
             !attribute.TryGetMacroName(out var macroName))
@@ -718,9 +718,12 @@ internal sealed class HoverHandler : IHoverHandler
         if (macroSymbol is null || macroSymbol.MacroKind != MacroKind.AttachedDeclaration)
             return null;
 
-        var invocationDisplay = attribute.ArgumentList is null
-            ? $"#[{macroName}]"
-            : $"#[{macroName}(...)]";
+        var invocationDisplay = attribute switch
+        {
+            MacroClauseSyntax => $"{macroName}! expression",
+            AttributeSyntax { ArgumentList: not null } => $"#[{macroName}(...)]",
+            _ => $"#[{macroName}]"
+        };
         var parts = new List<string> { $"Macro `{invocationDisplay}`." };
 
         if (TryGetMacroHint(semanticModel.Compilation, macroSymbol.CanonicalName, out var macroHint))

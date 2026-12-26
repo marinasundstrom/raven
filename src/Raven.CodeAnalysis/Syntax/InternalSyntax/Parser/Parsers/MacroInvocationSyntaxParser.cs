@@ -8,6 +8,51 @@ internal sealed class MacroInvocationSyntaxParser : SyntaxParser
     {
     }
 
+    public SyntaxList ParseMethodClauses()
+    {
+        if (!CanStartMacroName())
+            return SyntaxList.Empty;
+
+        // A bodyless method can be followed by a freestanding member macro.
+        // Only commit that ambiguous prefix if the method has a body.
+        var start = CreateCheckpoint("method-clauses");
+        var couldStartMember = HasLineBreakBeforePeekToken() && IsBangInvocationStart();
+        var clauses = new List<GreenNode>();
+        while (CanStartMacroName())
+        {
+            var checkpoint = CreateCheckpoint("method-clause");
+            var name = ParseMacroName();
+            if (name.IsMissing || HasLineBreakBeforePeekToken() ||
+                !ConsumeToken(SyntaxKind.ExclamationToken, out var bang))
+            {
+                checkpoint.Rewind();
+                break;
+            }
+
+            if (clauses.Count == 0 && couldStartMember && PeekToken().IsKind(SyntaxKind.OpenBraceToken))
+            {
+                start.Rewind();
+                return SyntaxList.Empty;
+            }
+
+            var condition = PeekToken().IsKind(SyntaxKind.OpenBraceToken) || HasLineBreakBeforePeekToken()
+                ? new ExpressionSyntax.Missing()
+                : new ExpressionSyntaxParser(this, stopOnOpenBrace: true, allowBlockOperand: false).ParseExpression();
+            if (condition.IsMissing)
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetEndOfLastToken()));
+
+            clauses.Add(MacroClause(name, bang, ExpressionHeaderMacroCarrier(condition, null)));
+        }
+
+        if (couldStartMember && !PeekToken().IsKind(SyntaxKind.OpenBraceToken))
+        {
+            start.Rewind();
+            return SyntaxList.Empty;
+        }
+
+        return List(clauses);
+    }
+
     public bool IsBangInvocationStart(bool allowExpressionHeader = false)
     {
         if (!CanStartMacroName())

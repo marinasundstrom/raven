@@ -1179,9 +1179,17 @@
     <Slot Name="Attributes" Type="SeparatedList" ElementType="Attribute" />
     <Slot Name="CloseBracketToken" Type="Token" DefaultToken="CloseBracketToken" />
   </Node>
-  <Node Name="Attribute" Inherits="Node">
+  <Node Name="DeclarationAttachment" Inherits="Node" IsAbstract="true">
+    <Slot Name="Name" Type="Name" IsAbstract="true" />
+  </Node>
+  <Node Name="MacroClause" Inherits="DeclarationAttachment">
+    <Slot Name="Name" Type="Name" IsInherited="true" />
+    <Slot Name="ExclamationToken" Type="Token" DefaultToken="ExclamationToken" />
+    <Slot Name="Carrier" Type="ExpressionHeaderMacroCarrier" />
+  </Node>
+  <Node Name="Attribute" Inherits="DeclarationAttachment">
     <Slot Name="HashToken" Type="Token" IsOptionalToken="true" />
-    <Slot Name="Name" Type="Name" />
+    <Slot Name="Name" Type="Name" IsInherited="true" />
     <Slot Name="ArgumentList" Type="ArgumentList" IsNullable="true" />
   </Node>
   <Node Name="AttributeTargetSpecifier" Inherits="Node">
@@ -1365,6 +1373,7 @@
     <Slot Name="ReturnType" Type="ArrowTypeClause" IsNullable="true" />
     <Slot Name="ArgumentsBinding" Type="FunctionArgumentsClause" IsNullable="true" />
     <Slot Name="ConstraintClauses" Type="List" ElementType="TypeParameterConstraintClause" />
+    <Slot Name="MacroClauses" Type="List" ElementType="MacroClause" />
     <Slot Name="Body" Type="BlockStatement" IsNullable="true" IsInherited="true" />
     <Slot Name="ExpressionBody" Type="ArrowExpressionClause" IsNullable="true" IsInherited="true" />
     <Slot Name="TerminatorToken" Type="Token" IsOptionalToken="true" />

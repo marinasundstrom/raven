@@ -42,7 +42,7 @@ internal static class MacroExpansionService
         DiagnosticSeverity.Error,
         true);
 
-    public static ImmutableDictionary<AttributeSyntax, MacroExpansionResult?> ExpandAttachedMacros(
+    public static ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?> ExpandAttachedMacros(
         Compilation compilation,
         SemanticModel semanticModel,
         SyntaxNode targetDeclaration,
@@ -51,10 +51,10 @@ internal static class MacroExpansionService
     {
         ArgumentNullException.ThrowIfNull(targetDeclaration);
 
-        var builder = ImmutableDictionary.CreateBuilder<AttributeSyntax, MacroExpansionResult?>();
+        var builder = ImmutableDictionary.CreateBuilder<DeclarationAttachmentSyntax, MacroExpansionResult?>();
         var currentDeclaration = targetDeclaration;
 
-        foreach (var attribute in GetAttachedMacroAttributes(targetDeclaration))
+        foreach (var attribute in GetAttachments(targetDeclaration))
         {
             cancellationToken.ThrowIfCancellationRequested();
             compilation.PerformanceInstrumentation.Macros.RecordAttachedExpansionInvocation();
@@ -94,7 +94,7 @@ internal static class MacroExpansionService
                     .AttachedResult ?? throw new InvalidOperationException(
                         $"Macro '{loaded.Executor.Name}' returned a freestanding result for an attached invocation.");
                 result = AddReportedDiagnostics(result, context);
-                result = ContextualizeExpansionResult(targetDeclaration, result);
+                result = ContextualizeExpansionResult(targetDeclaration, attribute, result);
                 RegisterGeneratedSyntaxTrees(compilation, semanticModel, result);
 
                 ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, attribute.Name.GetLocation(), result.MacroDiagnostics);
@@ -364,6 +364,7 @@ internal static class MacroExpansionService
 
     private static MacroExpansionResult ContextualizeExpansionResult(
         SyntaxNode targetDeclaration,
+        DeclarationAttachmentSyntax attachment,
         MacroExpansionResult result)
     {
         if (result == MacroExpansionResult.Empty)
@@ -397,7 +398,13 @@ internal static class MacroExpansionService
             rewrittenMembers.AddRange(result.IntroducedMembers);
 
             replacementIndex = rewrittenMembers.Count;
-            rewrittenMembers.Add(result.ReplacementDeclaration as MemberDeclarationSyntax ?? targetMember);
+            var replacement = result.ReplacementDeclaration as MemberDeclarationSyntax ?? targetMember;
+            if (attachment is MacroClauseSyntax clause && replacement is MethodDeclarationSyntax method &&
+                method.MacroClauses.FirstOrDefault(candidate => candidate.Green == clause.Green) is { } consumed)
+            {
+                replacement = method.WithMacroClauses(method.MacroClauses.Remove(consumed));
+            }
+            rewrittenMembers.Add(replacement);
 
             peerStartIndex = rewrittenMembers.Count;
             rewrittenMembers.AddRange(result.PeerDeclarations);
@@ -762,9 +769,18 @@ internal static class MacroExpansionService
         RegisterSyntaxTree(compilation, semanticModel, node);
     }
 
-    private static IEnumerable<AttributeSyntax> GetAttachedMacroAttributes(SyntaxNode targetDeclaration)
-        => targetDeclaration.ChildNodes()
-            .OfType<AttributeListSyntax>()
-            .SelectMany(static list => list.Attributes)
-            .Where(static attribute => attribute.IsMacroAttribute());
+    internal static IEnumerable<DeclarationAttachmentSyntax> GetAttachments(SyntaxNode targetDeclaration)
+    {
+        IEnumerable<AttributeListSyntax> lists = targetDeclaration is MemberDeclarationSyntax member
+            ? member.AttributeLists
+            : targetDeclaration.ChildNodes().OfType<AttributeListSyntax>();
+        foreach (var list in lists)
+            foreach (var attribute in list.Attributes)
+                if (attribute.IsMacroAttribute())
+                    yield return attribute;
+
+        if (targetDeclaration is MethodDeclarationSyntax method)
+            foreach (var clause in method.MacroClauses)
+                yield return clause;
+    }
 }
