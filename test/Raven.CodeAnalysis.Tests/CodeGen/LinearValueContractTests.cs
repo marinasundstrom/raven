@@ -53,6 +53,7 @@ public sealed class LinearValueContractTests
         Assert.Null(instruction.Text);
         Assert.Null(instruction.Field);
         Assert.Null(instruction.Type);
+        Assert.Null(instruction.TemplateSite);
     }
 
     [Fact]
@@ -117,6 +118,20 @@ public sealed class LinearValueContractTests
         Assert.Same(producer, copy.CompositionProducer);
         Assert.Same(functionReturn, copy.FunctionReturn);
         Assert.False(original.IsByReference);
+    }
+
+    [Fact]
+    public void InstructionCopyPreservesTaggedTemplateSite()
+    {
+        var syntax = SyntaxTree.ParseText("let text = \"value=${42}\"").GetRoot()
+            .DescendantNodes().OfType<InterpolatedStringExpressionSyntax>().Single();
+        var factory = MetadataSymbolFixture.Make<MethodSymbol>(SymbolKind.Method, "Create");
+        var site = new TaggedTemplateSite(syntax, ["value=", ""], factory);
+        var original = new LinearInstruction(LinearInstructionKind.TaggedTemplateShape, syntax, Method: factory, TemplateSite: site);
+        var copy = original with { Text = "label" };
+
+        Assert.Same(site, copy.TemplateSite);
+        Assert.NotEqual(original, original with { TemplateSite = null });
     }
 
     [Fact]
