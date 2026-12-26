@@ -1185,6 +1185,37 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-12: Port declaration lookup to Raven and remove captured predicates in both compilers.
 
+- 2026-12-12: Document neoCLR's 12,288 selected function capacity and matching
+  native root probe. The 8,192 generic clone limit, Raven compiler behavior and
+  Runtime Contract settings remain unchanged.
+
+- 2026-12-10: Document neoCLR bounded shared descriptor groups and open descriptor
+  prefixes, with independent 2,200-shape and 700-definition regressions. Eight
+  reflection-query controls pass without changes to Raven compiler source or
+  Runtime Contract settings.
+
+- 2026-12-10: Document neoCLR native result-mapping graph capacity: 4,096 closed
+  types with matching collector validation and focused boundary tests. Raven
+  compiler source and Runtime Contract settings remain unchanged.
+
+- 2026-12-10: Document neoCLR's native dynamic-function result boxing correction
+  and completed selection/GC-layout controls. No compiler or Runtime Contract change.
+
+- 2026-12-10: Document neoCLR's native generic-boxing conformance fix: retain
+  interface views through specialization, then prune unboxed values by reachability.
+  Stable compiler source and Runtime Contract settings remain unchanged.
+
+- 2026-12-10: Document neoCLR TaskCompletion as ordinary managed interface dispatch;
+  generated await behavior, custom awaiters and Runtime Contract settings are unchanged.
+
+- 2026-12-10: Document neoCLR's corrected nominal-bound import for generic value
+  owners, qualified independently with CLR and native metadata controls. No Raven
+  compiler source, Runtime Contract configuration or default-target change.
+
+- 2026-12-10: Document neoCLR native initialized value-record arrays as an
+  independently qualified backend correction. Standard newarr and Runtime Contract
+  configuration are unchanged; stable Raven main needs no compiler source changes.
+
 - 2026-12-10: Port decimal value-contract rewriting to Raven and share its existing operator-services boundary with C#, preserving target-selected metadata contracts and exact decimal representation.
 
 - 2026-12-10: Preserve null-valued block results across cleanup without widening their CLI stack type to object, keeping string/interface returns verifiable and resource effects ordered.
