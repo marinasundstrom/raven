@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Interface constructor lookup
+
+Early invocation lookup and full binding each had a separate path that
+could create a public parameterless constructor on a source interface.
+Constructing the candidate registered it on the symbol, so later queries
+observed a member that was never declared.
+
+Both paths now call one helper that excludes interfaces and reuses the
+default constructor pass’s check for primary and explicit constructors.
+The shared regression checks
+that `Foo()` on an interface has no constructor candidates, leaves
+`InstanceConstructors` empty and still produces RAV0611, whether diagnostics
+run before or after lookup.
+
 ## Explicit type arguments on unqualified calls
 
 Early lookup searched for functions before trying constructor shorthand

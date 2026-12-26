@@ -2112,6 +2112,32 @@ class C {
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AvailableConstructor_DoesNotAddConstructorToAnInterface(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Foo {}
+            func Test() -> unit { let result = Foo() }
+            """);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Empty(type.InstanceConstructors);
+
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.False(model.TryGetAvailableInvocationCandidates(call, out var methods));
+        Assert.True(methods.IsDefaultOrEmpty);
+        Assert.Empty(type.InstanceConstructors);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == CompilerDiagnostics.CannotInstantiateAbstractType.Id);
+        Assert.Empty(type.InstanceConstructors);
+    }
+
     [Fact]
     public void TryGetAvailableInvocationCandidates_ResolvesColdStandardUnionConstructorsWithoutBinding()
     {

@@ -1705,7 +1705,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         SyntaxNode receiverSyntax,
         BoundExpression? receiver = null)
     {
-        EnsureImplicitDefaultConstructorAvailable(typeSymbol);
+        SemanticModel.AddAvailableImplicitDefaultConstructor(typeSymbol);
 
         // Bind constructor arguments while supplying best-effort target types based on ctor parameter types.
         var ctorsForArgumentBinding = FilterInvocationCandidatesForArgumentBinding(
@@ -1717,54 +1717,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
 
         return BindConstructorInvocation(typeSymbol, boundArguments, invocation, receiverSyntax, receiver);
     }
-
-    private void EnsureImplicitDefaultConstructorAvailable(NamedTypeSymbol typeSymbol)
-    {
-        if (typeSymbol is not SourceNamedTypeSymbol sourceType ||
-            sourceType is UnionSymbol ||
-            sourceType.IsStatic ||
-            sourceType.HasPrimaryConstructorSyntax)
-        {
-            return;
-        }
-
-        if (sourceType.GetDeclaredMembersWithoutEnsuring(".ctor").OfType<MethodSymbol>().Any(static constructor => !constructor.IsStatic))
-            return;
-
-        foreach (var reference in sourceType.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration)
-                continue;
-
-            if (declaration is ClassDeclarationSyntax { ParameterList: not null } ||
-                declaration is RecordDeclarationSyntax { ParameterList: not null } ||
-                declaration.Members.OfType<ConstructorDeclarationSyntax>().Any(static constructor => !HasStaticModifier(constructor.Modifiers)) ||
-                declaration.Members.OfType<ParameterlessConstructorDeclarationSyntax>().Any(static constructor => !HasStaticModifier(constructor.Modifiers)))
-            {
-                return;
-            }
-        }
-
-        var location = sourceType.Locations.FirstOrDefault() ?? Location.None;
-        var syntaxReference = sourceType.DeclaringSyntaxReferences.FirstOrDefault();
-        var references = syntaxReference is null ? Array.Empty<SyntaxReference>() : [syntaxReference];
-
-        _ = new SourceMethodSymbol(
-            ".ctor",
-            Compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            sourceType,
-            sourceType,
-            sourceType.ContainingNamespace?.AsSourceNamespace(),
-            [location],
-            references,
-            isStatic: false,
-            methodKind: MethodKind.Constructor,
-            declaredAccessibility: Accessibility.Public);
-    }
-
-    private static bool HasStaticModifier(SyntaxTokenList modifiers)
-        => modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
 
     private BoundExpression BindConstructorInvocation(
         NamedTypeSymbol typeSymbol,

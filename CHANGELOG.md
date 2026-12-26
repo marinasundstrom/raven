@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed constructor lookup for interfaces. Querying an invalid call such
+  as `Foo()` when `Foo` is an interface no longer adds a public constructor
+  to the interface symbol.
+
 - Fixed early semantic lookup of local and top-level functions called
   with explicit type arguments. For example, `Pick<int>(1)` now exposes
   the constructed generic method even alongside a non-generic overload.

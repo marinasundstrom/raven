@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port implicit and standard union constructor lookup (2026-12-26)
+
+Early lookup and full binding share one implicit constructor helper.
+It excludes interfaces before registering a symbol and reuses the default
+constructor declaration check. Standard union lookup resolves generic
+member types and reuses each member location. Two shared regression
+cases check interface constructor lookup before and after diagnostics.
+
+The C# and hybrid runs matched by name on .NET 11 across 179 focused
+cases and 7,499 parity cases. The Raven assembly passed IL verification.
+The hybrid host still supplies the binder and type syntax resolution.
+Two focused neoCLR cases ran on .NET. Native execution remains unverified.
+
 ## Port available invocation candidate lookup (2026-12-26)
 
 Both sources assemble candidates from cached symbols, member lookup,
