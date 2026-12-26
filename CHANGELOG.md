@@ -7,7 +7,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fixed .NET parameter flags advertising a default constant for
   `Type.Missing`. Explicit null defaults still carry a constant.
 
-- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagated unit writes need no discard. The native project driver now runs this analyzer before emitting.
+- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagation and unwrap-or-fail handle the outer carrier. An ordinary extracted value in non-tail statement position needs no discard. A remaining Result or Optional still requires handling. The native project driver now runs this analyzer before emitting.
 
 - Fixed .NET script continuations loading earlier submissions into the default
   assembly context. Concurrent runtime compilations no longer inherit script
