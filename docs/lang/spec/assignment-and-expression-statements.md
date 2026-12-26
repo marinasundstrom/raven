@@ -105,6 +105,13 @@ result. Use `_ = expression` to make an intentional discard clear, change the
 return type when the value should be returned, or configure the analyzer when
 that convention is not wanted.
 
+In ordinary statement position the default analyzer also checks a discarded
+`System.Result<T, E>` or `System.Optional<T>`. Determine the obligation from
+the expression after applying any `?`, `!` or `await`. For example,
+`writer.WriteText(text)?` propagates a failure and leaves `unit`, while
+`_ = writer.WriteText(text)` explicitly ignores the entire result. Propagating
+a `Result<Optional<T>, E>` still leaves an optional value to handle.
+
 ## Control-flow statements
 
 `if`, `loop`, `while`, `for`, `match`, and `try` have dedicated statement forms.

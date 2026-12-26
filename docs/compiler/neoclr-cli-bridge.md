@@ -25649,3 +25649,11 @@ Runtime Contract and the neoCLR metadata SDK with
 in the native image. The .NET backend uses ordinary CLI method constraints.
 Tests cover the exact non-generic overload, the inferable generic overload
 and fallback selection when zero or multiple constructed views are available.
+
+## Native project diagnostics for unused results
+
+`rvnc neoclr --project` runs RAV9034 against the semantic compilation, with
+the project's analyzer mode and severity. A warning promoted to an error
+prevents emission. This requires no new Runtime Contract fields or metadata
+encoding. Returning the carrier, explicitly discarding it, or propagating it
+to a unit expression fulfills the handling obligation on both targets.
