@@ -1,0 +1,234 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class DataFlowWalker(semanticModel: SemanticModel) : SyntaxWalker {
+    private readonly field _variablesDeclared = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _readInside = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _readOutside = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _writtenOutside = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _dataFlowsOut = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _captured = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private field _writtenInside = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private readonly field _dataFlowsIn = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private field _definitelyAssignedOnEntry = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    private field _assignedOnEntry = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    val Compilation: Compilation => semanticModel.Compilation
+
+    override func VisitBlock(node: BlockSyntax) {
+        for statement in node.Statements {
+            Visit(statement)
+        }
+    }
+
+    override func VisitBlockStatement(node: BlockStatementSyntax) {
+        for statement in node.Statements {
+            Visit(statement)
+        }
+    }
+
+    override func VisitLocalDeclarationStatement(node: LocalDeclarationStatementSyntax) {
+        for declarator in node.Declaration.Declarators {
+            Visit(declarator)
+        }
+    }
+
+    override func VisitVariableDeclarator(node: VariableDeclaratorSyntax) {
+        Visit(node.Initializer?.Value)
+        if let symbol: LocalSymbol = semanticModel.GetDeclaredSymbol(node) {
+            _variablesDeclared.Add(symbol)
+            if node.Initializer is not null {
+                _writtenInside.Add(symbol)
+            }
+        }
+    }
+
+    override func VisitSingleVariableDesignation(node: SingleVariableDesignationSyntax) {
+        if let symbol: LocalSymbol = semanticModel.GetDeclaredSymbol(node) {
+            _variablesDeclared.Add(symbol)
+        }
+
+        base.VisitSingleVariableDesignation(node)
+    }
+
+    override func VisitInfixOperatorExpression(node: InfixOperatorExpressionSyntax) {
+        Visit(node.Left)
+        Visit(node.Right)
+        base.VisitInfixOperatorExpression(node)
+    }
+
+    override func VisitMemberAccessExpression(node: MemberAccessExpressionSyntax) {
+        let bound = semanticModel.GetBoundNode(node)
+        let symbol = bound?.GetSymbolInfo().Symbol
+        if let local: LocalSymbol = symbol {
+            RecordRead(local)
+        }
+
+        base.VisitMemberAccessExpression(node)
+    }
+
+    override func VisitMemberBindingExpression(node: MemberBindingExpressionSyntax) {
+        let bound = semanticModel.GetBoundNode(node)
+        let symbol = bound?.GetSymbolInfo().Symbol
+        if let local: LocalSymbol = symbol {
+            RecordRead(local)
+        }
+
+        base.VisitMemberBindingExpression(node)
+    }
+
+    override func VisitIdentifierName(node: IdentifierNameSyntax) {
+        let bound = semanticModel.GetBoundNode(node)
+        let symbol = bound?.GetSymbolInfo().Symbol
+        if let local: LocalSymbol = symbol {
+            RecordRead(local)
+        } else if let parameter: ParameterSymbol = symbol {
+            RecordRead(parameter)
+        }
+
+        base.VisitIdentifierName(node)
+    }
+
+    private func RecordRead(symbol: Symbol) {
+        _readInside.Add(symbol)
+        if !_writtenInside.Contains(symbol) && !_assignedOnEntry.Contains(symbol) {
+            _dataFlowsIn.Add(symbol)
+        }
+    }
+
+    override func VisitInvocationExpression(node: InvocationExpressionSyntax) {
+        Visit(node.Expression)
+        for arg in node.ArgumentList.Arguments {
+            Visit(arg.Expression)
+        }
+
+        base.VisitInvocationExpression(node)
+    }
+
+    override func VisitAssignmentExpression(node: AssignmentExpressionSyntax) {
+        if let bound: BoundAssignmentExpression = semanticModel.GetBoundNode(node) {
+            MarkAssigned(bound)
+        } else {
+            for local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left) {
+                RecordWrite(local)
+            }
+        }
+
+        Visit(node.Right)
+    }
+
+    override func VisitAssignmentStatement(node: AssignmentStatementSyntax) {
+        if let bound: BoundAssignmentStatement = semanticModel.GetBoundNode(node) {
+            MarkAssigned(bound.Expression)
+        } else {
+            for local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left) {
+                RecordWrite(local)
+            }
+        }
+
+        Visit(node.Right)
+    }
+
+    override func VisitIfExpression(node: IfExpressionSyntax) {
+        Visit(node.Condition)
+        VisitBranches(node.Expression, node.ElseClause)
+    }
+
+    override func VisitIfPatternExpression(node: IfPatternExpressionSyntax) {
+        Visit(node.Value)
+        VisitBranches(node.Expression, node.ElseClause)
+    }
+
+    override func VisitIfPatternStatement(node: IfPatternStatementSyntax) {
+        Visit(node.Expression)
+        VisitBranches(node.ThenStatement, node.ElseClause?.Statement)
+    }
+
+    private func VisitBranches(thenBranch: SyntaxNode, elseBranch: SyntaxNode?) {
+        let before = _writtenInside
+        _writtenInside = HashSet<Symbol>(before, SymbolEqualityComparer.Default)
+        Visit(thenBranch)
+        let afterThen = _writtenInside
+        _writtenInside = before
+        Visit(elseBranch)
+        _writtenInside.IntersectWith(afterThen)
+    }
+
+    override func VisitWhilePatternStatement(node: WhilePatternStatementSyntax) {
+        Visit(node.Expression)
+        VisitLoopBody(node.Statement)
+    }
+
+    override func VisitWhileStatement(node: WhileStatementSyntax) {
+        Visit(node.Condition)
+        VisitLoopBody(node.Statement)
+    }
+
+    override func VisitForStatement(node: ForStatementSyntax) {
+        Visit(node.Target)
+        Visit(node.Expression)
+        Visit(node.StepExpression)
+        VisitLoopBody(node.Body)
+    }
+
+    private func VisitLoopBody(body: SyntaxNode) {
+        _assignedOnEntry = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default)
+        _writtenInside = HashSet<Symbol>(_assignedOnEntry, SymbolEqualityComparer.Default)
+        Visit(body)
+    }
+
+    func SetInitialAssigned(assigned: HashSet<Symbol>) {
+        _definitelyAssignedOnEntry = assigned
+        _assignedOnEntry = assigned
+    }
+
+    private func MarkAssigned(assignment: BoundAssignmentExpression?) {
+        assignment match {
+            BoundLocalAssignmentExpression local => RecordWrite(local.Local)
+            BoundPatternAssignmentExpression pattern => {
+                for local in DataFlowAnalysisHelpers.GetPatternLocals(pattern.Pattern) {
+                    RecordWrite(local)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private func RecordWrite(local: LocalSymbol) {
+        _writtenInside.Add(local)
+        _dataFlowsOut.Add(local)
+    }
+
+    func ToResult() -> DataFlowAnalysis {
+        return DataFlowAnalysis() {
+            AlwaysAssigned = ImmutableArray<Symbol>.Empty,
+            Captured = _captured.ToImmutableArray(),
+            CapturedInside = ImmutableArray<Symbol>.Empty,
+            CapturedOutside = ImmutableArray<Symbol>.Empty,
+            DataFlowsIn = _dataFlowsIn.ToImmutableArray(),
+            DataFlowsOut = _dataFlowsOut.ToImmutableArray(),
+            DefinitelyAssignedOnEntry = _definitelyAssignedOnEntry.ToImmutableArray(),
+            DefinitelyAssignedOnExit = _definitelyAssignedOnEntry.Union(_writtenInside, SymbolEqualityComparer.Default).ToImmutableArray(),
+            ReadInside = _readInside.ToImmutableArray(),
+            ReadOutside = _readOutside.ToImmutableArray(),
+            VariablesDeclared = _variablesDeclared.ToImmutableArray(),
+            WrittenInside = _writtenInside.ToImmutableArray(),
+            WrittenOutside = _writtenOutside.ToImmutableArray(),
+            Succeeded = true
+        }
+    }
+}

@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class AssignmentCollector(semanticModel: SemanticModel) : SyntaxWalker {
+    val Written: HashSet<Symbol> { get; } = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    override func VisitAssignmentStatement(node: AssignmentStatementSyntax) {
+        if let bound: BoundAssignmentStatement = semanticModel.GetBoundNode(node) {
+            CollectAssignedLocals(bound.Expression)
+        } else {
+            for local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left) {
+                Written.Add(local)
+            }
+        }
+
+        base.VisitAssignmentStatement(node)
+    }
+
+    override func VisitAssignmentExpression(node: AssignmentExpressionSyntax) {
+        if let bound: BoundAssignmentExpression = semanticModel.GetBoundNode(node) {
+            CollectAssignedLocals(bound)
+        } else {
+            for local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left) {
+                Written.Add(local)
+            }
+        }
+
+        base.VisitAssignmentExpression(node)
+    }
+
+    override func VisitLocalDeclarationStatement(node: LocalDeclarationStatementSyntax) {
+        for declarator in node.Declaration.Declarators {
+            if declarator.Initializer is not null && semanticModel.GetDeclaredSymbol(declarator) is LocalSymbol local {
+                Written.Add(local)
+            }
+        }
+    }
+
+    private func CollectAssignedLocals(assignment: BoundAssignmentExpression?) {
+        assignment match {
+            BoundLocalAssignmentExpression local => {
+                _ = Written.Add(local.Local)
+            }
+            BoundPatternAssignmentExpression pattern => {
+                Written.UnionWith(DataFlowAnalysisHelpers.GetPatternLocals(pattern.Pattern))
+            }
+            _ => {}
+        }
+    }
+}

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port data-flow queries and track initialized locals in statement ranges (2026-12-26)
+
+Both implementations use the control-flow range rules for statement
+blocks and block expressions. A single collector scans earlier statements.
+The walker visits local initializers, preserves entry assignments at exit,
+and uses one branch snapshot for the intersection of writes. Full loop
+and exception path analysis remains work for a later pass.
+
+The .NET 11 baseline passed 88 tests. Both new cases failed on the original
+compiler. After the fix, the same 90 focused tests and 7,494 parity tests
+passed by name on C# and on the hybrid with all three AnalyzeDataFlow
+overloads, assignment collection, walker and pattern helpers in Raven.
+The Raven result type compiled separately in the probe, which kept the C#
+result identity at the test boundary. IL verification passed. No neoCLR
+execution was attempted.
+
+Investigate two binding cases separately. A final match in an iterator
+contextualizes unit arms as the sequence type (RAV1503), so the helpers
+end with explicit return. Testing a nullable parent against two syntax
+types with or did not narrow it for GetBoundNode (RAV1501). The helper
+captures a non-null SyntaxNode before testing the alternatives.
+
 ## Port the control-flow walker and track reachable forward jumps (2026-12-26)
 
 The Raven walker now handles statements, branch expressions, match arms,

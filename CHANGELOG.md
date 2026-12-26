@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `AnalyzeDataFlow` rejecting statement ranges in block expressions
+  and omitting initialized locals from assignment sets. Range queries now
+  include reads in local initializers and preserve assignments on entry.
+
 - Fixed control-flow analysis treating the target of a reachable forward
   `goto` as unreachable. An unreachable jump no longer makes a label in a
   selected statement range reachable. Duplicate labels now report `RAV2500`

@@ -1216,6 +1216,19 @@ The rule is shared by .NET and neoCLR binding; no runtime-specific encoding is
 involved.
 
 
+### Statement ranges and data flow
+
+`AnalyzeDataFlow(firstStatement, lastStatement)` accepts an inclusive range
+in a statement block or block expression. Reversed ranges and endpoints
+in different blocks produce an unsuccessful analysis. For straight-line
+local declarations, initialized locals from earlier statements contribute
+to `DefinitelyAssignedOnEntry`. The exit set retains those assignments and
+includes locals initialized in the selected statements. Initializer reads
+and declarations belong to the selected range only.
+
+The walker is syntax based. Its assignment sets do not establish full
+path-sensitive definite assignment across loops or exceptional exits.
+
 ### Statement ranges and control flow
 
 `AnalyzeControlFlow(firstStatement, lastStatement)` selects an inclusive
