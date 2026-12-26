@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
-- 2026-12-26: On .NET, direct interpolation with holes can select a custom interpolated string handler overload. A trailing constructor `out bool` can skip every append and hole while still calling the receiving method.
+- 2026-12-26: On .NET, direct interpolation with holes can select a custom interpolated string handler overload. A trailing constructor `out bool` can skip every append and hole while still calling the receiving method. A FormattableString or IFormattable destination captures the composite format and evaluated arguments for later culture-specific rendering.
 
 - Constant queries now reject expressions from another syntax tree before
   evaluation and consistently identify the invalid `expression` argument.

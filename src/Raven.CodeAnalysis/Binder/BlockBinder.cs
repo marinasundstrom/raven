@@ -4114,6 +4114,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private BoundExpression BindInterpolatedStringExpression(InterpolatedStringExpressionSyntax syntax)
     {
         var target = GetTargetType(syntax);
+        if (Compilation.IsFormattableInterpolationTarget(target))
+            return BindFormattableInterpolation(syntax);
         var capture = Compilation.IsInterpolationCapture(target);
         var writer = capture ? (NamedTypeSymbol)target! : Compilation.InterpolationWriter;
         var stringType = Compilation.GetSpecialType(SpecialType.System_String);
@@ -8090,6 +8092,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 converted[i] = BindHandlerArgument((NamedTypeSymbol)parameter.GetByRefElementType(), handlerSyntax, parameter, parameters, converted, i);
                 continue;
             }
+            if (boundArgument.DirectInterpolation is { } deferred && Compilation.IsFormattableInterpolationTarget(parameter.Type) &&
+                !Compilation.IsFormattableInterpolationTarget(expression.Type))
+                expression = BindFormattableInterpolation(deferred);
             if (Compilation.IsInterpolationCapture(parameter.Type) &&
                 !Compilation.IsInterpolationCapture(expression.Type) &&
                 boundArgument.DirectInterpolation is { } interpolation)

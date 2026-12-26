@@ -137,12 +137,12 @@ internal static class OverloadSpecificity
 
             if (arguments[i].DirectInterpolation is not null)
             {
-                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(candParamType))
+                if (compilation.PrefersInterpolationTarget(candParamType, currentParamType))
                 {
                     better = true;
                     continue;
                 }
-                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(currentParamType))
+                if (compilation.PrefersInterpolationTarget(currentParamType, candParamType))
                     return false;
             }
 

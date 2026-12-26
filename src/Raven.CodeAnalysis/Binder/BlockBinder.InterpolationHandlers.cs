@@ -9,6 +9,66 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder
 {
+    private BoundExpression BindFormattableInterpolation(InterpolatedStringExpressionSyntax syntax)
+    {
+        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
+        var arrayType = Compilation.CreateArrayTypeSymbol(objectType);
+        var factory = Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.FormattableStringFactory");
+        var create = factory?.GetMembers("Create").OfType<MethodSymbol>().FirstOrDefault(m =>
+            m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
+            m.Parameters is [{ Type.SpecialType: SpecialType.System_String }, var arguments] &&
+            SymbolEqualityComparer.IgnoringNullability.Equals(arguments.Type, arrayType) &&
+            Compilation.IsFormattableInterpolationTarget(m.ReturnType) && m.ReturnType.TypeKind == TypeKind.Class);
+        if (create is null)
+        {
+            _diagnostics.ReportNoOverloadForMethod("method", "FormattableStringFactory.Create", 2, syntax.GetLocation());
+            return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
+        }
+
+        var format = new System.Text.StringBuilder();
+        var values = new List<BoundExpression>();
+        var argumentType = objectType.GetNullableType();
+        foreach (var part in InterpolationParts.Read(syntax))
+        {
+            if (part.Content is not InterpolationSyntax hole)
+            {
+                format.Append(part.Text?.Replace("{", "{{").Replace("}", "}}"));
+                continue;
+            }
+
+            format.Append('{').Append(values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (hole.AlignmentExpression is { } width)
+            {
+                if (!TryEvaluateConstant(BindExpression(width), width, out var constant) || constant is not int alignment)
+                {
+                    _diagnostics.ReportInvalidExpressionTerm(width.ToString(), width.GetLocation());
+                    return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
+                }
+                format.Append(',').Append(alignment.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            var clause = hole.FormatClauseToken.Text;
+            if (!string.IsNullOrEmpty(clause) && (clause[0] != ':' || clause.Contains('{') || clause.Contains('}')))
+            {
+                _diagnostics.ReportInvalidExpressionTerm(clause, hole.GetLocation());
+                return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
+            }
+            format.Append(clause).Append('}');
+            var value = BindExpression(hole.Expression);
+            if (value is BoundErrorExpression)
+                return value;
+            if (value.Type is NamedTypeSymbol { IsRefLikeType: true } || !IsAssignable(argumentType, value, out var conversion))
+            {
+                ReportCannotConvertExpressionToType(value, argumentType, hole.Expression.GetLocation());
+                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+            }
+            values.Add(ApplyConversion(value, argumentType, conversion, hole.Expression));
+        }
+        return new BoundInvocationExpression(create, [
+            new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, format.ToString(), create.Parameters[0].Type),
+            new BoundCollectionExpression(arrayType, values)
+        ]);
+    }
+
     // A receiver-dependent argument borrows the receiver already evaluated by the call.
     private sealed class HandlerArgument(IEnumerable<BoundStatement> body, NamedTypeSymbol type, LocalSymbol? receiver)
         : BoundBlockExpression(body, type)
