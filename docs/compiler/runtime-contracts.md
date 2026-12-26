@@ -2497,6 +2497,13 @@ Native support must define its own string slicing contract before claiming parit
 
 ## Span range-access contracts
 
+On .NET the compiler uses the span indexer for element access and
+iteration. The indexer returns a managed reference and performs the
+bounds check. Iteration loads the element through that reference. This
+avoids arithmetic on managed references, which failed IL verification
+in the Raven interpolation scanner. The span tests cover reference
+and value elements, mutation and invalid indices.
+
 `Compilation.ResolveSpanSliceMembers` delegates recognition of `Span<T>` and
 `ReadOnlySpan<T>` and their runtime APIs to the .NET target contract. It resolves
 `Length`, `Range.GetOffsetAndLength(int)` and `Slice(int, int)` from the selected

@@ -613,22 +613,11 @@ internal class StatementGenerator : Generator
         ILGenerator.Emit(OpCodes.Call, lengthGetter);
         ILGenerator.Emit(OpCodes.Bge, endLabel);
 
-        ILGenerator.Emit(OpCodes.Ldloc, spanLocal);
-        var spanDefinition = spanClrType.GetGenericTypeDefinition();
-        var getReference = typeof(System.Runtime.InteropServices.MemoryMarshal)
-            .GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Single(method =>
-                method.Name == "GetReference" &&
-                method.IsGenericMethodDefinition &&
-                method.GetParameters() is [{ ParameterType: { IsGenericType: true } parameterType }] &&
-                parameterType.GetGenericTypeDefinition() == spanDefinition)
-            .MakeGenericMethod(sourceElementClrType);
-        ILGenerator.Emit(OpCodes.Call, getReference);
+        var itemGetter = spanClrType.GetProperty("Item")?.GetMethod
+            ?? throw new InvalidOperationException($"Missing Item getter on '{spanClrType}'.");
+        ILGenerator.Emit(OpCodes.Ldloca, spanLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(OpCodes.Conv_I);
-        ILGenerator.Emit(OpCodes.Sizeof, sourceElementClrType);
-        ILGenerator.Emit(OpCodes.Mul);
-        ILGenerator.Emit(OpCodes.Add);
+        ILGenerator.Emit(OpCodes.Call, itemGetter);
         ILGenerator.Emit(OpCodes.Ldobj, sourceElementClrType);
 
         if (!SymbolEqualityComparer.Default.Equals(sourceElementType, targetElementType))

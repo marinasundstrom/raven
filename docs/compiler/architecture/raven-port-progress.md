@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Use verifiable span access in the .NET emitter (2026-12-26)
+
+The Raven interpolation scanner exposed five IL verification failures.
+The C# emitter added byte offsets to managed references when reading a
+read-only span or iterating either span kind. Ordinary indexer emission
+and the runtime Item getter now preserve reference semantics and bounds
+checks. There is no Raven counterpart for these emitter methods yet.
+
+The extended span test reads and iterates reference elements as well
+as checking integer values, mutation and invalid indices. All 16 span
+and ref-indexer cases passed in both .NET 11 runs. The same scanner
+assembly that previously failed verification now passes after recompilation.
+No native neoCLR span support is implied.
+
 ## Port contextual symbol lookup and union conversions (2026-12-26)
 
 The semantic model now resolves with-assignment members, enclosing
