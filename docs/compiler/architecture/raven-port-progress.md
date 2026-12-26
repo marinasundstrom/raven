@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port root binder setup and declared type recovery (2026-12-26)
+
+Shared root binder initialization between ordinary and incremental queries
+in both sources. The mode still controls declaration completion during lookup.
+Volatile reads and writes publish successful initialization to callers outside
+the lock. Local type recovery walks directly to the nearest enclosing block.
+
+The new concurrent initialization test passed against the previous C# build
+and both updated implementations. All 320 focused and 7,494 parity cases
+matched by name on .NET 11. ILVerify passed for the Raven probe. The hybrid
+used Raven readiness and declared type lookup with C# model storage, compilation
+unit binding and local type creation. Native neoCLR execution remains untested.
+
 ## Guard detached binder parent resolution (2026-12-26)
 
 Raven's nullable parent warning exposed a shared defect. Ordinary and incremental

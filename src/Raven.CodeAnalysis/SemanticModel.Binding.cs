@@ -5486,7 +5486,7 @@ public partial class SemanticModel
 
         if (node is BaseTypeDeclarationSyntax localTypeDeclaration &&
             localTypeDeclaration.Parent is TypeDeclarationStatementSyntax &&
-            localTypeDeclaration.Ancestors().OfType<BlockStatementSyntax>().FirstOrDefault() is { } enclosingBlock &&
+            localTypeDeclaration.FirstAncestorOrSelf<BlockStatementSyntax>() is { } enclosingBlock &&
             GetBinder(enclosingBlock) is BlockBinder blockBinder)
         {
             return EnsureLocalTypeDeclarationBound(localTypeDeclaration, blockBinder);

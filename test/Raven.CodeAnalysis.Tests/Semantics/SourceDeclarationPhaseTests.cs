@@ -1,8 +1,31 @@
+using Raven.CodeAnalysis.Syntax;
+
 namespace Raven.CodeAnalysis.Tests.Semantics;
 
 [Trait("Target", "Shared")]
 public sealed class SourceDeclarationPhaseTests
 {
+    [Fact]
+    public void ConcurrentRootBinderRequestsPublishOneRoot()
+    {
+        var instrumentation = new PerformanceInstrumentation();
+        var tree = SyntaxTree.ParseText("class Sample { }");
+        var compilation = Compilation.Create("RootBinding", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithPerformanceInstrumentation(instrumentation));
+        var model = compilation.GetSemanticModel(tree);
+        compilation.EnsureSourceDeclarationsDeclared();
+        Assert.False(model.RootBinderCreated);
+
+        System.Threading.Tasks.Parallel.For(0, 8, _ =>
+        {
+            model.EnsureRootBinderCreated();
+            Assert.True(model.RootBinderCreated);
+        });
+
+        Assert.Equal(1, instrumentation.Setup.RootBinderCreations);
+        Assert.False(compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed);
+    }
+
     [Fact]
     public void NamespaceLookupSuppressionIsNestedIdempotentAndCompilationLocal()
     {

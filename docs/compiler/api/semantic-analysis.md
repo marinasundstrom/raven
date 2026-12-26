@@ -325,6 +325,12 @@ The semantic model builds the binder chain on demand. Binders own parameters,
 locals, labels, pattern variables, bound expressions and diagnostics for their
 scope. Semantic queries and diagnostic collection share this state.
 
+Ordinary and incremental queries share one root binder initialization path
+per model. The initializing thread can reenter binding without starting a
+second initialization. Other callers wait until the root is cached and its
+ready flag is published. If initialization fails, the model clears the in-progress
+state so a later request can retry.
+
 Ordinary queries can complete source declarations. Incremental binder lookup
 suppresses declaration completion during namespace lookup, including while
 recovering parent scopes. Both paths use the compilation unit as the root.

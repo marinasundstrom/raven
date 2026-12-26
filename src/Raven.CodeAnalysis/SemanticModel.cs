@@ -11233,32 +11233,33 @@ public partial class SemanticModel : MacroLoweringServices
             ? DeclaredSymbolLookup.LookupMethod(owner, declaration, name)
             : null;
 
-    internal void EnsureRootBinderCreated()
-    {
-        Compilation.PerformanceInstrumentation.Setup.RecordEnsureRootBinderCreatedCall();
+    internal bool RootBinderCreated => Volatile.Read(ref _rootBinderCreated);
 
-        if (_rootBinderCreated)
+    internal void EnsureRootBinderCreated() => EnsureRootBinderCreatedCore(ensureSourceDeclarations: true);
+
+    private void EnsureRootBinderCreatedCore(bool ensureSourceDeclarations)
+    {
+        var setup = Compilation.PerformanceInstrumentation.Setup;
+        setup.RecordEnsureRootBinderCreatedCall();
+        if (RootBinderCreated)
             return;
 
-        var currentThreadId = Environment.CurrentManagedThreadId;
-
+        var thread = Environment.CurrentManagedThreadId;
         lock (_bindingSetupGate)
         {
-            while (_isCreatingRootBinder && _rootBinderThreadId != currentThreadId)
+            while (_isCreatingRootBinder && _rootBinderThreadId != thread)
                 Monitor.Wait(_bindingSetupGate);
 
             if (_rootBinderCreated || _isCreatingRootBinder)
                 return;
 
             _isCreatingRootBinder = true;
-            _rootBinderThreadId = currentThreadId;
-
+            _rootBinderThreadId = thread;
             try
             {
-                var root = SyntaxTree.GetRoot();
-                _ = GetBinder(root);
-                _rootBinderCreated = true;
-                Compilation.PerformanceInstrumentation.Setup.RecordRootBinderCreated();
+                _ = GetBinderCore(SyntaxTree.GetRoot(), null, ensureSourceDeclarations);
+                Volatile.Write(ref _rootBinderCreated, true);
+                setup.RecordRootBinderCreated();
             }
             finally
             {
@@ -11269,9 +11270,11 @@ public partial class SemanticModel : MacroLoweringServices
         }
     }
 
-    internal bool RootBinderCreated => _rootBinderCreated;
+    private void EnsureBindingReady() => EnsureBindingReadyCore(ensureSourceDeclarations: true);
 
-    private void EnsureBindingReady()
+    private void EnsureBindingReadyForSemanticQuery() => EnsureBindingReadyCore(ensureSourceDeclarations: false);
+
+    private void EnsureBindingReadyCore(bool ensureSourceDeclarations)
     {
         if (!Compilation.SourceDeclarationsDeclared)
             Compilation.EnsureSourceDeclarationsDeclared();
@@ -11279,54 +11282,7 @@ public partial class SemanticModel : MacroLoweringServices
             EnsureDeclarations();
 
         if (!RootBinderCreated)
-            EnsureRootBinderCreated();
-    }
-
-    private void EnsureBindingReadyForSemanticQuery()
-    {
-        if (!Compilation.SourceDeclarationsDeclared)
-            Compilation.EnsureSourceDeclarationsDeclared();
-        else if (!DeclarationsComplete)
-            EnsureDeclarations();
-
-        if (!RootBinderCreated)
-            EnsureRootBinderCreatedForSemanticQuery();
-    }
-
-    private void EnsureRootBinderCreatedForSemanticQuery()
-    {
-        Compilation.PerformanceInstrumentation.Setup.RecordEnsureRootBinderCreatedCall();
-
-        if (_rootBinderCreated)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-
-        lock (_bindingSetupGate)
-        {
-            while (_isCreatingRootBinder && _rootBinderThreadId != currentThreadId)
-                Monitor.Wait(_bindingSetupGate);
-
-            if (_rootBinderCreated || _isCreatingRootBinder)
-                return;
-
-            _isCreatingRootBinder = true;
-            _rootBinderThreadId = currentThreadId;
-
-            try
-            {
-                var root = SyntaxTree.GetRoot();
-                _ = GetBinderForIncrementalSemanticQuery(root);
-                _rootBinderCreated = true;
-                Compilation.PerformanceInstrumentation.Setup.RecordRootBinderCreated();
-            }
-            finally
-            {
-                _rootBinderThreadId = 0;
-                _isCreatingRootBinder = false;
-                Monitor.PulseAll(_bindingSetupGate);
-            }
-        }
+            EnsureRootBinderCreatedCore(ensureSourceDeclarations);
     }
 
     private NamespaceSymbol? GetMergedNamespace(NamespaceSymbol? namespaceSymbol)
