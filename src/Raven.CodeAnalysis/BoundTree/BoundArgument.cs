@@ -1,3 +1,4 @@
+using System.Linq;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -22,5 +23,16 @@ internal readonly struct BoundArgument
     public BoundExpression Expression { get; }
     public SyntaxNode? Syntax { get; }
     public bool IsSpread { get; }
+    public InterpolatedStringExpressionSyntax? DirectInterpolation => GetDirectInterpolation(Syntax);
+
+    internal static InterpolatedStringExpressionSyntax? GetDirectInterpolation(SyntaxNode? syntax)
+    {
+        var expression = syntax is ArgumentSyntax argument ? argument.Expression : syntax as ExpressionSyntax;
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+            expression = parenthesized.Expression;
+        return expression is InterpolatedStringExpressionSyntax interpolation &&
+            interpolation.Contents.Any(part => part is InterpolationSyntax) ? interpolation : null;
+    }
+
     public ITypeSymbol Type => Expression.Type;
 }

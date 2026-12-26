@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging.
+- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
 
 - 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
 

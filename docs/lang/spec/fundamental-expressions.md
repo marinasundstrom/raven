@@ -206,6 +206,18 @@ let msg = "Name: ${name}, Age: ${age}"
 Console.WriteLine(msg)
 ```
 
+On neoCLR, an interpolation with holes can also bind to the core library's
+`System.Text.InterpolatedText` parameter. When applicable overloads are
+otherwise equally good, this expression prefers the capture parameter over a
+`string` parameter. A plain literal and a stored string select the string
+overload. An inferred local initialized by interpolation still holds a string.
+A caller can request a capture explicitly with a typed local. Adding a capture
+overload can change which method is selected on recompilation.
+
+For a guarded structured log call, the selected method's guard runs before the
+inline capture. If enabled, holes evaluate once in source order. If disabled,
+no hole evaluates. A separately created capture has already evaluated its holes.
+
 Escapes inside the literal portions of an interpolated string follow the same
 rules as ordinary string literals, ensuring Unicode escapes work uniformly in
 both forms. Use `\$` to emit a literal dollar sign when the following characters

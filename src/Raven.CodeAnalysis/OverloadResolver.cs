@@ -2042,6 +2042,17 @@ internal sealed class OverloadResolver
             var candParamType = candParams[candidateParameterIndex].Type;
             var currentParamType = currentParams[currentParameterIndex].Type;
 
+            if (arguments[i].DirectInterpolation is not null)
+            {
+                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(candParamType))
+                {
+                    better = true;
+                    continue;
+                }
+                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(currentParamType))
+                    return false;
+            }
+
             // Prefer a concrete delegate type (e.g. RequestDelegate) over the catch-all
             // `System.Delegate` / `System.MulticastDelegate` overload when both are applicable.
             // IMPORTANT: Decide immediately so later heuristics (like inheritance distance)
@@ -2466,6 +2477,11 @@ internal sealed class OverloadResolver
 
                 continue;
             }
+
+            // Captures are expression conversions. An arbitrary string has no such conversion.
+            if (mapped.Value.DirectInterpolation is not null && mapped.Value.RefKind == RefKind.None &&
+                parameters[parameterIndex].RefKind == RefKind.None && compilation.IsInterpolationCapture(parameters[parameterIndex].Type))
+                continue;
 
             if (!TryEvaluateArgument(parameters[parameterIndex], mapped.Value.Expression, mapped.Value.RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
                 return false;
