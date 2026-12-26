@@ -274,11 +274,11 @@ internal sealed class OutParameterAssignmentAnalyzer(OutParameterFlow flow,
                 : MarkAssignedExpression(binary.Right, afterLeft);
         }
 
-        if (expression is BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameterAccess })
-            return MarkAssignedParameter(parameterAccess.Parameter, assigned);
+        if (expression is BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameterAccess } byRef)
+            return MarkAssignedParameter(parameterAccess.Parameter, MarkAssignedExpression(byRef.Right, assigned));
 
         if (expression is BoundParameterAssignmentExpression parameterAssignment)
-            return MarkAssignedParameter(parameterAssignment.Parameter, assigned);
+            return MarkAssignedParameter(parameterAssignment.Parameter, MarkAssignedExpression(parameterAssignment.Right, assigned));
 
         // A direct call evaluates to completion before the following statement.
         // An out argument assigns the forwarded storage on every normal return;

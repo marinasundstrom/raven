@@ -3921,6 +3921,12 @@ non-exhaustive matches, return and throw arms, and terminating versus breakable
 loops. Match joins use bound exhaustiveness facts, while proven non-terminating
 loops reuse ordinary control-flow completion.
 
+During the macro lookup port, assigning the symbol returned by a call hid
+the call's write to the ambiguity flag. Both analyzers now evaluate the
+right operand before recording a write to a parameter or its by-reference
+storage. `ConditionalOutTests` checks direct calls and both positions of a
+short-circuiting call.
+
 ### Constructed and module symbol queries are total
 
 Array and tuple symbols now answer nested-type and member queries through their

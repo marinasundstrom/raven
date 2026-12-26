@@ -38,7 +38,10 @@ or `if` expression forwards an `out` parameter, every arm that returns normally
 must assign it. Assignments in a successful arm guard count for that arm; an
 assignment confined to another arm does not. Throwing arms do not return to the
 caller and therefore do not require an assignment. Parentheses and conversions
-preserve these rules.
+preserve these rules. For example, `result = Set(out value)` assigns both
+output parameters on normal completion. In `result = flag && Set(out value)`,
+the call can be skipped, so that statement alone does not guarantee assignment
+of `value`.
 
 An output argument can declare its local at the call site:
 

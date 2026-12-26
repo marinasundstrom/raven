@@ -34,6 +34,30 @@ public sealed class ConditionalOutTests
         else Assert.Equal("RAV0269", Assert.Single(errors).Id);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Set(out value)", true)]
+    [InlineData("Set(out value) && flag", true)]
+    [InlineData("flag && Set(out value)", false)]
+    [InlineData("flag || Set(out value)", false)]
+    public void AssignmentTracksForwardedOutStorageInItsRightOperand(string expression, bool valid)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Set(out value: int) -> bool { value = 42; return true }
+                static func Test(flag: bool, out result: bool, out value: int) {
+                    result = {{expression}}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("AssignmentOut", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (valid)
+            Assert.Empty(errors);
+        else
+            Assert.Equal("RAV0269", Assert.Single(errors).Id);
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData(false, 0)]
     [InlineData(true, 42)]
