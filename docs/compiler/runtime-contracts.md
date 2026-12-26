@@ -2081,6 +2081,12 @@ Default/empty explicit arguments still invoke the fallback lazily per distinct
 candidate. Both source implementations share the algorithm; .NET defaults and
 native bridge encodings are unchanged.
 
+The resolver shares one inference service across the candidates and
+specificity comparisons for a single call. Bounds, constraint failures
+and comparison logs remain candidate-specific. Diagnostic cancellation
+is checked through the binder’s semantic model when present. The global
+binder has no semantic model and can still resolve overloads.
+
 ## Candidate selection services (2026-11-14)
 
 OverloadCandidateSelection owns priority-group pruning and candidate comparison.

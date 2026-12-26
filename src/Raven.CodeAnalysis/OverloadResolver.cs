@@ -29,11 +29,14 @@ internal sealed class OverloadResolver
             new ResolutionServices(compilation, binder, arguments, receiver, canBindLambda));
 
     private static void ThrowIfDiagnosticBindingCancellationRequested(Binder? binder)
-        => binder?.SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
+        => binder?.SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested();
 
     private sealed class ResolutionServices(Compilation compilation, Binder? binder, BoundArgument[] arguments,
         BoundExpression? receiver, Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda) : OverloadResolutionServices
     {
+        // Bounds and failures belong to the candidate. Only the binding context is shared.
+        private readonly InferenceServices _inference = new(compilation, binder);
+
         public IOverloadResolutionLogger? Logger => compilation.Options.OverloadResolutionLogger;
 
         public ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax)
@@ -41,13 +44,13 @@ internal sealed class OverloadResolver
 
         public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundExpression? receiver, BoundArgument[] arguments,
             ImmutableArray<TypeSymbol> explicitTypeArguments, out TypeArgumentConstraintFailure? constraintFailure)
-            => ApplyTypeArgumentInference(candidate, receiver, arguments, compilation, binder, explicitTypeArguments,
+            => MethodTypeInference.Apply(candidate, receiver, arguments, _inference, explicitTypeArguments,
                 out constraintFailure, retainConstraintFailureCandidate: true);
 
         public bool TryMatch(MethodSymbol method, BoundArgument[] arguments, BoundExpression? receiver, bool treatAsExtension,
             List<OverloadArgumentComparisonLog>? comparisons, out int score, out bool expanded)
-            => OverloadResolver.TryMatch(method, arguments, receiver, treatAsExtension, compilation, binder, canBindLambda,
-                comparisons, out score, out expanded);
+            => OverloadApplicability.TryMatch(method, arguments, receiver, treatAsExtension,
+                new ApplicabilityServices(compilation, binder, _inference, canBindLambda, comparisons), out score, out expanded);
 
         public void ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder);
         public int GetPriority(MethodSymbol method) => OverloadPriority.Get(method);
@@ -55,7 +58,7 @@ internal sealed class OverloadResolver
         public string? GetDeclaringTypeIdentity(MethodSymbol method)
             => OverloadResolver.GetDeclaringTypeIdentity((method.OriginalDefinition ?? method).ContainingType);
         public bool IsMoreSpecific(MethodSymbol candidate, MethodSymbol current)
-            => OverloadSpecificity.IsMoreSpecific(candidate, current, arguments, receiver, new InferenceServices(compilation, binder));
+            => OverloadSpecificity.IsMoreSpecific(candidate, current, arguments, receiver, _inference);
     }
 
     private static string? GetDeclaringTypeIdentity(NamedTypeSymbol? containingType)
@@ -159,8 +162,7 @@ internal sealed class OverloadResolver
             => compilation.ClassifyConversion(source, destination, includeUserDefined);
 
         public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundArgument[] arguments, out TypeArgumentConstraintFailure? constraintFailure)
-            => ApplyTypeArgumentInference(candidate, receiver: null, arguments, compilation, binder,
-                explicitTypeArguments: default, out constraintFailure);
+            => MethodTypeInference.Apply(candidate, null, arguments, this, default, out constraintFailure);
     }
 
     internal static bool SatisfiesMethodConstraints(
@@ -231,21 +233,7 @@ internal sealed class OverloadResolver
             detail));
     }
 
-    private static bool TryMatch(
-        MethodSymbol method,
-        BoundArgument[] arguments,
-        BoundExpression? receiver,
-        bool treatAsExtension,
-        Compilation compilation,
-        Binder? binder,
-        Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
-        List<OverloadArgumentComparisonLog>? comparisonLog,
-        out int score,
-        out bool expanded)
-        => OverloadApplicability.TryMatch(method, arguments, receiver, treatAsExtension,
-            new ApplicabilityServices(compilation, binder, canBindLambda, comparisonLog), out score, out expanded);
-
-    private sealed class ApplicabilityServices(Compilation compilation, Binder? binder,
+    private sealed class ApplicabilityServices(Compilation compilation, Binder? binder, InferenceServices inference,
         Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
         List<OverloadArgumentComparisonLog>? comparisonLog) : OverloadApplicabilityServices, ArgumentEvaluationServices
     {
@@ -270,7 +258,7 @@ internal sealed class OverloadResolver
             => BoundExpressionConversions.Classify(compilation, expression, destination, binder);
 
         public MethodSymbol? ConstructCandidate(MethodSymbol candidate, MethodSymbol delegateInvoke)
-            => TryConstructMethodGroupCandidate(candidate, delegateInvoke, compilation, binder);
+            => inference.ConstructCandidate(candidate, delegateInvoke);
 
         public void ReportComparison(ParameterSymbol parameter, TypeSymbol? argumentType, OverloadArgumentComparisonResult result, string? detail)
             => LogComparison(comparisonLog, parameter, argumentType, result, detail);

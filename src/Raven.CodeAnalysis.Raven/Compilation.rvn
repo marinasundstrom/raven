@@ -9,7 +9,7 @@ import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Targets.*
 
-public open partial class Compilation {
+public open partial class Compilation : FunctionExpressionServices, CallbackInferenceServices {
     private readonly field _references: MetadataReference[]
 
     private readonly field _macroReferences: MacroReference[]

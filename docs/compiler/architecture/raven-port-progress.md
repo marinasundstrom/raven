@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port overload resolution services and guard model-free cancellation (2026-12-26)
+
+Connected the Raven resolver to candidate inference, specificity, argument
+evaluation and method group construction. Both implementations reuse the
+inference context within a call. A global binder reproduced a null reference
+during cancellation checks. Both sources now check for a semantic model.
+The Raven translation exposed a second attempt to discard a conditional
+access result in the .NET emitter, fixed separately in `19c35e437` with
+two execution tests. All 89 conditional access cases passed.
+
+The .NET 11 bootstrap and IL-verified hybrid matched by name on 535
+overload cases, 443 adjacent cases and 7,499 parity cases. The hybrid
+routed 42 methods across 16 Raven components, including all eight resolver
+entry points. The host retained the binder, symbol implementations and
+backend. Native neoCLR and standalone self-hosting remain unverified.
+
 ## Connect synthesized bodies and source method runtime policy (2026-12-26)
 
 The Raven compilation now supplies the record and union factory services,

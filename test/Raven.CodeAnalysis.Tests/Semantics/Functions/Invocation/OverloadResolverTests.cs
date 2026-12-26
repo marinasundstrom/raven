@@ -17,6 +17,20 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class OverloadResolverTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "Shared")]
+    public void ResolveOverload_GlobalBinderWithoutSemanticModel_SelectsApplicableMethod()
+    {
+        var compilation = CreateInitializedCompilation();
+        var intType = compilation.GetSpecialType(SpecialType.System_Int32);
+        var identity = CreateMethod(compilation, "Identity", intType);
+        var arguments = CreateArguments(new BoundDefaultValueExpression(intType));
+
+        var result = OverloadResolver.ResolveOverload([identity], arguments, compilation, compilation.GlobalBinder);
+
+        Assert.Same(identity, result.Method);
+    }
+
+    [Fact]
     public void ResolveOverload_PrefersIdentityOverNumeric()
     {
         var compilation = CreateInitializedCompilation();

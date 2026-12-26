@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a crash in overload resolution when the global binder has no
+  semantic model for diagnostic cancellation.
+
 - Fixed invalid .NET IL when a nested conditional call such as
   `root?.Child?.Touch()` was used as a statement.
 
