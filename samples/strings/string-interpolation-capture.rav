@@ -1,0 +1,20 @@
+import System.*
+import System.Globalization.*
+class Meter {
+    var Reads: int = 0
+
+    func Next() -> int {
+        Reads += 1
+        return Reads
+    }
+}
+
+func Main() {
+    let meter = Meter()
+    let message: FormattableString = "Readings ${meter.Next():N2} / ${meter.Next():N2}"
+    Console.WriteLine("After capture: ${meter.Reads} reads")
+
+    Console.WriteLine(message.ToString(CultureInfo.InvariantCulture))
+    Console.WriteLine(message.ToString(CultureInfo.GetCultureInfo("sv-SE")))
+    Console.WriteLine("After rendering twice: ${meter.Reads} reads")
+}

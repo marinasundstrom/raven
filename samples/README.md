@@ -35,6 +35,18 @@ available for broad sample checks.
 Async sample note:
 - `samples/async/async-valuetask.rav` demonstrates `ValueTask` and `ValueTask<T>` in async functions.
 
+## Captured interpolation on .NET and neoCLR
+
+The [.NET sample](strings/string-interpolation-capture.rav) and its
+[neoCLR counterpart](https://github.com/marinasundstrom/neoCLR/tree/main/samples/interpolation-capture) read a meter twice and render the captured
+readings in invariant and Swedish cultures. Run the .NET version from the
+repository root with the development compiler.
+
+```sh
+rvnc samples/strings/string-interpolation-capture.rav -o Capture.dll
+dotnet Capture.dll
+```
+
 ## Batch scripts and framework selection
 
 `build.sh` now accepts a target framework flag and defaults to `net10.0`:
