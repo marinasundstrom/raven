@@ -86,6 +86,14 @@ Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
 before using cached state. A matching span in a different tree cannot identify
 a symbol in this model.
 
+After contextual and available lookup miss, `GetSymbolInfo` dispatches by
+syntax role. An invoked name, a member name and its receiver can refer to
+different symbols even within one call. Preserve the candidates returned by
+the binding region or bound expression until the common completion step.
+That step applies the delegate target once, projects backing fields to their
+properties and caches the result. Operation lookup is a fallback when binding
+has supplied neither a symbol nor candidates.
+
 Only use local and lambda parameter lookup for identifiers in value positions.
 In `Size => Size.Size`, the receiver refers to the parameter and the name after
 the dot refers to a member. Preserve that distinction before and after binding

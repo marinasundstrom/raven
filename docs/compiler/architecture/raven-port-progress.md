@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the public GetSymbolInfo dispatcher (2026-12-26)
+
+Moved the public entry point and authoritative fallback paths into matching
+partials. Dispatch by syntax role, keeping the invocation target, member and
+receiver distinct. Apply delegate selection once when completing a bound
+result and reuse the projection and descriptor cache. Both versions use a
+typed guard for an optional enclosing invocation. Raven's default null rules
+require explicit narrowing.
+
+On .NET 11 the C# and verified hybrid runs matched 437 focused cases,
+13 syntax ownership cases and 7,523 parity tests. The hybrid routes all
+eight new methods including GetSymbolInfo, for 304 semantic methods plus
+the out analyzer. It still uses the C# host for binder implementations,
+bound-node access and the public operation query. Native neoCLR was not run.
+
 ## Port cached symbol lookup and declaration retries (2026-12-26)
 
 Moved the early GetSymbolInfo paths into matching C# and Raven helpers.
