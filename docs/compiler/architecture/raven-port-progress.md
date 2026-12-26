@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile virtual record copying with main (2026-12-26)
+
+Merged `a45376f6a`. The port already selects the target clone slot, converts
+the result back to the receiver type, and checks copy signatures through
+`SynthesizedMemberSignatures`. Retained these implementations and the extended
+native probe. Added the incoming .NET execution regression for successive
+base and derived updates, identity and preservation of earlier values.
+
+On .NET 11, 124 focused cases and 7,524 parity cases matched by name between
+C# and a verified hybrid routing nine methods through Raven, including
+`WithExpressionLowering.Lower`, record storage and member signatures.
+The host supplies binding and emission. Native execution evidence in the
+bridge notes comes from the neoCLR project.
+
 ## Port declaration and control-transfer operations (2026-12-26)
 
 Ported the operation utilities and twelve implementations covering blocks,
