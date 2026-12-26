@@ -179,7 +179,7 @@ public class NodeEmitterCrossImplementationTests
                     Alias = o.Alias,
                     Summary = o.Summary,
                     Parameters = o.Parameters.Select(p => new SeedModel::NodesShared.FactoryParameterModel { Slot = p.Slot }).ToList(),
-                    Defaults = o.Defaults.Select(d => new SeedModel::NodesShared.FactoryDefaultModel { Slot = d.Slot, Token = d.Token, Null = d.Null }).ToList()
+                    Defaults = o.Defaults.Select(d => new SeedModel::NodesShared.FactoryDefaultModel { Slot = d.Slot, Token = d.Token, EmptyList = d.EmptyList, Null = d.Null }).ToList()
                 }).ToList()
             };
             Assert.Equal(SeedGenerator::Raven.Generators.RedNodeGenerator.GenerateRedFactoryMethod(seed)?.ToFullString(),
