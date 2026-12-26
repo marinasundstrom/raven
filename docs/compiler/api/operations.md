@@ -42,6 +42,12 @@ before a visitor traverses it. Instance receivers precede arguments in traversal
 When an await operation is projected with only enclosing syntax, its awaiter
 symbols remain available and its syntax-dependent operand is absent.
 
+Array and indexer access, stack allocation, indexes and ranges also establish
+parent links on typed child access. In a range such as `..^1`, `Left` is null
+and `Right` is the only child. Written endpoints appear in source order.
+When only enclosing syntax is available, index and range operations retain
+their kind and type and expose no syntax-derived operands.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes

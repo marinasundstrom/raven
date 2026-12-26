@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed parent links for array and indexer access, stack allocation counts,
+  indexes and ranges. Index and range operations no longer throw when
+  projected with only enclosing syntax.
+
 - Fixed missing operation parent links when reading conditional branches, call
   receivers, arguments or await operands before traversal. Await queries with
   only enclosing syntax now return an absent operand without throwing.

@@ -958,6 +958,87 @@ var result = match tuple {
     }
 
     [Fact]
+    public void FactoryPreservesDelegateCreationAddressAndTypeOfWithLeafSyntax()
+    {
+        var (compilation, tree) = CreateCompilation("let value = 42");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var type = compilation.GetSpecialType(SpecialType.System_Int32);
+        var method = type.GetMembers("Parse").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1);
+        var group = new BoundMethodGroupExpression(null, [method], type);
+        var creation = new BoundDelegateCreationExpression(group, compilation.GetSpecialType(SpecialType.System_Delegate));
+        var address = new BoundAddressOfExpression(new BoundDefaultValueExpression(type));
+        var typeOf = new BoundTypeOfExpression(type, compilation.GetSpecialType(SpecialType.System_Type));
+
+        Check<DelegateCreationOperation>(creation, OperationKind.DelegateCreation);
+        Check<AddressOfOperation>(address, OperationKind.AddressOf);
+        Check<TypeOfOperation>(typeOf, OperationKind.TypeOf);
+
+        void Check<T>(BoundExpression bound, OperationKind kind) where T : Operation
+        {
+            var operation = Assert.IsAssignableFrom<T>(OperationFactory.Create(model, syntax, bound));
+            Assert.Equal(kind, operation.Kind);
+            Assert.Same(bound.Type, operation.Type);
+            Assert.Same(syntax, operation.Syntax);
+            Assert.Empty(operation.ChildOperations);
+        }
+    }
+
+    [Theory]
+    [InlineData("^2..^1", true, true)]
+    [InlineData("..^1", false, true)]
+    [InlineData("^2..", true, false)]
+    [InlineData("..", false, false)]
+    public void RangeAndIndexPreserveEndpointPositionsAndParents(string expression, bool hasLeft, bool hasRight)
+    {
+        var (compilation, tree) = CreateCompilation($"let range = {expression}");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<RangeExpressionSyntax>().Single();
+        var range = Assert.IsAssignableFrom<RangeOperation>(model.GetOperation(syntax));
+        Assert.Equal(hasLeft, range.Left is not null);
+        Assert.Equal(hasRight, range.Right is not null);
+        var endpoints = new[] { range.Left, range.Right }.OfType<Operation>().ToArray();
+        foreach (var endpoint in endpoints)
+        {
+            Assert.Same(range, endpoint.Parent);
+            var index = Assert.IsAssignableFrom<IndexOperation>(endpoint);
+            Assert.True(index.IsFromEnd);
+            Assert.Same(index, index.Value!.Parent);
+            Assert.Same(index.Value, Assert.Single(index.ChildOperations));
+        }
+        Assert.Equal(endpoints, range.ChildOperations.ToArray());
+    }
+
+    [Theory]
+    [InlineData("^2")]
+    [InlineData("^2..^1")]
+    public void RangeAndIndexWithEnclosingSyntaxHaveNoSyntaxOperands(string expression)
+    {
+        var (compilation, tree) = CreateCompilation($"let value = {expression}");
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().First(node => node is RangeExpressionSyntax or IndexExpressionSyntax);
+        var projected = Assert.IsAssignableFrom<Operation>(OperationFactory.Create(model, root, model.GetBoundNode(syntax)!));
+        Assert.Equal(syntax is RangeExpressionSyntax ? OperationKind.Range : OperationKind.Index, projected.Kind);
+        Assert.Empty(projected.ChildOperations);
+    }
+
+    [Fact]
+    public void ElementAccessIndexerRetainsReceiverAndArgumentOrder()
+    {
+        var (compilation, tree) = CreateCompilation("func First(value: string) => value[0]");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ElementAccessExpressionSyntax>().Single();
+        var access = Assert.IsAssignableFrom<ElementAccessOperation>(model.GetOperation(syntax));
+        Assert.Equal(OperationKind.IndexerElement, access.Kind);
+        Assert.NotNull(access.Indexer);
+        var argument = Assert.Single(access.Arguments);
+        Assert.Same(access, argument.Parent);
+        Assert.Same(access.Instance, access.ChildOperations[0]);
+        Assert.Same(argument, access.ChildOperations[1]);
+    }
+
+    [Fact]
     public void GetOperation_ArrayElementAccess_ExposesInstanceAndArguments()
     {
         const string source = """
@@ -975,7 +1056,8 @@ var value = numbers[0]
         var operation = Assert.IsAssignableFrom<ElementAccessOperation>(model.GetOperation(elementAccessSyntax));
 
         operation.Kind.ShouldBe(OperationKind.ArrayElement);
-        operation.Instance.ShouldNotBeNull();
+        Assert.Same(operation, operation.Instance!.Parent);
+        Assert.Same(operation, Assert.Single(operation.Arguments).Parent);
         operation.Arguments.Length.ShouldBe(1);
         operation.Arguments[0].Kind.ShouldBe(OperationKind.Argument);
         operation.Indexer.ShouldBeNull();
@@ -1461,6 +1543,7 @@ class Test {
         operation.Kind.ShouldBe(OperationKind.StackAlloc);
         operation.Type.ShouldBeAssignableTo<NamedTypeSymbol>().Name.ShouldBe("Span");
         operation.ElementType.SpecialType.ShouldBe(SpecialType.System_Int32);
+        Assert.Same(operation, operation.Count.Parent);
         operation.Count.Kind.ShouldBe(OperationKind.Binary);
         operation.ChildOperations.ShouldHaveSingleItem();
     }

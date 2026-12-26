@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port element access, indexes, ranges, stack allocation, delegate creation, address-of and typeof (2026-12-26)
+
+The C# baseline reproduced missing parent links and invalid casts when an
+index or range had only enclosing syntax. Both versions use the lazy child
+tree and share the binary operand logic for optional range endpoints. Tests
+cover all four endpoint combinations, receiver and argument order, count
+parents and factory projection of the three operations with leaf syntax.
+
+On .NET 11 the C# and hybrid builds passed the same 232 focused tests and
+7,525 parity tests by name. IL verification passed for the Raven assembly
+with 58 operation implementations routed through its factory. The hybrid
+still uses the C# semantic model, operation base and unported implementations.
+The tests include neoCLR semantic queries without native neoCLR execution.
+
 ## Port conditional, conditional access, await, argument and invocation operations (2026-12-26)
 
 Both sources now initialize typed children through the lazy operation tree.
