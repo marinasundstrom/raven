@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port contextual target types and union case selection (2026-12-26)
+
+Both sources infer target types from arguments, returns, initializers
+and with assignments. They share constructor argument inference between
+early lookup and binding, reserving the full symbol fallback for binding.
+Union case selection reads the constructor list once. Named parameter
+lookup avoids a capturing predicate. Positional lookup uses syntax node
+equality because separate wrappers can represent the same argument.
+The existing standard union conversion test caught that distinction
+with and without prior diagnostics.
+
+The C# and hybrid runs matched by name on .NET 11 across 431 focused
+cases and 7,499 parity cases. The Raven assembly passed IL verification.
+The host still supplies invocation method resolution, enclosing method
+lookup and with-assignment member lookup. Two focused neoCLR cases ran
+on .NET. Native neoCLR execution remains unverified.
+
 ## Port implicit and standard union constructor lookup (2026-12-26)
 
 Early lookup and full binding share one implicit constructor helper.
