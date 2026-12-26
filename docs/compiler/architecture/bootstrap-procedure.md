@@ -466,6 +466,12 @@ checks needed before changing it. Keep these notes with the other compiler clean
 items. Do not add broad caches without establishing their lifetime, identity and
 invalidation rules, or claim measured speedups without measurements.
 
+When splitting an implementation file, search the full port for existing
+declarations before adding types. Compile the related Raven implementations
+together, including earlier files that still own other types. For a hybrid
+factory, verify that it constructs each ported implementation. A passing test
+against a C# fallback cannot establish parity for the corresponding Raven type.
+
 When a compiler build or parity run takes unexpectedly long, investigate within
 minutes instead of repeatedly waiting for completion. Capture the exact command,
 process tree, elapsed time and latest output, then collect a short managed stack

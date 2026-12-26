@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Consolidate operation implementations (2026-12-26)
+
+Removed seven duplicate branch and literal types from LeafOperations.rvn.
+The combined probe detected all seven before cleanup. After cleanup the Raven
+factory and operation implementations compiled together, passed IL verification
+and referenced all 37 ported concrete types. The C# and hybrid runs matched
+152 focused .NET 11 cases. The host still provides the interfaces, operation
+base, semantic model and remaining implementations.
+
 ## Reconcile inherited positional storage across source files (2026-12-26)
 
 Integrated `d86cce7c2` in both compiler sources. Before the fix, putting
