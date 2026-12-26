@@ -27,7 +27,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly CompilationTarget _target;
     private ISemanticDataLoader? _semanticDataLoader;
     private GlobalBinder _globalBinder;
-    private ErrorTypeSymbolImplementation _errorTypeSymbol;
+    private ErrorTypeSymbolImplementation? _errorTypeSymbol;
     private NullTypeSymbol? _nullTypeSymbol;
     private UnitTypeSymbol? _unitTypeSymbol;
     private int _sourceNamespaceLookupDeclarationCompletionSuppression;
@@ -41,7 +41,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private BoundNodeFactory? _boundNodeFactory;
     private DeclarationTable? _declarationTable;
     private DeclarationTable? _previousDeclarationTableForReuse;
-    private ErrorSymbolImplementation _errorSymbol;
+    private ErrorSymbolImplementation? _errorSymbol;
     private MacroRegistry? _macroRegistry;
     private ImmutableArray<MacroReference> _activeMacroReferences;
     private ImmutableArray<Diagnostic> _macroPartitionDiagnostics = ImmutableArray<Diagnostic>.Empty;
@@ -219,44 +219,34 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     internal BoundNodeFactory BoundNodeFactory => _boundNodeFactory ??= new BoundNodeFactory(this);
 
-    public Symbol ErrorSymbol => _errorSymbol ??= CreateErrorSymbol();
+    public Symbol ErrorSymbol => GetIntrinsicSymbol(ref _errorSymbol,
+        static compilation => new ErrorSymbolImplementation("Error", compilation.GlobalNamespace, [], []));
 
-    public TypeSymbol ErrorTypeSymbol => _errorTypeSymbol ??= CreateErrorTypeSymbol();
+    public TypeSymbol ErrorTypeSymbol => GetIntrinsicSymbol(ref _errorTypeSymbol,
+        static compilation => new ErrorTypeSymbolImplementation("Error", compilation.GlobalNamespace, [], []));
 
-    private ErrorSymbolImplementation CreateErrorSymbol()
+    public TypeSymbol NullTypeSymbol => GetIntrinsicSymbol(ref _nullTypeSymbol,
+        static compilation => new NullTypeSymbol(compilation));
+
+    public NamedTypeSymbol UnitTypeSymbol => GetIntrinsicSymbol(ref _unitTypeSymbol,
+        static compilation => compilation.CreateUnitTypeSymbol());
+
+    private T GetIntrinsicSymbol<T>(ref T? slot, Func<Compilation, T> create) where T : class
     {
+        // Setup can request these symbols itself. Other threads must wait for its outcome.
         EnsureSetup();
-        return new ErrorSymbolImplementation("Error", GlobalNamespace, [], []);
-    }
+        if (Volatile.Read(ref slot) is { } current)
+            return current;
 
-    private ErrorTypeSymbolImplementation CreateErrorTypeSymbol()
-    {
-        EnsureSetup();
-        return new ErrorTypeSymbolImplementation("Error", GlobalNamespace, [], []);
-    }
-
-    public TypeSymbol NullTypeSymbol
-    {
-        get
+        // Constructors can register namespace members, so only one may run.
+        lock (_setupLock)
         {
-            if (Volatile.Read(ref _nullTypeSymbol) is { } current)
-                return current;
+            if (slot is { } existing)
+                return existing;
 
-            var created = new NullTypeSymbol(this);
-            return Interlocked.CompareExchange(ref _nullTypeSymbol, created, null) ?? created;
-        }
-    }
-
-    public NamedTypeSymbol UnitTypeSymbol
-    {
-        get
-        {
-            if (_unitTypeSymbol is { } unit)
-                return unit;
-
-            // An empty tuple can be the first request. Setup may itself bind unit.
-            EnsureSetup();
-            return _unitTypeSymbol ??= CreateUnitTypeSymbol();
+            var created = create(this);
+            Volatile.Write(ref slot, created);
+            return created;
         }
     }
 

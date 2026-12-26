@@ -55,6 +55,10 @@ public partial class Compilation
                     _sourceModule = null;
                     _sourceGlobalNamespace = null;
                     _globalNamespace = null;
+                    _errorSymbol = null;
+                    _errorTypeSymbol = null;
+                    _nullTypeSymbol = null;
+                    _unitTypeSymbol = null;
                     _activeMacroReferences = default;
                     _macroRegistry = null;
                 }

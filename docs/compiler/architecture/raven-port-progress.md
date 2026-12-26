@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port compilation-owned symbols and discard failed setup state (2026-12-26)
+
+Ported the error, error-type and unit getters, unit construction and
+namespace selection. Both implementations now use the same initialization
+procedure for these symbols and the null type. Setup precedes cache reads.
+First construction uses the setup lock because constructors can register
+namespace members. Failed setup clears the four references before releasing
+the lock, so the next attempt cannot inherit symbols owned by a discarded
+namespace or assembly.
+
+All four retry cases failed on the original C# implementation. On .NET 11,
+203 focused tests, 297 adjacent tests and 7,499 parity tests passed with
+matching names in C# and the IL-verified Raven hybrid harness. The suites
+overlap. The harness routes the setup guard and cleanup, symbol getters,
+unit creation and runtime selection through Raven. C# still supplies the
+setup body, field storage, declaration sites and reflection emitter.
+This validates neoCLR contract cases on .NET without native execution.
+
 ## Populate deconstruction locals for imported .NET tuples (2026-12-26)
 
 The Raven unit factory deconstructs the namespace declaration sites returned

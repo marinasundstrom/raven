@@ -17,6 +17,14 @@ public open partial class Compilation : IntrinsicTypeServices {
         return SelectRuntimeUnitType(contract, source, Module.ReferencedAssemblySymbols)
     }
 
+    private func CreateUnitTypeSymbol() -> Raven.CodeAnalysis.Symbols.UnitTypeSymbol {
+        let global = SourceGlobalNamespace
+        let system = (global.LookupNamespace("System") as SourceNamespaceSymbol)
+            ?? CreateSystemNamespace((SourceModuleSymbol)Module, global, SourceDeclarationIndex.GetNamespaceDeclarations("System"))
+        let selectedUnit = ResolveRuntimeUnitType()
+        return Raven.CodeAnalysis.Symbols.UnitTypeSymbol(self, selectedUnit?.ContainingNamespace ?? system, selectedUnit)
+    }
+
     internal static func SelectRuntimeUnitType(
         contract: RuntimeUnitContract, source: AssemblySymbol?, references: ImmutableArray<AssemblySymbol>) -> NamedTypeSymbol? {
         var owner = source

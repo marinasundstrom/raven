@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed compilation setup retries reusing error, null and unit symbols
+  from a failed attempt. Concurrent first queries now share a single
+  instance of each symbol.
+
 - Fixed .NET deconstruction of imported `System.ValueTuple` values
   leaving locals at their default values when no tuple projection was present.
 

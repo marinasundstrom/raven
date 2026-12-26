@@ -47,6 +47,35 @@ public sealed class CompilationSetupTests
         Assert.Same(compilation.SourceGlobalNamespace, Assert.Single(Assert.IsType<MergedNamespaceSymbol>(roots[0]).GetMergedNamespaces()));
     }
 
+    [Theory]
+    [InlineData(nameof(Compilation.ErrorSymbol))]
+    [InlineData(nameof(Compilation.ErrorTypeSymbol))]
+    [InlineData(nameof(Compilation.NullTypeSymbol))]
+    [InlineData(nameof(Compilation.UnitTypeSymbol))]
+    public void RetryDiscardsSymbolsFromFailedSetup(string property)
+    {
+        var compilation = Compilation.Create("Test");
+        Symbol ReadSymbol() => property switch
+        {
+            nameof(Compilation.ErrorSymbol) => compilation.ErrorSymbol,
+            nameof(Compilation.ErrorTypeSymbol) => compilation.ErrorTypeSymbol,
+            nameof(Compilation.NullTypeSymbol) => compilation.NullTypeSymbol,
+            nameof(Compilation.UnitTypeSymbol) => compilation.UnitTypeSymbol,
+            _ => throw new ArgumentOutOfRangeException(nameof(property))
+        };
+
+        Symbol? failed = null;
+        var services = new Services { FailFirst = true, BeforeFailure = () => failed = ReadSymbol() };
+        Assert.Throws<InvalidOperationException>(() => compilation.EnsureSetup(services));
+        Assert.NotNull(failed);
+
+        compilation.EnsureSetup(services);
+        var current = ReadSymbol();
+        Assert.NotSame(failed, current);
+        Assert.Same(current, ReadSymbol());
+        Assert.NotSame(failed.ContainingSymbol, current.ContainingSymbol);
+    }
+
     [Fact]
     public void FailedSetupCanRetryWithoutPublishingTheFailedNamespace()
     {
@@ -122,6 +151,7 @@ public sealed class CompilationSetupTests
         internal Func<MetadataReference, AssemblySymbol>? Import { get; set; }
         internal int Starts, Programs, Loads, SourceInitializations;
         internal bool FailFirst { get; init; }
+        internal Action? BeforeFailure { get; init; }
         internal NamespaceSymbol? DuringSetup { get; private set; }
 
         internal Services()
@@ -156,7 +186,10 @@ public sealed class CompilationSetupTests
             DuringSetup = compilation.GetGlobalNamespace(this);
             Assert.False(compilation.IsSetupComplete);
             if (FailFirst && Programs == 1)
+            {
+                BeforeFailure?.Invoke();
                 throw new InvalidOperationException("setup");
+            }
         }
 
         public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) => [];

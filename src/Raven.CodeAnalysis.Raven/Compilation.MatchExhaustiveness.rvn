@@ -1,18 +1,8 @@
 namespace Raven.CodeAnalysis
 
-import System.Threading.*
-
 public open partial class Compilation : MatchExhaustivenessServices {
     private field _nullTypeSymbol: Raven.CodeAnalysis.Symbols.NullTypeSymbol?
 
-    val NullTypeSymbol: TypeSymbol {
-        get {
-            if let current: Raven.CodeAnalysis.Symbols.NullTypeSymbol = Volatile.Read(ref _nullTypeSymbol) {
-                return current
-            }
-
-            let created = Raven.CodeAnalysis.Symbols.NullTypeSymbol(self)
-            return Interlocked.CompareExchange(ref _nullTypeSymbol, created, null) ?? created
-        }
-    }
+    val NullTypeSymbol: TypeSymbol => GetIntrinsicSymbol(ref _nullTypeSymbol,
+        static func(compilation) => Raven.CodeAnalysis.Symbols.NullTypeSymbol(compilation))
 }

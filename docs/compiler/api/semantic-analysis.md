@@ -296,6 +296,12 @@ The compilation initializes its target and imports references before the
 lookup returns. Concurrent readers of `GlobalNamespace` wait for setup and
 share the same merged namespace, including the source and imported roots.
 
+`ErrorSymbol`, `ErrorTypeSymbol`, `NullTypeSymbol` and `UnitTypeSymbol`
+belong to the compilation's current assembly and namespace graph. Setup can
+request them while building that graph. Other readers wait for setup to
+finish and share one instance of each symbol. If setup fails, a retry
+creates fresh symbols so their owners belong to the new graph.
+
 For .NET, `CoreAssembly` initializes and returns the selected reflection
 metadata core. `RuntimeCoreAssembly` identifies the runtime core. Native
 neoCLR metadata has no reflection core. Use `GetAssemblyOrModuleSymbol`
