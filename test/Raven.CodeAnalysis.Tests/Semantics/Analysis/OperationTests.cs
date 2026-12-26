@@ -1358,7 +1358,8 @@ let updated = bob with {
 
         var operation = Assert.IsAssignableFrom<WithOperation>(model.GetOperation(withExpressionSyntax));
         operation.Kind.ShouldBe(OperationKind.With);
-        operation.Receiver.ShouldNotBeNull();
+        Assert.Same(operation, operation.Receiver!.Parent);
+        Assert.Same(operation, Assert.Single(operation.Values).Parent);
         operation.Members.Length.ShouldBe(1);
         operation.Members[0].Name.ShouldBe("Age");
         operation.Values.Length.ShouldBe(1);
@@ -1659,6 +1660,77 @@ let map = [
     }
 
     [Fact]
+    public void AssignmentTypedChildrenHaveParentsBeforeTraversal()
+    {
+        var (compilation, tree) = CreateCompilation("var value = 0\nvalue = 1");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<AssignmentStatementSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<AssignmentOperation>(model.GetOperation(syntax));
+        Assert.Same(operation, operation.Target!.Parent);
+        Assert.Same(operation, operation.Value!.Parent);
+        Assert.Same(operation.Target, operation.ChildOperations[0]);
+        Assert.Same(operation.Value, operation.ChildOperations[1]);
+    }
+
+    [Fact]
+    public void WithProjectionWithEnclosingSyntaxPreservesMembersWithoutInventingChildren()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            record class Person(Age: int)
+            let updated = Person(30) with { Age = 31 }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().OfType<WithExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundWithExpression>(model.GetBoundNode(syntax));
+        var operation = Assert.IsAssignableFrom<WithOperation>(OperationFactory.Create(model, root, bound));
+        Assert.Equal("Age", Assert.Single(operation.Members).Name);
+        Assert.Null(operation.Receiver);
+        Assert.Empty(operation.Values);
+        Assert.Empty(operation.ChildOperations);
+    }
+
+    [Fact]
+    public void InitializerExpressionCountMismatchDoesNotBorrowTheFirstEntrySpan()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Box { }
+            let box = Box {
+                1
+                2
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ObjectInitializerExpressionSyntax>().Single();
+        Assert.Equal(2, syntax.Entries.Count);
+        var value = new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Int32));
+        var bound = new BoundObjectInitializer([new BoundObjectInitializerExpressionEntry(value)]);
+        var initializer = Assert.IsAssignableFrom<ObjectInitializerOperation>(OperationFactory.Create(model, syntax, bound));
+        var entry = Assert.Single(initializer.Entries);
+        Assert.Same(syntax, entry.Syntax);
+        Assert.Same(initializer, entry.Parent);
+    }
+
+    [Fact]
+    public void InitializerExpressionUsesItsOwnSyntaxAndParentsItsValue()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Box { }
+            let box = Box { 42 }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var creation = Assert.IsAssignableFrom<ObjectCreationOperation>(model.GetOperation(syntax));
+        var initializer = Assert.IsAssignableFrom<ObjectInitializerOperation>(creation.Initializer);
+        var entry = Assert.IsAssignableFrom<ObjectInitializerExpressionEntryOperation>(Assert.Single(initializer.Entries));
+        Assert.Equal(syntax.Initializer!.Entries[0].Span, entry.Syntax.Span);
+        Assert.Equal(syntax.Initializer.Entries[0].Kind, entry.Syntax.Kind);
+        Assert.Same(initializer, entry.Parent);
+        Assert.Same(entry, entry.Expression!.Parent);
+        Assert.Same(entry.Expression, Assert.Single(entry.ChildOperations));
+    }
+
+    [Fact]
     public void GetOperation_ObjectCreationInitializer_ExposesEntries()
     {
         const string source = """
@@ -1686,7 +1758,11 @@ let foo = Foo {
         var entry = Assert.IsAssignableFrom<ObjectInitializerAssignmentOperation>(operation.Entries[0]);
         entry.Kind.ShouldBe(OperationKind.ObjectInitializerAssignment);
         entry.Member.Name.ShouldBe("Name");
-        entry.Value.ShouldNotBeNull();
+        Assert.Equal(creationSyntax.Initializer!.Entries[0].Span, entry.Syntax.Span);
+        Assert.Equal(creationSyntax.Initializer.Entries[0].Kind, entry.Syntax.Kind);
+        Assert.Same(creation, operation.Parent);
+        Assert.Same(operation, entry.Parent);
+        Assert.Same(entry, entry.Value!.Parent);
         entry.Value!.Kind.ShouldBe(OperationKind.Literal);
     }
 
@@ -1694,11 +1770,11 @@ let foo = Foo {
     public void GetOperation_ObjectCreation_ExposesInitializerOperation()
     {
         const string source = """
-class Foo {
+class Foo(id: int) {
     var Name: string = ""
 }
 
-let foo = Foo {
+let foo = Foo(1) {
     Name = "updated"
 }
 """;
@@ -1712,8 +1788,12 @@ let foo = Foo {
 
         var operation = Assert.IsAssignableFrom<ObjectCreationOperation>(model.GetOperation(creationSyntax));
         operation.Kind.ShouldBe(OperationKind.ObjectCreation);
-        operation.Initializer.ShouldNotBeNull();
-        Assert.IsAssignableFrom<ObjectInitializerOperation>(operation.Initializer);
+        var argument = Assert.Single(operation.Arguments);
+        Assert.Same(operation, argument.Parent);
+        var initializer = Assert.IsAssignableFrom<ObjectInitializerOperation>(operation.Initializer);
+        Assert.Same(operation, initializer.Parent);
+        Assert.Same(argument, operation.ChildOperations[0]);
+        Assert.Same(initializer, operation.ChildOperations[1]);
     }
 
     [Fact]

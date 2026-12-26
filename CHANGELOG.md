@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed object initializer entries reporting the entire initializer as their
+  source. Object creation, initializer, assignment and `with` operations now
+  establish parents on typed child access. A `with` query with only enclosing
+  syntax no longer throws.
+
 - Fixed parent links for array and indexer access, stack allocation counts,
   indexes and ranges. Index and range operations no longer throw when
   projected with only enclosing syntax.

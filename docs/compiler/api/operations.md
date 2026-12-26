@@ -48,6 +48,17 @@ and `Right` is the only child. Written endpoints appear in source order.
 When only enclosing syntax is available, index and range operations retain
 their kind and type and expose no syntax-derived operands.
 
+For object creation, constructor arguments precede the optional initializer.
+When the syntax and bound entry counts agree, each initializer entry points
+to its own source syntax, including bare expressions. If binding skipped
+entries, the operation uses the individual bound node's syntax when available
+and falls back to the initializer. This avoids assigning an unrelated entry's
+source span during error recovery.
+
+Typed access to initializer entries, assignments and `with` children also
+establishes their parent links. A `with` operation projected with only enclosing
+syntax still exposes its bound members, with no receiver or value children.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes

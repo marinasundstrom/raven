@@ -1,0 +1,198 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ObjectCreationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundObjectCreationExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ObjectCreation, syntax, bound.Type, isImplicit), ObjectCreationOperation {
+    val Constructor: MethodSymbol? => bound.Constructor
+
+    private field _arguments: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Arguments: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _arguments
+        }
+    }
+
+    private field _initializer: Operation? = null
+
+    val Initializer: Operation? {
+        get {
+            _ = ChildOperations
+            return _initializer
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let source: SyntaxNode? = Syntax match {
+            InvocationExpressionSyntax invocation => {
+                _arguments = OperationUtilities.CreateChildOperations(SemanticModel, invocation.ArgumentList.Arguments)
+                invocation.Initializer
+            }
+            WithExpressionSyntax update => update
+            _ => null
+        }
+        if source is SyntaxNode node && bound.Initializer is BoundObjectInitializer initializer {
+            _initializer = OperationFactory.Create(SemanticModel, node, initializer)
+        }
+
+        return if let child: Operation = _initializer {
+            _arguments.Add(child)
+        } else {
+            _arguments
+        }
+    }
+}
+
+internal class ObjectInitializerOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundObjectInitializer,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ObjectInitializer, syntax, null, isImplicit), ObjectInitializerOperation {
+    val Entries: ImmutableArray<Operation> => ChildOperations
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let entries = ImmutableArray.CreateRange<BoundObjectInitializerEntry>(bound.Entries)
+        let builder = ImmutableArray.CreateBuilder<Operation>(entries.Length)
+        for i in 0..entries.Length {
+            let entry = entries[i]
+            let source: SyntaxNode = Syntax match {
+                ObjectInitializerExpressionSyntax initializer when initializer.Entries.Count == entries.Length =>
+                    initializer.Entries[i]
+                WithExpressionSyntax update when update.Entries.Count == entries.Length =>
+                    update.Entries[i]
+                _ => SemanticModel.GetSyntax(entry) ?? Syntax
+            }
+            OperationUtilities.AddIfNotNull(builder, OperationFactory.Create(SemanticModel, source, entry))
+        }
+
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class ObjectInitializerAssignmentOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundObjectInitializerAssignmentEntry,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ObjectInitializerAssignment, syntax, null, isImplicit), ObjectInitializerAssignmentOperation {
+    val Member: Symbol => bound.Member
+
+    val OperatorTokenKind: SyntaxKind => bound.OperatorTokenKind
+
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let fallback: SyntaxNode = Syntax match {
+            ObjectInitializerAssignmentEntrySyntax assignment => assignment.Expression
+            WithAssignmentSyntax update => update.Expression
+            ObjectInitializerExpressionEntrySyntax entry => entry.Expression
+            WithExpressionEntrySyntax expression => expression.Expression
+            _ => Syntax
+        }
+
+        return OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Value, fallback))
+    }
+}
+
+internal class ObjectInitializerExpressionEntryOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundObjectInitializerExpressionEntry,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ObjectInitializerExpressionEntry, syntax, null, isImplicit), ObjectInitializerExpressionEntryOperation {
+    val Expression: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let fallback: SyntaxNode = Syntax match {
+            ObjectInitializerExpressionEntrySyntax entry => entry.Expression
+            WithExpressionEntrySyntax expression => expression.Expression
+            _ => Syntax
+        }
+
+        return OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Expression, fallback))
+    }
+}
+
+internal class WithOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundWithExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.With, syntax, bound.Type, isImplicit), WithOperation {
+    private field _receiver: Operation? = null
+
+    val Receiver: Operation? {
+        get {
+            _ = ChildOperations
+            return _receiver
+        }
+    }
+
+    private field _values: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Values: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _values
+        }
+    }
+
+    val Members: ImmutableArray<Symbol> { get; } = GetMembers(bound)
+
+    private static func GetMembers(expression: BoundWithExpression) -> ImmutableArray<Symbol> {
+        let builder = ImmutableArray.CreateBuilder<Symbol>(expression.Assignments.Length)
+        for assignment in expression.Assignments {
+            builder.Add(assignment.Member)
+        }
+
+        return builder.DrainToImmutable()
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let update: WithExpressionSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        _receiver = SemanticModel.GetOperation(update.Expression)
+        let entries = update.Entries
+        let builder = ImmutableArray.CreateBuilder<Operation>(entries.Count)
+        for entry in entries {
+            if let assignment: WithAssignmentSyntax = entry {
+                OperationUtilities.AddIfNotNull(builder, SemanticModel.GetOperation(assignment.Expression))
+            }
+        }
+
+        _values = builder.DrainToImmutable()
+        let receiver: Operation = _receiver else {
+            return _values
+        }
+
+        return _values.Insert(0, receiver)
+    }
+}
+
+internal class AssignmentOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.Assignment, syntax, bound.Type, isImplicit), AssignmentOperation {
+    val Target: Operation? => Left
+
+    val Value: Operation? => Right
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        Syntax match {
+            AssignmentExpressionSyntax expression => BindOperands(expression.Left, expression.Right)
+            AssignmentStatementSyntax statement => BindOperands(statement.Left, statement.Right)
+            _ => ImmutableArray<Operation>.Empty
+        }
+}

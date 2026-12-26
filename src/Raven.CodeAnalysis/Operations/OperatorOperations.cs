@@ -53,7 +53,7 @@ internal abstract class BinaryOperandsOperationBase(
         }
     }
 
-    protected ImmutableArray<Operation> BindOperands(ExpressionSyntax? left, ExpressionSyntax? right)
+    protected ImmutableArray<Operation> BindOperands(SyntaxNode? left, SyntaxNode? right)
     {
         _left = left is null ? null : SemanticModel.GetOperation(left);
         _right = right is null ? null : SemanticModel.GetOperation(right);

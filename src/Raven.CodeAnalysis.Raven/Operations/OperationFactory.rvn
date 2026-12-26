@@ -35,7 +35,7 @@ internal static class OperationFactory {
             BoundBlockExpression blockExpression =>
                 BlockOperationImplementation(semanticModel, OperationKind.BlockExpression, source, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit)
             BoundExpressionStatement statement when source is AssignmentStatementSyntax assignmentStatement =>
-                AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, statement.Expression.Type, isImplicit)
+                AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, isImplicit)
             BoundExpressionStatement statement =>
                 ExpressionStatementOperationImplementation(semanticModel, statement, source, isImplicit)
             BoundFunctionStatement =>
@@ -139,9 +139,9 @@ internal static class OperationFactory {
             BoundWithExpression withExpression =>
                 WithOperationImplementation(semanticModel, withExpression, source, isImplicit)
             BoundAssignmentExpression assignmentExpression =>
-                AssignmentOperationImplementation(semanticModel, assignmentExpression, source, assignmentExpression.Type, isImplicit)
+                AssignmentOperationImplementation(semanticModel, assignmentExpression, source, isImplicit)
             BoundAssignmentStatement assignmentStatement =>
-                AssignmentOperationImplementation(semanticModel, assignmentStatement.Expression, source, assignmentStatement.Expression.Type, isImplicit)
+                AssignmentOperationImplementation(semanticModel, assignmentStatement.Expression, source, isImplicit)
             BoundDelegateCreationExpression delegateCreation =>
                 DelegateCreationOperationImplementation(semanticModel, delegateCreation, source, isImplicit)
             BoundTupleExpression tuple =>

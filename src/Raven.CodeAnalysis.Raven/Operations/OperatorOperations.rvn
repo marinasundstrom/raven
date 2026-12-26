@@ -46,12 +46,12 @@ internal abstract class BinaryOperandsOperationBase(
         }
     }
 
-    protected func BindOperands(left: ExpressionSyntax?, right: ExpressionSyntax?) -> ImmutableArray<Operation> {
-        if let leftExpression: ExpressionSyntax = left {
+    protected func BindOperands(left: SyntaxNode?, right: SyntaxNode?) -> ImmutableArray<Operation> {
+        if let leftExpression: SyntaxNode = left {
             _left = SemanticModel.GetOperation(leftExpression)
         }
 
-        if let rightExpression: ExpressionSyntax = right {
+        if let rightExpression: SyntaxNode = right {
             _right = SemanticModel.GetOperation(rightExpression)
         }
 

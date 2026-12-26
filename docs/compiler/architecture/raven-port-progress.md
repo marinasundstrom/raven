@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port object creation, initializer entries, with and assignment operations (2026-12-26)
+
+Six regressions reproduced incorrect entry spans, missing parent links and
+an invalid cast on a with operation projected with enclosing syntax. Both
+implementations use the lazy child collection, match entries by position
+when counts agree and retain the bound mapping fallback during recovery.
+A seventh case checks mismatched entry counts. Assignments share the operand
+helper and with operations retain the projected member array across queries.
+
+On .NET 11 the C# and hybrid builds passed the same 308 focused and 7,525
+parity cases by name. IL verification passed for the Raven assembly with
+64 implementations routed through its factory. The C# semantic model,
+operation base and remaining operations still host the port. Tests include
+neoCLR semantic queries without native neoCLR execution.
+
 ## Port element access, indexes, ranges, stack allocation, delegate creation, address-of and typeof (2026-12-26)
 
 The C# baseline reproduced missing parent links and invalid casts when an
