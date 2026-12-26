@@ -71,7 +71,7 @@ public sealed class SubmissionDeclarationTests
         public void EnsureSourceDeclarationsComplete() => Events.Add("source");
         public void DeclareFunctions(CompilationUnitSyntax unit) => Events.Add("functions");
         public void BindProgram(CompilationUnitSyntax unit) => Events.Add("program");
-        public IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(CompilationUnitSyntax unit) => _scope.Globals;
+        public IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(FileScope scope) => scope.Globals;
         public FileScope GetFileScope(CompilationUnitSyntax unit) => _scope;
 
         public Symbol? GetDeclaredSymbol(SyntaxNode node)

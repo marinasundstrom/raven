@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect compilation and semantic model submission services in Raven (2026-12-26)
+
+Ported submission state access, previous assembly and variable lookup,
+declaration enumeration, the semantic model binding adapter and the
+compilation-based submission binder constructor. Both versions use atomic
+publication without allocating a factory delegate per lookup, and reuse one
+file scope for variable and function projection. The three-submission test
+checks slot numbering and identity against the original variable.
+
+Rebuilt both C# test projects on .NET 11. All 111 focused and 7,495 parity
+cases matched by name in C# and hybrid runs, including script execution and
+continuation coverage in the focused run. ILVerify passed for the Raven
+probe. The hybrid ran Raven submission adapters and binder with C# compilation
+storage, submission state implementation and metadata resolution. This does
+not establish standalone bootstrap or native neoCLR execution.
+
 ## Restore the root binder test to freshly built parity runs (2026-12-26)
 
 The concurrency test used a metadata fixture unavailable in the shared parity

@@ -113,8 +113,13 @@ public sealed class ScriptCompilationTests : CompilationTestBase
         var references = thirdTree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
             .ToDictionary(identifier => identifier.Identifier.ValueText);
 
-        Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(references["first"]).Symbol);
-        Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(references["second"]).Symbol);
+        var firstVariable = Assert.IsType<SubmissionVariableSymbol>(model.GetSymbolInfo(references["first"]).Symbol);
+        var secondVariable = Assert.IsType<SubmissionVariableSymbol>(model.GetSymbolInfo(references["second"]).Symbol);
+        Assert.Equal(0, firstVariable.Slot);
+        Assert.Equal(1, secondVariable.Slot);
+        Assert.Equal(2, third.SubmissionVariableCount);
+        Assert.True(first.TryGetSubmissionVariable(firstVariable.OriginalVariable, out var stored));
+        Assert.Same(firstVariable, stored);
     }
 
     [Fact]

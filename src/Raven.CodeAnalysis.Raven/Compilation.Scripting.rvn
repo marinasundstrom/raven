@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Threading.*
+import Raven.CodeAnalysis.Scripting.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : SubmissionServices {
+    private field _submissionState: SubmissionCompilationState?
+
+    internal val SubmissionState: SubmissionCompilationState {
+        get {
+            if let current: SubmissionCompilationState = Volatile.Read(ref _submissionState) {
+                return current
+            }
+
+            let created = SubmissionCompilationState(self)
+            return Interlocked.CompareExchange(ref _submissionState, created, null) ?? created
+        }
+    }
+
+    internal func GetPreviousSubmissionDeclarations() -> ImmutableArray<Symbol> =>
+        if IsSubmission then SubmissionState.GetPreviousDeclarations() else ImmutableArray<Symbol>.Empty
+
+    internal func TryGetSubmissionVariable(local: LocalSymbol, [NotNullWhen(true)] out variable: SubmissionVariableSymbol?) -> bool {
+        if !IsSubmission {
+            variable = null
+            return false
+        }
+
+        return SubmissionState.TryGetVariable(local, out variable)
+    }
+
+    internal val SubmissionVariableCount: int => SubmissionState.VariableCount
+
+    internal func IsPreviousSubmissionAssembly(assembly: AssemblySymbol?) -> bool =>
+        IsSubmission && SubmissionState.IsPreviousAssembly(assembly)
+
+    val SubmissionServices.Previous: SubmissionCompilationState? =>
+        ScriptCompilationInfo?.PreviousScriptCompilation?.SubmissionState
+
+    val SubmissionServices.PreviousReference: MetadataReference? =>
+        ScriptCompilationInfo?.PreviousScriptCompilationReference
+
+    func SubmissionServices.ResolveReference(reference: MetadataReference) -> AssemblySymbol? =>
+        GetAssemblyOrModuleSymbol(reference) as AssemblySymbol
+
+    func SubmissionServices.GetDeclarations() -> IEnumerable<Symbol> {
+        for tree in SyntaxTrees {
+            for declaration in GetSemanticModel(tree).GetSubmissionDeclarations() {
+                yield declaration
+            }
+        }
+    }
+}

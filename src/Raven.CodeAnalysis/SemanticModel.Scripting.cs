@@ -10,7 +10,7 @@ internal interface SubmissionDeclarationServices
     void EnsureSourceDeclarationsComplete();
     void DeclareFunctions(CompilationUnitSyntax root);
     void BindProgram(CompilationUnitSyntax root);
-    IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(CompilationUnitSyntax root);
+    IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(FileScopeInfo scope);
     FileScopeInfo GetFileScope(CompilationUnitSyntax root);
     Symbol? GetDeclaredSymbol(SyntaxNode node);
 }
@@ -34,8 +34,9 @@ public partial class SemanticModel
         services.DeclareFunctions(root);
         services.BindProgram(root);
 
+        var scope = services.GetFileScope(root);
         var declarations = ImmutableArray.CreateBuilder<Symbol>();
-        foreach (var global in services.GetBindableGlobals(root))
+        foreach (var global in services.GetBindableGlobals(scope))
         {
             if (global.Statement is not LocalDeclarationStatementSyntax local)
                 continue;
@@ -45,7 +46,7 @@ public partial class SemanticModel
                     declarations.Add(variable);
         }
 
-        foreach (var global in services.GetFileScope(root).Functions)
+        foreach (var global in scope.Functions)
             if (services.GetDeclaredSymbol(global.Statement) is MethodSymbol method)
                 declarations.Add(method);
 
@@ -58,8 +59,8 @@ public partial class SemanticModel
         public void EnsureSourceDeclarationsComplete() => model.Compilation.EnsureSourceDeclarationsComplete();
         public void DeclareFunctions(CompilationUnitSyntax root) => model.EnsureTopLevelFunctionDeclarations(root);
         public void BindProgram(CompilationUnitSyntax root) => model.EnsureTopLevelCompilationUnitBound(root);
-        public IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(CompilationUnitSyntax root)
-            => model.Compilation.GetBindableGlobalStatements(root);
+        public IReadOnlyList<GlobalStatementSyntax> GetBindableGlobals(FileScopeInfo scope)
+            => model.Compilation.GetBindableGlobalStatements(scope);
         public FileScopeInfo GetFileScope(CompilationUnitSyntax root) => model.Compilation.GetFileScopeInfo(root);
         public Symbol? GetDeclaredSymbol(SyntaxNode node) => model.GetDeclaredSymbol(node);
     }

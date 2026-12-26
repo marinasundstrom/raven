@@ -352,6 +352,19 @@ binder for the compilation unit, its executable statements and its functions.
 This lets reentrant symbol queries reuse the same scope. Script submissions
 place declarations from previous submissions in a separate parent scope.
 
+### Script submission state
+
+Each script compilation publishes its submission state on demand. The semantic
+model binds the program before collecting top-level variables and functions
+from the same file scope. A later submission inherits visible variables with
+their original symbol identity and storage slots. New variables receive slots
+starting at the previous submission's variable count. A declaration that shadows
+a name changes which variable is visible without reusing the earlier slot.
+
+When a submission references an emitted predecessor, method lookup resolves
+the corresponding overload in the referenced assembly. Ordinary compilations
+skip submission declaration binding.
+
 ## Diagnostics
 
 `SemanticModel.GetDiagnostics` consolidates binder diagnostics, deduplicates

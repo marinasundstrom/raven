@@ -1,12 +1,52 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Scripting;
+using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
 public partial class Compilation : SubmissionServices
 {
+    private SubmissionCompilationState? _submissionState;
+
+    internal SubmissionCompilationState SubmissionState
+    {
+        get
+        {
+            if (Volatile.Read(ref _submissionState) is { } current)
+                return current;
+
+            var created = new SubmissionCompilationState(this);
+            return Interlocked.CompareExchange(ref _submissionState, created, null) ?? created;
+        }
+    }
+
+    internal ImmutableArray<Symbol> GetPreviousSubmissionDeclarations()
+        => IsSubmission ? SubmissionState.GetPreviousDeclarations() : ImmutableArray<Symbol>.Empty;
+
+    internal bool TryGetSubmissionVariable(LocalSymbol local, [NotNullWhen(true)] out SubmissionVariableSymbol? variable)
+    {
+        if (!IsSubmission)
+        {
+            variable = null;
+            return false;
+        }
+
+        return SubmissionState.TryGetVariable(local, out variable);
+    }
+
+    internal int SubmissionVariableCount
+        => SubmissionState.VariableCount;
+
+    internal bool IsPreviousSubmissionAssembly(AssemblySymbol? assembly)
+    {
+        return IsSubmission && SubmissionState.IsPreviousAssembly(assembly);
+    }
+
     SubmissionCompilationState? SubmissionServices.Previous => ScriptCompilationInfo?.PreviousScriptCompilation?.SubmissionState;
 
     MetadataReference? SubmissionServices.PreviousReference => ScriptCompilationInfo?.PreviousScriptCompilationReference;

@@ -9,7 +9,6 @@ using System.Threading;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Metadata;
-using Raven.CodeAnalysis.Scripting;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Targets;
@@ -49,7 +48,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private CompilationSymbolLookup? _symbolLookup;
     private SourceDeclarationIndex? _sourceDeclarationIndex;
     private ImmutableArray<Diagnostic> _generatorDiagnostics = ImmutableArray<Diagnostic>.Empty;
-    private SubmissionCompilationState? _submissionState;
     private int _runtimeSupportsAsyncMethods = -1;
 
     internal bool IsSourceNamespaceLookupDeclarationCompletionSuppressed =>
@@ -165,11 +163,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     /// Gets whether this compilation represents a script submission.
     /// </summary>
     public bool IsSubmission => ScriptCompilationInfo is not null;
-
-    internal SubmissionCompilationState SubmissionState
-        => LazyInitializer.EnsureInitialized(
-            ref _submissionState,
-            () => new SubmissionCompilationState(this));
 
     public PerformanceInstrumentation PerformanceInstrumentation => Options.PerformanceInstrumentation;
 
@@ -444,28 +437,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
         if (scriptCompilationInfo.PreviousScriptCompilation is { IsSubmission: false })
             throw new ArgumentException("The previous compilation must be a script submission.", nameof(scriptCompilationInfo));
-    }
-
-    internal ImmutableArray<Symbol> GetPreviousSubmissionDeclarations()
-        => IsSubmission ? SubmissionState.GetPreviousDeclarations() : ImmutableArray<Symbol>.Empty;
-
-    internal bool TryGetSubmissionVariable(LocalSymbol local, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SubmissionVariableSymbol? variable)
-    {
-        if (!IsSubmission)
-        {
-            variable = null;
-            return false;
-        }
-
-        return SubmissionState.TryGetVariable(local, out variable);
-    }
-
-    internal int SubmissionVariableCount
-        => SubmissionState.VariableCount;
-
-    internal bool IsPreviousSubmissionAssembly(AssemblySymbol? assembly)
-    {
-        return IsSubmission && SubmissionState.IsPreviousAssembly(assembly);
     }
 
     public MetadataReference ToMetadataReference() => new CompilationReference(this);
