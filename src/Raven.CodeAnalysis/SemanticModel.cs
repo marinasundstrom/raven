@@ -414,19 +414,7 @@ public partial class SemanticModel : MacroLoweringServices
             }
 
             phaseStart = Stopwatch.GetTimestamp();
-            foreach (var binderState in EnumerateDiagnosticBinders())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                // Declaration and import-scope binders own diagnostics produced
-                // while deriving the scope itself. Keep those immutable syntax facts
-                // intact; the rebind below is for executable/body binders.
-                if (ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binderState))
-                    continue;
-
-                binderState.Diagnostics.ClearDiagnostics(root.Span);
-            }
-
-            ClearCachedBoundNodes(root.Span);
+            ClearExecutableDiagnostics(root.Span, cancellationToken);
             diagnosticInstrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart);
 
             phaseStart = Stopwatch.GetTimestamp();
@@ -444,7 +432,7 @@ public partial class SemanticModel : MacroLoweringServices
             diagnosticInstrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart);
 
             phaseStart = Stopwatch.GetTimestamp();
-            var rootDiagnostics = CollectAllBinderDiagnostics(cancellationToken);
+            var rootDiagnostics = EnumerateBinderDiagnostics(cancellationToken).ToImmutableArray();
             StoreBoundDiagnostics(root, rootDiagnostics);
             diagnosticsBuilder.AddRange(rootDiagnostics);
             diagnosticInstrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart);
@@ -1329,8 +1317,7 @@ public partial class SemanticModel : MacroLoweringServices
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                ClearCachedBinderDiagnostics(owner.Span);
-                ClearCachedBoundNodes(owner.Span);
+                ClearExecutableDiagnostics(owner.Span, cancellationToken);
 
                 var ownerBinder = ReferenceEquals(owner, root)
                     ? rootBinder
@@ -1401,19 +1388,6 @@ public partial class SemanticModel : MacroLoweringServices
                         ContainsOrTouchesInsertion(candidate.Span, changedSpan));
                 }
             }
-
-            void ClearCachedBinderDiagnostics(Text.TextSpan span)
-            {
-                foreach (var binderState in EnumerateDiagnosticBinders())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    if (ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binderState))
-                        continue;
-
-                    binderState.Diagnostics.ClearDiagnostics(span);
-                }
-            }
         }
 
         bool TryCollectOwnerScopedDiagnosticsForAllOwners(
@@ -1439,8 +1413,7 @@ public partial class SemanticModel : MacroLoweringServices
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                ClearCachedBinderDiagnostics(owner.Span);
-                ClearCachedBoundNodes(owner.Span);
+                ClearExecutableDiagnostics(owner.Span, cancellationToken);
             }
 
             diagnosticInstrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart);
@@ -1476,126 +1449,13 @@ public partial class SemanticModel : MacroLoweringServices
             diagnosticInstrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart);
 
             phaseStart = Stopwatch.GetTimestamp();
-            var collectedOwnerDiagnostics = CollectBinderDiagnosticsForOwners(ownersToBind, cancellationToken);
-            foreach (var owner in outerOwners)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (!TryGetCachedBoundDiagnostics(owner, out var ownerDiagnostics))
-                {
-                    ownerDiagnostics = collectedOwnerDiagnostics.TryGetValue(owner, out var collectedDiagnostics)
-                        ? collectedDiagnostics
-                        : ImmutableArray<Diagnostic>.Empty;
-                    StoreBoundDiagnostics(owner, ownerDiagnostics);
-                }
-
-                diagnosticsBuilder.AddRange(ownerDiagnostics);
-            }
-
+            AppendOwnerDiagnostics(outerOwners, ownersToBind, diagnosticsBuilder, cancellationToken);
             diagnosticInstrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart);
 
             diagnosticsBuilder.AddRange(rootBinder.Diagnostics.AsEnumerable()
                 .Where(diagnostic => ReferenceEquals(diagnostic.Location.SourceTree, SyntaxTree) &&
                                      !allOwners.Any(owner => owner.Span.IntersectsWith(diagnostic.Location.SourceSpan))));
             return true;
-
-            void ClearCachedBinderDiagnostics(Text.TextSpan span)
-            {
-                foreach (var binderState in EnumerateDiagnosticBinders())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    if (ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binderState))
-                        continue;
-
-                    binderState.Diagnostics.ClearDiagnostics(span);
-                }
-            }
-        }
-
-        IEnumerable<Binder> EnumerateDiagnosticBinders()
-        {
-            // A top-level executable binder replaces its compilation-unit scope in
-            // the syntax cache. That scope still owns declaration diagnostics.
-            var seen = new HashSet<Binder>(ReferenceEqualityComparer.Instance);
-            foreach (var cachedBinder in _binderCache.Values)
-            {
-                for (var current = cachedBinder; current is not null && seen.Add(current); current = current.ParentBinder)
-                    yield return current;
-            }
-        }
-
-        ImmutableArray<Diagnostic> CollectAllBinderDiagnostics(CancellationToken cancellationToken)
-        {
-            var builder = ImmutableArray.CreateBuilder<Diagnostic>();
-            foreach (var binderState in EnumerateDiagnosticBinders())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                builder.AddRange(binderState.Diagnostics.AsEnumerable());
-            }
-
-            return builder.ToImmutable();
-        }
-
-        ImmutableArray<Diagnostic> CollectBinderDiagnosticsForOwner(
-            SyntaxNode owner,
-            CancellationToken cancellationToken)
-        {
-            var diagnosticsByOwner = CollectBinderDiagnosticsForOwners([owner], cancellationToken);
-            return diagnosticsByOwner.TryGetValue(owner, out var diagnostics)
-                ? diagnostics
-                : ImmutableArray<Diagnostic>.Empty;
-        }
-
-        Dictionary<SyntaxNode, ImmutableArray<Diagnostic>> CollectBinderDiagnosticsForOwners(
-            IReadOnlyCollection<SyntaxNode> owners,
-            CancellationToken cancellationToken)
-        {
-            var builders = new Dictionary<SyntaxNode, ImmutableArray<Diagnostic>.Builder>(ReferenceEqualityComparer.Instance);
-            foreach (var owner in owners)
-                builders[owner] = ImmutableArray.CreateBuilder<Diagnostic>();
-
-            if (builders.Count == 0)
-                return new Dictionary<SyntaxNode, ImmutableArray<Diagnostic>>(ReferenceEqualityComparer.Instance);
-
-            foreach (var binderState in EnumerateDiagnosticBinders())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                foreach (var diagnostic in binderState.Diagnostics.AsEnumerable())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    foreach (var owner in owners)
-                    {
-                        if (BelongsToOwner(diagnostic, owner))
-                        {
-                            builders[owner].Add(diagnostic);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            var result = new Dictionary<SyntaxNode, ImmutableArray<Diagnostic>>(ReferenceEqualityComparer.Instance);
-            foreach (var (owner, builder) in builders)
-                result[owner] = builder.ToImmutable();
-
-            return result;
-        }
-
-        void ClearCachedBoundNodes(Text.TextSpan span)
-        {
-            var seen = new HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance);
-            var nodes = _boundNodes.SourceNodes
-                .Where(node =>
-                    seen.Add(node) &&
-                    ReferenceEquals(node.SyntaxTree, SyntaxTree) &&
-                    node.Span.IntersectsWith(span))
-                .ToArray();
-
-            foreach (var node in nodes)
-                RemoveCachedBoundNode(node);
-
-            ClearBoundDiagnostics(span);
         }
 
         Binder GetRootBinderForCompleteDiagnostics(SyntaxNode root)
@@ -1657,10 +1517,6 @@ public partial class SemanticModel : MacroLoweringServices
             return expanded.ToArray();
         }
 
-        static bool BelongsToOwner(Diagnostic diagnostic, SyntaxNode owner)
-            => ReferenceEquals(diagnostic.Location.SourceTree, owner.SyntaxTree) &&
-               owner.Span.IntersectsWith(diagnostic.Location.SourceSpan);
-
         static bool ContainsOrTouchesInsertion(Text.TextSpan container, Text.TextSpan span)
         {
             if (span.Length == 0)
@@ -1691,15 +1547,6 @@ public partial class SemanticModel : MacroLoweringServices
             }
         }
     }
-
-    private static bool ShouldPreserveBinderDiagnosticsDuringExecutableRebind(Binder binderState)
-        => binderState is TypeMemberBinder
-            or TypeDeclarationBinder
-            or FunctionBinder
-            or MacroBinder
-            or ImportBinder
-            or CompilationUnitBinder
-            or NamespaceBinder;
 
     private static SyntaxNode? TryGetMacroTarget(AttributeSyntax attributeSyntax)
         => attributeSyntax.Parent?.Parent switch

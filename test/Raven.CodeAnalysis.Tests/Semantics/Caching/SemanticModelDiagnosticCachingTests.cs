@@ -95,6 +95,45 @@ func Accept(handler: RequestContext -> Task<string>) -> unit { }
             Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DocumentDiagnostics_CacheEmptyAndFailingSiblingBodiesSeparately(bool queryFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Example {
+                func First() -> int => MissingFirst()
+                func Clean() -> int => 42
+                func Last() -> int => MissingLast()
+            }
+            """);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        if (queryFirst)
+            _ = model.GetTypeInfo(methods[1].ExpressionBody!.Expression);
+
+        var diagnostics = model.GetDocumentDiagnostics();
+        Assert.Equal(2, diagnostics.Count(d => d.Id == "RAV0103"));
+        foreach (var method in methods)
+        {
+            Assert.True(model.TryGetCachedBoundDiagnostics(method, out var cached));
+            if (method.Identifier.ValueText == "Clean")
+            {
+                Assert.Empty(cached);
+                continue;
+            }
+
+            var missing = Assert.Single(cached.Where(d => d.Id == "RAV0103"));
+            Assert.Same(tree, missing.Location.SourceTree);
+            Assert.True(method.Span.IntersectsWith(missing.Location.SourceSpan));
+        }
+
+        var restored = new SemanticModel(compilation, tree).GetDocumentDiagnostics();
+        Assert.Equal(diagnostics.Select(d => d.Location.SourceSpan).OrderBy(span => span.Start),
+            restored.Select(d => d.Location.SourceSpan).OrderBy(span => span.Start));
+    }
+
     [Fact]
     public void GetDocumentDiagnostics_StoresBinderDiagnosticsUnderExecutableOwner()
     {

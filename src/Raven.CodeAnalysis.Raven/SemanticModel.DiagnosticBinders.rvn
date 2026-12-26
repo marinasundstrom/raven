@@ -1,0 +1,121 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private readonly field _binderCache = ConcurrentDictionary<SyntaxNode, Binder>()
+
+    private func EnumerateDiagnosticBinders() -> IEnumerable<Binder> {
+        // A top-level executable binder can replace the compilation-unit binder in
+        // the cache. Its parent still owns declaration diagnostics.
+        let seen = HashSet<Binder>(ReferenceEqualityComparer.Instance)
+        for binder in _binderCache.Values {
+            var current: Binder? = binder
+            while let scope: Binder = current {
+                if !seen.Add(scope) {
+                    break
+                }
+
+                yield scope
+                current = scope.ParentBinder
+            }
+        }
+    }
+
+    private func EnumerateBinderDiagnostics(cancellationToken: CancellationToken) -> IEnumerable<Diagnostic> {
+        for binder in EnumerateDiagnosticBinders() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if binder.Diagnostics.IsEmpty {
+                continue
+            }
+
+            for diagnostic in binder.Diagnostics.AsEnumerable() {
+                cancellationToken.ThrowIfCancellationRequested()
+                yield diagnostic
+            }
+        }
+    }
+
+    private func CollectBinderDiagnosticsForOwner(owner: SyntaxNode,
+        cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic> {
+        var builder: ImmutableArray<Diagnostic>.Builder? = null
+        for diagnostic in EnumerateBinderDiagnostics(cancellationToken) {
+            if BelongsToOwner(diagnostic, owner) {
+                builder ??= ImmutableArray.CreateBuilder<Diagnostic>()
+                builder?.Add(diagnostic)
+            }
+        }
+
+        return builder?.ToImmutable() ?? ImmutableArray<Diagnostic>.Empty
+    }
+
+    private func AppendOwnerDiagnostics(outerOwners: SyntaxNode[], ownersToBind: SyntaxNode[],
+        diagnostics: ImmutableArray<Diagnostic>.Builder, cancellationToken: CancellationToken) {
+        let groups = Dictionary<SyntaxNode, ImmutableArray<Diagnostic>.Builder>(ReferenceEqualityComparer.Instance)
+        if ownersToBind.Length > 0 {
+            for diagnostic in EnumerateBinderDiagnostics(cancellationToken) {
+                for owner in ownersToBind {
+                    if !BelongsToOwner(diagnostic, owner) {
+                        continue
+                    }
+
+                    if !groups.TryGetValue(owner, out var group) {
+                        group = ImmutableArray.CreateBuilder<Diagnostic>()
+                        groups.Add(owner, group)
+                    }
+
+                    group.Add(diagnostic)
+                    break
+                }
+            }
+        }
+
+        for owner in outerOwners {
+            cancellationToken.ThrowIfCancellationRequested()
+            if !TryGetCachedBoundDiagnostics(owner, out var cached) {
+                // A checked owner with no diagnostics is still a cache hit.
+                cached = if groups.TryGetValue(owner, out let group) then group.ToImmutable() else ImmutableArray<Diagnostic>.Empty
+                StoreBoundDiagnostics(owner, cached)
+            }
+
+            diagnostics.AddRange(cached)
+        }
+    }
+
+    private static func BelongsToOwner(diagnostic: Diagnostic, owner: SyntaxNode) -> bool =>
+        object.ReferenceEquals(diagnostic.Location.SourceTree, owner.SyntaxTree) &&
+            owner.Span.IntersectsWith(diagnostic.Location.SourceSpan)
+
+    private func ClearExecutableDiagnostics(span: TextSpan, cancellationToken: CancellationToken) {
+        for binder in EnumerateDiagnosticBinders() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if !ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binder) && !binder.Diagnostics.IsEmpty {
+                binder.Diagnostics.ClearDiagnostics(span)
+            }
+        }
+
+        // Ordinary and contextual caches can contain the same syntax node.
+        let nodes = HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance)
+        for node in _boundNodes.SourceNodes {
+            if object.ReferenceEquals(node.SyntaxTree, SyntaxTree) && node.Span.IntersectsWith(span) {
+                nodes.Add(node)
+            }
+        }
+
+        for node in nodes {
+            RemoveCachedBoundNode(node)
+        }
+
+        ClearBoundDiagnostics(span)
+    }
+
+    private static func ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binder: Binder) -> bool =>
+        binder is TypeMemberBinder or TypeDeclarationBinder or FunctionBinder or MacroBinder or
+            ImportBinder or CompilationUnitBinder or NamespaceBinder
+}

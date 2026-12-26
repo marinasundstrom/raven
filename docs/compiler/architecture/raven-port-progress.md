@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port executable diagnostic collection and cache clearing (2026-12-26)
+
+Both sources now walk binder parents once per traversal and share one routine
+for clearing executable diagnostics while retaining declaration diagnostics.
+Allocate diagnostic builders only for owners with diagnostics. Cache empty
+results too. Two shared regression cases check a clean method between two
+failing siblings, including after a semantic query.
+
+On .NET 11 the C# compiler and the hybrid passed the same 295 focused tests
+and 7,494 parity tests. ILVerify passed. The hybrid ran Raven diagnostic
+coordination, binder traversal, grouping and cache operations against C#
+cache storage and body binding. This slice did not exercise neoCLR.
+
 ## Port semantic diagnostic queries and document reuse (2026-12-26)
 
 Separated diagnostic collection and cache publication from the remaining
