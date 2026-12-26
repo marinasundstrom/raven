@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed positional records declaring duplicate storage when the derived
+  record is compiled before its base in another source file.
+
 - Fixed portable record copying when the base type also declares a constructor
   taking the same type by reference. Only an accessible by-value copy
   constructor participates in base initialization.

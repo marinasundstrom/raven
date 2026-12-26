@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile inherited positional storage across source files (2026-12-26)
+
+Integrated `d86cce7c2` in both compiler sources. Before the fix, putting
+Measured first made it declare Station again. Both file orders now preserve
+Reading as the declaring type. A three-file regression checks that each
+level owns just its own backing field and receives the correct value when
+the most derived file appears first.
+
+On .NET 11 the C# and IL-verified Raven hybrid runs matched 209 focused and
+7,525 parity cases by name. Fourteen methods were routed through Raven,
+including primary constructor registration and record member synthesis.
+The host supplies semantic model lookup, base header binding and .NET
+emission. These runs did not execute native neoCLR.
+
 ## Reconcile imported record copy constructors (2026-12-26)
 
 Integrated main `9a8d9fa13` and port `6085a77d2`. Both source trees reuse

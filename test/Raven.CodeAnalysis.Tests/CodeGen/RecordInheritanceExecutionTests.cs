@@ -5,6 +5,59 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class RecordInheritanceExecutionTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNet_PositionalRecordInAnotherFileReusesInheritedStorage(bool derivedFirst)
+    {
+        var parent = SyntaxTree.ParseText("public open record Reading(Station: int)", path: "Reading.rvn");
+        var child = SyntaxTree.ParseText("public record Measured(Station: int, Value: int) : Reading(Station)", path: "Measured.rvn");
+        var compilation = Compilation.Create("SplitRecords", derivedFirst ? [child, parent] : [parent, child],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var measured = loaded.Assembly.GetType("Measured")!;
+        var station = measured.GetProperty("Station")!;
+        Assert.Equal(measured.BaseType, station.DeclaringType);
+        var fields = measured.GetFields(System.Reflection.BindingFlags.DeclaredOnly |
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.Single(fields);
+        var sample = Activator.CreateInstance(measured, 3, 17);
+        Assert.Equal(3, station.GetValue(sample));
+        Assert.Equal(17, measured.GetProperty("Value")!.GetValue(sample));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DerivedFirstRecordReusesStorageThroughIntermediateFile()
+    {
+        var root = SyntaxTree.ParseText("public open record Reading(Station: int)", path: "Reading.rvn");
+        var middle = SyntaxTree.ParseText("public open record Sample(Station: int, Time: int) : Reading(Station)", path: "Sample.rvn");
+        var leaf = SyntaxTree.ParseText("""
+            public record Measured(Station: int, Time: int, Value: int) : Sample(Station, Time)
+            """, path: "Measured.rvn");
+        var compilation = Compilation.Create("ThreeRecords", [leaf, middle, root],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var measured = loaded.Assembly.GetType("Measured")!;
+        var sample = measured.BaseType!;
+        var instance = Activator.CreateInstance(measured, 3, 5, 17);
+        foreach (var (name, owner, value) in new[] { ("Station", sample.BaseType!, 3), ("Time", sample, 5), ("Value", measured, 17) })
+        {
+            var property = measured.GetProperty(name)!;
+            Assert.Equal(owner, property.DeclaringType);
+            Assert.Equal(value, property.GetValue(instance));
+            Assert.Single(owner.GetFields(System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+        }
+    }
+
     [Fact, Trait("Target", "DotNet")]
     public void RecordSynthesis_DotNetCloneSkipsByRefConstructor()
     {

@@ -253,6 +253,13 @@ document's member signatures before synthesizing default constructors. Completio
 uses a fresh snapshot of the models, creates all declaration binders, then
 completes sealed hierarchies. Only then can queued document requests proceed.
 
+When a positional record is declared before its source base, the base may
+still have only a type shell. Before creating properties, the derived record
+asks the base's declaring model to bind its header and register its primary
+constructor if missing. Each intervening record follows the same rule.
+This lets positional parameters reuse inherited properties without allocating
+another backing field. The declaring model for each file owns its constructor.
+
 After member signatures are available, default constructor synthesis combines
 instance constructor declarations across partial types. Static constructors do
 not suppress an instance default. The pass looks only at already-declared
