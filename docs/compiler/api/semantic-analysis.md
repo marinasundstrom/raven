@@ -1216,6 +1216,16 @@ The rule is shared by .NET and neoCLR binding; no runtime-specific encoding is
 involved.
 
 
+### Statement ranges and control flow
+
+`AnalyzeControlFlow(firstStatement, lastStatement)` selects an inclusive
+range in one statement block or block expression. Earlier statements in
+that block determine whether execution can reach the start of the range.
+Returns and unreachable statements outside the range are excluded.
+Statements after the last selected statement cannot change
+`EndPointIsReachable`. A reversed range or endpoints in different blocks
+produce an unsuccessful analysis.
+
 ### Local function declarations and control flow
 
 `AnalyzeControlFlow` does not treat a local function declaration as an executable

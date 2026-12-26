@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class ControlFlowWalker {
+    internal func AnalyzeRange(first: StatementSyntax, last: StatementSyntax) {
+        let statements = first.Parent match {
+            BlockStatementSyntax block => block.Statements
+            BlockSyntax expression => expression.Statements
+            _ => throw ArgumentException("Expected a statement range in a block.")
+        }
+
+        // The prefix determines reachability, but its transfers belong outside the range.
+        var reachable = true
+        for statement in statements {
+            if statement.Position == first.Position {
+                _returnStatements.Clear()
+                _entryPoints.Clear()
+                _exitPoints.Clear()
+                _startPointIsReachable = reachable
+            }
+
+            if !reachable && statement is LabeledStatementSyntax label && _region is ControlFlowRegion region &&
+                _semanticModel.HasExternalGotoToLabel(label, region) {
+                reachable = true
+            }
+
+            reachable = AnalyzeStatement(statement, reachable)
+            if statement.Position == last.Position {
+                break
+            }
+        }
+
+        _endPointIsReachable = reachable
+    }
+}

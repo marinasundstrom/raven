@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `AnalyzeControlFlow(firstStatement, lastStatement)` walking past the
+  selected range in statement blocks and stopping too early in block
+  expressions. A preceding return now makes the range start unreachable.
+
 - Fixed async method lookup associating an overload with a sibling's state
   machine when their names and parameter counts matched.
 

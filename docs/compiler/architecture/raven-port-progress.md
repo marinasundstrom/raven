@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port control-flow queries and analyze the selected statement range (2026-12-26)
+
+The two-statement overload previously walked the entire statement block
+or only the first statement of a block expression. Both implementations
+now use the prefix to establish reachability and stop at the selected end.
+Region membership walks ancestors on demand, avoiding a recursive hash
+set of every descendant for each new region.
+
+The .NET 11 baseline passed 123 cases. Four new range cases failed before
+the fix. C# and the IL-verified hybrid passed identical sets of 127 focused
+and 7,494 parity cases. The hybrid ran Raven queries, label lookup, range
+traversal, validation and membership with C# statement analysis and result
+objects. The remaining walker logic still needs translation. These runs
+include neoCLR fault contracts without native neoCLR execution.
+
 ## Port async declaration lowering and keep overloads distinct (2026-12-26)
 
 When an async overload with an await was lowered first, a sibling without

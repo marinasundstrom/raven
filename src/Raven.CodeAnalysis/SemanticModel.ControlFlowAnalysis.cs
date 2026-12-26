@@ -29,29 +29,14 @@ public partial class SemanticModel
 
         using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
 
-        if (!IsValidControlFlowRegion(firstStatement, lastStatement))
+        if (!ControlFlowRegion.IsValidRange(firstStatement, lastStatement))
             return new ControlFlowAnalysis { Succeeded = false };
 
         var region = new ControlFlowRegion(firstStatement, lastStatement);
-        EnsureControlFlowBindingReady(region.EnclosingBlock ?? firstStatement);
-        return AnalyzeControlFlowInternal(region, region.EnclosingBlock ?? firstStatement);
-    }
-
-    private static bool IsValidControlFlowRegion(StatementSyntax firstStatement, StatementSyntax lastStatement)
-    {
-        if (!ReferenceEquals(firstStatement.Parent, lastStatement.Parent))
-            return false;
-
-        SyntaxList<StatementSyntax> statements = firstStatement.Parent switch
-        {
-            BlockStatementSyntax block => block.Statements,
-            BlockSyntax blockExpression => blockExpression.Statements,
-            _ => default
-        };
-
-        var startIndex = statements.IndexOf(firstStatement);
-        var endIndex = statements.IndexOf(lastStatement);
-        return startIndex >= 0 && endIndex >= startIndex;
+        EnsureControlFlowBindingReady(firstStatement.Parent!);
+        var walker = new ControlFlowWalker(this, region);
+        walker.AnalyzeRange(firstStatement, lastStatement);
+        return walker.ToResult();
     }
 
     internal ControlFlowAnalysis AnalyzeControlFlowInternal(ControlFlowRegion region, StatementSyntax statement, bool analyzeJumpPoints = true)
@@ -91,63 +76,49 @@ public partial class SemanticModel
 
 public sealed class ControlFlowRegion
 {
-    public StatementSyntax? FirstStatement { get; }
-    public StatementSyntax? LastStatement { get; }
-    public BlockStatementSyntax? EnclosingBlock { get; }
+    public StatementSyntax FirstStatement { get; }
+    public StatementSyntax LastStatement { get; }
+    public BlockStatementSyntax? EnclosingBlock => FirstStatement.Parent as BlockStatementSyntax;
 
-    private readonly HashSet<SyntaxNode> _containedNodes = new();
-
-    // For a single statement region
     public ControlFlowRegion(StatementSyntax singleStatement)
     {
         FirstStatement = LastStatement = singleStatement;
-        EnclosingBlock = singleStatement.Parent as BlockStatementSyntax;
-
-        CollectContainedNodes(singleStatement);
     }
 
-    // For a span of statements within the same block
     public ControlFlowRegion(StatementSyntax first, StatementSyntax last)
     {
-        if (first.Parent != last.Parent)
-            throw new ArgumentException("Region must be a contiguous set of statements in the same block.");
+        if (!IsValidRange(first, last))
+            throw new ArgumentException("Region statements must occur in source order in the same block.");
 
         FirstStatement = first;
         LastStatement = last;
-        EnclosingBlock = first.Parent as BlockStatementSyntax;
-
-        SyntaxList<StatementSyntax> statements = first.Parent switch
-        {
-            BlockStatementSyntax block => block.Statements,
-            BlockSyntax blockExpr => blockExpr.Statements,
-            _ => throw new ArgumentException("Region must be a contiguous set of statements in the same block.")
-        };
-
-        var startIndex = statements.IndexOf(first);
-        var endIndex = statements.IndexOf(last);
-        if (startIndex < 0 || endIndex < startIndex)
-            throw new ArgumentException("Region statements must occur in source order in the same block.");
-
-        var found = false;
-        foreach (var stmt in statements)
-        {
-            if (stmt == first) found = true;
-            if (found)
-            {
-                CollectContainedNodes(stmt);
-                if (stmt == last) break;
-            }
-        }
     }
 
-    private void CollectContainedNodes(SyntaxNode node)
+    internal static bool IsValidRange(StatementSyntax first, StatementSyntax last) =>
+        first.Parent is BlockStatementSyntax or BlockSyntax &&
+        ReferenceEquals(first.Parent, last.Parent) && first.Position <= last.Position;
+
+    // Walk only the ancestors of a queried node. Most regions never need a membership test.
+    public bool Contains(SyntaxNode node) => ContainsNode(FirstStatement, LastStatement, node);
+
+    private static bool ContainsNode(StatementSyntax first, StatementSyntax last, SyntaxNode node)
     {
-        _containedNodes.Add(node);
-        foreach (var child in node.ChildNodes())
-            CollectContainedNodes(child);
-    }
+        var parent = first.Parent;
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (!ReferenceEquals(current.Parent, parent))
+                continue;
 
-    public bool Contains(SyntaxNode node) => _containedNodes.Contains(node);
+            if (ReferenceEquals(first, last))
+                return ReferenceEquals(current, first) ||
+                    current.Position == first.Position && current.Equals(first);
+
+            return current is StatementSyntax &&
+                current.Position >= first.Position && current.Position <= last.Position;
+        }
+
+        return false;
+    }
 }
 
 internal sealed partial class ControlFlowWalker : SyntaxWalker
@@ -159,6 +130,7 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
     private readonly List<StatementSyntax> _unreachableStatements = new();
     private readonly List<SyntaxNode> _entryPoints = new();
     private readonly List<SyntaxNode> _exitPoints = new();
+    private bool _startPointIsReachable = true;
     private bool _endPointIsReachable = true;
     private readonly Stack<LoopContext> _loopContexts = new();
 
@@ -177,6 +149,39 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
     public void Analyze(BlockSyntax block)
     {
         _endPointIsReachable = AnalyzeBlockStatements(block.Statements, isReachable: true);
+    }
+
+    internal void AnalyzeRange(StatementSyntax first, StatementSyntax last)
+    {
+        var statements = first.Parent switch
+        {
+            BlockStatementSyntax block => block.Statements,
+            BlockSyntax expression => expression.Statements,
+            _ => throw new ArgumentException("Expected a statement range in a block.")
+        };
+
+        // The prefix determines reachability, but its transfers belong outside the range.
+        var reachable = true;
+        foreach (var statement in statements)
+        {
+            if (statement.Position == first.Position)
+            {
+                _returnStatements.Clear();
+                _entryPoints.Clear();
+                _exitPoints.Clear();
+                _startPointIsReachable = reachable;
+            }
+
+            if (!reachable && statement is LabeledStatementSyntax label && _region is not null &&
+                _semanticModel.HasExternalGotoToLabel(label, _region))
+                reachable = true;
+
+            reachable = AnalyzeStatement(statement, reachable);
+            if (statement.Position == last.Position)
+                break;
+        }
+
+        _endPointIsReachable = reachable;
     }
 
     private bool AnalyzeStatement(StatementSyntax statement, bool isReachable)
@@ -580,8 +585,8 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
 
             if (target is not null)
             {
-                var gotoInsideRegion = _region.Contains(node) || IsWithinRegionBounds(node);
-                var targetInsideRegion = _region.Contains(target) || IsWithinRegionBounds(target);
+                var gotoInsideRegion = _region.Contains(node);
+                var targetInsideRegion = _region.Contains(target);
 
                 if (gotoInsideRegion && !targetInsideRegion)
                 {
@@ -613,29 +618,11 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
         base.VisitLabeledStatement(node);
     }
 
-    private bool IsWithinRegionBounds(SyntaxNode node)
-    {
-        if (_region is null)
-            return false;
-
-        var first = _region.FirstStatement;
-        var last = _region.LastStatement;
-
-        if (first is null || last is null)
-            return false;
-
-        var start = first.Span.Start;
-        var end = last.Span.End;
-
-        var span = node.Span;
-        return span.Start >= start && span.Start < end && span.End <= end;
-    }
-
     public ControlFlowAnalysis ToResult()
     {
         return new ControlFlowAnalysis
         {
-            StartPointIsReachable = true,
+            StartPointIsReachable = _startPointIsReachable,
             EndPointIsReachable = _endPointIsReachable,
             ReturnStatements = _returnStatements.ToImmutableArray(),
             EntryPoints = _entryPoints.ToImmutableArray(),
@@ -647,7 +634,7 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
 
     private void MarkUnreachable(StatementSyntax statement)
     {
-        if (_region is not null && !_region.Contains(statement) && !IsWithinRegionBounds(statement))
+        if (_region is not null && !_region.Contains(statement))
             return;
 
         if (!_unreachableStatements.Contains(statement))
