@@ -3,6 +3,10 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation
 {
     internal INamedTypeSymbol? InterpolationWriter => _target.RuntimeContract.InterpolationWriter(this);
+    internal bool IsInterpolationTarget(ITypeSymbol? type, RefKind refKind = RefKind.None) =>
+        (refKind == RefKind.None && IsInterpolationCapture(type)) ||
+        (refKind is RefKind.None or RefKind.Ref or RefKind.In && IsInterpolationHandler(type));
+    internal bool IsInterpolationHandler(ITypeSymbol? type) => _target.RuntimeContract.IsInterpolationHandler(type);
     internal bool IsInterpolationCapture(ITypeSymbol? target) => _target.RuntimeContract.IsInterpolationCapture(target);
     internal bool SupportsFunctionTypeMethods => _target.RuntimeContract.SupportsFunctionTypeMethods;
     internal bool SupportsFunctionReturnTypeProjection => _target.RuntimeContract.SupportsFunctionReturnTypeProjection;

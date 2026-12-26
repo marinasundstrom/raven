@@ -10560,7 +10560,7 @@ partial class BlockBinder : Binder
                 call.ExtensionReceiver, call.RequiresReceiverAddress, isConditionallyOmitted: true);
         }
         return expression is BoundInvocationExpression invocation
-            ? GuardInterpolatedCall(invocation, syntax)
+            ? PrepareHandlerReceiver(GuardInterpolatedCall(invocation, syntax))
             : expression;
     }
 
@@ -13680,6 +13680,11 @@ partial class BlockBinder : Binder
 
             var boundArgument = argument.Value;
             var expression = boundArgument.Expression;
+            if (boundArgument.DirectInterpolation is { } handlerSyntax && Compilation.IsInterpolationHandler(parameter.Type))
+            {
+                converted[i] = BindHandlerArgument((INamedTypeSymbol)parameter.GetByRefElementType(), handlerSyntax, parameter, parameters, converted, i);
+                continue;
+            }
             if (Compilation.IsInterpolationCapture(parameter.Type) &&
                 !Compilation.IsInterpolationCapture(expression.Type) &&
                 boundArgument.DirectInterpolation is { } interpolation)

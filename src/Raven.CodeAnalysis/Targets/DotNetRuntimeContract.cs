@@ -1,7 +1,13 @@
+using System.Linq;
+
 namespace Raven.CodeAnalysis.Targets;
 
 internal sealed class DotNetRuntimeContract(CompilationOptions options) : CliRuntimeContract(options)
 {
+    internal override bool IsInterpolationHandler(ITypeSymbol? type) => (type is Symbols.RefTypeSymbol reference ? reference.ElementType : type) is INamedTypeSymbol named &&
+        named.GetAttributes().Any(attribute => attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
+            "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute");
+
     protected override string ArraySliceMethodName => "GetSubArray";
 
     // Controlled callers still use the historical probe-core trigger without

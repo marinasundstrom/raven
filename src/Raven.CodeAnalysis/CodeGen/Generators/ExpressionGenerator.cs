@@ -4943,6 +4943,10 @@ internal partial class ExpressionGenerator : Generator
                         EmitAddressOfExpression(addr);
                         break;
 
+                    case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
+                        EmitHandlerAddress(block);
+                        break;
+
                     default:
                         throw new NotSupportedException("Invalid argument for ref/out constructor parameter");
                 }
@@ -7937,6 +7941,10 @@ internal partial class ExpressionGenerator : Generator
                         EmitParameterForByRefUse(p);
                         break;
 
+                    case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
+                        EmitHandlerAddress(block);
+                        break;
+
                     default:
                         throw new NotSupportedException($"Unsupported ref/out argument: {argument?.GetType().Name}");
                 }
@@ -8158,6 +8166,14 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, closureLocal);
     }
 
+    private void EmitHandlerAddress(BoundBlockExpression handler)
+    {
+        var temporary = ILGenerator.DeclareLocal(ResolveClrType(handler.Type));
+        EmitRequiredValue(handler);
+        ILGenerator.Emit(OpCodes.Stloc, temporary);
+        ILGenerator.Emit(OpCodes.Ldloca, temporary);
+    }
+
     private void EmitArgument(
         BoundExpression argument,
         IParameterSymbol paramSymbol)
@@ -8181,6 +8197,10 @@ internal partial class ExpressionGenerator : Generator
                         EmitParameterForByRefUse(p);
                         return;
                     }
+
+                case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
+                    EmitHandlerAddress(block);
+                    return;
 
                 default:
                     throw new NotSupportedException(

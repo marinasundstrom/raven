@@ -2044,12 +2044,12 @@ internal sealed class OverloadResolver
 
             if (arguments[i].DirectInterpolation is not null)
             {
-                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(candParamType))
+                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationTarget(candParamType))
                 {
                     better = true;
                     continue;
                 }
-                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(currentParamType))
+                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationTarget(currentParamType))
                     return false;
             }
 
@@ -2480,7 +2480,7 @@ internal sealed class OverloadResolver
 
             // Captures are expression conversions. An arbitrary string has no such conversion.
             if (mapped.Value.DirectInterpolation is not null && mapped.Value.RefKind == RefKind.None &&
-                parameters[parameterIndex].RefKind == RefKind.None && compilation.IsInterpolationCapture(parameters[parameterIndex].Type))
+                compilation.IsInterpolationTarget(parameters[parameterIndex].Type, parameters[parameterIndex].RefKind))
                 continue;
 
             if (!TryEvaluateArgument(parameters[parameterIndex], mapped.Value.Expression, mapped.Value.RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
