@@ -101,7 +101,12 @@ accept macro expansion syntax.
 
 Declaration and control-transfer operations expose typed children through
 the same lazy collection as `ChildOperations`. Reading a typed child first
-therefore establishes its parent and returns the same instance as traversal.
+therefore establishes its parent and returns the same instance as traversal. This
+also applies to conditional jump conditions, interpolated string contents,
+and the value and optional alignment of each interpolation. An unmapped
+conditional jump has no condition child. Interpolation children follow
+source order, with the value before the alignment. An omitted format is null,
+while an explicit colon with no format text yields an empty string.
 
 Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
 before using cached state. A matching span in a different tree cannot identify

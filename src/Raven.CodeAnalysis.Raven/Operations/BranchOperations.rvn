@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class BreakOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundBreakStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Break, syntax, null, isImplicit), BreakOperation {
+    val TargetLabel: LabelSymbol? { get; } = bound.TargetLabel
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class BreakExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundBreakExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.BreakExpression, syntax, bound.Type, isImplicit), BreakOperation {
+    val TargetLabel: LabelSymbol? { get; } = bound.TargetLabel
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class ContinueOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundContinueStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Continue, syntax, null, isImplicit), ContinueOperation {
+    val TargetLabel: LabelSymbol? { get; } = bound.TargetLabel
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class ContinueExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundContinueExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ContinueExpression, syntax, bound.Type, isImplicit), ContinueOperation {
+    val TargetLabel: LabelSymbol? { get; } = bound.TargetLabel
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class GotoOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundGotoStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Goto, syntax, null, isImplicit), GotoOperation {
+    val Target: LabelSymbol { get; } = bound.Target
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class LabeledOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundLabeledStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Labeled, syntax, null, isImplicit), LabeledOperation {
+    val Label: LabelSymbol { get; } = bound.Label
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class ConditionalGotoOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundConditionalGotoStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ConditionalGoto, syntax, null, isImplicit), ConditionalGotoOperation {
+    val Target: LabelSymbol => bound.Target
+
+    val JumpIfTrue: bool => bound.JumpIfTrue
+
+    val Condition: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let condition: SyntaxNode = SemanticModel.GetSyntax(bound.Condition) {
+            OperationUtilities.OneOrNone(SemanticModel.GetOperation(condition))
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port branch and literal operations (2026-12-26)
+
+Ported twelve operations covering branch targets, labels, literals, default
+values and interpolated strings. The C# and Raven implementations now build
+one typed contents array shared with traversal. The lazy child computation
+sets parents even when a caller first asks for the condition, contents,
+interpolated expression or alignment. Missing conditions stay absent.
+
+Both new regressions exposed null parents on the original C# implementation.
+The updated C# and Raven hybrid runs on .NET 11 matched by name for all 126
+focused tests and 7,524 parity tests. IL verification passed. The probe
+checked constructor references for all twelve Raven implementations and
+used the Raven factory with the C# semantic model and operation base.
+No native neoCLR execution was performed.
+
 ## Reconcile virtual record copying with main (2026-12-26)
 
 Merged `a45376f6a`. The port already selects the target clone slot, converts

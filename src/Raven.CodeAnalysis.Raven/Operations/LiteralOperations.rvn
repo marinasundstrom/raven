@@ -1,0 +1,124 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class LiteralOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundLiteralExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Literal, syntax, bound.Type, isImplicit), LiteralOperation {
+    val Value: object? { get; } = bound.Value
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class DefaultValueOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDefaultValueExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.DefaultValue, syntax, bound.Type, isImplicit), DefaultValueOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class InterpolatedStringOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    syntax: InterpolatedStringExpressionSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.InterpolatedString, syntax, bound.Type, isImplicit), InterpolatedStringOperation {
+    val Contents: ImmutableArray<InterpolatedStringContentOperation> =>
+        ChildOperations.As<InterpolatedStringContentOperation>()
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let parts = ((InterpolatedStringExpressionSyntax)Syntax).Contents
+        let builder = ImmutableArray.CreateBuilder<InterpolatedStringContentOperation>(parts.Count)
+        for part in parts {
+            if let content: InterpolatedStringContentOperation = SemanticModel.GetOperation(part) {
+                builder.Add(content)
+            }
+        }
+
+        return ImmutableArray<Operation>.CastUp<InterpolatedStringContentOperation>(builder.DrainToImmutable())
+    }
+}
+
+internal class InterpolatedStringTextOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: InterpolatedStringTextSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.InterpolatedStringText, syntax, semanticModel.Compilation.GetSpecialType(SpecialType.System_String), isImplicit), InterpolatedStringTextOperation {
+    val Text: string => ((InterpolatedStringTextSyntax)Syntax).Token.ValueText
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class InterpolationOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: InterpolationSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Interpolation, syntax, semanticModel.GetBoundNode(syntax.Expression).Type, isImplicit), InterpolationOperation {
+    private field _expression: Operation? = null
+
+    private field _alignmentExpression: Operation? = null
+
+    private val Hole: InterpolationSyntax => (InterpolationSyntax)Syntax
+
+    val Alignment: int? {
+        get {
+            let width: ExpressionSyntax = Hole.AlignmentExpression else {
+                return null
+            }
+            if let value: int = SemanticModel.GetConstantValue(width).Value {
+                return value
+            }
+
+            return null
+        }
+    }
+
+    val Format: string? {
+        get {
+            let clause = Hole.FormatClauseToken.Text
+            return if clause.StartsWith(':') {
+                clause.Substring(1)
+            } else {
+                null
+            }
+        }
+    }
+
+    val Expression: Operation? {
+        get {
+            _ = ChildOperations
+            return _expression
+        }
+    }
+
+    val AlignmentExpression: Operation? {
+        get {
+            _ = ChildOperations
+            return _alignmentExpression
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let hole = Hole
+        _expression = SemanticModel.GetOperation(hole.Expression)
+        if let width: ExpressionSyntax = hole.AlignmentExpression {
+            _alignmentExpression = SemanticModel.GetOperation(width)
+        }
+
+        let value: Operation = _expression else {
+            return OperationUtilities.OneOrNone(_alignmentExpression)
+        }
+
+        return if let alignment: Operation = _alignmentExpression {
+            ImmutableArray.Create<Operation>(value, alignment)
+        } else {
+            ImmutableArray.Create<Operation>(value)
+        }
+    }
+}

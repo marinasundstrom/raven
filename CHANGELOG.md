@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing parent links when analyzers read conditional jump conditions
+  or interpolated string parts before traversing the operation tree.
+
 - Fixed invalid casts when declaration and control-transfer operations have
   only enclosing syntax. Typed child access now establishes the same parent
   links as operation tree traversal for these nodes.

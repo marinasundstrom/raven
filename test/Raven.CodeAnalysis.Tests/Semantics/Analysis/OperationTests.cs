@@ -1020,6 +1020,75 @@ class C {
         operation.Finally!.Kind.ShouldBe(OperationKind.Block);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void BranchOperationsRetainTargetsAndShareTheMappedCondition()
+    {
+        var (compilation, tree) = CreateCompilation("let ready = true");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot();
+        var literal = syntax.DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var target = Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture.Make<LabelSymbol>(SymbolKind.Label, "end");
+        var type = compilation.GetSpecialType(SpecialType.System_Boolean);
+        Operation? Project(BoundNode bound) => OperationFactory.Create(model, syntax, bound);
+
+        Assert.Same(target, Assert.IsAssignableFrom<BreakOperation>(Project(new BoundBreakStatement(target))).TargetLabel);
+        Assert.Same(target, Assert.IsAssignableFrom<ContinueOperation>(Project(new BoundContinueStatement(target))).TargetLabel);
+        Assert.Same(target, Assert.IsAssignableFrom<BreakOperation>(Project(new BoundBreakExpression(target, type))).TargetLabel);
+        Assert.Same(target, Assert.IsAssignableFrom<ContinueOperation>(Project(new BoundContinueExpression(target, type))).TargetLabel);
+        Assert.Same(target, Assert.IsAssignableFrom<GotoOperation>(Project(new BoundGotoStatement(target))).Target);
+        Assert.Same(target, Assert.IsAssignableFrom<LabeledOperation>(
+            Project(new BoundLabeledStatement(target, new BoundBreakStatement()))).Label);
+
+        var condition = Assert.IsAssignableFrom<BoundExpression>(model.GetBoundNode(literal));
+        var branch = Assert.IsAssignableFrom<ConditionalGotoOperation>(
+            Project(new BoundConditionalGotoStatement(target, condition, false)));
+        Assert.Same(target, branch.Target);
+        Assert.False(branch.JumpIfTrue);
+        var child = Assert.IsAssignableFrom<LiteralOperation>(branch.Condition);
+        Assert.Same(branch, child.Parent);
+        Assert.Equal(true, child.Value);
+        Assert.Same(child, Assert.Single(branch.ChildOperations));
+
+        var unmapped = Assert.IsAssignableFrom<ConditionalGotoOperation>(
+            Project(new BoundConditionalGotoStatement(target, new BoundDefaultValueExpression(type), true)));
+        Assert.True(unmapped.JumpIfTrue);
+        Assert.Null(unmapped.Condition);
+        Assert.Empty(unmapped.ChildOperations);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void InterpolationTypedChildrenPreserveOrderAndOmittedClauses()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Message(n: int) -> string => "N=${n,4:D2}/${n}"
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<InterpolatedStringExpressionSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<InterpolatedStringOperation>(model.GetOperation(syntax));
+        var contents = operation.Contents;
+
+        Assert.Equal(4, contents.Length);
+        Assert.All(contents, part => Assert.Same(operation, part.Parent));
+        Assert.Equal("N=", Assert.IsAssignableFrom<InterpolatedStringTextOperation>(contents[0]).Text);
+        var formatted = Assert.IsAssignableFrom<InterpolationOperation>(contents[1]);
+        Assert.Equal(4, formatted.Alignment);
+        Assert.Equal("D2", formatted.Format);
+        Assert.Same(formatted, formatted.Expression!.Parent);
+        Assert.Same(formatted, formatted.AlignmentExpression!.Parent);
+        Assert.Collection(formatted.ChildOperations,
+            value => Assert.Same(formatted.Expression, value),
+            width => Assert.Same(formatted.AlignmentExpression, width));
+
+        Assert.Equal("/", Assert.IsAssignableFrom<InterpolatedStringTextOperation>(contents[2]).Text);
+        var plain = Assert.IsAssignableFrom<InterpolationOperation>(contents[3]);
+        Assert.Null(plain.Alignment);
+        Assert.Null(plain.AlignmentExpression);
+        Assert.Null(plain.Format);
+        Assert.Same(plain.Expression, Assert.Single(plain.ChildOperations));
+        for (var i = 0; i < contents.Length; i++)
+            Assert.Same(contents[i], operation.ChildOperations[i]);
+    }
+
     [Fact]
     public void GetOperation_InterpolatedString_ExposesContentsAndInterpolation()
     {
