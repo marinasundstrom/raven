@@ -80,9 +80,6 @@ internal static class ElementAccessBinding {
             if let members: RuntimeRangeSliceMembers = services.RuntimeSlice(type, rangeType) {
                 return Slice(services, receiver, type, values[0], rangeType, syntax, members)
             }
-            if type.SpecialType == SpecialType.System_String {
-                return Invalid(diagnostics, type, syntax)
-            }
         }
 
         let result = services.ReadIndexer(receiver, values, arguments, syntax)

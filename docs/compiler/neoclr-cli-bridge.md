@@ -25573,7 +25573,7 @@ uses `Raven.Never` in generic arguments. Both targets retain their existing
 terminal mechanisms.
 
 The published bootstrap compiler compiled the Never sample for .NET and native
-execution against the main-built class library. A full System.Runtime source
-rebuild still reports six RAV0021 errors for string range indexing in Guid,
-FileSystemWatcher, StreamReader and SyncStreamReader. The preceding bootstrap
-revision e52fca300 reports the same six diagnostics.
+execution against the main-built class library. The bootstrap binder now resolves a declared string
+range indexer when the runtime contract supplies no string slicing helper.
+The .NET projection continues to use its slicing helper. This clears the six
+RAV0021 errors in Guid, FileSystemWatcher, StreamReader and SyncStreamReader.
