@@ -98,6 +98,14 @@ Avoid caching a local declaration descriptor for that member name.
 Available-state queries can use the fast parameter lookup. Only
 authoritative queries may fall back to contextual parameter binding.
 
+When a loop or sequence pattern needs an element type, use
+`SequenceTypeUtilities` with the compilation's selected sequence definitions.
+A type named `IEnumerable<T>` or `IAsyncEnumerable<T>` may be unrelated to
+those definitions. In that case, leave the loop variable to ordinary binding.
+For example, a custom `IEnumerable<string>` with an integer enumerator can
+yield an `int` local. Both symbol and type queries must agree with the binder
+before and after diagnostics.
+
 For an identifier used as an invocation argument, resolve a visible local or
 parameter before considering a contextual method group. Ordinary value queries
 must not search all imported functions or complete unrelated source declarations

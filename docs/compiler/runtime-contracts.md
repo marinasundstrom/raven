@@ -6732,7 +6732,9 @@ A null Async selection preserves .NET's IAsyncEnumerable/pattern rules.
 This is an await-for consumption contract. It does not select generator synthesis,
 change yield metadata, or imply native runtime suspension. It uses existing bound
 async iteration and protected asynchronous cleanup. Semantic-model loop element
-inference follows the selected nominal iterable. Syntax, operations and editor
+inference and sequence pattern lookup use the selected iterable definitions
+through `SequenceTypeServices`. An unrelated type with a matching simple name
+does not qualify for that shortcut. Syntax, operations and editor
 grammar are unchanged. Parameterized acquisition/cancellation-token injection is
 not yet part of this alternative contract; sources may carry their cancellation
 policy. The ordinary .NET token protocol remains unchanged.

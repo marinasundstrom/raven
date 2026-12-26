@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pattern locals and loop element queries (2026-12-26)
+
+Ported lookup of local symbols introduced by conditions, loops, match arms
+and pattern parameters. Both implementations select the nearest preceding
+designation in one pass and share the checks for cached designators.
+
+Sequence patterns and loops use the compilation's selected sequence definitions.
+Four .NET regressions showed that unrelated generic types named IEnumerable or
+IAsyncEnumerable could give a loop local the wrong type. A cached loop local
+takes priority. When a custom enumerator needs binding, the authoritative
+lookup can bind its loop without making available-only lookup do that work.
+
+On .NET 11, C# and the hybrid passed identical sets of 601 focused tests,
+six additional runtime iteration cases and 7,520 parity tests. The verified
+hybrid includes the Raven sequence utility and routes 266 semantic-model
+methods, including all 18 in this slice. The main symbol dispatcher and
+underlying binder still run in C#. Native neoCLR execution remains untested.
+
 ## Port declaration and incremental symbol lookup (2026-12-26)
 
 Ported declaration lookup, symbol queries for individual nodes, and recovery

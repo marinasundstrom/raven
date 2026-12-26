@@ -14,6 +14,42 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ForStatementSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("IEnumerable", false)]
+    [InlineData("IEnumerable", true)]
+    [InlineData("IAsyncEnumerable", false)]
+    [InlineData("IAsyncEnumerable", true)]
+    public void DotNet_LoopVariableUsesEnumeratorElementDespiteSequenceNameCollision(string name, bool diagnosticsFirst)
+    {
+        var source = $$"""
+            class {{name}}<T> {
+                func GetEnumerator() -> System.Collections.Generic.List<int>.Enumerator {
+                    return System.Collections.Generic.List<int>().GetEnumerator()
+                }
+            }
+
+            class Runner {
+                func Run(values: {{name}}<string>) {
+                    for item in values {
+                        let copy = item
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        if (diagnosticsFirst)
+            compilation.GetDiagnostics().ShouldBeEmpty();
+
+        var model = compilation.GetSemanticModel(tree);
+        var reference = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Single(identifier => identifier.Identifier.ValueText == "item" && identifier.Parent is not ForStatementSyntax);
+        model.TryGetSymbolInfo(reference, out var info).ShouldBeTrue();
+        info.Symbol.ShouldBeAssignableTo<LocalSymbol>().Type.SpecialType.ShouldBe(SpecialType.System_Int32);
+        model.GetTypeInfo(reference).Type!.SpecialType.ShouldBe(SpecialType.System_Int32);
+        compilation.GetDiagnostics().ShouldBeEmpty();
+        model.GetSymbolInfo(reference).Symbol.ShouldBeAssignableTo<LocalSymbol>().Type.SpecialType.ShouldBe(SpecialType.System_Int32);
+    }
+
     [Fact]
     public void For_WithDiscardTarget_DoesNotCreateLocal()
     {

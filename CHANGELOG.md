@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed loop variable and sequence pattern queries that inferred element types
+  from unrelated types named `IEnumerable` or `IAsyncEnumerable`.
+
 - Fixed symbol lookup for target-typed member names such as `.CPU` when
   a local has the same name and diagnostics have not run yet.
 

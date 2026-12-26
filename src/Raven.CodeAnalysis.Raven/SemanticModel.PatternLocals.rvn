@@ -1,0 +1,330 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private func TryResolveInterestLocalSymbol(expression: ExpressionSyntax, allowBinding: bool = false) -> Symbol? {
+        let identifier: IdentifierNameSyntax = expression else {
+            return null
+        }
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrWhiteSpace(name) {
+            return null
+        }
+
+        for ancestor in expression.Ancestors() {
+            match ancestor {
+                ForStatementSyntax statement when statement.Body.Span.Contains(expression.Span) => {
+                    if statement.Target is IdentifierNameSyntax target && target.Identifier.ValueText == name {
+                        if TryGetCachedBoundNode(statement) is BoundForStatement { Local: LocalSymbol cachedLocal } {
+                            return cachedLocal
+                        }
+
+                        if TryGetForIterationElementType(statement.Expression) is TypeSymbol element && element.TypeKind != TypeKind.Error {
+                            return CreateSyntheticInterestLocalSymbol(name, element, expression)
+                        }
+
+                        // Only authoritative queries may bind a custom enumerator here.
+                        if allowBinding && GetBoundNode(statement) is BoundForStatement bound {
+                            return bound.Local
+                        }
+                        return null
+                    }
+
+                    if let pattern: PatternSyntax = statement.Target {
+                        if TryResolveContextualPatternSymbol(pattern, expression, name, out let symbol) {
+                            return symbol
+                        }
+
+                        if TryGetForIterationElementType(statement.Expression) is TypeSymbol iterationType &&
+                            TryInferPatternDesignationType(pattern, name, iterationType) is TypeSymbol patternType {
+                            return CreateSyntheticInterestLocalSymbol(name, patternType, expression)
+                        }
+                    }
+                }
+                IfStatementSyntax or IfExpressionSyntax or IfPatternStatementSyntax or IfPatternExpressionSyntax or WhilePatternStatementSyntax => {
+                    if GetVisibleConditionPattern(ancestor, expression) is SyntaxNode condition &&
+                        TryResolvePatternDesignationSymbol(condition, expression, name) is Symbol conditionalSymbol {
+                        return conditionalSymbol
+                    }
+                }
+                MatchArmSyntax arm => {
+                    if TryResolveContextualPatternSymbol(arm.Pattern, expression, name, out let symbol) {
+                        return symbol
+                    }
+
+                    if GetMatchExpressionScrutinee(arm.Parent) is ExpressionSyntax scrutinee &&
+                        TryGetExpressionType(scrutinee) is TypeSymbol inputType &&
+                        TryInferPatternDesignationType(arm.Pattern, name, inputType) is TypeSymbol patternType {
+                        return CreateSyntheticInterestLocalSymbol(name, patternType, expression)
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        return null
+    }
+
+    private static func GetVisibleConditionPattern(ancestor: SyntaxNode, expression: ExpressionSyntax) -> SyntaxNode? {
+        return ancestor match {
+            IfStatementSyntax statement when statement.ThenStatement.Span.Contains(expression.Span) => statement.Condition
+            IfExpressionSyntax conditional when conditional.Expression.Span.Contains(expression.Span) => conditional.Condition
+            IfPatternStatementSyntax statement when statement.ThenStatement.Span.Contains(expression.Span) => statement.Pattern
+            IfPatternExpressionSyntax conditional when conditional.Expression.Span.Contains(expression.Span) => conditional.Pattern
+            WhilePatternStatementSyntax statement when statement.Statement.Span.Contains(expression.Span) => statement.Pattern
+            _ => null
+        }
+    }
+
+    private static func GetMatchExpressionScrutinee(matchSyntax: SyntaxNode?) -> ExpressionSyntax? {
+        return matchSyntax match {
+            MatchExpressionSyntax expression => expression.Expression
+            PostfixMatchExpressionSyntax expression => expression.Expression
+            _ => null
+        }
+    }
+
+    private func TryResolveContextualPatternSymbol(patternRoot: SyntaxNode, expression: ExpressionSyntax,
+        name: string, out symbol: Symbol?) -> bool {
+        symbol = TryResolvePatternDesignationSymbol(patternRoot, expression, name)
+        if symbol is null {
+            return false
+        }
+
+        if GetTypeFromSymbol(symbol) is TypeSymbol type && type.TypeKind != TypeKind.Error &&
+            type.SpecialType != SpecialType.System_Object {
+            return true
+        }
+
+        symbol = null
+        return false
+    }
+
+    private func TryResolvePatternDesignationSymbol(patternRoot: SyntaxNode, expression: ExpressionSyntax, name: string) -> Symbol? {
+        var designation: SingleVariableDesignationSyntax? = null
+        let position = expression.Span.Start
+        for node in patternRoot.DescendantNodesAndSelf() {
+            if node is SingleVariableDesignationSyntax single && single.Span.Start <= position &&
+                single.Identifier.ValueText == name &&
+                (designation is not SingleVariableDesignationSyntax previous || single.Span.Start > previous.Span.Start) {
+                designation = single
+            }
+        }
+
+        if designation is SingleVariableDesignationSyntax selected &&
+            TryResolveAvailablePatternDesignationSymbol(selected, out let symbol, allowErrorType: true) {
+            return symbol
+        }
+        return null
+    }
+
+    private func TryResolveAvailablePatternDesignationSymbol(designation: SingleVariableDesignationSyntax,
+        out localSymbol: LocalSymbol?, allowErrorType: bool = false) -> bool {
+        if IsExistingAssignmentTargetDesignation(designation) {
+            localSymbol = null
+            return false
+        }
+
+        return TryGetCachedDesignationLocal(designation, out localSymbol, allowErrorType) ||
+            TryBindPatternDesignationForAvailableSymbol(designation, out localSymbol, allowErrorType)
+    }
+
+    private func TryGetCachedDesignationLocal(designation: SingleVariableDesignationSyntax,
+        out localSymbol: LocalSymbol?, allowErrorType: bool) -> bool {
+        if TryGetCachedBoundNode(designation) is BoundSingleVariableDesignator cached &&
+            (allowErrorType || !cached.Local.Type.ContainsErrorType()) {
+            localSymbol = cached.Local
+            return true
+        }
+
+        localSymbol = null
+        return false
+    }
+
+    private static func IsExistingAssignmentTargetDesignation(designation: SingleVariableDesignationSyntax) -> bool {
+        if HasInlinePatternBindingKeyword(designation) {
+            return false
+        }
+
+        for ancestor in designation.Ancestors() {
+            match ancestor {
+                PatternDeclarationAssignmentStatementSyntax declaration when ContainsNode(declaration.Left, designation) => return false
+                AssignmentStatementSyntax statement when ContainsNode(statement.Left, designation) => return true
+                AssignmentExpressionSyntax expression when ContainsNode(expression.Left, designation) => return true
+                _ => {}
+            }
+        }
+        return false
+    }
+
+    private static func HasInlinePatternBindingKeyword(designation: SingleVariableDesignationSyntax) -> bool {
+        if IsPatternBindingKeyword(designation.BindingKeyword.Kind) {
+            return true
+        }
+
+        for ancestor in designation.Ancestors() {
+            if ancestor is VariablePatternSyntax pattern && IsPatternBindingKeyword(pattern.BindingKeyword.Kind) &&
+                ContainsNode(pattern.Designation, designation) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func IsPatternBindingKeyword(kind: SyntaxKind) -> bool =>
+        kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword
+
+    private static func ContainsNode(root: SyntaxNode, node: SyntaxNode) -> bool =>
+        object.ReferenceEquals(root.SyntaxTree, node.SyntaxTree) &&
+        node.Span.Start >= root.Span.Start && node.Span.End <= root.Span.End
+
+    private func TryBindPatternDesignationForAvailableSymbol(designation: SingleVariableDesignationSyntax,
+        out localSymbol: LocalSymbol?, allowErrorType: bool = false) -> bool {
+        Compilation.EnsureSourceDeclarationsDeclared()
+        EnsureDeclarations()
+
+        let parameter = designation.FirstAncestorOrSelf<ParameterSyntax>()
+        let parameterBody: SyntaxNode? = parameter?.Parent?.Parent match {
+            MethodDeclarationSyntax method => (method.Body as SyntaxNode) ?? method.ExpressionBody
+            FunctionStatementSyntax function => (function.Body as SyntaxNode) ?? function.ExpressionBody
+            _ => null
+        }
+        if parameter?.Pattern is not null && parameterBody is SyntaxNode body {
+            _ = GetBoundNode(body)
+            if TryGetCachedDesignationLocal(designation, out localSymbol, allowErrorType) {
+                return true
+            }
+        }
+
+        let owner = GetPatternDesignationBindingOwner(designation) ?? designation
+        if owner is not PatternDeclarationAssignmentStatementSyntax &&
+            designation.Ancestors().OfType<BlockStatementSyntax>().LastOrDefault() is BlockStatementSyntax executableRoot {
+            _ = GetBoundNode(executableRoot)
+            if TryGetCachedDesignationLocal(designation, out localSymbol, allowErrorType) {
+                return true
+            }
+        }
+
+        var binder = GetBinderForIncrementalSemanticQuery(owner)
+        while binder is not BlockBinder && binder.ParentBinder is Binder parent {
+            binder = parent
+        }
+
+        if binder.BindDeclaredSymbol(designation) is LocalSymbol declared &&
+            (allowErrorType || !declared.Type.ContainsErrorType()) {
+            localSymbol = declared
+            return true
+        }
+
+        return TryGetCachedDesignationLocal(designation, out localSymbol, allowErrorType)
+    }
+
+    private static func GetPatternDesignationBindingOwner(designation: SingleVariableDesignationSyntax) -> SyntaxNode? {
+        for ancestor in designation.Ancestors() {
+            if ancestor is MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax or
+                IsPatternExpressionSyntax or IfPatternStatementSyntax or IfPatternExpressionSyntax or
+                WhilePatternStatementSyntax or ForStatementSyntax or PatternDeclarationAssignmentStatementSyntax {
+                return ancestor
+            }
+        }
+        return null
+    }
+
+    private func TryInferPatternDesignationType(pattern: PatternSyntax, name: string, expectedType: TypeSymbol) -> TypeSymbol? {
+        var current = pattern
+        while let parenthesized: ParenthesizedPatternSyntax = current {
+            current = parenthesized.Pattern
+        }
+
+        match current {
+            VariablePatternSyntax { Designation: SingleVariableDesignationSyntax variable }
+                when variable.Identifier.ValueText == name => return expectedType
+            DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax designation } declaration
+                when designation.Identifier.ValueText == name => return TryGetTypeSyntaxType(declaration.Type) ?? expectedType
+            PositionalPatternSyntax positional => {
+                if positional.Designation is SingleVariableDesignationSyntax whole && whole.Identifier.ValueText == name {
+                    return expectedType
+                }
+
+                if let named: NamedTypeSymbol = expectedType {
+                    let elements = named.TupleElements
+                    if !elements.IsDefaultOrEmpty {
+                        var i = 0
+                        while i < positional.Elements.Count && i < elements.Length {
+                            if let element: TypeSymbol = TryInferPatternDesignationType(positional.Elements[i].Pattern, name, elements[i].Type) {
+                                return element
+                            }
+                            i += 1
+                        }
+                    }
+                }
+            }
+            SequencePatternSyntax sequence => {
+                if sequence.Designation is SingleVariableDesignationSyntax whole && whole.Identifier.ValueText == name {
+                    return expectedType
+                }
+
+                let elementType = SequenceTypeUtilities.TryGetElementType(Compilation, expectedType)
+                for element in sequence.Elements {
+                    let target = if element.Prefix.OperatorToken.Kind is SyntaxKind.DotDotToken or SyntaxKind.DotDotDotToken {
+                        expectedType
+                    } else {
+                        elementType
+                    }
+                    if target is TypeSymbol targetType &&
+                        TryInferPatternDesignationType(element.Pattern, name, targetType) is TypeSymbol nested {
+                        return nested
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        for node in current.DescendantNodesAndSelf() {
+            if node is SingleVariableDesignationSyntax single && single.Identifier.ValueText == name {
+                return expectedType
+            }
+        }
+        return null
+    }
+
+    private func CreateSyntheticInterestLocalSymbol(name: string, type: TypeSymbol, expression: ExpressionSyntax) -> LocalSymbol {
+        let owner = GetBinder(expression).ContainingSymbol ?? Compilation.GlobalNamespace
+        return SourceLocalSymbol(name, type, false, owner, owner.ContainingType,
+            (owner as NamespaceSymbol) ?? owner.ContainingNamespace, locations: [], declaringSyntaxReferences: [])
+    }
+
+    private func TryGetForIterationElementType(expression: ExpressionSyntax) -> TypeSymbol? {
+        if TryGetExpressionType(expression) is not TypeSymbol collection || collection.TypeKind == TypeKind.Error {
+            return null
+        }
+        return SequenceTypeUtilities.TryGetElementType(Compilation, collection)
+    }
+
+    private func TryGetExpressionType(expression: ExpressionSyntax) -> TypeSymbol? {
+        if TryGetAvailableTypeInfo(expression, out let available) &&
+            (available.Type ?? available.ConvertedType) is TypeSymbol type && type.TypeKind != TypeKind.Error {
+            return type
+        }
+
+        if TryGetCachedSymbolInfo(expression, out let info) &&
+            GetTypeFromSymbol(info.Symbol?.UnderlyingSymbol) is TypeSymbol symbolType {
+            return symbolType
+        }
+
+        return GetTypeInfo(expression).Type
+    }
+
+    private func TryGetTypeSyntaxType(typeSyntax: TypeSyntax) -> TypeSymbol? {
+        if TryGetCachedSymbolInfo(typeSyntax, out let info) && info.Symbol?.UnderlyingSymbol is TypeSymbol cached {
+            return cached
+        }
+
+        return GetTypeInfo(typeSyntax).Type
+    }
+}
