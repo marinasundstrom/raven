@@ -136,6 +136,28 @@ public sealed class ByRefParameterCodeGenTests
 
     [Fact]
     [Trait("Target", "DotNet")]
+    public void VolatileAccess_PreservesNullableCallerParameter()
+    {
+        const string code = """
+            import System.Threading.*
+
+            class Program {
+                static func Store<T>(ref slot: T?, value: T) -> T? where T: class {
+                    Volatile.Write(ref slot, value)
+                    return Volatile.Read(ref slot)
+                }
+
+                static func Run() -> string? {
+                    var slot: string? = null
+                    return Store<string>(ref slot, "stored")
+                }
+            }
+            """;
+        Assert.Equal("stored", CompileAndInvokeRun<string>(code, "volatile-generic-reference"));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void VolatileRead_RefIntSelectsNumericOverload()
     {
         const string code = """

@@ -103,6 +103,12 @@ and consumed metadata should follow the established .NET representation:
   signatures, and verifiable managed IL;
 - layout and marshalling information at native and unmanaged boundaries.
 
+When emitting a constructed .NET method, project its bound type arguments in
+the caller's generic context. Apply the callee's substitutions to its formal
+signature only. For example, when a method passes a nullable reference
+`T?` to `Volatile.Read`, the inner `T` still belongs to the caller even
+if the imported method also names its first type parameter `T`.
+
 The compiler already has focused metadata coverage for many of these surfaces,
 including nullable transform flags, tuples, ref structs, attributes, namespace
 members, and generic variance. Raven now emits and imports the conventional

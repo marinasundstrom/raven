@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep generic arguments in the caller's context during .NET emission (2026-12-26)
+
+The intrinsic symbol port exposed cyclic substitution when a caller passed
+its nullable reference parameter `T?` to `Volatile.Read`. The .NET resolver
+now projects bound method arguments in caller scope, including during
+state-machine normalization. It still substitutes formal signatures.
+The reflection resolver is currently C# only. The portable call path in
+both languages consumes the bound type arguments directly.
+
+The reduced regression failed during emission before the change and returned
+the stored string afterward. On .NET 11, 57 generic and by-reference tests
+and 21 async and iterator tests passed. The Raven compilation probe also
+emitted and passed IL verification.
+
 ## Connect the Raven compilation to type construction services (2026-12-26)
 
 Ported the array, function and tuple factory overloads and the compilation

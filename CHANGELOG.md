@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET emission crash when a generic call passed a nullable
+  reference type parameter with the same name and position as the called
+  method's parameter, including `Volatile.Read` and `Volatile.Write`.
+
 - Fixed `Compilation.GetEntryPoint` and entry-point diagnostics ignoring
   cancellation, including when a result was already cached. Top-level program
   synthesis now identifies a detached compilation unit in its argument error.
