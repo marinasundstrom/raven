@@ -25638,3 +25638,13 @@ Its [validation report](https://github.com/marinasundstrom/neoCLR/blob/02865ab55
 records interpreter and macOS ARM64 JIT passes with Raven main `d051acbc2`
 and bootstrap `d86cce7c2`. Each copy preserved the leaf type and storage from
 all three levels. The original and the first copy retained their earlier values.
+
+## Experimental dependent interface bound for static parsing
+
+The Parsable experiment retains the native bound `T: Parsable<E>` and the
+method-parameter ordinal of `E` when emitting a constrained static call.
+The linked interpreter uses the closed relationship and the JIT substitutes
+the method arguments before validating conformance. The source contract uses
+native Self, the existing target configuration and the native metadata image.
+The experiment specifies no CLI encoding or SDK API. The reproducible fixture
+is in neoCLR at `docs/experiments/parsable/run.sh`.

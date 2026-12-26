@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-26: On the Parsable experiment branch, a unique invariant interface implementation can supply a missing method type argument. Native emission preserves the imported interface bound on a generic reader calling a static Self member.
+
 - Fixed positional records declaring duplicate storage when the derived
   record is compiled before its base in another source file.
 
