@@ -10,7 +10,7 @@ public sealed class SourceDeclarationPhaseTests
     {
         var instrumentation = new PerformanceInstrumentation();
         var tree = SyntaxTree.ParseText("class Sample { }");
-        var compilation = Compilation.Create("RootBinding", [tree], TestMetadataReferences.Default,
+        var compilation = Compilation.Create("RootBinding", [tree], [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithPerformanceInstrumentation(instrumentation));
         var model = compilation.GetSemanticModel(tree);
         compilation.EnsureSourceDeclarationsDeclared();

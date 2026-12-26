@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Restore the root binder test to freshly built parity runs (2026-12-26)
+
+The concurrency test used a metadata fixture unavailable in the shared parity
+project. Earlier 7,494-case runs used an older parity binary. The focused
+compiler suite had exercised the test. The shared test now supplies its core
+assembly reference directly. Rebuilt both test projects and confirmed the
+test passed in the C# and hybrid focused and parity runs on .NET 11. The
+7,495-case suite retains all previous parity cases.
+
 ## Port top-level binder creation and implicit program selection (2026-12-26)
 
 Ported file-scope diagnostics, implicit program selection, submission parent
