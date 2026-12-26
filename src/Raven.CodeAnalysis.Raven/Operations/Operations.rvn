@@ -100,8 +100,10 @@ public interface InterpolatedStringTextOperation : InterpolatedStringContentOper
 }
 
 public interface InterpolationOperation : InterpolatedStringContentOperation {
+    /// <summary>The signed alignment, or null when omitted.</summary>
     val Alignment: int? { get; }
     val AlignmentExpression: Operation? { get; }
+    /// <summary>The exact format text, including an explicit empty format, or null when omitted.</summary>
     val Format: string? { get; }
     val Expression: Operation? { get; }
 }
