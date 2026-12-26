@@ -123,14 +123,16 @@ public sealed class LinearValueContractTests
     [Fact]
     public void InstructionCopyPreservesTaggedTemplateSite()
     {
-        var syntax = SyntaxTree.ParseText("let text = \"value=${42}\"").GetRoot()
+        var syntax = SyntaxTree.ParseText("let text = \"value=\\n${42}\"").GetRoot()
             .DescendantNodes().OfType<InterpolatedStringExpressionSyntax>().Single();
         var factory = MetadataSymbolFixture.Make<MethodSymbol>(SymbolKind.Method, "Create");
-        var site = new TaggedTemplateSite(syntax, ["value=", ""], factory);
+        var site = new TaggedTemplateSite(syntax, ["value=\n", ""], ["value=\\n", ""], factory);
         var original = new LinearInstruction(LinearInstructionKind.TaggedTemplateShape, syntax, Method: factory, TemplateSite: site);
         var copy = original with { Text = "label" };
 
         Assert.Same(site, copy.TemplateSite);
+        Assert.Equal("value=\n", copy.TemplateSite.Segments[0]);
+        Assert.Equal("value=\\n", copy.TemplateSite.RawSegments[0]);
         Assert.NotEqual(original, original with { TemplateSite = null });
     }
 

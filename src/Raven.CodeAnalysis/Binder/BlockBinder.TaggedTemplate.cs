@@ -14,7 +14,8 @@ partial class BlockBinder
         var shapeType = target.ContainingAssembly.GetTypeByMetadataName("System.Text.TemplateShape");
         var factory = shapeType?.GetMembers("Create").OfType<MethodSymbol>().FirstOrDefault(m =>
             m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
-            m.Parameters is [{ Type: ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String } }] &&
+            m.Parameters is [{ Type: ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String } },
+                { Type: ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String } }] &&
             SymbolEqualityComparer.Default.Equals(m.ReturnType, shapeType));
         var bind = target.GetMembers("Bind").OfType<MethodSymbol>().FirstOrDefault(m =>
             m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
@@ -25,24 +26,26 @@ partial class BlockBinder
         if (factory is null || bind is null)
         {
             _diagnostics.ReportNoOverloadForMethod("method", factory is null ? "TemplateShape.Create" : "TaggedTemplate.Bind",
-                factory is null ? 1 : 2, syntax.GetLocation());
+                2, syntax.GetLocation());
             return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
         }
 
         var segments = ImmutableArray.CreateBuilder<string>();
+        var rawSegments = ImmutableArray.CreateBuilder<string>();
         var literal = new StringBuilder();
+        var rawLiteral = new StringBuilder();
         var values = new List<BoundExpression>();
         var element = ((ArrayTypeSymbol)bind.Parameters[1].Type).ElementType.GetNullableType();
-        foreach (var part in InterpolationParts.Read(syntax))
+        foreach (var part in InterpolationParts.Read(syntax, includeEmptyText: true))
         {
             if (part.Content is not InterpolationSyntax hole)
             {
                 literal.Append(part.Text);
+                rawLiteral.Append(((InterpolatedStringTextSyntax)part.Content).Token.Text);
                 continue;
             }
 
-            segments.Add(literal.ToString());
-            literal.Clear();
+            FinishSegment();
             if (hole.AlignmentExpression is { } width &&
                 (!TryEvaluateConstant(BindExpression(width), width, out var constant) || constant is not int))
             {
@@ -58,13 +61,21 @@ partial class BlockBinder
             }
             values.Add(ApplyConversion(value, element, conversion, hole.Expression));
         }
-        segments.Add(literal.ToString());
-        var site = new TaggedTemplateSite(syntax, segments.ToImmutable(), factory);
+        FinishSegment();
+        var site = new TaggedTemplateSite(syntax, segments.ToImmutable(), rawSegments.ToImmutable(), factory);
         return new BoundInvocationExpression(bind, [
             new BoundLiteralExpression(BoundLiteralExpressionKind.TaggedTemplateShape, site, factory.ReturnType),
             new BoundCollectionExpression(bind.Parameters[1].Type, values)
         ]);
+
+        void FinishSegment()
+        {
+            segments.Add(literal.ToString());
+            rawSegments.Add(rawLiteral.ToString());
+            literal.Clear();
+            rawLiteral.Clear();
+        }
     }
 }
 
-internal sealed record TaggedTemplateSite(InterpolatedStringExpressionSyntax Syntax, ImmutableArray<string> Segments, MethodSymbol Factory);
+internal sealed record TaggedTemplateSite(InterpolatedStringExpressionSyntax Syntax, ImmutableArray<string> Segments, ImmutableArray<string> RawSegments, MethodSymbol Factory);
