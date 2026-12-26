@@ -22,6 +22,8 @@ internal  partial class NeoClrCliRuntimeContract(options: CompilationOptions): C
 
     internal override val UsesStructuralTuples: bool => true
 
+    internal override val UsesModuleDeclarations: bool => true
+
     internal override val UsesStructuralFunctions: bool => true
 
     internal override val UsesStructuralCompositions: bool => true

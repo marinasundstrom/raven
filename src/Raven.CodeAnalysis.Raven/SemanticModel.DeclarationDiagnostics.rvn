@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import System.Threading.*
@@ -9,6 +10,12 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    internal func AddDeclarationDiagnostics(diagnostics: IEnumerable<Diagnostic>) {
+        for diagnostic in diagnostics {
+            _declarationDiagnostics.Report(diagnostic)
+        }
+    }
+
     private func AnalyzeDeclarationDiagnostics(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>.Builder,
         declarationsAreComplete: bool, cancellationToken: CancellationToken) {
         for node in root.DescendantNodes() {

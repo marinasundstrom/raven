@@ -16,6 +16,8 @@ internal sealed partial class NeoClrCliRuntimeContract(CompilationOptions option
     internal override string RecordEquatableTypeName => "System.EquatableTo`1";
     internal override string TupleTypeName => "System.Tuple";
     internal override bool UsesStructuralTuples => true;
+    internal override bool UsesModuleDeclarations => true;
+
     internal override bool UsesStructuralFunctions => true;
     internal override bool UsesStructuralCompositions => true;
     internal override bool UsesInhabitedDelegateResults => true;

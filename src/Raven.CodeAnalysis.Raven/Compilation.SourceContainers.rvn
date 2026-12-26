@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : SourceContainerServices, OperatorTypeProvider {
+    val SourceContainerServices.RecordCloneMethodName: string => RuntimeRecordCloneMethodName
+
+    val SourceContainerServices.NamespacesRepresentModules: bool => _target.RuntimeContract.UsesModuleDeclarations
+
+    val BoundTreeOptimizationProvider.IsReleaseOptimizationEnabled: bool => Options.OptimizationLevel == OptimizationLevel.Release
+
+    val BoundTreeOptimizationProvider.OperatorTypes: OperatorTypeProvider => self
+
+    func SourceContainerServices.EnsureSourceDeclarations(respectNamespaceLookupSuppression: bool) {
+        if respectNamespaceLookupSuppression && (SourceDeclarationsDeclared || IsSourceNamespaceLookupDeclarationCompletionSuppressed) {
+            return
+        }
+
+        EnsureSourceDeclarationsDeclared()
+    }
+
+    func SourceContainerServices.FindReferencedType(assembly: AssemblySymbol, metadataName: string) -> NamedTypeSymbol? =>
+        if let metadataAssembly: PEAssemblySymbol = assembly {
+            metadataAssembly.GetTypeByMetadataName(metadataName)
+        } else {
+            null
+        }
+}

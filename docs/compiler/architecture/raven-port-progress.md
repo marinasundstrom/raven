@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect Raven source containers, declarations and attribute validation (2026-12-26)
+
+Ported the compilation adapters for source containers and declaration
+lookup, attribute binding and validation, declaration diagnostic publication,
+and runtime function inspection. Source and reflection namespace policy
+now share the target contract's `UsesModuleDeclarations` flag. Both compiler
+sources check for a cached function member before resolving runtime metadata.
+Misses remain retryable and metadata lookup runs outside the cache lock.
+
+On .NET 11, 510 focused tests, 77 additional cases (four overlapping) and
+7,499 parity cases matched by test name between C# and the IL-verified
+Raven hybrid harness. Added checks cover .NET and neoCLR namespace policy
+and stable member identity. The Raven source attribute adapter retains the
+C# attached-tree precondition. Its two null assertions produce RAV0403.
+
+The harness routes the new declaration and container adapters through
+Raven. The host still supplies the target objects, reflection adapter,
+compilation storage and backend. Native neoCLR execution remains unverified.
+
 ## Connect bootstrap services, compilation containers and emission in Raven (2026-12-26)
 
 Ported the bootstrap adapter and the compilation entry points for setup,

@@ -31,6 +31,8 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
 
     internal virtual val UsesStructuralTuples: bool => false
 
+    internal virtual val UsesModuleDeclarations: bool => false
+
     internal virtual val UsesStructuralFunctions: bool => false
 
     internal abstract val UsesInhabitedDelegateResults: bool {

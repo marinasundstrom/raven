@@ -9,7 +9,7 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation : ReflectionTypeServices
 {
-    bool ReflectionTypeServices.UsesModuleDeclarations => Options.TargetPlatform == TargetPlatform.NeoCLR;
+    bool ReflectionTypeServices.UsesModuleDeclarations => _target.RuntimeContract.UsesModuleDeclarations;
 
     bool ReflectionTypeServices.UsesStructuralFunctions => UsesStructuralFunctions;
 

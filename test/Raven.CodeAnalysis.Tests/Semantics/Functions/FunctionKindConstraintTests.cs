@@ -169,6 +169,7 @@ public sealed class FunctionKindConstraintTests
         var access = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single();
         var receiver = model.GetTypeInfo(access.Expression).Type!;
         var property = Assert.Single(receiver.GetMembers("Function").OfType<PropertySymbol>());
+        Assert.Same(property, Assert.Single(receiver.GetMembers("Function").OfType<PropertySymbol>()));
         Assert.Equal("MethodInfo", property.Type.Name);
         Assert.NotNull(property.GetMethod);
         Assert.Null(property.SetMethod);

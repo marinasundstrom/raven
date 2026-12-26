@@ -6,7 +6,7 @@ public partial class Compilation : SourceContainerServices
 {
     string SourceContainerServices.RecordCloneMethodName => RuntimeRecordCloneMethodName;
 
-    bool SourceContainerServices.NamespacesRepresentModules => Options.TargetPlatform == TargetPlatform.NeoCLR;
+    bool SourceContainerServices.NamespacesRepresentModules => _target.RuntimeContract.UsesModuleDeclarations;
 
     bool BoundTreeOptimizationProvider.IsReleaseOptimizationEnabled => Options.OptimizationLevel == OptimizationLevel.Release;
 

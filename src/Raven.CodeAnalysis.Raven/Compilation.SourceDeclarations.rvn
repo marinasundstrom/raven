@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation : SourceDeclarationLookup<SemanticModel> {
+    func SourceDeclarationServices.GetFunctionContractMembers(owner: TypeSymbol) -> ImmutableArray<Symbol> =>
+        GetFunctionContractMembers(owner)
+
+    val SourceDeclarationServices.UsesDeferredSourceAttributes: bool => UsesDeferredSourceAttributes
+
+    val SourceDeclarationServices.SourceDeclarationsComplete: bool => SourceDeclarationsComplete
+
+    func SourceDeclarationServices.GetAttributeDeclarationContext(owner: Symbol) -> SourceAttributeDeclarationContext =>
+        GetSourceAttributeContext(owner)
+
+    func SourceDeclarationServices.TryGetCurrentDeclaringSyntax(reference: SyntaxReference,
+        [NotNullWhen(true)] out syntax: SyntaxNode?) -> bool =>
+        TryGetCurrentSourceDeclaration(reference, out syntax, out _)
+
+    func SourceDeclarationServices.BindAttribute(owner: Symbol, syntax: AttributeSyntax) -> SourceAttributeBinding? {
+        let model = GetSemanticModel(syntax.SyntaxTree!)
+        let binder = model.GetBinder(syntax.Parent ?? syntax)
+        let attributeBinder = (binder as AttributeBinder) ?? AttributeBinder(owner, binder)
+        let data: AttributeData = AttributeDataFactory.Create(attributeBinder.BindAttribute(syntax), syntax) else {
+            return null
+        }
+
+        return SourceAttributeBinding(data, syntax, attributeBinder.Diagnostics)
+    }
+
+    func SourceDeclarationServices.PublishAttributeDiagnostics(attribute: SourceAttributeBinding) =>
+        GetSemanticModel(attribute.Syntax.SyntaxTree!).AddDeclarationDiagnostics(attribute.Diagnostics.AsEnumerable())
+
+    func SourceDeclarationLookup<SemanticModel>.GetDeclarationModel(tree: SyntaxTree) -> SemanticModel? =>
+        if TryGetSemanticModel(tree, out let model) then model else null
+
+    internal func TryGetCurrentSourceDeclaration(syntaxReference: SyntaxReference,
+        [NotNullWhen(true)] out syntax: SyntaxNode?, [NotNullWhen(true)] out semanticModel: SemanticModel?) -> bool =>
+        TryResolveSourceDeclaration(self, syntaxReference, out syntax, out semanticModel)
+}
