@@ -1018,90 +1018,15 @@ public partial class SemanticModel : MacroLoweringServices
                 return false;
 
             var allOwners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root));
-            var changedOwners = allOwners
-                .Where(owner =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return Compilation.IsChangedExecutableOwner(owner);
-                })
-                .ToArray();
+            if (!TrySelectDiagnosticOwners(root, allOwners, cancellationToken, out var ownersToBind))
+                return false;
 
-            if (changedOwners.Length == 0)
+            if (ownersToBind.Length == 0)
                 return TryCollectTransferredDiagnosticsForAllOwners(root, rootBinder, allOwners, diagnosticsBuilder) ||
                        TryCollectOwnerScopedDiagnosticsForAllOwners(root, rootBinder, allOwners, diagnosticsBuilder, diagnosticInstrumentation);
 
-            changedOwners = RemoveChangedAncestorsCoveredByChangedNestedOwners(changedOwners);
-
-            var changedOwnerSet = changedOwners
-                .Select(static owner => new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind))
-                .ToHashSet();
-
-            var orderSensitiveChangedGlobalOwners = changedOwners
-                .OfType<GlobalStatementSyntax>()
-                .ToArray();
-
-            var ownersToBind = changedOwners
-                .Where(owner => !owner.Ancestors()
-                    .Any(ancestor => IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode(ancestor) &&
-                                     changedOwnerSet.Contains(new Compilation.ExecutableOwnerDescriptor(ancestor.Span, ancestor.Kind))))
-                .Where(owner => owner is GlobalStatementSyntax ||
-                                !orderSensitiveChangedGlobalOwners.Any(globalOwner =>
-                                    globalOwner.Span.Start <= owner.Span.Start &&
-                                    globalOwner.Span.End >= owner.Span.End))
-                .Concat(orderSensitiveChangedGlobalOwners)
-                .Distinct()
-                .ToArray();
-
-            if (ownersToBind.Length == 0)
+            if (!TryAppendTransferredDiagnostics(allOwners, ownersToBind, diagnosticsBuilder, cancellationToken))
                 return false;
-
-            ownersToBind = ExpandTopLevelOrderSensitiveOwners(root, ownersToBind);
-
-            var missingTransferOwners = new List<SyntaxNode>();
-            foreach (var owner in allOwners)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (ContainsOwner(ownersToBind, owner))
-                    continue;
-
-                if (IsCoveredBy(owner, ownersToBind))
-                    continue;
-
-                if (!Compilation.TryGetSemanticDiagnosticDescriptors(owner, out _))
-                    missingTransferOwners.Add(owner);
-            }
-
-            if (missingTransferOwners.Count > 0)
-            {
-                var candidateOwnersToBind = ownersToBind
-                    .Concat(missingTransferOwners)
-                    .DistinctBy(static owner => owner, ReferenceEqualityComparer.Instance)
-                    .ToArray();
-                ownersToBind = candidateOwnersToBind
-                    .Where(owner => !IsCoveredBy(owner, candidateOwnersToBind))
-                    .ToArray();
-            }
-
-            var ownersToBindSet = ownersToBind
-                .Select(static owner => new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind))
-                .ToHashSet();
-
-            foreach (var owner in allOwners)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (ownersToBindSet.Contains(new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind)))
-                    continue;
-
-                if (IsCoveredBy(owner, ownersToBind))
-                    continue;
-
-                if (!TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out var diagnostics))
-                    return false;
-
-                diagnosticsBuilder.AddRange(diagnostics);
-            }
 
             foreach (var owner in ownersToBind)
             {
@@ -1141,43 +1066,6 @@ public partial class SemanticModel : MacroLoweringServices
                 .Where(diagnostic => ReferenceEquals(diagnostic.Location.SourceTree, SyntaxTree) &&
                                      !allOwners.Any(owner => owner.Span.IntersectsWith(diagnostic.Location.SourceSpan))));
             return true;
-
-            static bool ContainsOwner(IEnumerable<SyntaxNode> owners, SyntaxNode owner)
-                => owners.Contains(owner, ReferenceEqualityComparer.Instance);
-
-            static bool IsCoveredBy(SyntaxNode owner, IEnumerable<SyntaxNode> coveringOwners)
-                => coveringOwners.Any(ownerToBind =>
-                    !ReferenceEquals(ownerToBind, owner) &&
-                    ownerToBind.Span.Start <= owner.Span.Start &&
-                    ownerToBind.Span.End >= owner.Span.End);
-
-            SyntaxNode[] RemoveChangedAncestorsCoveredByChangedNestedOwners(SyntaxNode[] owners)
-            {
-                if (owners.Length <= 1)
-                    return owners;
-
-                return owners
-                    .Where(owner => !ShouldTransferAncestorDiagnostics(owner))
-                    .ToArray();
-
-                bool ShouldTransferAncestorDiagnostics(SyntaxNode owner)
-                {
-                    if (!Compilation.TryGetExecutableOwnerChange(owner, out var change) ||
-                        change.Kind is Compilation.OwnerRelativeChangeKind.SignatureOrDeclaration or Compilation.OwnerRelativeChangeKind.Unknown)
-                    {
-                        return false;
-                    }
-
-                    if (!Compilation.TryGetSemanticDiagnosticDescriptors(owner, out _))
-                        return false;
-
-                    var changedSpan = new Text.TextSpan(owner.Span.Start + change.CurrentSpan.Start, change.CurrentSpan.Length);
-                    return owners.Any(candidate =>
-                        !ReferenceEquals(candidate, owner) &&
-                        ContainsSpan(owner.Span, candidate.Span) &&
-                        ContainsOrTouchesInsertion(candidate.Span, changedSpan));
-                }
-            }
         }
 
         bool TryCollectOwnerScopedDiagnosticsForAllOwners(
@@ -1260,18 +1148,8 @@ public partial class SemanticModel : MacroLoweringServices
             SyntaxNode[] allOwners,
             ImmutableArray<Diagnostic>.Builder diagnosticsBuilder)
         {
-            if (allOwners.Length == 0)
+            if (allOwners.Length == 0 || !TryAppendTransferredDiagnostics(allOwners, [], diagnosticsBuilder, cancellationToken))
                 return false;
-
-            foreach (var owner in allOwners)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (!TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out var diagnostics))
-                    return false;
-
-                diagnosticsBuilder.AddRange(diagnostics);
-            }
 
             DocumentationCommentValidator.Analyze(this, root, rootBinder.Diagnostics);
             diagnosticsBuilder.AddRange(rootBinder.Diagnostics.AsEnumerable()
@@ -1279,44 +1157,6 @@ public partial class SemanticModel : MacroLoweringServices
                                      !allOwners.Any(owner => owner.Span.IntersectsWith(diagnostic.Location.SourceSpan))));
             return true;
         }
-
-        static SyntaxNode[] ExpandTopLevelOrderSensitiveOwners(SyntaxNode root, SyntaxNode[] ownersToBind)
-        {
-            var firstChangedGlobalStart = ownersToBind
-                .OfType<GlobalStatementSyntax>()
-                .Select(static owner => (int?)owner.Span.Start)
-                .Min();
-
-            if (firstChangedGlobalStart is not { } start)
-                return ownersToBind;
-
-            var expanded = ownersToBind.ToList();
-            var seen = expanded
-                .Select(static owner => new Compilation.ExecutableOwnerDescriptor(owner.Span, owner.Kind))
-                .ToHashSet();
-
-            foreach (var global in root.DescendantNodesAndSelf().OfType<GlobalStatementSyntax>())
-            {
-                if (global.Span.Start < start)
-                    continue;
-
-                if (seen.Add(new Compilation.ExecutableOwnerDescriptor(global.Span, global.Kind)))
-                    expanded.Add(global);
-            }
-
-            return expanded.ToArray();
-        }
-
-        static bool ContainsOrTouchesInsertion(Text.TextSpan container, Text.TextSpan span)
-        {
-            if (span.Length == 0)
-                return span.Start >= container.Start && span.Start <= container.End + 1;
-
-            return span.Start >= container.Start && span.End <= container.End;
-        }
-
-        static bool ContainsSpan(Text.TextSpan container, Text.TextSpan span)
-            => span.Start >= container.Start && span.End <= container.End;
 
         void BindStatementAttributeSyntaxes(SyntaxNode statementNode, Binder parentBinder)
         {

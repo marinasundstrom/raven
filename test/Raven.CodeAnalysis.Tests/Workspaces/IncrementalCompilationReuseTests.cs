@@ -3783,6 +3783,48 @@ public sealed class IncrementalCompilationReuseTests
         updatedCompilation.HasTransferredNodeInterestSymbolDescriptorForTesting(updatedInputIdentifier).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DocumentDiagnostics_LengthChangingEditKeepsShiftedSiblingErrorOnce(bool primeDiagnostics)
+    {
+        const string source = """
+            class Edited {
+                func Changed() -> int { return removedName }
+                func Stable() -> int { return missingName }
+            }
+            """;
+        const string path = "/tmp/shifted-sibling.rav";
+        var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+        var projectId = workspace.AddProject("test",
+            compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            targetFramework: TestMetadataReferences.TargetFramework);
+        var project = workspace.CurrentSolution.GetProject(projectId)!;
+        foreach (var reference in TestMetadataReferences.Default)
+            project = project.AddMetadataReference(reference);
+
+        var document = project.AddDocument("shifted-sibling.rav", SourceText.From(source), path);
+        workspace.TryApplyChanges(document.Project.Solution);
+        var initial = workspace.GetCompilation(projectId);
+        var originalTree = initial.SyntaxTrees.Single(tree => tree.FilePath == path);
+        if (primeDiagnostics)
+        {
+            var original = initial.GetDocumentDiagnostics(originalTree, analyzerOptions: null, CancellationToken.None);
+            Assert.Equal(2, original.Count(d => d.Descriptor == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext));
+        }
+
+        var edited = source.Replace("removedName", "42", StringComparison.Ordinal);
+        workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(document.Id, SourceText.From(edited)));
+        var current = workspace.GetCompilation(projectId);
+        var tree = current.SyntaxTrees.Single(tree => tree.FilePath == path);
+        var diagnostics = current.GetDocumentDiagnostics(tree, analyzerOptions: null, CancellationToken.None);
+        var error = Assert.Single(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, error.Descriptor);
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Equal(new TextSpan(edited.IndexOf("missingName", StringComparison.Ordinal), "missingName".Length),
+            error.Location.SourceSpan);
+    }
+
     [Fact]
     public void WorkspaceCompilation_DiagnosticsAfterEdit_ReusesDiagnosticsForMatchedUnchangedExecutableOwners()
     {

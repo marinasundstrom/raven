@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port incremental diagnostic owner selection (2026-12-26)
+
+Both sources select changed executable bodies, retain eligible enclosing
+diagnostics for nested edits, include later global statements and recover
+owners with missing descriptors. One span check covers both a scheduled body
+and its descendants. The selection pass reuses its candidate list when
+pruning nested bodies and avoids a second descriptor set during transfer.
+
+Two shared tests shorten a method and check that the unchanged sibling's
+error occurs once at its updated location, with and without priming the
+diagnostic cache. Both cases passed on the pre-refactor compiler as well.
+On .NET 11 the C# and hybrid runs matched all 334 focused and 7,494 parity
+test names and passed. ILVerify passed. The hybrid ran Raven owner selection
+and diagnostic transfer with C# body traversal and compilation state.
+No neoCLR execution was involved.
+
 ## Port declaration attribute diagnostics (2026-12-26)
 
 The semantic model now selects diagnostic binders, resolves attribute owners
