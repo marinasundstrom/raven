@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagated unit writes need no discard. The native project driver now runs this analyzer before emitting.
+- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagation and unwrap-or-fail handle the outer carrier. An ordinary extracted value in non-tail statement position needs no discard. A remaining Result or Optional still requires handling. The native project driver now runs this analyzer before emitting.
 
 - 2026-12-26: Method inference can recover a missing type argument from a unique invariant interface bound on .NET and neoCLR. Such candidates participate in normal overload ranking. Native emission retains the method-scoped parameter of an imported unary interface bound.
 

@@ -18,9 +18,14 @@ func Test(value: Result<unit, string>, page: Optional<int>, nested: Result<Optio
     Read(page)
     Write(value)?
     Nested(nested)?
+    ReadNumber()?
+    Write(value)!
+    ReadNumber()!
+    Nested(nested)!
     _ = Read(page)
     return Write(value)
 }
+func ReadNumber() -> Result<int, string> => .Ok(42)
 """;
         CreateAnalyzerVerifier<UnusedExpressionResultAnalyzer>(
             code,
@@ -28,7 +33,8 @@ func Test(value: Result<unit, string>, page: Optional<int>, nested: Result<Optio
             [
                 new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(6, 5, 6, 17),
                 new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(7, 5, 7, 15),
-                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(9, 5, 9, 20)
+                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(9, 5, 9, 20),
+                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(13, 5, 13, 20)
             ],
             disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id],
             additionalReferences: [TestMetadataReferences.RavenCore]).Verify();

@@ -23,7 +23,29 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptor];
 
     public override void Initialize(AnalysisContext context)
-        => context.RegisterOperationAction(AnalyzeExpressionStatement, OperationKind.ExpressionStatement);
+    {
+        context.RegisterOperationAction(AnalyzeExpressionStatement, OperationKind.ExpressionStatement);
+        context.RegisterSyntaxNodeAction(AnalyzeUnwrapStatement, SyntaxKind.SuppressNullableWarningExpression);
+    }
+
+    private static void AnalyzeUnwrapStatement(SyntaxNodeAnalysisContext context)
+    {
+        var unwrap = (PostfixOperatorExpressionSyntax)context.Node;
+        SyntaxNode expression = unwrap;
+        while (expression.Parent is ParenthesizedExpressionSyntax parent)
+            expression = parent;
+
+        if (expression.Parent is not ExpressionStatementSyntax statement ||
+            IsImplicitValueReturnTarget(statement, context.SemanticModel) ||
+            context.SemanticModel.GetTypeInfo(unwrap.Expression).Type is not INamedTypeSymbol carrier ||
+            !HasHandlingObligation(carrier))
+            return;
+
+        var success = carrier.TypeArguments[0];
+        if (HasHandlingObligation(success) ||
+            (ReturnsValue(success) && IsTrailingValueInUnitCallable(statement, context.SemanticModel)))
+            context.ReportDiagnostic(Diagnostic.Create(Descriptor, expression.GetLocation()));
+    }
 
     private static void AnalyzeExpressionStatement(OperationAnalysisContext context)
     {
@@ -70,6 +92,11 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
     private static bool IsValueFormingExpression(IOperation operation)
     {
         operation = Unwrap(operation);
+
+        // Propagation has already tested the carrier and may exit the function.
+        // The extracted type and the surrounding tail determine any remaining obligation.
+        if (operation.Syntax is PropagateExpressionSyntax)
+            return false;
 
         return operation switch
         {
