@@ -115,6 +115,9 @@ public interface InterpolatedStringTextOperation : InterpolatedStringContentOper
 
 public interface InterpolationOperation : InterpolatedStringContentOperation
 {
+    int? Alignment { get; }
+    Operation? AlignmentExpression { get; }
+    string? Format { get; }
     Operation? Expression { get; }
 }
 

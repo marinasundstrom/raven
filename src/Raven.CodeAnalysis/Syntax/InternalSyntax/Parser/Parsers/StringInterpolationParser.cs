@@ -36,6 +36,7 @@ internal static class StringInterpolationParser
 
                 var closeIndex = ScanInterpolationBody(inner, i, out var exprText);
                 var exprSyntax = ParseExpressionFromText(exprText);
+                ReadInterpolationClauses(exprText, exprSyntax, out var comma, out var alignment, out var formatClause);
 
                 // If we found a closing '}', produce it; otherwise synthesize missing.
                 SyntaxToken closeBraceToken;
@@ -50,7 +51,7 @@ internal static class StringInterpolationParser
                     i = inner.Length; // stop scanning
                 }
 
-                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, closeBraceToken));
+                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, comma, alignment, formatClause, closeBraceToken));
                 segmentStart = i;
             }
             else if (TryScanIdentifierInterpolation(inner, i, out var identifierEnd, out var exprSyntax))
@@ -64,7 +65,7 @@ internal static class StringInterpolationParser
                 var dollarToken = new SyntaxToken(SyntaxKind.DollarToken, "$");
                 var openBraceToken = Token(SyntaxKind.None);
                 var closeBraceToken = Token(SyntaxKind.None);
-                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, closeBraceToken));
+                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, Token(SyntaxKind.None), null, Token(SyntaxKind.None), closeBraceToken));
 
                 i = identifierEnd;
                 segmentStart = i;
@@ -112,6 +113,27 @@ internal static class StringInterpolationParser
                 string.Intern(decoded),
                 segmentRaw.Length)));
         }
+    }
+
+    // Parse the expression first so commas in argument lists, generic types and
+    // patterns stay with the expression. Preserve the suffix in the syntax tree.
+    private static void ReadInterpolationClauses(string body, ExpressionSyntax expression,
+        out SyntaxToken comma, out ExpressionSyntax? alignment, out SyntaxToken format)
+    {
+        comma = Token(SyntaxKind.None);
+        alignment = null;
+        format = Token(SyntaxKind.None);
+        var remainder = body[Math.Min(expression.FullWidth, body.Length)..];
+        if (remainder.StartsWith(','))
+        {
+            comma = Token(SyntaxKind.CommaToken);
+            remainder = remainder[1..];
+            alignment = ParseExpressionFromText(remainder);
+            remainder = remainder[Math.Min(alignment.FullWidth, remainder.Length)..];
+        }
+        // Keep malformed trailing text too, so binding can report it at the hole.
+        if (!string.IsNullOrWhiteSpace(remainder))
+            format = new SyntaxToken(SyntaxKind.StringLiteralToken, remainder, remainder, remainder.Length);
     }
 
     internal static bool ContainsInterpolation(string text)
@@ -434,6 +456,7 @@ internal static class StringInterpolationParser
 
                 var closeIndex = ScanInterpolationBody(inner, i, out var exprText);
                 var exprSyntax = ParseExpressionFromText(exprText);
+                ReadInterpolationClauses(exprText, exprSyntax, out var comma, out var alignment, out var formatClause);
 
                 // If we found a closing '}', produce it; otherwise synthesize missing.
                 SyntaxToken closeBraceToken;
@@ -448,7 +471,7 @@ internal static class StringInterpolationParser
                     i = inner.Length; // stop scanning
                 }
 
-                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, closeBraceToken));
+                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, comma, alignment, formatClause, closeBraceToken));
                 segmentStart = i;
             }
             else if (TryScanIdentifierInterpolation(inner, i, out var identifierEnd, out var exprSyntax))
@@ -462,7 +485,7 @@ internal static class StringInterpolationParser
                 var dollarToken = new SyntaxToken(SyntaxKind.DollarToken, "$");
                 var openBraceToken = Token(SyntaxKind.None);
                 var closeBraceToken = Token(SyntaxKind.None);
-                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, closeBraceToken));
+                contents.Add(Interpolation(dollarToken, openBraceToken, exprSyntax, Token(SyntaxKind.None), null, Token(SyntaxKind.None), closeBraceToken));
 
                 i = identifierEnd;
                 segmentStart = i;

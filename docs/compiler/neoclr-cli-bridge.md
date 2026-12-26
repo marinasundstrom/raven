@@ -25372,3 +25372,20 @@ layout with native array length and element loads. Captures can themselves be
 matched as arrays.
 The CLI bridge uses existing interface calls and locals. Native metadata and
 code generation can use the same lookup and indexing contracts.
+
+## Interpolated UTF-8 output (2026-12-26)
+
+A neoCLR target with `System.Runtime.CompilerServices.InterpolationWriter` in
+its configured Object provider emits ordinary calls to Begin, append methods and
+Finish. Plain holes retain Concat's string conversion or parameterless object
+display. Formatted holes carry a signed constant alignment and the exact format
+string to AppendFormatted. The runtime shares its composite field renderer.
+A sole unformatted string expression can pass through directly. Older references
+use Concat and, for formatted holes, String.Format when available. The .NET
+target uses those library calls. No new configuration switch is required.
+
+The syntax and operations retain the ordered text and expression holes.
+InterpolationOperation exposes the optional alignment expression, its constant value and format, distinguishing an
+empty format from an omitted one. Executable output contains ordinary calls,
+with no persisted template, deferred expression or new metadata opcode.
+A future native lowering can consume the same parts directly.

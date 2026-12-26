@@ -218,6 +218,19 @@ Trivia and comments may appear adjacent to the delimiters but are not part of th
 
 ## String interpolation
 
+A braced hole can request a format and a signed alignment. For example,
+`"id=${id,6:D3}"` displays integer 7 as `id=   007`. A negative width
+left-aligns the field. Width is a constant Int32 expression. The neoCLR renderer accepts −65,536 through 65,536.
+The format text after the colon can be empty. A plain hole uses ordinary display.
+Expressions run once, in source order, and each value is displayed before the
+next expression runs. On neoCLR alignment counts graphemes and formatted holes
+use the composite formatting culture. On .NET alignment follows String.Format. For example,
+`${id,2 + 3:D2}` combines a constant width expression with a type-defined
+format. Each target supports the format strings its own types implement.
+[.NET interpolation conventions](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/tokens/interpolated).
+
+
+
 Embed expressions directly into strings using `${...}` without requiring a prefix.
 For simple identifiers, a shorthand `$identifier` form avoids the braces.
 

@@ -35,6 +35,7 @@ internal abstract partial class CliRuntimeContract
            compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.PreserveBaseOverridesAttribute")?
                .Constructors.Any(method => !method.IsStatic && method.Parameters.IsEmpty) == true;
 
+    internal virtual NamedTypeSymbol? InterpolationWriter(RuntimeContractServices compilation) => null;
     internal virtual bool SupportsFunctionTypeMethods => false;
     internal virtual string? ErasedValueCarrierMetadataName => null;
 
