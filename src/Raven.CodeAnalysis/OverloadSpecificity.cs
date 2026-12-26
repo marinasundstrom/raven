@@ -135,6 +135,17 @@ internal static class OverloadSpecificity
             var candParamType = candParams[candidateParameterIndex].Type;
             var currentParamType = currentParams[currentParameterIndex].Type;
 
+            if (arguments[i].DirectInterpolation is not null)
+            {
+                if (currentParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(candParamType))
+                {
+                    better = true;
+                    continue;
+                }
+                if (candParamType.SpecialType == SpecialType.System_String && compilation.IsInterpolationCapture(currentParamType))
+                    return false;
+            }
+
             // Prefer a concrete delegate type (e.g. RequestDelegate) over the catch-all
             // `System.Delegate` / `System.MulticastDelegate` overload when both are applicable.
             // IMPORTANT: Decide immediately so later heuristics (like inheritance distance)

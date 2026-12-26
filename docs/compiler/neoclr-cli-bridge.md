@@ -25536,3 +25536,17 @@ before the binder selects the builder. Both the selected Object provider
 and the type's owning assembly must be known and match. The contract tests
 cover absent ownership, wrong assemblies, lookalike names and the .NET
 default. These tests run on the .NET host.
+
+Direct interpolations containing holes are applicable to a by-value InterpolatedText
+parameter during overload resolution. Between otherwise equally good string and
+capture parameters they favor capture. The selected parameter controls binding.
+A literal or stored string selects string. No general string-to-capture conversion
+is added. This preference can change the overload selected on recompilation.
+
+For a matching core InterpolationGuardAttribute on a unit-returning extension,
+the caller evaluates the receiver and ordinary arguments once, then calls the
+named Boolean predicate with the designated argument. A direct interpolation
+in the final parameter is constructed only inside the enabled branch. A separately
+computed capture keeps its ordinary evaluation semantics. Existing locals, calls
+and branches implement this on both neoCLR engines. Previously compiled callers
+need recompilation to gain conditional hole evaluation.
