@@ -1682,8 +1682,12 @@ let filtered = [1, 2] |> Where(x => x > 2)
         Assert.Equal(SpecialType.System_Int32, Assert.Single(boundLambda.Parameters).Type.SpecialType);
     }
 
-    [Fact]
-    public void PipeOperator_WithSystemLinqWhere_SymbolInfoOnInvocationTargetUsesBoundMethod()
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void DotNet_PipeOperator_WithSystemLinqWhere_SymbolInfoOnInvocationTargetUsesBoundMethod(
+        bool diagnosticsFirst, bool targetFirst)
     {
         const string source = """
 import System.*
@@ -1693,10 +1697,8 @@ let filtered = [1, 2] |> Where(x => x > 2)
 """;
 
         var (compilation, tree) = CreateCompilation(source);
-        compilation.EnsureSetup();
-
-        var diagnostics = compilation.GetDiagnostics();
-        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
+        if (diagnosticsFirst)
+            Assert.Empty(compilation.GetDiagnostics());
 
         var model = compilation.GetSemanticModel(tree);
         var pipeline = tree.GetRoot()
@@ -1706,7 +1708,10 @@ let filtered = [1, 2] |> Where(x => x > 2)
         var invocation = Assert.IsType<InvocationExpressionSyntax>(pipeline.Right);
         var target = Assert.IsType<IdentifierNameSyntax>(invocation.Expression);
 
+        var first = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(targetFirst ? target : invocation).Symbol);
+        Assert.Empty(compilation.GetDiagnostics());
         var boundPipeline = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(pipeline));
+        Assert.True(SymbolEqualityComparer.Default.Equals(boundPipeline.Method, first));
         var invocationSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
         var targetSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(target).Symbol);
 

@@ -583,7 +583,7 @@ public partial class SemanticModel : MacroLoweringServices
             pipelineIdentifier.Parent is InvocationExpressionSyntax pipelineInvocation &&
             IsSameSyntaxNode(pipelineInvocation.Expression, pipelineIdentifier))
         {
-            if (TryLookupPipelineInvocationSymbol(pipelineInvocation, pipelineIdentifier, pipelineIdentifier.Identifier.ValueText, out var directPipelineInfo))
+            if (TryLookupPipelineInvocationSymbol(pipelineInvocation, pipelineIdentifier.Identifier.ValueText, out var directPipelineInfo))
             {
                 directPipelineInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, directPipelineInfo);
                 StoreSymbolMapping(node, directPipelineInfo);
@@ -835,7 +835,7 @@ public partial class SemanticModel : MacroLoweringServices
                 {
                     info = reboundInvocationInfo;
                 }
-                else if (TryLookupPipelineInvocationSymbol(invokedCall, invokedName, invokedName.Identifier.ValueText, out var pipelineInvocationInfo))
+                else if (TryLookupPipelineInvocationSymbol(invokedCall, invokedName.Identifier.ValueText, out var pipelineInvocationInfo))
                 {
                     info = pipelineInvocationInfo;
                 }
@@ -1143,7 +1143,7 @@ public partial class SemanticModel : MacroLoweringServices
             pipelineName.Parent is InvocationExpressionSyntax fallbackPipelineInvocation &&
             IsSameSyntaxNode(fallbackPipelineInvocation.Expression, pipelineName))
         {
-            if (TryLookupPipelineInvocationSymbol(fallbackPipelineInvocation, pipelineName, pipelineName.Identifier.ValueText, out var pipelineInfo))
+            if (TryLookupPipelineInvocationSymbol(fallbackPipelineInvocation, pipelineName.Identifier.ValueText, out var pipelineInfo))
             {
                 info = pipelineInfo;
             }
@@ -1216,235 +1216,6 @@ public partial class SemanticModel : MacroLoweringServices
             string.Equals(candidate.Name, identifier.Identifier.ValueText, StringComparison.Ordinal))!;
         return parameter is not null;
     }
-
-    private static bool IsExpressionWithoutDirectSymbol(ExpressionSyntax expression)
-        => expression is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.AwaitExpression };
-
-    private static bool TryChoosePreferredCandidate(
-        ImmutableArray<Symbol> candidates,
-        string name,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Symbol? symbol)
-    {
-        symbol = null;
-
-        if (candidates.IsDefaultOrEmpty)
-            return false;
-
-        symbol = candidates.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal))
-                 ?? candidates[0];
-        return symbol is not null;
-    }
-
-    internal bool TryGetInvocationTargetSymbolInfo(
-        SyntaxNode node,
-        out SymbolInfo info,
-        CancellationToken cancellationToken = default)
-    {
-        var invocation = TryGetInvocationForSymbolInfoNode(node);
-        if (invocation is null)
-        {
-            info = SymbolInfo.None;
-            return false;
-        }
-
-        if (!TryGetInvocationTargetSymbolInfo(invocation, out info, cancellationToken))
-            return false;
-
-        // A candidate-only failure can come from a provisional callback body.
-        // Resolve its enclosing context before treating that failure as final.
-        if (info.Symbol is null && info.CandidateReason == CandidateReason.OverloadResolutionFailure &&
-            TryRebindExpressionFromEnclosingFunctionContext(invocation, out var contextualInfo) &&
-            contextualInfo.Symbol is MethodSymbol)
-        {
-            info = contextualInfo;
-            CacheInvocationTargetSymbolInfo(invocation, info);
-        }
-
-        if (TryGetInvokedName(node, invocation) is { } invokedName &&
-            info.Symbol is MethodSymbol { Name: "Invoke" } &&
-            TryGetInvokedExpressionSymbolInfo(GetBoundNode(invocation), invokedName, out var invokedExpressionInfo))
-        {
-            info = invokedExpressionInfo;
-        }
-
-        return true;
-    }
-
-    internal bool TryGetInvocationTargetSymbolInfo(
-        InvocationExpressionSyntax invocation,
-        out SymbolInfo info,
-        CancellationToken cancellationToken = default)
-    {
-        if (TryGetPipeInvocationSymbolInfo(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        // Reuse this snapshot's resolved invocation before rebuilding available
-        // candidates. Pipeline context is handled above; provisional callback
-        // failures are still reconsidered by the caller.
-        if (TryGetCachedSymbolInfo(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            return true;
-        }
-
-        if (TryGetAvailableInvocationSymbolInfo(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (TryGetCachedSymbolInfo(invocation.Expression, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (TryBindInterestRegion(invocation, out var regionBoundInvocation))
-        {
-            info = regionBoundInvocation.GetSymbolInfo();
-            if (HasInvocationTargetSymbolInfo(info))
-            {
-                CacheInvocationTargetSymbolInfo(invocation, info);
-                return true;
-            }
-        }
-
-        if (TryGetBoundNodeForSemanticQuery(invocation, out var semanticQueryBoundNode) &&
-            semanticQueryBoundNode is BoundExpression semanticQueryBoundExpression)
-        {
-            info = semanticQueryBoundExpression.GetSymbolInfo();
-            if (HasInvocationTargetSymbolInfo(info))
-            {
-                CacheInvocationTargetSymbolInfo(invocation, info);
-                return true;
-            }
-        }
-
-        if (TryRebindInvocationAfterRefreshingFunctionArguments(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (TryResolveInvocationOperatorFromReceiver(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (TryBindExactSymbol(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (GetBoundNode(invocation) is BoundInvocationExpression boundInvocation)
-        {
-            info = new SymbolInfo(boundInvocation.Method);
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        info = SymbolInfo.None;
-        return false;
-    }
-
-    private bool TryGetPipeInvocationSymbolInfo(SyntaxNode node, out SymbolInfo info)
-    {
-        info = SymbolInfo.None;
-
-        var invocation = TryGetPipeInvocationForSymbolNode(node);
-        if (invocation is null)
-            return false;
-
-        if (invocation.Parent is not InfixOperatorExpressionSyntax
-            {
-                OperatorToken.Kind: SyntaxKind.PipeToken
-            } pipeExpression ||
-            !IsSameSyntaxNode(pipeExpression.Right, invocation))
-        {
-            return false;
-        }
-
-        if (TryGetCachedBoundNode(pipeExpression) is BoundInvocationExpression cachedBoundPipe)
-        {
-            info = cachedBoundPipe.GetSymbolInfo();
-            return info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty;
-        }
-
-        if (TryGetAvailableInvocationSymbolInfo(invocation, out info) &&
-            HasSymbolInfo(info))
-        {
-            CacheInvocationTargetSymbolInfo(invocation, info);
-            StorePipeExpressionTypeMapping(pipeExpression, info);
-            return true;
-        }
-
-        var binderInfo = GetBinderForIncrementalSemanticQuery(pipeExpression).BindSymbol(pipeExpression);
-        if (binderInfo.Symbol is not null || !binderInfo.CandidateSymbols.IsDefaultOrEmpty)
-        {
-            info = binderInfo;
-            StorePipeExpressionTypeMapping(pipeExpression, info);
-            return true;
-        }
-
-        if (GetBoundNode(pipeExpression) is not BoundInvocationExpression boundPipe)
-            return false;
-
-        info = boundPipe.GetSymbolInfo();
-        StorePipeExpressionTypeMapping(pipeExpression, info);
-        return info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty;
-    }
-
-    private void StorePipeExpressionTypeMapping(InfixOperatorExpressionSyntax pipeExpression, SymbolInfo info)
-    {
-        if (info.Symbol is not MethodSymbol method)
-        {
-            return;
-        }
-
-        var returnType = GetInvocationReturnType(method);
-        if (TryGetAvailableTypeInfo(pipeExpression.Left, out var receiverTypeInfo) &&
-            (receiverTypeInfo.Type ?? receiverTypeInfo.ConvertedType) is { TypeKind: not TypeKind.Error } receiverType)
-        {
-            returnType = GetAvailablePipeInvocationReturnType(method, receiverType) ?? returnType;
-        }
-
-        if (!IsUsefulAvailableExpressionType(returnType))
-            return;
-
-        StoreTypeMapping(
-            pipeExpression,
-            new TypeInfo(returnType, returnType, ComputeConversion(returnType, returnType)));
-    }
-
-    private static InvocationExpressionSyntax? TryGetPipeInvocationForSymbolNode(SyntaxNode node)
-        => node switch
-        {
-            InvocationExpressionSyntax invocation => invocation,
-            SimpleNameSyntax simpleName
-                when simpleName.Parent is InvocationExpressionSyntax invocation &&
-                     IsSameSyntaxNode(invocation.Expression, simpleName) => invocation,
-            SimpleNameSyntax simpleName
-                when simpleName.Parent is MemberAccessExpressionSyntax memberAccess &&
-                     IsSameSyntaxNode(memberAccess.Name, simpleName) &&
-                     memberAccess.Parent is InvocationExpressionSyntax invocation &&
-                     IsSameSyntaxNode(invocation.Expression, memberAccess) => invocation,
-            MemberAccessExpressionSyntax memberAccess
-                when memberAccess.Parent is InvocationExpressionSyntax invocation &&
-                     IsSameSyntaxNode(invocation.Expression, memberAccess) => invocation,
-            _ => null
-        };
 
     public bool TryGetSymbolInfo(SyntaxNode node, out SymbolInfo info, CancellationToken cancellationToken = default)
     {
@@ -2539,13 +2310,6 @@ public partial class SemanticModel : MacroLoweringServices
             _ => null
         };
 
-    private bool TryBindExactSymbol(SyntaxNode node, out SymbolInfo info)
-    {
-        var binder = GetBinderForIncrementalSemanticQuery(node);
-        info = binder.BindReferencedSymbol(node);
-        return info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty;
-    }
-
     internal bool TryGetNodeInterestSymbolInfo(SyntaxNode node, out SymbolInfo info)
     {
         info = default;
@@ -2672,161 +2436,6 @@ public partial class SemanticModel : MacroLoweringServices
 
                     break;
                 }
-        }
-
-        return false;
-    }
-
-    private bool TryResolveMemberAccessFromVisibleReceiver(
-        MemberAccessExpressionSyntax memberAccess,
-        IdentifierNameSyntax memberName,
-        out SymbolInfo info)
-    {
-        info = default;
-
-        var receiverSymbol = TryLookupVisibleValueSymbol(memberAccess.Expression);
-        var receiverType = GetTypeFromSymbol(receiverSymbol);
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return false;
-
-        var members = receiverType.GetMembers(memberName.Identifier.ValueText)
-            .Where(static member => member.CanBeReferencedByName)
-            .Where(static member => member is FieldSymbol or PropertySymbol or EventSymbol or MethodSymbol)
-            .ToImmutableArray();
-
-        if (members.IsDefaultOrEmpty)
-            return false;
-
-        var selected = members.Length == 1
-            ? members[0]
-            : members.FirstOrDefault(static member => member is PropertySymbol or FieldSymbol or EventSymbol);
-
-        info = selected is not null
-            ? new SymbolInfo(selected, members)
-            : new SymbolInfo(CandidateReason.MemberGroup, members);
-        return true;
-    }
-
-    private bool TryRebindInvocationAfterRefreshingFunctionArguments(
-        InvocationExpressionSyntax invocation,
-        out SymbolInfo info)
-    {
-        info = default;
-
-        if (!InvocationContainsFunctionArguments(invocation))
-            return false;
-
-        var refreshedAnyFunction = false;
-        foreach (var functionExpression in invocation.ArgumentList.Arguments
-                     .SelectMany(static argument => argument.Expression.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>()))
-        {
-            refreshedAnyFunction |= TryGetFunctionExpressionSymbol(functionExpression, out _);
-        }
-
-        if (!refreshedAnyFunction)
-            return false;
-
-        if (TryGetContextualBindingRoot(invocation, out var contextualRoot) &&
-            !ReferenceEquals(contextualRoot, invocation))
-        {
-            ClearCachedSemanticState(contextualRoot);
-            var reboundRoot = BindContextualRootForSemanticQuery(contextualRoot);
-            if (TryFindBoundNodeBySyntax(reboundRoot, invocation, out var reboundNode) &&
-                reboundNode is BoundExpression reboundExpression)
-            {
-                var reboundInfo = reboundExpression.GetSymbolInfo();
-                if (reboundInfo.Symbol is not null || !reboundInfo.CandidateSymbols.IsDefaultOrEmpty)
-                {
-                    info = reboundInfo;
-                    return true;
-                }
-
-            }
-        }
-
-        ClearCachedSemanticState(invocation);
-        var refreshedInvocation = GetBoundNode(invocation);
-        var refreshedInfo = refreshedInvocation.GetSymbolInfo();
-        if (refreshedInfo.Symbol is not null || !refreshedInfo.CandidateSymbols.IsDefaultOrEmpty)
-        {
-            info = refreshedInfo;
-            return true;
-        }
-
-        return false;
-    }
-
-    private bool TryRebindExpressionFromEnclosingFunctionContext(
-        ExpressionSyntax expression,
-        out SymbolInfo info)
-    {
-        info = default;
-
-        if (!TryGetEnclosingFunctionExpression(expression, out var enclosingFunctionExpression))
-            return false;
-
-        var rebindRoot = GetFunctionExpressionRebindRoot(enclosingFunctionExpression);
-        if (!_functionExpressionRebindInProgress.TryAdd(rebindRoot, 0))
-            return false;
-
-        try
-        {
-            ClearCachedSemanticState(rebindRoot);
-
-            var reboundRoot = BindContextualRootForSemanticQuery(rebindRoot);
-            if (!TryFindBoundNodeBySyntax(reboundRoot, expression, out var reboundNode) ||
-                reboundNode is not BoundExpression reboundExpression)
-            {
-                return false;
-            }
-
-            var reboundInfo = reboundExpression.GetSymbolInfo();
-            if (reboundInfo.Symbol is null && reboundInfo.CandidateSymbols.IsDefaultOrEmpty)
-                return false;
-
-            info = reboundInfo;
-            return true;
-        }
-        finally
-        {
-            _functionExpressionRebindInProgress.TryRemove(rebindRoot, out _);
-        }
-    }
-
-    private static bool InvocationContainsFunctionArguments(InvocationExpressionSyntax invocation)
-    {
-        foreach (var argument in invocation.ArgumentList.Arguments)
-        {
-            if (argument.Expression.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any())
-                return true;
-        }
-
-        return false;
-    }
-
-    private bool TryLookupPipelineInvocationSymbol(
-        InvocationExpressionSyntax invocation,
-        SyntaxNode contextNode,
-        string methodName,
-        out SymbolInfo info)
-    {
-        info = default;
-
-        if (invocation.Parent is not InfixOperatorExpressionSyntax
-            {
-                OperatorToken.Kind: SyntaxKind.PipeToken
-            } pipeExpression ||
-            !IsSameSyntaxNode(pipeExpression.Right, invocation))
-        {
-            return false;
-        }
-
-        if (TryGetPipeInvocationSymbolInfo(contextNode, out info) ||
-            TryGetPipeInvocationSymbolInfo(invocation, out info) ||
-            TryGetPipeInvocationSymbolInfo(pipeExpression, out info))
-        {
-            return info.Symbol is MethodSymbol method &&
-                   string.Equals(method.Name, methodName, StringComparison.Ordinal);
         }
 
         return false;

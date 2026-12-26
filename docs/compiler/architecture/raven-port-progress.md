@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation binding and callback refresh (2026-12-26)
+
+Both implementations resolve pipeline queries through the same invocation
+and avoid repeating successful cache writes. Callback recovery now walks
+each argument once and refreshes all callbacks before rebinding. The LINQ
+Where regression checks the selected method when the target, invocation
+or diagnostics are queried first.
+
+On .NET 11 the C# and hybrid runs matched 280 focused tests and 7,508
+parity tests by name. All 11 methods in this slice were routed through the verified
+Raven assembly via the hybrid harness. The C# host still supplies the binder,
+function symbol construction and cache invalidation. Native neoCLR was
+not executed.
+
 ## Port pattern symbol queries and generic projection (2026-12-26)
 
 Both implementations use the nearest pattern owner for binding and

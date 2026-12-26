@@ -93,6 +93,12 @@ context and provisional callback recovery, and retain the existing cache rules
 for diagnostic collection and invalidated snapshots. This reuse belongs inside
 the semantic API so analyzers and language services receive the same answers.
 
+For a piped call, the target name and the invocation must resolve to the
+same method whether queried before or after diagnostics. Resolve both through
+the invocation on the right of the pipe. When callback recovery is needed,
+walk each argument once and refresh every callback before rebinding the call.
+Stopping at the first successful refresh can leave later callbacks stale.
+
 If available lookup cannot finish generic inference for an overload, it
 defers the whole call to authoritative binding. Once arguments are known,
 constraint filtering preserves declaration order. If every candidate fails

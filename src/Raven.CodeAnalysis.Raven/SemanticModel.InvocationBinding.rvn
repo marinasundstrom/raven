@@ -1,0 +1,279 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func IsExpressionWithoutDirectSymbol(expression: ExpressionSyntax) -> bool =>
+        expression is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.AwaitExpression }
+
+    private static func TryChoosePreferredCandidate(candidates: ImmutableArray<Symbol>, name: string,
+        [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        if candidates.IsDefaultOrEmpty {
+            return false
+        }
+
+        for candidate in candidates {
+            if string.Equals(candidate.Name, name, StringComparison.Ordinal) {
+                symbol = candidate
+                return true
+            }
+        }
+
+        symbol = candidates[0]
+        return symbol is not null
+    }
+
+    internal func TryGetInvocationTargetSymbolInfo(node: SyntaxNode, out info: SymbolInfo,
+        cancellationToken: CancellationToken = default) -> bool {
+        let invocation: InvocationExpressionSyntax = TryGetInvocationForSymbolInfoNode(node) else {
+            info = SymbolInfo.None
+            return false
+        }
+
+        if !TryGetInvocationTargetSymbolInfo(invocation, out info, cancellationToken) {
+            return false
+        }
+
+        // A provisional callback body can leave an overload failure that its enclosing context resolves.
+        if info.Symbol is null && info.CandidateReason == CandidateReason.OverloadResolutionFailure &&
+            TryRebindExpressionFromEnclosingFunctionContext(invocation, out let contextual) &&
+            contextual.Symbol is MethodSymbol {
+            info = contextual
+            CacheInvocationTargetSymbolInfo(invocation, info)
+        }
+
+        if TryGetInvokedName(node, invocation) is SimpleNameSyntax name &&
+            info.Symbol is MethodSymbol { Name: "Invoke" } &&
+            TryGetInvokedExpressionSymbolInfo(GetBoundNode(invocation), name, out let invoked) {
+            info = invoked
+        }
+
+        return true
+    }
+
+    internal func TryGetInvocationTargetSymbolInfo(invocation: InvocationExpressionSyntax, out info: SymbolInfo,
+        cancellationToken: CancellationToken = default) -> bool {
+        if TryGetPipeInvocationSymbolInfo(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        // Check the pipeline first. Available lookup already caches a successful result.
+        if TryGetCachedSymbolInfo(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            return true
+        }
+
+        if TryGetAvailableInvocationSymbolInfo(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            return true
+        }
+
+        if TryGetCachedSymbolInfo(invocation.Expression, out info) && HasInvocationTargetSymbolInfo(info) {
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        if TryBindInterestRegion(invocation, out let region) {
+            info = region.GetSymbolInfo()
+            if HasInvocationTargetSymbolInfo(info) {
+                CacheInvocationTargetSymbolInfo(invocation, info)
+                return true
+            }
+        }
+
+        if TryGetBoundNodeForSemanticQuery(invocation, out let node) && node is BoundExpression expression {
+            info = expression.GetSymbolInfo()
+            if HasInvocationTargetSymbolInfo(info) {
+                CacheInvocationTargetSymbolInfo(invocation, info)
+                return true
+            }
+        }
+
+        if TryRebindInvocationAfterRefreshingFunctionArguments(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        if TryResolveInvocationOperatorFromReceiver(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        if TryBindExactSymbol(invocation, out info) && HasInvocationTargetSymbolInfo(info) {
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        if let bound: BoundInvocationExpression = GetBoundNode(invocation) {
+            info = SymbolInfo(bound.Method)
+            CacheInvocationTargetSymbolInfo(invocation, info)
+            return true
+        }
+
+        cancellationToken.ThrowIfCancellationRequested()
+        info = SymbolInfo.None
+        return false
+    }
+
+    private func TryGetPipeInvocationSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let invocation: InvocationExpressionSyntax = TryGetInvocationForSymbolInfoNode(node) else {
+            return false
+        }
+
+        if invocation.Parent is not InfixOperatorExpressionSyntax { OperatorToken: { Kind: SyntaxKind.PipeToken } } pipe ||
+            !IsSameSyntaxNode(pipe.Right, invocation) {
+            return false
+        }
+
+        if let cached: BoundInvocationExpression = TryGetCachedBoundNode(pipe) {
+            info = cached.GetSymbolInfo()
+            return HasSymbolInfo(info)
+        }
+
+        if TryGetAvailableInvocationSymbolInfo(invocation, out info) && HasSymbolInfo(info) {
+            StorePipeExpressionTypeMapping(pipe, info)
+            return true
+        }
+
+        let binderInfo = GetBinderForIncrementalSemanticQuery(pipe).BindSymbol(pipe)
+        if HasSymbolInfo(binderInfo) {
+            info = binderInfo
+            StorePipeExpressionTypeMapping(pipe, info)
+            return true
+        }
+
+        let bound: BoundInvocationExpression = GetBoundNode(pipe) else {
+            return false
+        }
+
+        info = bound.GetSymbolInfo()
+        StorePipeExpressionTypeMapping(pipe, info)
+        return HasSymbolInfo(info)
+    }
+
+    private func StorePipeExpressionTypeMapping(pipe: InfixOperatorExpressionSyntax, info: SymbolInfo) -> unit {
+        let method: MethodSymbol = info.Symbol else {
+            return
+        }
+
+        var returnType = GetInvocationReturnType(method)
+        if TryGetAvailableTypeInfo(pipe.Left, out let receiverInfo) &&
+            (receiverInfo.Type ?? receiverInfo.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error } receiver {
+            returnType = GetAvailablePipeInvocationReturnType(method, receiver) ?? returnType
+        }
+
+        if !IsUsefulAvailableExpressionType(returnType) {
+            return
+        }
+
+        StoreTypeMapping(pipe, TypeInfo(returnType, returnType, ComputeConversion(returnType, returnType)))
+    }
+
+    private func TryBindExactSymbol(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        let binder = GetBinderForIncrementalSemanticQuery(node)
+        info = binder.BindReferencedSymbol(node)
+        return HasSymbolInfo(info)
+    }
+
+    private func TryResolveMemberAccessFromVisibleReceiver(access: MemberAccessExpressionSyntax,
+        name: IdentifierNameSyntax, out info: SymbolInfo) -> bool {
+        info = default
+        let receiver = TryLookupVisibleValueSymbol(access.Expression)
+        if GetTypeFromSymbol(receiver) is not TypeSymbol { TypeKind: not TypeKind.Error } receiverType {
+            return false
+        }
+
+        let members = receiverType.GetMembers(name.Identifier.ValueText)
+            .Where(static func(member) => member.CanBeReferencedByName &&
+                member is FieldSymbol or PropertySymbol or EventSymbol or MethodSymbol)
+            .ToImmutableArray<Symbol>()
+        if members.IsDefaultOrEmpty {
+            return false
+        }
+
+        let selected = if members.Length == 1 then members[0] else
+            members.FirstOrDefault(static func(member) => member is PropertySymbol or FieldSymbol or EventSymbol)
+        info = if let member: Symbol = selected then SymbolInfo(member, members) else SymbolInfo(CandidateReason.MemberGroup, members)
+        return true
+    }
+
+    private func TryRebindInvocationAfterRefreshingFunctionArguments(invocation: InvocationExpressionSyntax,
+        out info: SymbolInfo) -> bool {
+        info = default
+        var refreshedAnyFunction = false
+        for argument in invocation.ArgumentList.Arguments {
+            for node in argument.Expression.DescendantNodesAndSelf() {
+                if node is FunctionExpressionSyntax callback && TryGetFunctionExpressionSymbol(callback, out _) {
+                    refreshedAnyFunction = true
+                }
+            }
+        }
+
+        if !refreshedAnyFunction {
+            return false
+        }
+
+        if TryGetContextualBindingRoot(invocation, out let contextualRoot) && !object.ReferenceEquals(contextualRoot, invocation) {
+            ClearCachedSemanticState(contextualRoot)
+            let reboundRoot = BindContextualRootForSemanticQuery(contextualRoot)
+            if TryFindBoundNodeBySyntax(reboundRoot, invocation, out let reboundNode) && reboundNode is BoundExpression rebound {
+                let reboundInfo = rebound.GetSymbolInfo()
+                if HasSymbolInfo(reboundInfo) {
+                    info = reboundInfo
+                    return true
+                }
+            }
+        }
+
+        ClearCachedSemanticState(invocation)
+        let refreshed = GetBoundNode(invocation).GetSymbolInfo()
+        if HasSymbolInfo(refreshed) {
+            info = refreshed
+            return true
+        }
+
+        return false
+    }
+
+    private func TryRebindExpressionFromEnclosingFunctionContext(expression: ExpressionSyntax, out info: SymbolInfo) -> bool {
+        info = default
+        if !TryGetEnclosingFunctionExpression(expression, out let enclosing) || enclosing is not FunctionExpressionSyntax callback {
+            return false
+        }
+
+        let root = GetFunctionExpressionRebindRoot(callback)
+        if !_functionExpressionRebindInProgress.TryAdd(root, 0) {
+            return false
+        }
+
+        try {
+            ClearCachedSemanticState(root)
+            let bound = BindContextualRootForSemanticQuery(root)
+            if !TryFindBoundNodeBySyntax(bound, expression, out let node) || node is not BoundExpression rebound {
+                return false
+            }
+
+            let result = rebound.GetSymbolInfo()
+            if !HasSymbolInfo(result) {
+                return false
+            }
+
+            info = result
+            return true
+        } finally {
+            _functionExpressionRebindInProgress.TryRemove(root, out _)
+        }
+    }
+
+    private func TryLookupPipelineInvocationSymbol(invocation: InvocationExpressionSyntax, methodName: string,
+        out info: SymbolInfo) -> bool =>
+        TryGetPipeInvocationSymbolInfo(invocation, out info) &&
+            info.Symbol is MethodSymbol method && string.Equals(method.Name, methodName, StringComparison.Ordinal)
+}
