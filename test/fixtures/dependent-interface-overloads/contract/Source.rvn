@@ -1,0 +1,2 @@
+module TestContract
+public interface Source<E> { }

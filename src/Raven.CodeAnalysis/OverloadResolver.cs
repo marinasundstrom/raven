@@ -834,6 +834,36 @@ internal sealed class OverloadResolver
                 return null;
         }
 
+        // A unique invariant interface view provides exact evidence for a missing
+        // parameter. Ambiguous views and parameters already fixed by arguments
+        // remain subject to ordinary constraint checking.
+        int previousCount;
+        do
+        {
+            previousCount = substitutions.Count;
+            if (previousCount >= method.TypeParameters.Length)
+                break;
+            foreach (var parameter in method.TypeParameters)
+            {
+                if (!substitutions.TryGetValue(parameter, out var actual) || actual is not INamedTypeSymbol named)
+                    continue;
+                foreach (var bound in parameter.ConstraintTypes.OfType<INamedTypeSymbol>())
+                {
+                    if (bound.TypeKind != TypeKind.Interface || bound.TypeArguments.Length != 1 ||
+                        bound.TypeParameters[0].Variance != VarianceKind.None ||
+                        bound.TypeArguments[0] is not ITypeParameterSymbol missing ||
+                        !method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) ||
+                        substitutions.ContainsKey(missing))
+                        continue;
+                    var views = named.AllInterfaces.Prepend(named)
+                        .Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, bound.OriginalDefinition))
+                        .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
+                    if (views is [var view])
+                        substitutions.Add(missing, view.TypeArguments[0]);
+                }
+            }
+        } while (substitutions.Count > previousCount);
+
         var inferredArguments = new ITypeSymbol[method.TypeParameters.Length];
         for (int i = 0; i < method.TypeParameters.Length; i++)
         {

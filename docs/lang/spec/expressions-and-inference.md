@@ -194,6 +194,13 @@ The following clarifications extend the type inference model:
 * **Literal arithmetic**: Non-constant operations use the literals' primitive
   types unless constant-folded.
 * **Generic inference**: Type argument inference requires a single consistent set of type arguments that satisfies all constraints.
+  For a method bound such as `T: Source<E>`, an inferred named type for `T`
+  can determine a missing method argument `E` through one distinct
+  implementation of the invariant, single-parameter interface. Multiple
+  constructed views supply no unique argument. Previously inferred arguments
+  must satisfy the bound. Applicable overloads then use ordinary conversion
+  ranking and the ordinary non-generic tie-breaker. Adding such a generic
+  overload can therefore change which member an existing call selects.
 * **Nullability**: `T?` remains the static type of nullable storage. Safe navigation and explicit patterns produce separate result types or bindings; direct null checks do not refine storage.
 * **Pattern binding**: See [Pattern matching](pattern-matching.md) for how `is`, `if let`, and `match` introduce values whose types are established by a successful pattern.
 * **Tuples**: Tuple element names do not affect type identity.

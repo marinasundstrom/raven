@@ -23681,3 +23681,14 @@ Rebuild older libraries that emitted an internal copy constructor before derivin
 records in another assembly. The synthesized constructor on an inheritable
 record class is protected and the one on a sealed record class is private,
 following [C# record copying](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-9.0/records.md#copy-and-clone-members).
+
+## Method inference from a dependent interface bound
+
+Both targets infer a missing method argument from a unique invariant interface
+view. The native backend supports emission of an imported unary interface
+bound whose argument is a method type parameter. Use the existing native
+Runtime Contract and the neoCLR metadata SDK with
+`AddConstructedInterfaceConstraint`. The bound survives an assembly boundary
+in the native image. The .NET backend uses ordinary CLI method constraints.
+Tests cover the exact non-generic overload, the inferable generic overload
+and fallback selection when zero or multiple constructed views are available.
