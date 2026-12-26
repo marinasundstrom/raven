@@ -423,6 +423,33 @@ class C
     }
 
     [Fact]
+    public void FieldTargetedAttribute_OnEvent_BindsToBackingFieldOnly()
+    {
+        const string source = """
+            import System.*
+
+            [AttributeUsage(AttributeTargets.Field)]
+            class FieldMarkerAttribute : Attribute { }
+
+            class Publisher {
+                [field: FieldMarker]
+                event Changed: Action;
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        Assert.Empty(compilation.GetDiagnostics());
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<EventDeclarationSyntax>().Single();
+        var symbol = Assert.IsType<SourceEventSymbol>(model.GetDeclaredSymbol(declaration));
+
+        Assert.Empty(symbol.GetAttributes());
+        var backingField = Assert.IsType<SourceFieldSymbol>(symbol.BackingField);
+        Assert.Single(backingField.GetAttributes(), static a => a.AttributeClass?.Name == "FieldMarkerAttribute");
+    }
+
+    [Fact]
     public void ClassTargetedAttribute_OnNamespaceFunction_BindsToNamespaceContainerOnly()
     {
         const string source = """

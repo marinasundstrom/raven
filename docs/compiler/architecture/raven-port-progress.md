@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declaration attribute diagnostics (2026-12-26)
+
+The semantic model now selects diagnostic binders, resolves attribute owners
+and validates declaration attributes in matching C# and Raven components.
+Use concrete syntax lists and direct iteration for type parameters and
+primary constructor references. Compare declaration syntax with `==` because
+distinct syntax wrappers can represent the same declaration. Reference identity
+failed the shared primary constructor cases for classes, structs and records.
+
+A new shared test verifies that a field-only attribute on an event reaches
+the backing field and stays off the event. On .NET 11 the C# compiler and the
+hybrid passed the same 332 focused tests and 7,494 parity tests. ILVerify
+passed. The hybrid ran Raven declaration attribute diagnostics and binder
+selection while C# retained body traversal and binder storage. No neoCLR
+execution was involved.
+
 ## Port executable diagnostic collection and cache clearing (2026-12-26)
 
 Both sources now walk binder parents once per traversal and share one routine
