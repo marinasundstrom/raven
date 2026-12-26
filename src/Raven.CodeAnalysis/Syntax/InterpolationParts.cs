@@ -8,7 +8,7 @@ internal readonly record struct InterpolationPart(InterpolatedStringContentSynta
 
 internal static class InterpolationParts
 {
-    internal static IEnumerable<InterpolationPart> Read(InterpolatedStringExpressionSyntax syntax)
+    internal static IEnumerable<InterpolationPart> Read(InterpolatedStringExpressionSyntax syntax, bool includeEmptyText = false)
     {
         if (syntax.StringStartToken.Text != "\"\"\"")
         {
@@ -33,7 +33,7 @@ internal static class InterpolationParts
         {
             if (part is InterpolatedStringTextSyntax)
             {
-                if (chunks[index].Length != 0)
+                if (includeEmptyText || chunks[index].Length != 0)
                     yield return new(part, chunks[index]);
             }
             else

@@ -14,6 +14,19 @@ namespace Raven.CodeAnalysis.NeoClr;
 // lowered bound trees as the .NET backend through the shared portable instruction plan.
 internal static class Int32Emitter
 {
+    private static void EmitLiteralSegments(IILGenerator initializer, IReadOnlyList<string> segments)
+    {
+        initializer.Emit(OpCode.Ldc_I4, segments.Count);
+        initializer.NewArray(PrimitiveType.String);
+        for (var index = 0; index < segments.Count; index++)
+        {
+            initializer.Duplicate();
+            initializer.Emit(OpCode.Ldc_I4, index);
+            initializer.Emit(OpCode.Ldstr, segments[index]);
+            initializer.StoreArrayElement(PrimitiveType.String);
+        }
+    }
+
     internal static byte[] Emit(Compilation compilation, NeoClrEmitOptions options,
         IReadOnlyList<(IAssemblySymbol Symbol, NeoClrMetadataDependency Dependency)> dependencies, bool metadataAssembly = false)
     {
@@ -1320,15 +1333,11 @@ internal static class Int32Emitter
                         var shapeType = NeoClrTypeMapper.Map(site.Factory.ReturnType, type => nativeTypes[type], ImportExternalType);
                         field = holder.AddField("Shape", shapeType, FieldVisibility.Internal, isReadOnly: true, isStatic: true);
                         var initializer = holder.AddTypeInitializer().GetILGenerator();
-                        initializer.Emit(OpCode.Ldc_I4, site.Segments.Length);
-                        initializer.NewArray(PrimitiveType.String);
-                        for (var index = 0; index < site.Segments.Length; index++)
-                        {
+                        EmitLiteralSegments(initializer, site.Segments);
+                        if (site.Segments.SequenceEqual(site.RawSegments, StringComparer.Ordinal))
                             initializer.Duplicate();
-                            initializer.Emit(OpCode.Ldc_I4, index);
-                            initializer.Emit(OpCode.Ldstr, site.Segments[index]);
-                            initializer.StoreArrayElement(PrimitiveType.String);
-                        }
+                        else
+                            EmitLiteralSegments(initializer, site.RawSegments);
                         references.Resolve(site.Factory).EmitCall(initializer);
                         initializer.StoreField(field);
                         initializer.Return();
