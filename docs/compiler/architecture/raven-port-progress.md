@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port top-level statement and function binding (2026-12-26)
+
+Ported the semantic model's top-level binder discovery, program declarations,
+statement preparation and synthetic block construction. The two sources reuse
+the file-scope index and limit preceding statement searches to siblings.
+Detached syntax can have no tree, so completion preparation checks for it.
+
+All four new regressions failed before the fix. The binder now keeps namespace
+block functions out of program scope, preserving qualified access and allowing
+a file-local function with the same signature.
+
+On .NET 11 the C# and verified hybrid runs passed identical sets of 245 focused
+tests and 7,520 parity tests. The 282 routed methods include the 14 new methods
+and the existing top-level binder creation path. The hybrid still uses the C#
+binder implementations and full symbol dispatcher. Native neoCLR was not run.
+
 ## Port pattern locals and loop element queries (2026-12-26)
 
 Ported lookup of local symbols introduced by conditions, loops, match arms

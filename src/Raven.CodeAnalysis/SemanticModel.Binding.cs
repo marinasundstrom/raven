@@ -2251,10 +2251,11 @@ public partial class SemanticModel
         CacheBinder(cu, binder);
         foreach (var statement in globals)
             CacheBinder(statement, binder);
-        foreach (var function in scope.Functions)
+        var programFunctions = GetProgramFunctions(scope);
+        foreach (var function in programFunctions)
             CacheBinder(function, binder);
 
-        binder.DeclareGlobalFunctions(scope.Functions);
+        binder.DeclareGlobalFunctions(programFunctions);
         return binder;
     }
 

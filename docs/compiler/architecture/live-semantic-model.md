@@ -106,6 +106,13 @@ For example, a custom `IEnumerable<string>` with an integer enumerator can
 yield an `int` local. Both symbol and type queries must agree with the binder
 before and after diagnostics.
 
+Keep the complete file-scope index for declaration discovery. When creating
+the program binder or ensuring its function declarations, exclude functions
+owned by namespace blocks. Caching the program binder on those declarations
+would expose them to unqualified calls and could introduce false duplicate
+diagnostics. Resolve earlier statements in the same scope by visiting the
+owner's preceding siblings.
+
 For an identifier used as an invocation argument, resolve a visible local or
 parameter before considering a contextual method group. Ordinary value queries
 must not search all imported functions or complete unrelated source declarations

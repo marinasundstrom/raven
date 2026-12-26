@@ -24,6 +24,21 @@ namespace scopes; a global type does not hide a nearer enclosing type or import.
 Once a qualified namespace segment has been selected, its remaining segments are
 resolved within that namespace rather than by searching its parents.
 
+A function inside a namespace block belongs to that namespace even when
+the same file contains executable statements. Outside the block, qualify
+the call or bring the function into scope with an import. A file-local
+function may have the same name and signature.
+
+```raven
+namespace Helpers {
+    public func Value() -> int => 42
+}
+
+func Value() -> int => 7
+let local = Value()          // 7
+let other = Helpers.Value()  // 42
+```
+
 ## neoCLR module declarations
 
 neoCLR uses `module` declarations where .NET code uses `namespace` declarations:

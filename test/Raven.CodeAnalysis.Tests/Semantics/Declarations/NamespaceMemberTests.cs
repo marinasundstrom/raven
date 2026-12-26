@@ -782,6 +782,58 @@ func Run() -> int {
     [Theory, Trait("Target", "Shared")]
     [InlineData(false)]
     [InlineData(true)]
+    public void NamespaceBlockFunctionRequiresQualificationFromFileScope(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Helpers {
+                public func Value() -> int => 42
+            }
+
+            let result = Value()
+            """);
+        var compilation = CreateCompilation(tree, new CompilationOptions(OutputKind.ConsoleApplication));
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.Contains(compilation.GetDiagnostics(), d => d.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id);
+
+        Assert.Null(model.GetSymbolInfo(invocation).Symbol);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NamespaceBlockAndFileScopeFunctionsCanShareSignature(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Helpers {
+                public func Value() -> int => 42
+            }
+
+            func Value() -> int => 7
+            let local = Value()
+            let other = Helpers.Value()
+            """);
+        var compilation = CreateCompilation(tree, new CompilationOptions(OutputKind.ConsoleApplication));
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var declarations = root.DescendantNodes().OfType<FunctionStatementSyntax>().ToArray();
+        var calls = root.DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var local = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[0]).Symbol);
+        var other = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[1]).Symbol);
+        Assert.Same(model.GetDeclaredSymbol(declarations[1]), local);
+        Assert.Same(model.GetDeclaredSymbol(declarations[0]), other);
+        Assert.NotSame(local, other);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
     public void NamespaceBlockFunctionRemainsCallableFromFileScope(bool diagnosticsFirst)
     {
         var tree = SyntaxTree.ParseText("""

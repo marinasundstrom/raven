@@ -1,0 +1,197 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func BindPrecedingGlobalStatementsForScope(root: SyntaxNode, owner: GlobalStatementSyntax,
+        ownerBinder: Binder, requireCompleteDeclarations: bool) {
+        let siblings = (owner.Parent ?? root).ChildNodes().OfType<GlobalStatementSyntax>()
+        BindGlobalStatementsForScope(siblings, ownerBinder, requireCompleteDeclarations, owner)
+    }
+
+    private func BindGlobalStatementDeclarationsForScope(root: SyntaxNode, ownerBinder: Binder,
+        requireCompleteDeclarations: bool) {
+        let globals: IEnumerable<GlobalStatementSyntax> = if let unit: CompilationUnitSyntax = root {
+            Compilation.GetBindableGlobalStatements(unit)
+        } else {
+            root.DescendantNodesAndSelf().OfType<GlobalStatementSyntax>()
+        }
+        BindGlobalStatementsForScope(globals, ownerBinder, requireCompleteDeclarations)
+    }
+
+    private func BindGlobalStatementsForScope(globals: IEnumerable<GlobalStatementSyntax>, ownerBinder: Binder,
+        requireCompleteDeclarations: bool, before: GlobalStatementSyntax? = null) {
+        var scopeBinder: BlockBinder? = null
+        if !requireCompleteDeclarations && TryGetNearestBlockBinder(ownerBinder, out let block) {
+            scopeBinder = block
+        }
+
+        for global in globals {
+            if before is GlobalStatementSyntax limit && global.Span.Start >= limit.Span.Start {
+                break
+            }
+
+            if requireCompleteDeclarations {
+                _ = GetBinder(global.Statement).GetOrBind(global.Statement)
+            } else {
+                let binder = (scopeBinder as Binder) ?? GetBinderForIncrementalSemanticQuery(global.Statement)
+                binder.EnsureStatementDeclarations(global.Statement)
+            }
+        }
+    }
+
+    internal func EnsurePrecedingGlobalStatementsBoundForSemanticQuery(contextNode: SyntaxNode) {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        let owner: GlobalStatementSyntax = contextNode.FirstAncestorOrSelf<GlobalStatementSyntax>() else {
+            return
+        }
+        let root: CompilationUnitSyntax = contextNode.SyntaxTree?.GetRoot() else {
+            return
+        }
+        BindPrecedingGlobalStatementsForScope(root, owner, GetBinder(owner), requireCompleteDeclarations: true)
+    }
+
+    private func PrimeContextualFunctionExpressions(root: SyntaxNode) {
+        for node in root.DescendantNodes() {
+            if node is ParameterSyntax parameter && parameter.FirstAncestorOrSelf<FunctionExpressionSyntax>() is not null {
+                _ = GetFunctionExpressionParameterSymbol(parameter)
+            }
+        }
+    }
+
+    private static func FindTopLevelBinder(binder: Binder?) -> TopLevelBinder? {
+        var current = binder
+        while let value: Binder = current {
+            if let topLevel: TopLevelBinder = value {
+                return topLevel
+            }
+            current = value.ParentBinder
+        }
+        return null
+    }
+
+    private static func TryGetTopLevelMainMethod(binder: Binder) -> SourceMethodSymbol? =>
+        FindTopLevelBinder(binder)?.ScriptMethod
+
+    private func GetProgramBinder(node: SyntaxNode, ensureSourceDeclarations: bool) -> Binder =>
+        if ensureSourceDeclarations then GetBinder(node) else GetBinderForIncrementalSemanticQuery(node)
+
+    // Block namespace members belong to the declaration index but stay outside the program's local scope.
+    private static func GetProgramFunctions(scope: FileScopeInfo) -> ImmutableArray<GlobalStatementSyntax> =>
+        scope.Functions.RemoveAll(static func(global) => global.Parent is NamespaceDeclarationSyntax)
+
+    private func EnsureTopLevelCompilationUnitBound(compilationUnit: CompilationUnitSyntax,
+        ensureSourceDeclarations: bool = true, inferReturnTypeOnly: bool = false) {
+        if TryGetCachedBoundNode(compilationUnit) is not null {
+            return
+        }
+
+        let scope = Compilation.GetFileScopeInfo(compilationUnit)
+        let globals = GetTopLevelGlobalStatements(compilationUnit, scope)
+        if globals.Count == 0 {
+            return
+        }
+
+        let topLevelBinder: TopLevelBinder = FindTopLevelBinder(GetProgramBinder(compilationUnit, ensureSourceDeclarations))
+            ?? FindTopLevelBinder(GetProgramBinder(globals[0], ensureSourceDeclarations)) else {
+            return
+        }
+
+        EnsureProgramFunctions(compilationUnit, topLevelBinder, GetProgramFunctions(scope), ensureSourceDeclarations)
+        if inferReturnTypeOnly {
+            topLevelBinder.ApplyInferredTopLevelReturnTypes(globals)
+        } else {
+            topLevelBinder.BindGlobalStatements(globals)
+        }
+    }
+
+    internal func EnsureTopLevelFunctionDeclarations(compilationUnit: CompilationUnitSyntax,
+        ensureSourceDeclarations: bool = true) {
+        let scope = Compilation.GetFileScopeInfo(compilationUnit)
+        let functions = GetProgramFunctions(scope)
+        if functions.IsEmpty {
+            return
+        }
+
+        var topLevelBinder = FindTopLevelBinder(GetProgramBinder(compilationUnit, ensureSourceDeclarations))
+        if topLevelBinder is null && scope.Globals.Count > 0 {
+            topLevelBinder = FindTopLevelBinder(GetProgramBinder(scope.Globals[0], ensureSourceDeclarations))
+        }
+
+        EnsureProgramFunctions(compilationUnit, topLevelBinder, functions, ensureSourceDeclarations)
+    }
+
+    private func EnsureProgramFunctions(compilationUnit: CompilationUnitSyntax, topLevelBinder: TopLevelBinder?,
+        functionGlobals: ImmutableArray<GlobalStatementSyntax>, ensureSourceDeclarations: bool) {
+        if functionGlobals.IsEmpty {
+            return
+        }
+
+        topLevelBinder?.DeclareGlobalFunctions(functionGlobals)
+        for global in functionGlobals {
+            let function: FunctionStatementSyntax = global.Statement else {
+                continue
+            }
+            let declared = GetDeclaredSymbol(function) as MethodSymbol
+            if declared is not MethodSymbol method || method is SourceMethodSymbol { IsSignatureSkeleton: true } ||
+                !method.DeclaringSyntaxReferences.Any(reference =>
+                    reference.SyntaxTree == function.SyntaxTree && reference.Span == function.Span) {
+                let parent = (topLevelBinder as Binder) ?? GetProgramBinder(compilationUnit, ensureSourceDeclarations)
+                let functionBinder = FunctionBinder(parent, function)
+                _ = functionBinder.GetMethodSymbol()
+            }
+        }
+    }
+
+    private func GetTopLevelGlobalStatements(compilationUnit: CompilationUnitSyntax,
+        scope: FileScopeInfo) -> IReadOnlyList<GlobalStatementSyntax> {
+        if scope.Functions.IsEmpty || Compilation.IsSubmission || !Compilation.HasRunnableFileScopeCode(compilationUnit) {
+            return scope.Globals
+        }
+
+        let statements = List<GlobalStatementSyntax>(scope.Globals.Count + scope.Functions.Length)
+        for member in compilationUnit.Members {
+            if let global: GlobalStatementSyntax = member {
+                statements.Add(global)
+            } else if let fileScoped: FileScopedNamespaceDeclarationSyntax = member {
+                for nested in fileScoped.Members {
+                    if let statement: GlobalStatementSyntax = nested {
+                        statements.Add(statement)
+                    }
+                }
+            }
+        }
+
+        return statements
+    }
+
+    private func CreateSyntheticTopLevelBlock(compilationUnit: CompilationUnitSyntax) -> BoundBlockStatement {
+        let statements = List<BoundStatement>()
+        let localsToDispose = ImmutableArray.CreateBuilder<LocalSymbol>()
+
+        for global in GetTopLevelGlobalStatements(compilationUnit, Compilation.GetFileScopeInfo(compilationUnit)) {
+            if let cached: BoundStatement = TryGetCachedBoundNode(global.Statement) {
+                statements.Add(cached)
+            } else if let bound: BoundStatement = BindNodeWithCurrentDiagnosticMode(GetBinder(global.Statement), global.Statement) {
+                statements.Add(bound)
+            }
+
+            if global.Statement is UseDeclarationStatementSyntax { InBlockClause: null } resource {
+                for declarator in resource.Declaration.Declarators {
+                    if let local: LocalSymbol = GetDeclaredSymbol(declarator) {
+                        localsToDispose.Add(local)
+                    }
+                }
+            }
+        }
+
+        return BoundBlockStatement(statements, localsToDispose.ToImmutable())
+    }
+}

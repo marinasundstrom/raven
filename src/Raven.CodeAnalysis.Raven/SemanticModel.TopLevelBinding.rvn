@@ -76,11 +76,12 @@ public open partial class SemanticModel {
         for statement in globals {
             CacheBinder(statement, binder)
         }
-        for function in scope.Functions {
+        let programFunctions = GetProgramFunctions(scope)
+        for function in programFunctions {
             CacheBinder(function, binder)
         }
 
-        binder.DeclareGlobalFunctions(scope.Functions)
+        binder.DeclareGlobalFunctions(programFunctions)
         return binder
     }
 

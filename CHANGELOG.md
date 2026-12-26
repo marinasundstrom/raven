@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed block namespace functions leaking into executable file scope.
+  Qualified calls and file-local functions with the same signature now
+  resolve independently.
+
 - Fixed loop variable and sequence pattern queries that inferred element types
   from unrelated types named `IEnumerable` or `IAsyncEnumerable`.
 
