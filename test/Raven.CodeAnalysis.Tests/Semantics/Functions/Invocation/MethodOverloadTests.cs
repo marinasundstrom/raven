@@ -13,6 +13,32 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class MethodOverloadTests : CompilationTestBase
 {
     [Theory]
+    [InlineData("Payload : Source<int>", false)]
+    [InlineData("Payload : Source<int>, Source<string>", true)]
+    public void MissingArgumentFromInterfaceConstraintRequiresUniqueView(string declaration, bool ambiguous)
+    {
+        var source = $$"""
+            interface Source<E> { }
+            class {{declaration}} { }
+            func Read<T, E>(fallback: T) -> T where T: Source<E> => fallback
+            let value = Read(Payload())
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (ambiguous)
+        {
+            Assert.Contains(errors, d => d.Id == "RAV1501");
+            return;
+        }
+
+        Assert.Empty(errors);
+        var read = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => call.ToString().StartsWith("Read("));
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(read).Symbol);
+        Assert.Equal(SpecialType.System_Int32, method.TypeArguments[1].SpecialType);
+    }
+
+    [Theory]
     [InlineData("IEnumerable<KeyValuePair<K, V>>", "IEqualityComparer<K>")]
     [InlineData("string", "string")]
     public void MethodGroups_DoNotMatchUnrelatedConstructorParameters(string first, string second)

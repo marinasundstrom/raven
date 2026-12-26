@@ -23681,3 +23681,13 @@ Rebuild older libraries that emitted an internal copy constructor before derivin
 records in another assembly. The synthesized constructor on an inheritable
 record class is protected and the one on a sealed record class is private,
 following [C# record copying](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-9.0/records.md#copy-and-clone-members).
+
+## Experimental dependent interface bound for static parsing
+
+The Parsable experiment retains the native bound `T: Parsable<E>` and the
+method-parameter ordinal of `E` when emitting a constrained static call.
+The linked interpreter uses the closed relationship and the JIT substitutes
+the method arguments before validating conformance. The source contract uses
+native Self, the existing target configuration and the native metadata image.
+The experiment specifies no CLI encoding or SDK API. The reproducible fixture
+is in neoCLR at `docs/experiments/parsable/run.sh`.
