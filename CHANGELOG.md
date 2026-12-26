@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging.
+
 - Fixed `GetSymbolInfo` returning a same-named type for an enum constant
   in a pattern before diagnostics ran.
 

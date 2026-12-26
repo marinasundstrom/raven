@@ -4113,7 +4113,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
     private BoundExpression BindInterpolatedStringExpression(InterpolatedStringExpressionSyntax syntax)
     {
-        var writer = Compilation.InterpolationWriter;
+        var target = GetTargetType(syntax);
+        var capture = Compilation.IsInterpolationCapture(target);
+        var writer = capture ? (NamedTypeSymbol)target! : Compilation.InterpolationWriter;
         var stringType = Compilation.GetSpecialType(SpecialType.System_String);
         BoundExpression? result = null;
         foreach (var part in InterpolationParts.Read(syntax))
@@ -4121,7 +4123,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (part.Content is InterpolationSyntax hole)
             {
                 var value = BindExpression(hole.Expression);
-                if (syntax.Contents.Count == 1 && hole.AlignmentExpression is null && string.IsNullOrEmpty(hole.FormatClauseToken.Text) &&
+                if (!capture && syntax.Contents.Count == 1 && hole.AlignmentExpression is null && string.IsNullOrEmpty(hole.FormatClauseToken.Text) &&
                     value.Type?.SpecialType == SpecialType.System_String)
                     return value;
                 Append(value, hole);
@@ -4192,6 +4194,16 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 return;
             }
             result ??= WriterCall("Begin", null);
+            if (capture && hole is not null)
+            {
+                var name = Text(hole.Expression is IdentifierNameSyntax id ? id.Identifier.ValueText : string.Empty);
+                result = formatted
+                    ? WriterCall("AppendFormattedHole", result, name, value, Text(hasFormat ? clause![1..] : string.Empty),
+                        new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, alignment,
+                            Compilation.GetSpecialType(SpecialType.System_Int32)))
+                    : WriterCall("AppendHole", result, name, value);
+                return;
+            }
             if (formatted)
             {
                 result = WriterCall("AppendFormatted", result, value, Text(hasFormat ? clause![1..] : string.Empty),
@@ -4211,7 +4223,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         {
             if (receiver is BoundErrorExpression)
                 return receiver;
-            var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(writer!, name);
+            var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(receiver?.Type as NamedTypeSymbol ?? writer!, name);
             var method = provider.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(m =>
                 m.IsStatic == (receiver is null) && m.Parameters.Length == values.Length);
             if (method is null)
