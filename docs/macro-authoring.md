@@ -1091,14 +1091,15 @@ class Orders {
 ```
 
 Select the expression-header carrier and declare the method target. The
-condition arrives as authored Raven syntax. The macro inserts a check that
-runs each time the caller invokes the method.
+compiler checks `ExpressionSyntax<bool>` in method-header scope before expansion.
+The macro inserts `condition.Syntax` into a guard that runs each time the
+caller invokes the method.
 
 ```raven
 [MacroAlias("requires")]
 [MacroCarrier(MacroCarrierKinds.ExpressionHeader, MacroBodyRequirement.None)]
-public macro Requires(condition: ExpressionSyntax, on method: MethodDeclarationSyntax, context: AttachedMacroContext) {
-    replace Guards.Prepend(context.CurrentDeclaration, condition)
+public macro Requires(condition: ExpressionSyntax<bool>, on method: MethodDeclarationSyntax, context: AttachedMacroContext) {
+    replace Guards.Prepend(context.CurrentDeclaration, condition.Syntax)
 }
 ```
 
@@ -1109,8 +1110,8 @@ public class RequiresMacro : IMacroDefinition {
     val Name: string => "requires"
     val CarrierKinds: MacroCarrierKinds => MacroCarrierKinds.ExpressionHeader
 
-    func Expand(condition: ExpressionSyntax, method: MethodDeclarationSyntax, context: AttachedMacroContext) -> MacroExpansionResult {
-        return MacroExpansionResult.FromReplacement(Guards.Prepend(context.CurrentDeclaration, condition))
+    func Expand(condition: ExpressionSyntax<bool>, method: MethodDeclarationSyntax, context: AttachedMacroContext) -> MacroExpansionResult {
+        return MacroExpansionResult.FromReplacement(Guards.Prepend(context.CurrentDeclaration, condition.Syntax))
     }
 }
 ```

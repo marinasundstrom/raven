@@ -9,6 +9,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 - Block-bodied methods in type declarations accept attached macro clauses such as
   `requires! quantity > 0`. Compact macros and class providers receive the
   authored condition and can rewrite the method through the attached macro API.
+  The `requires!` example checks its boolean condition before expansion and
+  reports type and operand errors at the clause.
 
 - 2026-12-20: Nested dictionary and sequence patterns use the receiver narrowed
   by a type test. Sequence patterns can use inherited count and indexer members.

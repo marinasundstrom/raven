@@ -105,7 +105,9 @@ brace, including when it follows the expression on the same line. The expression
 starts on the same line as the bang. The parser retains the clause when the
 macro name is unknown. Attributes apply first, then clauses in source order.
 Each expansion sees the authored target and the effective declaration produced
-by earlier expansions.
+by earlier expansions. A clause parameter declared `ExpressionSyntax<T>` requires
+an expression implicitly convertible to `T` in the authored method header.
+The `requires!` example uses `ExpressionSyntax<bool>`.
 
 Exactly one macro declaration parameter marked with contextual `on` selects
 attached application and its accepted declaration syntax:

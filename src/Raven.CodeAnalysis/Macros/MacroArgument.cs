@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -6,8 +7,9 @@ namespace Raven.CodeAnalysis.Macros;
 
 public sealed class MacroArgument
 {
+    private readonly SemanticModel _semanticModel;
     private readonly Lazy<TypedConstant> _constant;
-    private readonly Lazy<ITypeSymbol?> _semanticType;
+    private readonly Lazy<(ITypeSymbol? Type, ImmutableArray<Diagnostic> Diagnostics)> _binding;
 
     public MacroArgument(ArgumentSyntax syntax, SemanticModel semanticModel)
         : this(syntax, syntax?.Expression!, semanticModel)
@@ -25,11 +27,11 @@ public sealed class MacroArgument
         ArgumentNullException.ThrowIfNull(semanticModel);
         Name = (syntax as ArgumentSyntax)?.NameColon?.Name.Identifier.ValueText;
         Expression = expression ?? throw new ArgumentNullException(nameof(expression));
-        SemanticModel = semanticModel;
+        _semanticModel = semanticModel;
         _constant = new Lazy<TypedConstant>(() => TryCreateConstant(Expression, semanticModel.Compilation, out var constant)
             ? constant
             : TypedConstant.CreateError(type: null));
-        _semanticType = new Lazy<ITypeSymbol?>(() => semanticModel.GetMacroArgumentType(Expression));
+        _binding = new(() => SemanticModel.BindMacroArgument(Expression));
     }
 
     public SyntaxNode Syntax { get; }
@@ -47,9 +49,13 @@ public sealed class MacroArgument
     public ITypeSymbol? Type => Constant.Type;
 
     /// <summary>Gets the ordinary bound type of the authored expression.</summary>
-    public ITypeSymbol? SemanticType => _semanticType.Value;
+    public ITypeSymbol? SemanticType => _binding.Value.Type;
 
-    internal SemanticModel SemanticModel { get; }
+    internal ImmutableArray<Diagnostic> BindingDiagnostics => _binding.Value.Diagnostics;
+
+    internal SemanticModel SemanticModel => Expression.Parent?.Parent is MacroClauseSyntax
+        ? _semanticModel.Compilation.GetMethodHeaderCompilation().GetSemanticModel(_semanticModel.SyntaxTree)
+        : _semanticModel;
 
     public TypedConstantKind ValueKind => Constant.Kind;
 
