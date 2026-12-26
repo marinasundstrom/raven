@@ -56,6 +56,17 @@ the C# implementation and the isolated Raven translation runs on .NET; it does
 not establish native neoCLR execution or a completed symbol implementation port.
 
 
+## Inherited interface implementations
+
+A public member inherited from a source base can implement an interface
+introduced by a derived class. The .NET emitter identifies matching inherited
+members before it defines method builders, independent of file order.
+An otherwise nonvirtual implementation receives a final virtual CLI slot.
+The source symbol stays nonvirtual and unrelated overloads keep their own
+metadata. This pass only changes methods defined in the current compilation.
+Already compiled nonvirtual base members would require separate forwarding
+support on the derived type.
+
 ## Generic interface implementation signatures
 
 Method type parameters have distinct symbol identities in an interface and its

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Fix inherited .NET interface dispatch during the operations port (2026-12-26)
+
+The combined operations probe exposed four missing interface getter mappings
+on the binary and coalescing types. A standalone .NET test reproduced the
+type-load failure in both file orders. The C# .NET emitter now plans inherited
+slots before method creation. All 58 focused cases passed on .NET 11 and the
+combined Raven operations assembly passed IL verification.
+
+The affected TypeGenerator and CodeGenerator have no Raven counterparts yet.
+Keep this planning step when porting those .NET emitters. The native backend
+owns its own dispatch and was not changed or executed here. A nonvirtual
+method in an imported base cannot acquire a slot in the consumer assembly.
+Track derived forwarding support separately.
+
 ## Consolidate operation implementations (2026-12-26)
 
 Removed seven duplicate branch and literal types from LeafOperations.rvn.

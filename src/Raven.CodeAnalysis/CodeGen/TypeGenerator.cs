@@ -21,6 +21,7 @@ internal class TypeGenerator
     readonly Dictionary<MethodSymbol, LambdaClosure> _methodClosures = new Dictionary<MethodSymbol, LambdaClosure>(SymbolEqualityComparer.Default);
 
     private Dictionary<MethodSymbol, MethodBuilder>? _baseCallBridges;
+    private HashSet<MethodSymbol>? _inheritedInterfaceSlots;
     private int _lambdaClosureOrdinal;
 
     private Compilation _compilation;
@@ -2532,10 +2533,58 @@ internal class TypeGenerator
         }
     }
 
+    internal void PrepareInheritedInterfaceSlots()
+    {
+        if (TypeSymbol is not NamedTypeSymbol { TypeKind: TypeKind.Class, BaseType: { } parent } named ||
+            named.Interfaces.IsDefaultOrEmpty || parent.OriginalDefinition is not SourceNamedTypeSymbol)
+            return;
+
+        foreach (var contract in GetAllInterfaces(named))
+        {
+            if (parent.AllInterfaces.Contains(contract, SymbolEqualityComparer.Default))
+                continue;
+
+            var projected = (NamedTypeSymbol)RuntimeSelfTypes.Substitute(Compilation, contract, named);
+            foreach (var method in GetInterfaceContractMethods(projected))
+            {
+                if (method.IsStatic || method.IsFinal || method.DeclaredAccessibility != Accessibility.Public ||
+                    TryFindImplementation(method, out _))
+                    continue;
+
+                RegisterInheritedSlot(parent, method);
+            }
+        }
+    }
+
+    private void RegisterInheritedSlot(NamedTypeSymbol parent, MethodSymbol contract)
+    {
+        for (var current = parent; current?.OriginalDefinition is SourceNamedTypeSymbol; current = current.BaseType)
+        {
+            foreach (var member in current.GetMembers(contract.Name))
+            {
+                if (member is not MethodSymbol { DeclaredAccessibility: Accessibility.Public } candidate ||
+                    !SignaturesMatch(candidate, contract))
+                    continue;
+
+                if (!candidate.IsVirtual && !candidate.IsOverride && !candidate.IsAbstract &&
+                    candidate.OriginalDefinition is MethodSymbol definition)
+                {
+                    var generator = CodeGen.GetOrCreateTypeGenerator(current);
+                    (generator._inheritedInterfaceSlots ??= new(SymbolEqualityComparer.Default)).Add(definition);
+                }
+
+                return;
+            }
+        }
+    }
+
     internal bool ImplementsInterfaceMethod(MethodSymbol methodSymbol)
     {
         if (TypeSymbol is not NamedTypeSymbol named || named.TypeKind == TypeKind.Interface)
             return false;
+
+        if (_inheritedInterfaceSlots?.Contains(methodSymbol) == true)
+            return true;
 
         if (TypeSymbol is SourceUnionSymbol &&
             methodSymbol.MethodKind == MethodKind.PropertyGet &&

@@ -2786,7 +2786,13 @@ internal class CodeGenerator
     private void DefineMemberBuilders()
     {
         PrintDebug("Defining member builders for all types.");
-        foreach (var typeGenerator in _typeGenerators.Values.ToArray())
+        var generators = _typeGenerators.Values.ToArray();
+        // A derived type can introduce an interface implemented by a non-virtual
+        // base member. Its CLI slot must be known before defining the base method.
+        foreach (var typeGenerator in generators)
+            typeGenerator.PrepareInheritedInterfaceSlots();
+
+        foreach (var typeGenerator in generators)
         {
             typeGenerator.DefineMemberBuilders();
         }

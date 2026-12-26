@@ -22,8 +22,10 @@ Instance default implementations are implicitly virtual unless private or sealed
 These rules apply to methods and property, indexer, and event accessors.
 
 Implicit interface implementation requires public members on both the interface
-and the implementing type, including required property accessors. Non-public
-requirements use explicit interface implementations. Private default helpers are
+and the implementing type, including required property accessors. A matching
+public member inherited from a base class can satisfy the requirement when
+the derived class introduces the interface. Non-public requirements use
+explicit interface implementations. Private default helpers are
 not implementation requirements and do not become class virtual slots.
 
 ### Base interfaces
