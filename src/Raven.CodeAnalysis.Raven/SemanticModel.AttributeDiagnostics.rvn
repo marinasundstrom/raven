@@ -135,14 +135,14 @@ public open partial class SemanticModel {
         }
 
         if declaration is CompilationUnitSyntax {
-            if HasExplicitAttributeTarget(attributeList, "module") {
+            if AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "module") {
                 return Compilation.Module
             }
 
             return Compilation.Assembly
         }
 
-        if HasExplicitAttributeTarget(attributeList, "class") &&
+        if AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "class") &&
             AttributeUsageHelper.IsNamespaceContainerAttributeDeclaration(attributeList) &&
             declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or GlobalStatementSyntax {
             let namespaceName = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
@@ -159,8 +159,8 @@ public open partial class SemanticModel {
         }
 
         if declaration is TypeDeclarationSyntax { ParameterList: not null } typeDeclaration &&
-            HasExplicitAttributeTarget(attributeList, "method") {
-            if let constructor: MethodSymbol = ResolvePrimaryConstructor(typeDeclaration, currentBinder) {
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "method") {
+            if let constructor: MethodSymbol = AttributeOwnerLookup.ResolvePrimaryConstructor(typeDeclaration, currentBinder) {
                 return constructor
             }
         }
@@ -177,12 +177,12 @@ public open partial class SemanticModel {
         // Use the replacement member for ownership, retaining the authored attributes.
         TryGetMacroReplacementSyntax(declaration, out let replacement)
         let member = replacement ?? declaration
-        if member is PropertyDeclarationSyntax && HasExplicitAttributeTarget(attributeList, "field") &&
+        if member is PropertyDeclarationSyntax && AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
             currentBinder.BindDeclaredSymbol(member) is SourcePropertySymbol { BackingField: { } backingField } {
             return backingField
         }
 
-        if member is EventDeclarationSyntax && HasExplicitAttributeTarget(attributeList, "field") &&
+        if member is EventDeclarationSyntax && AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
             currentBinder.BindDeclaredSymbol(member) is SourceEventSymbol { BackingField: { } eventBackingField } {
             return eventBackingField
         }
@@ -208,33 +208,6 @@ public open partial class SemanticModel {
             currentBinder.ContainingSymbol ??
             Compilation.Assembly
     }
-
-    private static func ResolvePrimaryConstructor(declaration: TypeDeclarationSyntax, currentBinder: Binder) -> MethodSymbol? {
-        let typeSymbol: NamedTypeSymbol = currentBinder.BindDeclaredSymbol(declaration) else {
-            return null
-        }
-
-        for member in typeSymbol.GetMembers() {
-            let constructor: MethodSymbol = member else {
-                continue
-            }
-
-            if constructor.MethodKind != MethodKind.Constructor {
-                continue
-            }
-
-            for reference in constructor.DeclaringSyntaxReferences {
-                if reference.GetSyntax() == declaration {
-                    return constructor
-                }
-            }
-        }
-
-        return null
-    }
-
-    private static func HasExplicitAttributeTarget(attributeList: AttributeListSyntax, targetName: string) -> bool =>
-        string.Equals(attributeList.Target?.Identifier.ValueText, targetName, StringComparison.OrdinalIgnoreCase)
 
     private func SelectDiagnosticBinder(node: SyntaxNode, parentBinder: Binder, requireCompleteDeclarations: bool) -> Binder =>
         if requireCompleteDeclarations then GetBinder(node, parentBinder) else GetBinderForIncrementalSemanticQuery(node, parentBinder)

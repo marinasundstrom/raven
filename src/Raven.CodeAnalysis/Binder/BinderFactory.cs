@@ -8,57 +8,37 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class BinderFactory
+internal sealed class BinderFactory(Compilation compilation)
 {
-    private readonly Compilation _compilation;
-
-    public BinderFactory(Compilation compilation)
-    {
-        _compilation = compilation;
-    }
+    private readonly Compilation _compilation = compilation;
 
     public Binder? GetBinder(SyntaxNode node, Binder? parentBinder = null)
     {
-        // Now safely construct this node's binder with a guaranteed parent
-        Binder? newBinder = node switch
+        if (parentBinder is null)
+            return null;
+
+        return node switch
         {
-            AttributeListSyntax attributeList => CreateAttributeBinder(attributeList, parentBinder!),
-            AttributeSyntax attribute when attribute.Parent is AttributeListSyntax attributeList => CreateAttributeBinder(attributeList, parentBinder!),
-            BaseNamespaceDeclarationSyntax ns => CreateNamespaceBinder(ns, parentBinder!),
-            MethodDeclarationSyntax => parentBinder,
+            AttributeListSyntax list => CreateAttributeBinder(list, parentBinder),
+            AttributeSyntax { Parent: AttributeListSyntax list } => CreateAttributeBinder(list, parentBinder),
+            BaseNamespaceDeclarationSyntax ns => CreateNamespaceBinder(ns, parentBinder),
             ConstructorInitializerSyntax when parentBinder is MethodBinder methodBinder &&
                 methodBinder.GetMethodSymbol() is SourceMethodSymbol constructor
                 => new ConstructorInitializerBinder(constructor, parentBinder),
-            EqualsValueClauseSyntax { Parent: ParameterSyntax }
-                => new ParameterDefaultValueBinder(parentBinder!),
+            EqualsValueClauseSyntax { Parent: ParameterSyntax } => new ParameterDefaultValueBinder(parentBinder),
             TypeSyntax when parentBinder is FunctionBinder functionBinder &&
-                node.Ancestors().Any(ancestor => ancestor is TypeConstraintSyntax)
+                node.Ancestors().Any(static ancestor => ancestor is TypeConstraintSyntax)
                 => functionBinder.GetMethodBodyBinder(),
-            BlockSyntax => CreateBlockBinder(parentBinder),
-            BlockStatementSyntax => CreateBlockBinder(parentBinder),
-            ArrowExpressionClauseSyntax => CreateBlockBinder(parentBinder),
-            IfExpressionSyntax expr => new LocalScopeBinder(parentBinder!),
-            IfPatternExpressionSyntax expr => new LocalScopeBinder(parentBinder!),
-            IfStatementSyntax stmt => new LocalScopeBinder(parentBinder!),
-            IfPatternStatementSyntax stmt => new LocalScopeBinder(parentBinder!),
-            ElseExpressionClauseSyntax elseClause => new LocalScopeBinder(parentBinder!),
-            WhileStatementSyntax stmt => new BlockBinder(parentBinder!.ContainingSymbol, parentBinder!),
-            WhilePatternStatementSyntax stmt => new BlockBinder(parentBinder!.ContainingSymbol, parentBinder!),
-            LoopStatementSyntax stmt => new BlockBinder(parentBinder!.ContainingSymbol, parentBinder!),
-            ForStatementSyntax stmt => new BlockBinder(parentBinder!.ContainingSymbol, parentBinder!),
-            FunctionStatementSyntax localFunc => new FunctionBinder(parentBinder!, localFunc),
-            MacroDeclarationSyntax macro => new MacroBinder(parentBinder!, macro),
-            // Type declaration binders are created and cached by SemanticModel
-            ClassDeclarationSyntax => parentBinder,
-            RecordDeclarationSyntax => parentBinder,
-            StructDeclarationSyntax => parentBinder,
-            InterfaceDeclarationSyntax => parentBinder,
-            UnionDeclarationSyntax => parentBinder,
-            //FieldDeclarationSyntax => parent, // Fields are handled during symbol declaration
+            BlockSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax => CreateBlockBinder(parentBinder),
+            IfExpressionSyntax or IfPatternExpressionSyntax or IfStatementSyntax or IfPatternStatementSyntax or
+                ElseExpressionClauseSyntax => new LocalScopeBinder(parentBinder),
+            WhileStatementSyntax or WhilePatternStatementSyntax or LoopStatementSyntax or ForStatementSyntax
+                => new BlockBinder(parentBinder.ContainingSymbol ?? _compilation.Assembly, parentBinder),
+            FunctionStatementSyntax function => new FunctionBinder(parentBinder, function),
+            MacroDeclarationSyntax macro => new MacroBinder(parentBinder, macro),
+            // SemanticModel owns declaration binders and caches them separately.
             _ => parentBinder
         };
-
-        return newBinder;
     }
 
     private Binder CreateAttributeBinder(AttributeListSyntax attributeList, Binder parentBinder)
@@ -95,8 +75,8 @@ class BinderFactory
             return _compilation.Assembly;
 
         if (parentNode is TypeDeclarationSyntax { ParameterList: not null } typeDeclaration &&
-            HasExplicitAttributeTarget(attributeList, "method") &&
-            TryResolvePrimaryConstructor(typeDeclaration, parentBinder, out var primaryConstructor))
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "method") &&
+            AttributeOwnerLookup.ResolvePrimaryConstructor(typeDeclaration, parentBinder) is { } primaryConstructor)
         {
             return primaryConstructor;
         }
@@ -104,65 +84,20 @@ class BinderFactory
         return parentBinder.BindDeclaredSymbol(parentNode);
     }
 
-    private static bool TryResolvePrimaryConstructor(
-        TypeDeclarationSyntax declaration,
-        Binder parentBinder,
-        out MethodSymbol primaryConstructor)
-    {
-        if (parentBinder.BindDeclaredSymbol(declaration) is NamedTypeSymbol type)
-        {
-            foreach (var constructor in type.GetMembers().OfType<MethodSymbol>())
-            {
-                if (constructor.MethodKind != MethodKind.Constructor)
-                    continue;
-
-                if (constructor.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == declaration))
-                {
-                    primaryConstructor = constructor;
-                    return true;
-                }
-            }
-        }
-
-        primaryConstructor = null!;
-        return false;
-    }
-
-    private static bool HasExplicitAttributeTarget(AttributeListSyntax attributeList, string targetName)
-        => string.Equals(
-            attributeList.Target?.Identifier.ValueText,
-            targetName,
-            StringComparison.OrdinalIgnoreCase);
-
-    private Binder? CreateBlockBinder(Binder? parentBinder)
+    private static Binder CreateBlockBinder(Binder parentBinder)
     {
         if (parentBinder is MacroBinder macroBinder)
             return new MacroBodyBinder(macroBinder.GetMacroSymbol(), parentBinder);
 
-        // A block directly under a method requires a MethodBodyBinder so the method body
-        // can bind parameters and local declarations. Nested blocks use a forwarding
-        // binder boundary; BlockBinder owns their lexical locals.
-        var methodSymbol = GetMethodSymbol(parentBinder);
-        return methodSymbol is not null
-            ? new MethodBodyBinder(methodSymbol, parentBinder!)
-            : new LocalScopeBinder(parentBinder!);
-    }
-
-    private static MethodSymbol? GetMethodSymbol(Binder? parentBinder)
-    {
-        if (parentBinder is MethodBinder methodBinder)
-            return methodBinder?.GetMethodSymbol()!;
-
-        if (parentBinder is FunctionBinder functionBinder)
-            return functionBinder?.GetMethodSymbol()!;
-
-        if (parentBinder is FunctionExpressionBinder functionExpressionBinder &&
-            functionExpressionBinder.ContainingSymbol is MethodSymbol lambdaMethod)
+        // Only a block directly under a method introduces a method body scope.
+        var method = parentBinder switch
         {
-            return lambdaMethod;
-        }
-
-        return null;
+            MethodBinder declaration => declaration.GetMethodSymbol(),
+            FunctionBinder function => function.GetMethodSymbol(),
+            FunctionExpressionBinder { ContainingSymbol: MethodSymbol lambda } => lambda,
+            _ => null
+        };
+        return method is null ? new LocalScopeBinder(parentBinder) : new MethodBodyBinder(method, parentBinder);
     }
 
     private Binder CreateNamespaceBinder(BaseNamespaceDeclarationSyntax nsSyntax, Binder parentBinder)
@@ -197,7 +132,7 @@ class BinderFactory
 
             if (IsWildcard(importDirective.Name, out var nsName))
             {
-                var nsImport = ResolveWildcardImportTarget(nsSymbol!, nsName);
+                var nsImport = ResolveWildcardImportTarget(nsSymbol, nsName);
                 if (nsImport != null)
                     namespaceImports.Add(nsImport);
                 else
@@ -208,7 +143,7 @@ class BinderFactory
             if (TypeNameSyntaxFacts.IsIncompleteImportName(importDirective.Name))
                 continue;
 
-            var namespaceSymbol = ResolveNamespace(nsSymbol!, importName);
+            var namespaceSymbol = ResolveNamespace(nsSymbol, importName);
             if (namespaceSymbol != null)
             {
                 nsBinder.Diagnostics.ReportTypeExpectedWithoutWildcard(importDirective.Name.GetLocation());
@@ -216,18 +151,18 @@ class BinderFactory
             }
 
             TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(importDirective.Name) is GenericNameSyntax
-                ? ResolveGenericType(nsSymbol!, importDirective.Name, open: true)
-                : ResolveType(nsSymbol!, importName);
+                ? ResolveGenericType(nsSymbol, importDirective.Name, open: true)
+                : ResolveType(nsSymbol, importName);
 
             if (typeSymbol != null)
             {
                 typeImports.Add(typeSymbol);
             }
-            else if (TryResolveImportedConstant(nsSymbol!, importDirective.Name) is { } constant)
+            else if (TryResolveImportedConstant(nsSymbol, importDirective.Name) is { } constant)
             {
                 AddAliasImport(constant.Name, constant);
             }
-            else if (TryResolveImportedNamespaceMember(nsSymbol!, importDirective.Name) is { } namespaceMember)
+            else if (TryResolveImportedNamespaceMember(nsSymbol, importDirective.Name) is { } namespaceMember)
             {
                 AddAliasImport(namespaceMember.Name, namespaceMember);
             }
@@ -242,7 +177,7 @@ class BinderFactory
             IReadOnlyList<Symbol> symbols;
             if (aliasDirective.Target is NameSyntax name)
             {
-                symbols = ResolveAlias(nsSymbol!, name);
+                symbols = ResolveAlias(nsSymbol, name);
             }
             else
             {
@@ -297,7 +232,7 @@ class BinderFactory
         NamespaceSymbol? ResolveNamespace(NamespaceSymbol current, string name)
         {
             var full = Combine(current, name);
-            return _compilation.GetNamespaceSymbol(full) ?? _compilation.GetNamespaceSymbol(name);
+            return _compilation.GetNamespaceSymbol(full) ?? (full == name ? null : _compilation.GetNamespaceSymbol(name));
         }
 
         TypeSymbol? ResolveType(NamespaceSymbol current, string name)
@@ -305,13 +240,21 @@ class BinderFactory
             // Metadata found during declaration setup is provisional, even when
             // namespace lookup completion is not explicitly suppressed. Resolve the
             // exact indexed source candidate before retaining a bootstrap alias target.
-            return ResolveIndexedSourceType(name)
-                ?? ResolveIndexedSourceType(Combine(current, name))
+            var source = ResolveIndexedSourceType(name);
+            if (source is not null)
+                return source;
+
+            var full = Combine(current, name);
+            var resolved = (full == name ? null : ResolveIndexedSourceType(full))
                 ?? ResolveMetadataTypeByName(name)
                 ?? ResolveScopedMetadataType(current, name)
-                ?? ResolveTypeFromContainingNamespace(current, name)
-                ?? ResolveTypeFromNamespace(current, name)
-                ?? ResolveTypeFromGlobalRoots(name);
+                ?? ResolveTypeFromContainingNamespace(current, name);
+            if (resolved is not null || name.Length == 0)
+                return resolved;
+
+            // Split once, even when lookup visits every referenced assembly.
+            var parts = name.Split('.');
+            return ResolveTypeFromNamespace(current, parts) ?? ResolveTypeFromGlobalRoots(parts);
         }
 
         NamedTypeSymbol? ResolveIndexedSourceType(string name)
@@ -330,15 +273,15 @@ class BinderFactory
                 : null;
         }
 
-        TypeSymbol? ResolveTypeFromGlobalRoots(string name)
+        TypeSymbol? ResolveTypeFromGlobalRoots(string[] parts)
         {
-            var sourceType = ResolveTypeFromNamespace(_compilation.SourceGlobalNamespace, name);
+            var sourceType = ResolveTypeFromNamespace(_compilation.SourceGlobalNamespace, parts);
             if (sourceType is not null)
                 return sourceType;
 
             foreach (var assembly in _compilation.ReferencedAssemblySymbols)
             {
-                var metadataType = ResolveTypeFromNamespace(assembly.GlobalNamespace, name);
+                var metadataType = ResolveTypeFromNamespace(assembly.GlobalNamespace, parts);
                 if (metadataType is not null)
                     return metadataType;
             }
@@ -369,12 +312,8 @@ class BinderFactory
                 ?? ns?.GetTypeMembers(typeName, arity: 0).FirstOrDefault();
         }
 
-        TypeSymbol? ResolveTypeFromNamespace(NamespaceSymbol scope, string name)
+        TypeSymbol? ResolveTypeFromNamespace(NamespaceSymbol scope, string[] parts)
         {
-            if (string.IsNullOrEmpty(name))
-                return null;
-
-            var parts = name.Split('.');
             NamespaceOrTypeSymbol current = scope;
 
             foreach (var part in parts)
@@ -416,13 +355,14 @@ class BinderFactory
 
         IReadOnlyList<Symbol> ResolveAlias(NamespaceSymbol current, NameSyntax name)
         {
-            var nsSymbol = ResolveNamespace(current, name.ToValueString());
+            var text = name.ToValueString();
+            var nsSymbol = ResolveNamespace(current, text);
             if (nsSymbol != null)
                 return [nsSymbol];
 
             TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax
                 ? ResolveGenericType(current, name)
-                : ResolveType(current, name.ToValueString());
+                : ResolveType(current, text);
             if (typeSymbol != null)
                 return [typeSymbol];
 

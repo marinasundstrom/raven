@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port binder creation and namespace import resolution (2026-12-26)
+
+Ported binder selection, namespace imports and alias resolution. Both factories
+return null without a parent scope and share primary constructor attribute lookup
+with their respective diagnostic paths. Qualified lookup preserves source symbol
+precedence and splits the name once across referenced assemblies. A shared test
+covers the missing parent, a closed generic alias and an overloaded method alias.
+
+On .NET 11, the C# and hybrid runs matched by test name across 495 focused cases,
+42 additional alias and import cases and 7,494 parity cases. ILVerify passed for
+the Raven probe. The hybrid used Raven for the binder factory, attribute binder
+and diagnostic coordination and traversal. C# still supplied compilation setup
+and most binder implementations. No standalone bootstrap or neoCLR run.
+
 ## Port the attribute binder and semantic attribute cache (2026-12-26)
 
 The Raven binder resolves attribute names, checks accessibility and constants,

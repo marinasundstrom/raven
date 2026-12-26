@@ -126,13 +126,13 @@ public partial class SemanticModel
 
         if (declaration is CompilationUnitSyntax)
         {
-            if (HasExplicitAttributeTarget(attributeList, "module"))
+            if (AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "module"))
                 return Compilation.Module;
 
             return Compilation.Assembly;
         }
 
-        if (HasExplicitAttributeTarget(attributeList, "class"))
+        if (AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "class"))
         {
             if (AttributeUsageHelper.IsNamespaceContainerAttributeDeclaration(attributeList) &&
                 declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or GlobalStatementSyntax)
@@ -152,8 +152,8 @@ public partial class SemanticModel
         }
 
         if (declaration is TypeDeclarationSyntax { ParameterList: not null } typeDeclaration &&
-            HasExplicitAttributeTarget(attributeList, "method") &&
-            ResolvePrimaryConstructor(typeDeclaration, currentBinder) is { } primaryConstructor)
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "method") &&
+            AttributeOwnerLookup.ResolvePrimaryConstructor(typeDeclaration, currentBinder) is { } primaryConstructor)
         {
             return primaryConstructor;
         }
@@ -173,14 +173,14 @@ public partial class SemanticModel
             declaration = replacementDeclaration;
 
         if (declaration is PropertyDeclarationSyntax &&
-            HasExplicitAttributeTarget(attributeList, "field") &&
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
             currentBinder.BindDeclaredSymbol(declaration) is SourcePropertySymbol { BackingField: { } backingField })
         {
             return backingField;
         }
 
         if (declaration is EventDeclarationSyntax &&
-            HasExplicitAttributeTarget(attributeList, "field") &&
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
             currentBinder.BindDeclaredSymbol(declaration) is SourceEventSymbol { BackingField: { } eventBackingField })
         {
             return eventBackingField;
@@ -211,32 +211,6 @@ public partial class SemanticModel
             ?? currentBinder.ContainingSymbol
             ?? Compilation.Assembly;
     }
-
-    private static MethodSymbol? ResolvePrimaryConstructor(TypeDeclarationSyntax declaration, Binder currentBinder)
-    {
-        if (currentBinder.BindDeclaredSymbol(declaration) is not NamedTypeSymbol type)
-            return null;
-
-        foreach (var member in type.GetMembers())
-        {
-            if (member is not MethodSymbol { MethodKind: MethodKind.Constructor } constructor)
-                continue;
-
-            foreach (var reference in constructor.DeclaringSyntaxReferences)
-            {
-                if (reference.GetSyntax() == declaration)
-                    return constructor;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool HasExplicitAttributeTarget(AttributeListSyntax attributeList, string targetName)
-        => string.Equals(
-            attributeList.Target?.Identifier.ValueText,
-            targetName,
-            StringComparison.OrdinalIgnoreCase);
 
     private Binder SelectDiagnosticBinder(SyntaxNode node, Binder parentBinder, bool requireCompleteDeclarations)
         => requireCompleteDeclarations
