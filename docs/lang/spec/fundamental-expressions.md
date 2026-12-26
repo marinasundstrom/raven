@@ -278,15 +278,19 @@ mixing scripts in the same interpolated string.
 | Operation | .NET | neoCLR |
 | --- | --- | --- |
 | Capture type | `System.FormattableString` | `System.Text.InterpolatedText` |
+| Inspect captured data | `Format` and `GetArguments()` | `Parts` and the `InterpolationPart.Field` pattern |
 | Render with invariant culture | `message.ToString(CultureInfo.InvariantCulture)` | `message.Render(Culture.Invariant)` |
 | Render in Swedish | `message.ToString(CultureInfo.GetCultureInfo("sv-SE"))` | `message.Render(Culture.SwedishSweden)` |
 
-Both samples capture `"Readings ${meter.Next():N2} / ${meter.Next():N2}"`.
+Both samples capture `"Readings ${meter.Next():N2} / ${meter.Next():N2} $unit"`.
 The two calls to `Next()` run left to right at capture time and return 1 and 2.
+Before rendering, both samples sum the captured integers to get 3. On .NET,
+`$unit` occupies position `{2}` in the composite format. On neoCLR, the field
+retains the identifier `unit` alongside its value `kPa`.
 Each render applies `N2` to those same values using the supplied culture.
 
-The invariant render produces `Readings 1.00 / 2.00` and the Swedish render produces
-`Readings 1,00 / 2,00`. The read count stays at two after both renders.
+The invariant render produces `Readings 1.00 / 2.00 kPa` and the Swedish render produces
+`Readings 1,00 / 2,00 kPa`. The read count stays at two after both renders.
 
 [.NET sample](../../../samples/strings/string-interpolation-capture.rav) · [neoCLR sample and expected output](https://github.com/marinasundstrom/neoCLR/tree/main/samples/interpolation-capture)
 
