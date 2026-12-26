@@ -13,6 +13,8 @@ public class ChildSyntaxList : IEnumerable<ChildSyntaxListItem>
         _node = node ?? throw new ArgumentNullException(nameof(node));
     }
 
+    internal int Count => GetChildren().Length;
+
     public ChildSyntaxListItem this[int index]
     {
         get

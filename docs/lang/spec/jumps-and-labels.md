@@ -60,7 +60,8 @@ performWork()
 ```
 
 Label names belong to their containing function, lambda, or accessor. A name
-may be declared only once in that body; duplicates report `RAV2500`. Escaped
+may be declared only once in that body. The first declaration in source order
+owns the label. Later declarations report `RAV2500`. Escaped
 identifiers use their logical name for lookup, so `@loop:` and `goto @loop`
 refer to the same label. A label is statement syntax; placing one directly in
 an expression context reports `RAV1905`.

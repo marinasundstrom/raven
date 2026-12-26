@@ -55,11 +55,21 @@ internal abstract partial class BlockDeclarationBinder
                 stack.Push(labeled.Statement);
                 continue;
             }
-            foreach (var child in current.ChildNodes())
-                stack.Push(child);
+            PushLabelChildren(stack, current);
         }
         owner._scannedBody = body;
         return owner;
+    }
+
+    private static void PushLabelChildren(Stack<SyntaxNode> stack, SyntaxNode parent)
+    {
+        // Push in reverse so the first declaration in source order owns the label.
+        var children = parent.ChildNodesAndTokens();
+        for (var index = children.Count - 1; index >= 0; index--)
+        {
+            if (children[index].TryGetNode(out var child))
+                stack.Push(child);
+        }
     }
 
     protected LabelSymbol DeclareLabelSymbol(LabeledStatementSyntax syntax)

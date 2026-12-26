@@ -24,7 +24,7 @@ label:
 
         var verifier = CreateVerifier(code,
             expectedDiagnostics: [
-                new DiagnosticResult("RAV2500").WithSpan(2, 1, 2, 6).WithArguments("label"),
+                new DiagnosticResult("RAV2500").WithSpan(4, 1, 4, 6).WithArguments("label"),
                 new DiagnosticResult("RAV0162").WithSpan(4, 1, 5, 11)
             ]);
 

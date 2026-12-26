@@ -15,6 +15,60 @@ public class ControlFlowExpressionTests : CompilationTestBase
     [Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
+    public void ForwardGotoReachesLabelWithoutReopeningSkippedStatements(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                goto done
+                let skipped = 1
+            done:
+                return 42
+            }
+            """);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var block = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+        var statements = block.Statements;
+        var label = Assert.IsType<LabeledStatementSyntax>(statements[2]);
+        var whole = model.AnalyzeControlFlow(block);
+        Assert.Equal(statements[1].Span, Assert.Single(whole.UnreachableStatements).Span);
+        Assert.Equal(label.Statement.Span, Assert.Single(whole.ReturnStatements).Span);
+        Assert.Empty(whole.EntryPoints);
+        Assert.Empty(whole.ExitPoints);
+
+        var suffix = model.AnalyzeControlFlow(statements[1], label);
+        Assert.False(suffix.StartPointIsReachable);
+        Assert.Equal(label.Span, Assert.Single(suffix.EntryPoints).Span);
+        Assert.Equal(label.Statement.Span, Assert.Single(suffix.ReturnStatements).Span);
+        Assert.Equal(statements[0].Span, Assert.Single(model.AnalyzeControlFlow(statements[0]).ExitPoints).Span);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ForwardGotoAfterReturnCannotReachLabelInRange()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                return 1
+                goto done
+            done:
+                return 42
+            }
+            """);
+        var block = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+        var label = block.Statements[2];
+        var flow = compilation.GetSemanticModel(tree).AnalyzeControlFlow(label, label);
+        Assert.False(flow.StartPointIsReachable);
+        Assert.Empty(flow.ReturnStatements);
+        Assert.Equal(label.Span, Assert.Single(flow.UnreachableStatements).Span);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
     public void StatementRangeStopsBeforeFollowingReturn(bool diagnosticsFirst)
     {
         var (compilation, tree) = CreateCompilation("""

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the control-flow walker and track reachable forward jumps (2026-12-26)
+
+The Raven walker now handles statements, branch expressions, match arms,
+loops, exception handling and jumps. Both walkers track reachable forward
+targets and reuse the loop snapshot for pending breaks across finally.
+Binding reads already registered jumps to avoid re-entering semantic queries.
+Regions recognize separate wrappers for the same tree, syntax kind and span.
+The label scan now visits siblings in source order so the first declaration
+wins and RAV2500 identifies the later declaration.
+
+The .NET 11 baseline passed 127 focused and 34 adjacent tests. Three new
+jump cases failed on the original compiler. The diagnostics-first case also
+exposed wrapper identity differences. C# and the IL-verified hybrid passed
+identical sets of 130 focused, 34 adjacent, four code-fix and 7,494 parity
+cases. The hybrid used the Raven walker and label traversal with C# syntax
+and result objects. Native neoCLR execution and self-hosting remain unverified.
+
 ## Port control-flow queries and analyze the selected statement range (2026-12-26)
 
 The two-statement overload previously walked the entire statement block

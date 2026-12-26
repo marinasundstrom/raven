@@ -21,11 +21,6 @@ internal partial class ControlFlowWalker {
                 _startPointIsReachable = reachable
             }
 
-            if !reachable && statement is LabeledStatementSyntax label && _region is ControlFlowRegion region &&
-                _semanticModel.HasExternalGotoToLabel(label, region) {
-                reachable = true
-            }
-
             reachable = AnalyzeStatement(statement, reachable)
             if statement.Position == last.Position {
                 break

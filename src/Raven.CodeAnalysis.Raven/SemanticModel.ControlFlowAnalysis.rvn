@@ -58,6 +58,11 @@ public open partial class SemanticModel {
 
     func GetLabelTarget(gotoStatement: GotoStatementSyntax) -> LabeledStatementSyntax? {
         EnsureControlFlowBindingReady(gotoStatement)
+        return GetRegisteredLabelTarget(gotoStatement)
+    }
+
+    // Binding may ask for reachability before it can safely start a semantic query.
+    internal func GetRegisteredLabelTarget(gotoStatement: GotoStatementSyntax) -> LabeledStatementSyntax? {
         if SyntaxReferenceKey.TryCreate(gotoStatement, out let key) && _gotoTargets.TryGetValue(key, out let entry) {
             return entry.Target
         }

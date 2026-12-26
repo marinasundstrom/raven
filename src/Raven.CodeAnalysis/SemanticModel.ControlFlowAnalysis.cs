@@ -96,7 +96,13 @@ public sealed class ControlFlowRegion
 
     internal static bool IsValidRange(StatementSyntax first, StatementSyntax last) =>
         first.Parent is BlockStatementSyntax or BlockSyntax &&
-        ReferenceEquals(first.Parent, last.Parent) && first.Position <= last.Position;
+        SameNode(first.Parent, last.Parent) && first.Position <= last.Position;
+
+    // Diagnostics and later queries can materialize separate wrappers for the same syntax.
+    private static bool SameNode(SyntaxNode? left, SyntaxNode? right) =>
+        ReferenceEquals(left, right) ||
+        left is not null && right is not null && left.Kind == right.Kind &&
+        left.SyntaxTree is { } tree && ReferenceEquals(tree, right.SyntaxTree) && left.Span == right.Span;
 
     // Walk only the ancestors of a queried node. Most regions never need a membership test.
     public bool Contains(SyntaxNode node) => ContainsNode(FirstStatement, LastStatement, node);
@@ -106,12 +112,11 @@ public sealed class ControlFlowRegion
         var parent = first.Parent;
         for (var current = node; current is not null; current = current.Parent)
         {
-            if (!ReferenceEquals(current.Parent, parent))
+            if (!SameNode(current.Parent, parent))
                 continue;
 
             if (ReferenceEquals(first, last))
-                return ReferenceEquals(current, first) ||
-                    current.Position == first.Position && current.Equals(first);
+                return SameNode(current, first);
 
             return current is StatementSyntax &&
                 current.Position >= first.Position && current.Position <= last.Position;
@@ -130,6 +135,7 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
     private readonly List<StatementSyntax> _unreachableStatements = new();
     private readonly List<SyntaxNode> _entryPoints = new();
     private readonly List<SyntaxNode> _exitPoints = new();
+    private HashSet<int>? _forwardTargets;
     private bool _startPointIsReachable = true;
     private bool _endPointIsReachable = true;
     private readonly Stack<LoopContext> _loopContexts = new();
@@ -172,10 +178,6 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
                 _startPointIsReachable = reachable;
             }
 
-            if (!reachable && statement is LabeledStatementSyntax label && _region is not null &&
-                _semanticModel.HasExternalGotoToLabel(label, _region))
-                reachable = true;
-
             reachable = AnalyzeStatement(statement, reachable);
             if (statement.Position == last.Position)
                 break;
@@ -191,6 +193,9 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
         if (statement is FunctionStatementSyntax)
             return isReachable;
 
+        if (!isReachable && statement is LabeledStatementSyntax && _forwardTargets?.Contains(statement.Position) == true)
+            isReachable = true;
+
         if (!isReachable)
         {
             MarkUnreachable(statement);
@@ -202,54 +207,31 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
             case BlockStatementSyntax block:
                 return AnalyzeBlock(block, isReachable);
             case IfStatementSyntax ifStatement:
-                var beforeIf = AnalyzeRequiredExpression(ifStatement.Condition, isReachable);
-
-                var thenReachable = AnalyzeStatement(ifStatement.ThenStatement, beforeIf);
-
-                var elseReachable = beforeIf;
-                if (ifStatement.ElseClause is { } elseClause)
-                    elseReachable = AnalyzeStatement(elseClause.Statement, beforeIf);
-
-                _endPointIsReachable = thenReachable || elseReachable;
-                return _endPointIsReachable;
-            case IfPatternStatementSyntax ifPatternStatement:
-                beforeIf = AnalyzeRequiredExpression(ifPatternStatement.Expression, isReachable);
-
-                thenReachable = AnalyzeStatement(ifPatternStatement.ThenStatement, beforeIf);
-
-                elseReachable = beforeIf;
-                if (ifPatternStatement.ElseClause is { } ifPatternElseClause)
-                    elseReachable = AnalyzeStatement(ifPatternElseClause.Statement, beforeIf);
-
-                _endPointIsReachable = thenReachable || elseReachable;
-                return _endPointIsReachable;
+                return AnalyzeIf(ifStatement.Condition, ifStatement.ThenStatement, ifStatement.ElseClause?.Statement);
+            case IfPatternStatementSyntax ifPattern:
+                return AnalyzeIf(ifPattern.Expression, ifPattern.ThenStatement, ifPattern.ElseClause?.Statement);
             case WhileStatementSyntax whileStatement:
                 var whileConditionReachable = AnalyzeRequiredExpression(whileStatement.Condition, isReachable);
                 var whileHasReachableBreak = AnalyzeLoopBody(whileStatement, whileStatement.Statement, whileConditionReachable);
                 if (!whileConditionReachable)
                 {
-                    _endPointIsReachable = false;
                     return false;
                 }
 
-                _endPointIsReachable = IsConstantTrue(whileStatement.Condition)
+                return IsConstantTrue(whileStatement.Condition)
                     ? isReachable && whileHasReachableBreak
                     : isReachable;
-                return _endPointIsReachable;
             case WhilePatternStatementSyntax whilePatternStatement:
                 var whilePatternExpressionReachable = AnalyzeRequiredExpression(whilePatternStatement.Expression, isReachable);
                 AnalyzeLoopBody(whilePatternStatement, whilePatternStatement.Statement, whilePatternExpressionReachable);
-                _endPointIsReachable = whilePatternExpressionReachable;
-                return _endPointIsReachable;
+                return whilePatternExpressionReachable;
             case ForStatementSyntax forStatement:
                 var forExpressionReachable = AnalyzeRequiredExpression(forStatement.Expression, isReachable);
                 AnalyzeLoopBody(forStatement, forStatement.Body, forExpressionReachable);
-                _endPointIsReachable = forExpressionReachable;
-                return _endPointIsReachable;
+                return forExpressionReachable;
             case LoopStatementSyntax loopStatement:
                 var hasReachableBreak = AnalyzeLoopBody(loopStatement, loopStatement.Statement, isReachable);
-                _endPointIsReachable = isReachable && hasReachableBreak;
-                return _endPointIsReachable;
+                return isReachable && hasReachableBreak;
             case MatchStatementSyntax matchStatement:
                 return AnalyzeMatchStatement(matchStatement, isReachable);
             case LockStatementSyntax lockStatement:
@@ -263,44 +245,35 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
                 return AnalyzeTryStatement(tryStatement, isReachable);
             case UseDeclarationStatementSyntax { InBlockClause.Block: { } inBlock } useDeclaration:
                 Visit(useDeclaration.Declaration);
-                _endPointIsReachable = AnalyzeStatement(inBlock, isReachable);
-                return _endPointIsReachable;
+                return AnalyzeStatement(inBlock, isReachable);
             case LabeledStatementSyntax labeledStatement:
                 VisitLabeledStatement(labeledStatement);
-                _endPointIsReachable = AnalyzeStatement(labeledStatement.Statement, isReachable);
-                return _endPointIsReachable;
+                return AnalyzeStatement(labeledStatement.Statement, isReachable);
             case GotoStatementSyntax gotoStatement:
-                VisitGotoStatement(gotoStatement);
-                _endPointIsReachable = false;
+                VisitJump(gotoStatement, reachable: true);
                 return false;
             case BreakStatementSyntax breakStatement:
                 base.VisitBreakStatement(breakStatement);
                 MarkReachableBreak(breakStatement.Identifier, breakStatement);
-                _endPointIsReachable = false;
                 return false;
             case ContinueStatementSyntax continueStatement:
                 base.VisitContinueStatement(continueStatement);
-                _endPointIsReachable = false;
                 return false;
             case ReturnStatementSyntax returnStatement:
                 VisitReturnStatement(returnStatement);
                 _returnStatements.Add(returnStatement);
-                _endPointIsReachable = false;
                 return false;
             case MacroExpansionStatementSyntax { Keyword.ValueText: "expand" } expandStatement:
                 Visit(expandStatement.Expression);
                 _returnStatements.Add(expandStatement);
-                _endPointIsReachable = false;
                 return false;
             case ThrowStatementSyntax throwStatement:
                 base.VisitThrowStatement(throwStatement);
-                _endPointIsReachable = false;
                 return false;
             case ExpressionStatementSyntax expressionStatement:
                 if (expressionStatement.Expression is IfExpressionSyntax or IfPatternExpressionSyntax)
                 {
-                    _endPointIsReachable = AnalyzeBranchExpression(expressionStatement.Expression, null, isReachable);
-                    return _endPointIsReachable;
+                    return AnalyzeBranchExpression(expressionStatement.Expression, null, isReachable);
                 }
 
                 base.VisitExpressionStatement(expressionStatement);
@@ -311,21 +284,26 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
                 // Do not re-enter semantic binding from a control-flow walk.
                 var boundExpression = (_semanticModel.TryGetCachedBoundNode(expressionStatement) as BoundExpressionStatement)?.Expression
                     ?? _semanticModel.TryGetCachedBoundNode(expressionStatement.Expression) as BoundExpression;
-                _endPointIsReachable = boundExpression is null || !BoundNodeFacts.IsAbruptExpression(boundExpression);
-                return _endPointIsReachable;
+                return boundExpression is null || !BoundNodeFacts.IsAbruptExpression(boundExpression);
             case LocalDeclarationStatementSyntax localDeclaration:
                 base.VisitLocalDeclarationStatement(localDeclaration);
                 CollectReturnExpressions(localDeclaration.Declaration);
                 var boundDeclaration = _semanticModel.TryGetCachedBoundNode(localDeclaration) as BoundLocalDeclarationStatement;
-                _endPointIsReachable = boundDeclaration is null ||
+                return boundDeclaration is null ||
                     !boundDeclaration.Declarators.Any(static declarator =>
                         declarator.Initializer is not null && BoundNodeFacts.IsAbruptExpression(declarator.Initializer));
-                return _endPointIsReachable;
             default:
                 base.Visit(statement);
-                _endPointIsReachable = true;
                 return true;
         }
+    }
+
+    private bool AnalyzeIf(ExpressionSyntax condition, StatementSyntax thenStatement, StatementSyntax? elseStatement)
+    {
+        var before = AnalyzeRequiredExpression(condition, true);
+        var thenReachable = AnalyzeStatement(thenStatement, before);
+        var elseReachable = elseStatement is null ? before : AnalyzeStatement(elseStatement, before);
+        return thenReachable || elseReachable;
     }
 
     private void CollectReturnExpressions(SyntaxNode node)
@@ -376,7 +354,6 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
         foreach (var statement in statements)
             currentReachable = AnalyzeStatement(statement, currentReachable);
 
-        _endPointIsReachable = currentReachable;
         return currentReachable;
     }
 
@@ -440,7 +417,6 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
             boundMatch.Arms.Length != matchStatement.Arms.Count)
         {
             base.VisitMatchStatement(matchStatement);
-            _endPointIsReachable = isReachable;
             return isReachable;
         }
 
@@ -463,8 +439,7 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
             _semanticModel.TryGetCachedBoundNode);
         var exhaustiveness = evaluator.Evaluate(matchStatement, boundMatch, default);
 
-        _endPointIsReachable = scrutineeReachable && (!exhaustiveness.IsExhaustive || anyArmCompletes);
-        return _endPointIsReachable;
+        return scrutineeReachable && (!exhaustiveness.IsExhaustive || anyArmCompletes);
     }
 
     private bool AnalyzeBranchExpression(
@@ -511,17 +486,16 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
         var elseReachable = elseClause is null
             ? beforeBranches
             : AnalyzeBranchExpression(elseClause.Expression, null, beforeBranches);
-        _endPointIsReachable = thenReachable || elseReachable;
-        return _endPointIsReachable;
+        return thenReachable || elseReachable;
     }
 
     private bool AnalyzeTryStatement(TryStatementSyntax tryStatement, bool isReachable)
     {
         var boundTryStatement = _semanticModel.TryGetCachedBoundNode(tryStatement) as BoundTryStatement;
-        List<(LoopContext Context, bool Before)>? loopBreakStates = null;
+        List<(LoopContext Context, bool HasBreak)>? loopBreakStates = null;
         if (tryStatement.FinallyClause is not null && _loopContexts.Count > 0)
         {
-            loopBreakStates = new List<(LoopContext Context, bool Before)>(_loopContexts.Count);
+            loopBreakStates = new List<(LoopContext Context, bool HasBreak)>(_loopContexts.Count);
             foreach (var context in _loopContexts)
                 loopBreakStates.Add((context, context.HasReachableBreak));
         }
@@ -549,23 +523,21 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
 
         if (tryStatement.FinallyClause is { } finallyClause)
         {
-            bool[]? pendingBreaks = null;
             if (loopBreakStates is not null)
             {
-                pendingBreaks = new bool[loopBreakStates.Count];
                 for (var index = 0; index < loopBreakStates.Count; index++)
                 {
                     var (context, before) = loopBreakStates[index];
-                    pendingBreaks[index] = context.HasReachableBreak;
+                    loopBreakStates[index] = (context, context.HasReachableBreak);
                     context.HasReachableBreak = before;
                 }
             }
 
             var finallyReachesEnd = AnalyzeStatement(finallyClause.Block, isReachable);
-            if (finallyReachesEnd && loopBreakStates is not null && pendingBreaks is not null)
+            if (finallyReachesEnd && loopBreakStates is not null)
             {
                 for (var index = 0; index < loopBreakStates.Count; index++)
-                    loopBreakStates[index].Context.HasReachableBreak |= pendingBreaks[index];
+                    loopBreakStates[index].Context.HasReachableBreak |= loopBreakStates[index].HasBreak;
             }
             else if (!finallyReachesEnd)
             {
@@ -573,31 +545,29 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
             }
         }
 
-        _endPointIsReachable = reachesEnd;
         return reachesEnd;
     }
 
-    public override void VisitGotoStatement(GotoStatementSyntax node)
+    public override void VisitGotoStatement(GotoStatementSyntax node) => VisitJump(node, reachable: false);
+
+    private void VisitJump(GotoStatementSyntax node, bool reachable)
     {
-        if (_analyzeJumpPoints && _region is not null)
+        var target = _analyzeJumpPoints
+            ? _semanticModel.GetLabelTarget(node)
+            : _semanticModel.GetRegisteredLabelTarget(node);
+        if (target is not null)
         {
-            var target = _semanticModel.GetLabelTarget(node);
+            if (reachable && target.Position > node.Position)
+                (_forwardTargets ??= new()).Add(target.Position);
 
-            if (target is not null)
+            if (_analyzeJumpPoints && _region is not null)
             {
-                var gotoInsideRegion = _region.Contains(node);
-                var targetInsideRegion = _region.Contains(target);
-
-                if (gotoInsideRegion && !targetInsideRegion)
-                {
-                    if (!_exitPoints.Contains(node))
-                        _exitPoints.Add(node);
-                }
-                else if (!gotoInsideRegion && targetInsideRegion)
-                {
-                    if (!_entryPoints.Contains(target))
-                        _entryPoints.Add(target);
-                }
+                var inside = _region.Contains(node);
+                var targetInside = _region.Contains(target);
+                if (inside && !targetInside && !_exitPoints.Contains(node))
+                    _exitPoints.Add(node);
+                else if (!inside && targetInside && !_entryPoints.Contains(target))
+                    _entryPoints.Add(target);
             }
         }
 
@@ -654,7 +624,12 @@ public partial class SemanticModel
     public LabeledStatementSyntax? GetLabelTarget(GotoStatementSyntax gotoStatement)
     {
         EnsureControlFlowBindingReady(gotoStatement);
+        return GetRegisteredLabelTarget(gotoStatement);
+    }
 
+    // Binding may ask for reachability before it can safely start a semantic query.
+    internal LabeledStatementSyntax? GetRegisteredLabelTarget(GotoStatementSyntax gotoStatement)
+    {
         return SyntaxReferenceKey.TryCreate(gotoStatement, out var key) && _gotoTargets.TryGetValue(key, out var entry)
             ? entry.Target
             : null;

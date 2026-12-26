@@ -12,6 +12,8 @@ public open class ChildSyntaxList : IEnumerable<ChildSyntaxListItem> {
 
     init(node: SyntaxNode) { _node = node ?? throw ArgumentNullException(nameof(node)) }
 
+    internal val Count: int => GetChildren().Length
+
     val self[index: int]: ChildSyntaxListItem => GetChildren()[index]
 
     private func InitializeChildren() {

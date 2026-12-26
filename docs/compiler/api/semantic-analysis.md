@@ -1226,6 +1226,11 @@ Statements after the last selected statement cannot change
 `EndPointIsReachable`. A reversed range or endpoints in different blocks
 produce an unsuccessful analysis.
 
+A reachable forward `goto` resumes flow at its target label. Intervening
+statements remain unreachable unless another path reaches them. A jump
+after an unconditional return cannot make its target reachable. Range
+analysis uses the same rule for jumps in the preceding statements.
+
 ### Local function declarations and control flow
 
 `AnalyzeControlFlow` does not treat a local function declaration as an executable

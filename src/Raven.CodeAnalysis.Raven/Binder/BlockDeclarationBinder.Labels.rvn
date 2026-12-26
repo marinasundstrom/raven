@@ -60,12 +60,22 @@ internal abstract partial class BlockDeclarationBinder {
                 stack.Push(labeled.Statement)
                 continue
             }
-            for child in current.ChildNodes() {
-                stack.Push(child)
-            }
+            PushLabelChildren(stack, current)
         }
         owner._scannedBody = body
         return owner
+    }
+
+    private static func PushLabelChildren(stack: Stack<SyntaxNode>, parent: SyntaxNode) {
+        // Push in reverse so the first declaration in source order owns the label.
+        let children = parent.ChildNodesAndTokens()
+        var index = children.Count
+        while index > 0 {
+            index--
+            if let child: SyntaxNode = children[index].AsNode() {
+                stack.Push(child)
+            }
+        }
     }
 
     protected func DeclareLabelSymbol(syntax: LabeledStatementSyntax) -> LabelSymbol {
