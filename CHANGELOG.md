@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetSymbolInfo` returning a same-named type for an enum constant
+  in a pattern before diagnostics ran.
+
 - Fixed semantic-model extension method lookup for parenthesized receivers
   such as `(5).Pick(1)` before the containing body has been bound.
 

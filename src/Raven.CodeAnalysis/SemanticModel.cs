@@ -1861,27 +1861,28 @@ public partial class SemanticModel : MacroLoweringServices
         => !string.IsNullOrEmpty(name) && char.IsUpper(name[0]);
 
     private static bool IsLikelyTypeExpression(ExpressionSyntax expression)
-        => expression switch
-        {
-            SimpleNameSyntax simpleName => IsLikelyTypeIdentifier(simpleName.Identifier.ValueText),
-            MemberAccessExpressionSyntax memberAccess => IsLikelyTypeExpression(memberAccess.Expression),
-            _ => false
-        };
+    {
+        while (expression is MemberAccessExpressionSyntax access)
+            expression = access.Expression;
+
+        return expression is SimpleNameSyntax name && IsLikelyTypeIdentifier(name.Identifier.ValueText);
+    }
 
     private bool ShouldUseDirectTypeMemberFastPath(ExpressionSyntax expression)
     {
         if (!IsLikelyTypeExpression(expression))
             return false;
 
-        if (!TryGetAvailableSymbolInfo(expression, out var receiverInfo))
+        if (!TryGetAvailableSymbolInfo(expression, out var info) || GetNamedTypeFromAvailableSymbol(info.Symbol) is not null)
             return true;
 
-        if (GetNamedTypeFromAvailableSymbol(receiverInfo.Symbol) is not null)
-            return true;
+        foreach (var candidate in info.CandidateSymbols)
+        {
+            if (GetNamedTypeFromAvailableSymbol(candidate) is not null)
+                return true;
+        }
 
-        return receiverInfo.CandidateSymbols
-            .Select(GetNamedTypeFromAvailableSymbol)
-            .Any(static type => type is not null);
+        return false;
     }
 
     private bool TryGetAvailableInvocationSymbolInfo(SyntaxNode node, out SymbolInfo info)
@@ -2222,58 +2223,48 @@ public partial class SemanticModel : MacroLoweringServices
         if (node is not IdentifierNameSyntax identifier)
             return false;
 
-        var patternSyntax = (PatternSyntax?)identifier
-            .AncestorsAndSelf()
-            .OfType<DeclarationPatternSyntax>()
-            .FirstOrDefault(pattern =>
-                IsUndesignatedDeclarationPattern(pattern) &&
-                pattern.Type.FullSpan.Contains(identifier.Span) &&
-                IsTerminalTypeNameIdentifier(pattern.Type, identifier));
-
-        patternSyntax ??= identifier
-            .AncestorsAndSelf()
-            .OfType<ConstantPatternSyntax>()
-            .FirstOrDefault(pattern =>
-                pattern.Expression is TypeSyntax typeSyntax &&
-                typeSyntax.FullSpan.Contains(identifier.Span) &&
-                IsTerminalTypeNameIdentifier(typeSyntax, identifier));
-
-        if (patternSyntax is null)
+        if (FindConstantValuePattern(identifier) is not { } pattern)
             return false;
 
-        BindPatternOwner(patternSyntax);
-
-        if (TryGetCachedBoundNode(patternSyntax) is not BoundConstantPattern { Expression: { } valueExpression })
+        BindPatternOwner(pattern);
+        if (TryGetCachedBoundNode(pattern) is not BoundConstantPattern { Expression: { } value })
             return false;
 
-        info = valueExpression.GetSymbolInfo();
-        if (info.Symbol is null && info.CandidateSymbols.IsDefaultOrEmpty)
+        info = value.GetSymbolInfo();
+        if (!HasSymbolInfo(info))
             return false;
 
         info = ProjectBackingFieldSymbolsToAssociatedProperty(node, info);
-        return info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty;
-
-        static bool IsUndesignatedDeclarationPattern(DeclarationPatternSyntax pattern)
-            => pattern.Designation is null
-               || pattern.Designation is SingleVariableDesignationSyntax { Identifier.IsMissing: true }
-               || pattern.Designation is SingleVariableDesignationSyntax { Identifier.Kind: SyntaxKind.None };
-
-        static bool IsTerminalTypeNameIdentifier(TypeSyntax typeSyntax, IdentifierNameSyntax identifier)
-        {
-            var terminalName = GetTerminalTypeName(typeSyntax);
-            return terminalName is IdentifierNameSyntax terminalIdentifier &&
-                   terminalIdentifier.Kind == identifier.Kind &&
-                   terminalIdentifier.Span == identifier.Span;
-        }
-
-        static SimpleNameSyntax? GetTerminalTypeName(TypeSyntax typeSyntax)
-        {
-            while (typeSyntax is QualifiedNameSyntax qualified)
-                typeSyntax = (TypeSyntax)qualified.Right;
-
-            return typeSyntax as SimpleNameSyntax;
-        }
+        return HasSymbolInfo(info);
     }
+
+    private static PatternSyntax? FindConstantValuePattern(IdentifierNameSyntax identifier)
+    {
+        // A qualified pattern can be parsed as a type name or a value expression.
+        // Only the terminal identifier denotes the constant.
+        ExpressionSyntax head = identifier.Parent switch
+        {
+            QualifiedNameSyntax qualified when IsSameSyntaxNode(qualified.Right, identifier) => qualified,
+            MemberAccessExpressionSyntax access when IsSameSyntaxNode(access.Name, identifier) => access,
+            _ => identifier
+        };
+
+        return head.Parent switch
+        {
+            DeclarationPatternSyntax declaration when IsUndesignatedDeclarationPattern(declaration) &&
+                IsSameSyntaxNode(declaration.Type, head) => declaration,
+            ConstantPatternSyntax constant when IsSameSyntaxNode(constant.Expression, head) => constant,
+            _ => null
+        };
+    }
+
+    private static bool IsUndesignatedDeclarationPattern(DeclarationPatternSyntax pattern)
+        => pattern.Designation switch
+        {
+            null => true,
+            SingleVariableDesignationSyntax single => single.Identifier.IsMissing || single.Identifier.Kind == SyntaxKind.None,
+            _ => false
+        };
 
     private void BindPatternOwner(PatternSyntax pattern)
     {
@@ -2298,43 +2289,30 @@ public partial class SemanticModel : MacroLoweringServices
             return false;
         }
 
+        var text = memberName.Identifier.ValueText;
+        var members = ImmutableArray<Symbol>.Empty;
         if (IsLikelyTypeExpression(memberAccess.Expression) &&
-            TryResolveAvailableTypeExpression(memberAccess.Expression, out var typeExpressionType) &&
-            typeExpressionType is not null)
+            TryResolveAvailableTypeExpression(memberAccess.Expression, out var resolved) && resolved is not null)
         {
-            var staticMembers = LookupAvailableMembers(typeExpressionType, memberName.Identifier.ValueText);
-            if (!staticMembers.IsDefaultOrEmpty)
-            {
-                info = CreateAvailableMemberAccessSymbolInfo(node, staticMembers);
-                StoreSymbolMapping(node, info);
-                if (!ReferenceEquals(node, memberAccess))
-                    StoreSymbolMapping(memberAccess, info);
-
-                if (info.Symbol is { } staticMember)
-                    StoreNodeInterestSymbolDescriptor(node, staticMember);
-                return true;
-            }
+            members = LookupAvailableMembers(resolved, text);
         }
 
-        var receiverType = TryGetAvailableReceiverType(memberAccess.Expression);
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            info = default;
-            return false;
-        }
-
-        var memberReceiverType = receiverType.GetNonNullableType();
-        if (memberReceiverType is null || memberReceiverType.TypeKind == TypeKind.Error)
-        {
-            info = default;
-            return false;
-        }
-
-        var members = LookupAvailableMembers(memberReceiverType, memberName.Identifier.ValueText);
         if (members.IsDefaultOrEmpty)
         {
-            info = default;
-            return false;
+            var receiver = TryGetAvailableReceiverType(memberAccess.Expression);
+            if (receiver is null || receiver.TypeKind == TypeKind.Error ||
+                receiver.GetNonNullableType() is not { TypeKind: not TypeKind.Error } actual)
+            {
+                info = default;
+                return false;
+            }
+
+            members = LookupAvailableMembers(actual, text);
+            if (members.IsDefaultOrEmpty)
+            {
+                info = default;
+                return false;
+            }
         }
 
         info = CreateAvailableMemberAccessSymbolInfo(node, members);
@@ -2443,37 +2421,27 @@ public partial class SemanticModel : MacroLoweringServices
 
         if (expression is SimpleNameSyntax simpleName)
         {
-            if (!IsLikelyTypeIdentifier(simpleName.Identifier.ValueText))
+            var text = simpleName.Identifier.ValueText;
+            if (!IsLikelyTypeIdentifier(text))
                 return false;
 
-            if (TryLookupAvailableTypeFromBinder(simpleName, out var binderType) &&
-                binderType is NamedTypeSymbol { TypeKind: not TypeKind.Error } namedBinderType)
+            NamedTypeSymbol? candidate;
+            if (TryLookupAvailableTypeFromBinder(simpleName, out var resolved) &&
+                resolved is NamedTypeSymbol { TypeKind: not TypeKind.Error } named)
             {
-                if (TryConstructAvailableNamedType(simpleName, namedBinderType, out var constructedBinderType) &&
-                    constructedBinderType is NamedTypeSymbol constructedBinderNamedType)
-                {
-                    type = constructedBinderNamedType;
-                    return true;
-                }
-
-                return false;
+                candidate = named;
+            }
+            else
+            {
+                var nameArity = simpleName is GenericNameSyntax generic ? generic.TypeArgumentList.Arguments.Count : 0;
+                if (!TryLookupAvailableNamedType(text, nameArity, out candidate) || candidate is null)
+                    return false;
             }
 
-            if (!TryLookupAvailableNamedType(simpleName.Identifier.ValueText, simpleName is GenericNameSyntax genericName
-                    ? genericName.TypeArgumentList.Arguments.Count
-                    : 0, out var namedType) ||
-                namedType is null)
-            {
+            if (!TryConstructAvailableNamedType(simpleName, candidate, out var result) || result is not NamedTypeSymbol constructed)
                 return false;
-            }
 
-            if (!TryConstructAvailableNamedType(simpleName, namedType, out var constructedType) ||
-                constructedType is not NamedTypeSymbol constructedNamedType)
-            {
-                return false;
-            }
-
-            type = constructedNamedType;
+            type = constructed;
             return true;
         }
 

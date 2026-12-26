@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member and pattern symbol queries (2026-12-26)
+
+The C# and Raven implementations recognize the terminal identifier of
+a constant pattern in both member access and qualified name syntax.
+Before the fix a cold query for `JsonValueKind.Array` returned a type
+instead of the field. The .NET regression checks both query orders.
+Both sources now examine the immediate syntax parents, share the member
+cache update path and walk chained type receivers iteratively.
+
+On .NET 11 the C# and hybrid runs matched 339 focused tests and 7,508
+parity tests by name. Verified Raven IL handled member lookup, pattern
+constants, contextual arguments and available type expressions. The host
+still supplies the public query dispatcher and underlying binder.
+
 ## Port invocation symbol selection and caching (2026-12-26)
 
 Raven now handles generic construction, constraint filtering, argument

@@ -266,8 +266,10 @@ class Box<T> {}
         Assert.Equal(SpecialType.System_Int32, boxType.TypeArguments.Single().SpecialType);
     }
 
-    [Fact]
-    public void GetSymbolInfo_QualifiedEnumConstantInIsPattern_ResolvesEnumMember()
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_GetSymbolInfo_QualifiedEnumConstantInIsPattern_ResolvesEnumMember(bool bindDiagnosticsFirst)
     {
         const string source = """
 import System.Text.Json.*
@@ -278,10 +280,8 @@ func Test(element: JsonElement) -> bool {
 """;
 
         var (compilation, tree) = CreateCompilation(source);
-        var diagnostics = compilation.GetDiagnostics();
-        Assert.DoesNotContain(
-            diagnostics,
-            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Id != "RAV1014");
+        if (bindDiagnosticsFirst)
+            _ = compilation.GetDiagnostics();
 
         var model = compilation.GetSemanticModel(tree);
         var memberName = tree.GetRoot()
@@ -293,5 +293,8 @@ func Test(element: JsonElement) -> bool {
         Assert.Equal("Array", field.Name);
         Assert.Equal("JsonValueKind", field.ContainingType.Name);
         Assert.Equal(TypeKind.Enum, field.ContainingType.TypeKind);
+        Assert.DoesNotContain(compilation.GetDiagnostics(),
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Id != "RAV1014");
+        Assert.True(SymbolEqualityComparer.Default.Equals(field, model.GetSymbolInfo(memberName).Symbol));
     }
 }

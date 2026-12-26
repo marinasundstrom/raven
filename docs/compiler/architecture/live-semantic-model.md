@@ -189,6 +189,12 @@ including imported CLI member unions whose variants are ordinary nested structs.
 A first query must initialize the source declaration/import context before binding
 the enclosing pattern; it must agree with a query made after diagnostics.
 
+For a qualified constant in a pattern, the terminal name can belong to
+either a qualified type name or a member access expression. For example,
+in `value is JsonValueKind.Array`, a symbol query on `Array` should return
+the enum field even if a type named `Array` is visible. The qualifier has
+its own symbol. Only the terminal name uses the bound constant value.
+
 ## Binding And Incremental State
 
 Binders are cache-derived from syntax and semantic context. They can keep state
