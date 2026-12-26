@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port contextual symbol lookup and union conversions (2026-12-26)
+
+The semantic model now resolves with-assignment members, enclosing
+source methods, invocation methods and argument parameters in both
+sources. Cached and freshly resolved symbols use the same candidate
+scan. Contextual conversion projects a union case onto its matching
+carrier. The hybrid host still provides binding, signature resolution
+and the in-progress invocation map.
+
+The .NET 11 runs matched by name across 231 focused cases and 7,499
+parity cases. All seven helpers were routed to the IL-verified Raven
+assembly. Five focused neoCLR cases ran on .NET. Native execution
+remains unverified.
+
 ## Port contextual target types and union case selection (2026-12-26)
 
 Both sources infer target types from arguments, returns, initializers
