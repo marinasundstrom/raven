@@ -10,6 +10,25 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public class InterpolatedStringTests
 {
     [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void TaggedMultilinePartsRetainSourceEvenWhenDecodedTextIsEmpty(string newline)
+    {
+        var margin = newline + "    ";
+        var source = "let text = \"\"\"" + margin + "$value" + margin + "\"\"\"";
+        var tree = SyntaxTree.ParseText(source);
+        var expression = Assert.Single(tree.GetRoot().DescendantNodes().OfType<InterpolatedStringExpressionSyntax>());
+        var parts = InterpolationParts.Read(expression, includeEmptyText: true)
+            .Where(p => p.Content is InterpolatedStringTextSyntax).ToArray();
+        Assert.Equal(2, parts.Length);
+        Assert.All(parts, p =>
+        {
+            Assert.Equal("", p.Text);
+            Assert.Equal(margin, ((InterpolatedStringTextSyntax)p.Content).Token.Text);
+        });
+    }
+
+    [Theory]
     [InlineData("let text = \"${`a}b`}\"")]
     [InlineData("let text = \"$`a}b`\"")]
     [InlineData("let text = \"${`a\"b`}\"")]
