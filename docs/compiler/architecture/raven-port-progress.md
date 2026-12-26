@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Initialize compilation targets and port runtime and emission services (2026-12-26)
+
+The Raven constructor now creates its target after storing references and
+options. Ported the target and runtime adapters, native Self resolution and
+the .NET artifact adapter. Both sources reuse the source assembly during
+Self provider lookup. .NET remains the default.
+
+The .NET 11 hybrid harness used the Raven target initialization expression
+in the bootstrap constructor and routed the service implementations to
+Raven. The host retained the compilation identity, concrete target and
+code generator. IL verification passed. The baseline, updated C# compiler
+and hybrid matched by test name across 571 focused cases, 108 metadata
+and target cases and 7,499 parity cases. This covers neoCLR policy on
+.NET. Native execution and standalone Raven compilation remain unverified.
+
 ## Port reflection type and source object root services (2026-12-26)
 
 Ported the compilation adapters for reflection lookup, runtime array shape

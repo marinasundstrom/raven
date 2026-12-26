@@ -39,8 +39,10 @@ public partial class Compilation : RuntimeSelfTypeServices
     {
         if (!HasNativeSelfContract || Options.RuntimeSelfTypeContract is not { } contract)
             return null;
-        var type = Assembly.Name == contract.AssemblyName
-            ? Assembly.GetTypeByMetadataName(contract.TypeName)
+
+        var assembly = Assembly;
+        var type = assembly.Name == contract.AssemblyName
+            ? assembly.GetTypeByMetadataName(contract.TypeName)
             : GetTypeByMetadataName(contract.TypeName, contract.AssemblyName);
         return type?.ContainingAssembly?.Name == contract.AssemblyName ? type : null;
     }

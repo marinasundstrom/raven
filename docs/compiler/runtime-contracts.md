@@ -7799,11 +7799,22 @@ CLI bridge; it does not add native emission support or relax native requirements
 
 TargetPlatform and TargetDiagnostics are also ported with stable values and
 RAVT003/RAVT005/RAVT006/RAVT007 identities. Shared diagnostic contracts do not imply
-execution on both runtimes. The concrete generator and Compilation adapter remain
-C# dependencies until their own ports are complete.
+execution on both runtimes. Both compiler sources provide the
+compilation adapter. The bootstrap host still supplies the concrete C# generator.
 
 
 ## Runtime-contract semantic services during compiler porting
+
+Both compilation constructors initialize `CompilationTarget` after storing
+references and options. Through `CompilationTargetServices`, the target can
+request setup, access the owning compilation for semantic loading, obtain
+reflection and runtime services, and create the emission adapter. Construction
+does not force source declaration completion or resolve the selected core.
+
+For native `Self` (neoCLR only), the compilation consults the configured
+provider. It looks up the marker in the source assembly when the assembly name
+matches and otherwise uses provider-specific metadata lookup. A same-named
+type from another assembly cannot satisfy the contract.
 
 `RuntimeContractServices` is an internal semantic input boundary for
 `CliRuntimeContract`, `DotNetRuntimeContract` and `NeoClrCliRuntimeContract`.
