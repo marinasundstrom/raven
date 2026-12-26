@@ -5,6 +5,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class CallbackOverloadInferenceTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AvailableFunction_PreservesDistinctScopedDeclarations(bool declareFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Pick(x: int) -> bool => true
+            func Test() -> unit {
+                func Pick(x: int) -> string => "local"
+                let result = Pick(1)
+            }
+            """);
+        var compilation = Compilation.Create("ScopedFunctions", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        if (declareFirst)
+            compilation.EnsureSourceDeclarationsDeclared();
+
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        Assert.Equal(2, candidates.Length);
+        Assert.Contains(candidates, method => method.ReturnType.SpecialType == SpecialType.System_String);
+        Assert.Contains(candidates, method => method.ReturnType.SpecialType == SpecialType.System_Boolean);
+        Assert.False(model.TryGetAvailableTypeInfo(call, out _));
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == CompilerDiagnostics.CallIsAmbiguous.Id);
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var boundCandidates));
+        Assert.Equal(2, boundCandidates.Length);
+        Assert.False(model.TryGetAvailableTypeInfo(call, out _));
+        Assert.Equal(TypeKind.Error, model.GetTypeInfo(call).Type?.TypeKind);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void AvailableCallback_LeavesConflictingConversionResultsForFullBinding()
     {

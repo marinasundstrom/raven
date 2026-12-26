@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port function and local reference lookup (2026-12-26)
+
+Both sources resolve callable expressions and collect lexical, namespace
+and imported functions using one binder lookup. The shared C# invocation
+query now reuses the function list and preserves distinct ambiguous method
+candidates from the cache. Two regression cases exercise a signature
+collision before and after declaration setup and repeat the query after
+diagnostics.
+
+On .NET 11 the C# and hybrid runs matched by name across 660 focused tests
+and 7,499 parity tests. The Raven assembly passed IL verification. The host
+still supplies invocation candidate assembly, binder access and declaration
+state. Seven focused neoCLR cases ran on .NET. Native neoCLR was not
+exercised.
+
 ## Port callback result inference and member lookup (2026-12-26)
 
 Method groups and calls in expression-bodied callbacks now rank overloads

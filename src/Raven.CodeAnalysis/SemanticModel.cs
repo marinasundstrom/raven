@@ -2246,40 +2246,6 @@ public partial class SemanticModel : MacroLoweringServices
             .Any(static type => type is not null);
     }
 
-    private bool TryResolveAvailableLocalReferenceFromSyntax(
-        IdentifierNameSyntax identifier,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LocalSymbol? localSymbol)
-    {
-        localSymbol = null;
-
-        var name = identifier.Identifier.ValueText;
-        if (string.IsNullOrEmpty(name))
-            return false;
-
-        foreach (var scope in identifier.Ancestors().Where(static ancestor =>
-                     ancestor is BlockSyntax or BlockStatementSyntax or CompilationUnitSyntax))
-        {
-            foreach (var declarator in DescendantNodesExcludingNestedScopes(scope).OfType<VariableDeclaratorSyntax>())
-            {
-                if (declarator.Span.Start >= identifier.Span.Start ||
-                    !string.Equals(declarator.Identifier.ValueText, name, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (TryGetAvailableLocalDeclarationSymbol(
-                        declarator,
-                        out localSymbol,
-                        allowErrorType: true,
-                        allowInitializerBinding: true,
-                        allowBindingFallback: false))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
     private bool TryGetAvailableInvocationSymbolInfo(SyntaxNode node, out SymbolInfo info)
     {
         info = SymbolInfo.None;
@@ -2648,6 +2614,16 @@ public partial class SemanticModel : MacroLoweringServices
 
         if (TryGetCachedSymbolInfo(invocation, out var cachedInvocationInfo))
         {
+            // The binder already distinguished these declarations, including local functions
+            // that share an emitted signature with a namespace member.
+            if (cachedInvocationInfo.CandidateReason == CandidateReason.Ambiguous &&
+                !cachedInvocationInfo.CandidateSymbols.IsDefaultOrEmpty)
+            {
+                methods = cachedInvocationInfo.CandidateSymbols.OfType<MethodSymbol>().ToImmutableArray();
+                if (methods.Length == cachedInvocationInfo.CandidateSymbols.Length)
+                    return true;
+            }
+
             AddSymbolInfoCandidates(cachedInvocationInfo);
             methods = builder.ToImmutable();
             if (methods.Length > 0)
@@ -2703,11 +2679,9 @@ public partial class SemanticModel : MacroLoweringServices
             TryLookupVisibleValueSymbol(invocationIdentifier) is null &&
             TryLookupFunctionsBeforeConstructor(invocationIdentifier, out var availableFunctions))
         {
-            foreach (var function in availableFunctions)
-                AddIfNotPresent(function);
-
-            methods = builder.ToImmutable();
-            return methods.Length > 0;
+            // Function lookup already deduplicates by symbol, preserving distinct lexical declarations.
+            methods = availableFunctions;
+            return true;
         }
 
         // A lexical method group takes precedence over constructor shorthand.
@@ -2755,11 +2729,8 @@ public partial class SemanticModel : MacroLoweringServices
                 allowSourceDeclarationBinding,
                 out var fallbackAvailableFunctions))
         {
-            foreach (var function in fallbackAvailableFunctions)
-                AddIfNotPresent(function);
-
-            methods = builder.ToImmutable();
-            return methods.Length > 0;
+            methods = fallbackAvailableFunctions;
+            return true;
         }
 
         if (TryGetAvailableExtensionInvocationCandidates(invocation, out var extensionCandidates))
@@ -2998,214 +2969,6 @@ public partial class SemanticModel : MacroLoweringServices
     {
         if (FindPatternOwner(pattern) is { } owner)
             _ = GetBoundNode(owner);
-    }
-
-    private bool TryResolveAvailableCallableExpression(ExpressionSyntax expression, out Symbol? symbol)
-    {
-        symbol = null;
-
-        if (expression is IdentifierNameSyntax identifier)
-        {
-            if (TryLookupVisibleValueSymbol(identifier) is { } visibleSymbol)
-            {
-                symbol = visibleSymbol;
-                return true;
-            }
-
-            if (TryLookupAvailableFunctionDeclaration(identifier, identifier.Identifier.ValueText, out var method))
-            {
-                symbol = method;
-                return true;
-            }
-
-            if (TryLookupAvailableNamedType(identifier.Identifier.ValueText, 0, out var namedType))
-            {
-                symbol = namedType;
-                return true;
-            }
-        }
-        else if (expression is GenericNameSyntax genericName)
-        {
-            var typeArguments = ResolveAvailableTypeArguments(genericName.TypeArgumentList);
-            if (typeArguments.IsDefault)
-                return false;
-
-            if (TryLookupAvailableNamedType(genericName.Identifier.ValueText, typeArguments.Length, out var genericType))
-            {
-                symbol = genericType.TypeParameters.Length == typeArguments.Length
-                    ? genericType.Construct(typeArguments.ToArray()) as NamedTypeSymbol
-                    : genericType;
-                return symbol is not null;
-            }
-        }
-
-        return false;
-    }
-
-    private bool TryLookupAvailableFunctionDeclaration(
-        SyntaxNode contextNode,
-        string name,
-        out MethodSymbol? method)
-    {
-        method = TryLookupAvailableFunctionDeclarations(
-                contextNode,
-                name,
-                allowSourceDeclarationBinding: false,
-                out var methods)
-            ? methods[0]
-            : null;
-        return method is not null;
-    }
-
-    private bool TryLookupAvailableFunctionDeclarations(
-        SyntaxNode contextNode,
-        string name,
-        bool allowSourceDeclarationBinding,
-        out ImmutableArray<MethodSymbol> methods)
-    {
-        methods = ImmutableArray<MethodSymbol>.Empty;
-        if (string.IsNullOrEmpty(name))
-            return false;
-
-        if (!Compilation.SourceDeclarationsDeclared && allowSourceDeclarationBinding)
-            Compilation.EnsureSourceDeclarationsDeclared();
-
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-        var seenFunctions = new HashSet<SyntaxNode>();
-        var seenMethods = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-
-        void AddMethod(MethodSymbol method, bool allowLexicallyScopedFunction = false)
-        {
-            if (!allowLexicallyScopedFunction && IsLexicallyScopedFunction(method))
-                return;
-
-            if (seenMethods.Add(method))
-                builder.Add(method);
-        }
-
-        void AddFunction(FunctionStatementSyntax function)
-        {
-            if (!string.Equals(function.Identifier.ValueText, name, StringComparison.Ordinal) ||
-                !seenFunctions.Add(function))
-            {
-                return;
-            }
-
-            if (TryGetNamespaceFunctionSymbol(function, out var method))
-                AddMethod(method, allowLexicallyScopedFunction: true);
-        }
-
-        void AddNamespaceFunctionMembers()
-        {
-            if (GetBinderForIncrementalSemanticQuery(contextNode).CurrentNamespace is not { } currentNamespace)
-                return;
-
-            if (!Compilation.SourceDeclarationsDeclared)
-            {
-                var declarations = Compilation.GetNamespaceFunctionDeclarations(currentNamespace, name);
-                foreach (var function in declarations)
-                    AddFunction(function);
-
-                return;
-            }
-
-            foreach (var method in Compilation.GetNamespaceMembers(
-                         currentNamespace,
-                         name,
-                         Compilation.Options.AllowNamespaceMemberImports).OfType<MethodSymbol>())
-            {
-                if (string.Equals(method.Name, name, StringComparison.Ordinal))
-                    AddMethod(method);
-            }
-        }
-
-        void AddImportedFunctionMembers()
-        {
-            using var sourceNamespaceLookupSuppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
-
-            for (var binder = GetBinderForIncrementalSemanticQuery(contextNode); binder is not null; binder = binder.ParentBinder)
-            {
-                if (binder is not ImportBinder importBinder)
-                    continue;
-
-                foreach (var method in importBinder.LookupSymbols(name).OfType<MethodSymbol>())
-                {
-                    if (string.Equals(method.Name, name, StringComparison.Ordinal))
-                        AddMethod(method);
-                }
-            }
-        }
-
-        for (SyntaxNode? current = contextNode; current is not null; current = current.Parent)
-        {
-            switch (current)
-            {
-                case BlockStatementSyntax block:
-                    foreach (var function in block.Statements.OfType<FunctionStatementSyntax>())
-                        AddFunction(function);
-                    break;
-
-                case BlockSyntax block:
-                    foreach (var function in block.Statements.OfType<FunctionStatementSyntax>())
-                        AddFunction(function);
-                    break;
-
-                case FileScopedNamespaceDeclarationSyntax fileScopedNamespace:
-                    foreach (var global in fileScopedNamespace.Members.OfType<GlobalStatementSyntax>())
-                    {
-                        if (Compilation.IsTopLevelFunctionMember(global) &&
-                            global.Statement is FunctionStatementSyntax function)
-                            AddFunction(function);
-                    }
-                    break;
-
-                case CompilationUnitSyntax compilationUnit:
-                    foreach (var global in compilationUnit.Members.OfType<GlobalStatementSyntax>())
-                    {
-                        if (Compilation.IsTopLevelFunctionMember(global) &&
-                            global.Statement is FunctionStatementSyntax function)
-                            AddFunction(function);
-                    }
-                    break;
-            }
-        }
-
-        AddNamespaceFunctionMembers();
-        AddImportedFunctionMembers();
-
-        methods = builder.ToImmutable();
-
-        return methods.Length > 0;
-
-        static bool IsLexicallyScopedFunction(MethodSymbol method)
-            => method.DeclaringSyntaxReferences.Any(static reference =>
-                reference.GetSyntax() is FunctionStatementSyntax function &&
-                !IsTopLevelFunctionMember(function));
-
-        bool TryGetNamespaceFunctionSymbol(
-            FunctionStatementSyntax function,
-            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MethodSymbol? method)
-        {
-            method = null;
-
-            var model = ReferenceEquals(function.SyntaxTree, SyntaxTree)
-                ? this
-                : Compilation.TryGetSemanticModelForDeclarationBinding(function.SyntaxTree, out var declarationModel)
-                    ? declarationModel
-                    : null;
-
-            if (model is null)
-                return false;
-
-            if (!model.TryGetAvailableNamespaceFunctionSymbol(function, out var functionMethod) &&
-                !model.TryResolveAvailableFunctionStatementSymbol(function, out functionMethod))
-            {
-                return false;
-            }
-
-            method = functionMethod;
-            return true;
-        }
     }
 
     private void AddAvailableConstructors(NamedTypeSymbol type, Action<MethodSymbol?> addIfNotPresent)
@@ -4627,10 +4390,6 @@ public partial class SemanticModel : MacroLoweringServices
             or OperatorDeclarationSyntax
             or ConversionOperatorDeclarationSyntax
             or ParameterSyntax { Parent.Parent: not LocalDeclarationStatementSyntax };
-
-    private static bool IsTopLevelFunctionMember(FunctionStatementSyntax functionStatement)
-        => functionStatement.Parent is GlobalStatementSyntax globalStatement &&
-           Compilation.IsTopLevelFunctionMember(globalStatement);
 
     private FieldSymbol? ResolveEnumMemberSymbol(EnumMemberDeclarationSyntax member)
     {

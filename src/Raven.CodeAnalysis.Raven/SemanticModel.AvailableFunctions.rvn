@@ -1,0 +1,221 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryResolveAvailableLocalReferenceFromSyntax(identifier: IdentifierNameSyntax,
+        [NotNullWhen(true)] out localSymbol: LocalSymbol?) -> bool {
+        localSymbol = null
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        let position = identifier.Span.Start
+        for scope in identifier.Ancestors() {
+            if scope is not (BlockSyntax or BlockStatementSyntax or CompilationUnitSyntax) {
+                continue
+            }
+
+            for node in DescendantNodesExcludingNestedScopes(scope) {
+                let declarator: VariableDeclaratorSyntax = node else {
+                    continue
+                }
+                if declarator.Span.Start >= position ||
+                    !string.Equals(declarator.Identifier.ValueText, name, StringComparison.Ordinal) {
+                    continue
+                }
+
+                if TryGetAvailableLocalDeclarationSymbol(declarator, out localSymbol,
+                    allowErrorType: true, allowInitializerBinding: true, allowBindingFallback: false) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private func TryResolveAvailableCallableExpression(expression: ExpressionSyntax, out symbol: Symbol?) -> bool {
+        symbol = null
+        match expression {
+            IdentifierNameSyntax identifier => {
+                if let visible: Symbol = TryLookupVisibleValueSymbol(identifier) {
+                    symbol = visible
+                    return true
+                }
+
+                let name = identifier.Identifier.ValueText
+                if TryLookupAvailableFunctionDeclaration(identifier, name, out let method) {
+                    symbol = method
+                    return true
+                }
+
+                if TryLookupAvailableNamedType(name, 0, out let namedType) {
+                    symbol = namedType
+                    return true
+                }
+            }
+            GenericNameSyntax generic => {
+                let arguments = ResolveAvailableTypeArguments(generic.TypeArgumentList)
+                if arguments.IsDefault {
+                    return false
+                }
+
+                if TryLookupAvailableNamedType(generic.Identifier.ValueText, arguments.Length, out let candidate) &&
+                    candidate is NamedTypeSymbol definition {
+                    symbol = if definition.TypeParameters.Length == arguments.Length {
+                        definition.Construct(arguments.ToArray()) as NamedTypeSymbol
+                    } else {
+                        definition
+                    }
+                    return symbol is not null
+                }
+            }
+            _ => return false
+        }
+
+        return false
+    }
+
+    private func TryLookupAvailableFunctionDeclaration(contextNode: SyntaxNode, name: string,
+        out method: MethodSymbol?) -> bool {
+        method = if TryLookupAvailableFunctionDeclarations(contextNode, name, false, out let methods) then methods[0] else null
+        return method is not null
+    }
+
+    private func TryLookupAvailableFunctionDeclarations(contextNode: SyntaxNode, name: string,
+        allowSourceDeclarationBinding: bool, out methods: ImmutableArray<MethodSymbol>) -> bool {
+        methods = ImmutableArray<MethodSymbol>.Empty
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        if !Compilation.SourceDeclarationsDeclared && allowSourceDeclarationBinding {
+            Compilation.EnsureSourceDeclarationsDeclared()
+        }
+
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+        let seenFunctions = HashSet<SyntaxNode>()
+        let seenMethods = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+        func AddMethod(method: MethodSymbol, allowLexicallyScopedFunction: bool) -> unit {
+            if !allowLexicallyScopedFunction && IsLexicallyScopedFunction(method) {
+                return
+            }
+
+            if seenMethods.Add(method) {
+                builder.Add(method)
+            }
+        }
+
+        func AddFunction(function: FunctionStatementSyntax) -> unit {
+            if !string.Equals(function.Identifier.ValueText, name, StringComparison.Ordinal) ||
+                !seenFunctions.Add(function) {
+                return
+            }
+
+            if TryGetNamespaceFunctionSymbol(function, out let candidate) && candidate is MethodSymbol method {
+                AddMethod(method, true)
+            }
+        }
+
+        func AddGlobalFunctions(members: SyntaxList<MemberDeclarationSyntax>) -> unit {
+            for member in members {
+                if member is GlobalStatementSyntax global && Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global) &&
+                    global.Statement is FunctionStatementSyntax function {
+                    AddFunction(function)
+                }
+            }
+        }
+
+        var current: SyntaxNode? = contextNode
+        while let scope: SyntaxNode = current {
+            current = scope.Parent
+            match scope {
+                BlockStatementSyntax block => {
+                    for statement in block.Statements {
+                        if let function: FunctionStatementSyntax = statement {
+                            AddFunction(function)
+                        }
+                    }
+                }
+                BlockSyntax body => {
+                    for statement in body.Statements {
+                        if let function: FunctionStatementSyntax = statement {
+                            AddFunction(function)
+                        }
+                    }
+                }
+                FileScopedNamespaceDeclarationSyntax file => AddGlobalFunctions(file.Members)
+                CompilationUnitSyntax unitSyntax => AddGlobalFunctions(unitSyntax.Members)
+                _ => ()
+            }
+        }
+
+        let firstBinder = GetBinderForIncrementalSemanticQuery(contextNode)
+        if let scopeNamespace: NamespaceSymbol = firstBinder.CurrentNamespace {
+            if !Compilation.SourceDeclarationsDeclared {
+                for function in Compilation.GetNamespaceFunctionDeclarations(scopeNamespace, name) {
+                    AddFunction(function)
+                }
+            } else {
+                for member in Compilation.GetNamespaceMembers(scopeNamespace, name, Compilation.Options.AllowNamespaceMemberImports) {
+                    if member is MethodSymbol method && string.Equals(method.Name, name, StringComparison.Ordinal) {
+                        AddMethod(method, false)
+                    }
+                }
+            }
+        }
+
+        use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+        var parent: Binder? = firstBinder
+        while let binder: Binder = parent {
+            parent = binder.ParentBinder
+            let imports: ImportBinder = binder else {
+                continue
+            }
+
+            for symbol in imports.LookupSymbols(name) {
+                if symbol is MethodSymbol method && string.Equals(method.Name, name, StringComparison.Ordinal) {
+                    AddMethod(method, false)
+                }
+            }
+        }
+
+        methods = builder.ToImmutable()
+        return methods.Length > 0
+    }
+
+    private static func IsLexicallyScopedFunction(method: MethodSymbol) -> bool =>
+        method.DeclaringSyntaxReferences.Any(func(reference) =>
+            reference.GetSyntax() is FunctionStatementSyntax function && !IsTopLevelFunctionMember(function))
+
+    private func TryGetNamespaceFunctionSymbol(function: FunctionStatementSyntax,
+        [NotNullWhen(true)] out method: MethodSymbol?) -> bool {
+        method = null
+        let tree: SyntaxTree = function.SyntaxTree else {
+            return false
+        }
+        var owner: SemanticModel = self
+        if !object.ReferenceEquals(tree, SyntaxTree) {
+            if !Compilation.TryGetSemanticModelForDeclarationBinding(tree, out let declarationModel) ||
+                declarationModel is not SemanticModel declaring {
+                return false
+            }
+            owner = declaring
+        }
+
+        return owner.TryGetAvailableNamespaceFunctionSymbol(function, out method) ||
+            owner.TryResolveAvailableFunctionStatementSymbol(function, out method)
+    }
+
+    private static func IsTopLevelFunctionMember(function: FunctionStatementSyntax) -> bool =>
+        function.Parent is GlobalStatementSyntax global && Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global)
+}

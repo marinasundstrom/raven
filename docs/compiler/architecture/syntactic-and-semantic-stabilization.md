@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Function identity in invocation queries
+
+A local function and a top-level function can have the same containing
+type, metadata name and parameter types. When the binder reports both
+as candidates for an ambiguous call, reducing that set by the emitted
+signature can leave only one method. A subsequent type query could then
+cache that method's return type even though binding reported RAV0121.
+
+Function lookup already compares symbols by declaration identity.
+Invocation queries now reuse that list for simple names and preserve
+the binder's ambiguous method candidates when reading the symbol cache.
+If the candidates disagree on the return type, available type lookup
+leaves it unresolved. The binding rules for function scopes are unchanged.
+
+The `AvailableFunction_PreservesDistinctScopedDeclarations` cases in
+`CallbackOverloadInferenceTests` exercise lookup with and without prior
+source declarations and repeat it after diagnostics.
+
 ## Callback overloads before full binding
 
 For a callback receiving an `int`, early queries used to take the first

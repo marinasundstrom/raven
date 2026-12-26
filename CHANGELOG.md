@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic queries that could report a definite return type for an
+  ambiguous call when a local function and a top-level function shared
+  a signature. Candidate lookup now preserves both declarations before
+  and after binding.
+
 - Fixed declaration-order-dependent return types in early semantic queries
   for overloaded method groups and calls inside callbacks. A pipe query
   now defers to full binding when its result still contains an unresolved
