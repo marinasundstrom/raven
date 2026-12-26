@@ -15,6 +15,71 @@ public class MethodOverloadTests : CompilationTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void InferredInterfaceArgumentParticipatesInOrdinaryOverloadRanking(bool reverse)
+    {
+        const string generic = "static func Select<T, E>(value: T) -> int where T: Source<E> => 1";
+        const string fallback = "static func Select(value: object) -> int => 2";
+        const string exact = "static func Exact(value: Unique) -> int => 3";
+        var exactGeneric = generic.Replace("Select", "Exact");
+        var source = $$"""
+            interface Source<E> { }
+            class Unique : Source<int> { }
+            class Multiple : Source<int>, Source<string> { }
+            class Plain { }
+            class Choose {
+                {{(reverse ? fallback : generic)}}
+                {{(reverse ? generic : fallback)}}
+                {{(reverse ? exact : exactGeneric)}}
+                {{(reverse ? exactGeneric : exact)}}
+            }
+            let inferred = Choose.Select(Unique())
+            let ambiguousView = Choose.Select(Multiple())
+            let missingView = Choose.Select(Plain())
+            let concrete = Choose.Exact(Unique())
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var selected = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(call => call.ToString().StartsWith("Choose."))
+            .Select(call => Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(call).Symbol))
+            .ToArray();
+        Assert.Collection(selected,
+            method => Assert.Equal(SpecialType.System_Int32, method.TypeArguments[1].SpecialType),
+            method => Assert.Equal(SpecialType.System_Object, method.Parameters[0].Type.SpecialType),
+            method => Assert.Equal(SpecialType.System_Object, method.Parameters[0].Type.SpecialType),
+            method => { Assert.Empty(method.TypeParameters); Assert.Equal("Unique", method.Parameters[0].Type.Name); });
+    }
+
+    [Theory]
+    [InlineData("Payload : Source<int>", false)]
+    [InlineData("Payload : Source<int>, Source<string>", true)]
+    public void MissingArgumentFromInterfaceConstraintRequiresUniqueView(string declaration, bool ambiguous)
+    {
+        var source = $$"""
+            interface Source<E> { }
+            class {{declaration}} { }
+            func Read<T, E>(fallback: T) -> T where T: Source<E> => fallback
+            let value = Read(Payload())
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (ambiguous)
+        {
+            Assert.Contains(errors, d => d.Id == "RAV1501");
+            return;
+        }
+
+        Assert.Empty(errors);
+        var read = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(call => call.ToString().StartsWith("Read("));
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(read).Symbol);
+        Assert.Equal(SpecialType.System_Int32, method.TypeArguments[1].SpecialType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Target", "DotNet")]
     public void FirstOrDefault_GenuineNullableValue_RemainsNullable(bool predicate)
     {

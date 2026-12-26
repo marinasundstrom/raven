@@ -243,6 +243,39 @@ internal static class MethodTypeInference {
                 return null
             }
         }
+
+        // Only a unique invariant interface view fixes a missing method argument.
+        var previousCount = -1
+        while previousCount != substitutions.Count && substitutions.Count < method.TypeParameters.Length {
+            previousCount = substitutions.Count
+            for parameter in method.TypeParameters {
+                if !substitutions.TryGetValue(parameter, out let actual) {
+                    continue
+                }
+                let named: NamedTypeSymbol = actual else {
+                    continue
+                }
+                for bound in parameter.ConstraintTypes.OfType<NamedTypeSymbol>() {
+                    if bound.TypeKind != TypeKind.Interface || bound.TypeArguments.Length != 1 ||
+                        bound.TypeParameters[0].Variance != VarianceKind.None {
+                        continue
+                    }
+                    let missing: TypeParameterSymbol = bound.TypeArguments[0] else {
+                        continue
+                    }
+                    if !method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) || substitutions.ContainsKey(missing) {
+                        continue
+                    }
+                    let views = named.AllInterfaces.Prepend(named)
+                        .Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, bound.OriginalDefinition))
+                        .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray()
+                    if views.Length == 1 {
+                        substitutions.AddBound(compilation, missing, views[0].TypeArguments[0], TypeInferenceBounds.BoundKind.Exact)
+                    }
+                }
+            }
+        }
+
         let inferredArguments = TypeSymbol[](method.TypeParameters.Length)
         for i in 0..method.TypeParameters.Length {
             compilation.ThrowIfCancellationRequested()

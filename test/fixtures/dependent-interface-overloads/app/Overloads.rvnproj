@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(NeoClrBundleRoot)/lib/NeoCLR.ClassLibrary.props" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Overloads</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Contract">
+      <HintPath>../contract/bin/neoclr/Contract.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

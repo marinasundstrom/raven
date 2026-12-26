@@ -1,0 +1,20 @@
+import System.*
+import TestContract.*
+
+class Unique : Source<int> { }
+class Multiple : Source<int>, Source<string> { }
+class Plain { }
+class Choose {
+    static func Select<T, E>(value: T) -> int where T: Source<E> => 1
+    static func Select(value: object) -> int => 2
+    static func Exact<T, E>(value: T) -> int where T: Source<E> => 1
+    static func Exact(value: Unique) -> int => 3
+}
+
+func Main() -> int {
+    if Choose.Select(Unique()) != 1 { return 1 }
+    if Choose.Select(Multiple()) != 2 { return 2 }
+    if Choose.Select(Plain()) != 2 { return 3 }
+    if Choose.Exact(Unique()) != 3 { return 4 }
+    return 0
+}
