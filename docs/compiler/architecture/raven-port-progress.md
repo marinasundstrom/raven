@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Populate deconstruction locals for imported .NET tuples (2026-12-26)
+
+The Raven unit factory deconstructs the namespace declaration sites returned
+by the host. A metadata-backed ValueTuple can expose tuple elements through
+`NamedTypeSymbol` without implementing `TupleTypeSymbol`. The .NET emitter
+now uses the same element contract as both binders. This change is local to
+the C# reflection emitter. Native structural tuple storage is unchanged.
+
+The runtime regression returned `0:` before the fix and `42:stored` after.
+On .NET 11, 194 deconstruction, tuple and binding tests and 25 imported
+tuple contract tests passed, including named and nested storage cases.
+
 ## Keep generic arguments in the caller's context during .NET emission (2026-12-26)
 
 The intrinsic symbol port exposed cyclic substitution when a caller passed

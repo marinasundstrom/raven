@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET deconstruction of imported `System.ValueTuple` values
+  leaving locals at their default values when no tuple projection was present.
+
 - Fixed a .NET emission crash when a generic call passed a nullable
   reference type parameter with the same name and position as the called
   method's parameter, including `Volatile.Read` and `Volatile.Write`.

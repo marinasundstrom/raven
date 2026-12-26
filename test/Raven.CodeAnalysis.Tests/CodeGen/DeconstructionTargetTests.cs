@@ -7,6 +7,19 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class DeconstructionTargetTests
 {
+    [Fact]
+    public void ImportedValueTuplePopulatesDeclarationLocals()
+    {
+        Assert.Equal("42:stored", Run("""
+            public class Runner {
+                static func Run() -> string {
+                    let (number, text) = System.ValueTuple.Create(42, "stored")
+                    return "${number}:${text}"
+                }
+            }
+            """));
+    }
+
     [Theory]
     [InlineData("first, second")]
     [InlineData("self.first, self.second")]

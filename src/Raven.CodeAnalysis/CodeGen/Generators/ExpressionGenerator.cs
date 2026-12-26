@@ -5447,11 +5447,11 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        if (GetPatternValueType(valueType) is not TupleTypeSymbol tupleType)
+        // Imported ValueTuple types can expose elements without a tuple projection.
+        if (GetPatternValueType(valueType) is not NamedTypeSymbol { TupleElements: { IsDefaultOrEmpty: false } tupleElements })
             return;
 
         var elements = tuplePattern.Elements;
-        var tupleElements = tupleType.TupleElements;
         var count = Math.Min(elements.Length, tupleElements.Length);
 
         for (var i = 0; i < count; i++)

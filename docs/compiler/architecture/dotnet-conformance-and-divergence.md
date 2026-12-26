@@ -109,6 +109,11 @@ signature only. For example, when a method passes a nullable reference
 `T?` to `Volatile.Read`, the inner `T` still belongs to the caller even
 if the imported method also names its first type parameter `T`.
 
+Positional deconstruction on .NET uses the tuple elements exposed by the
+bound named type. An imported `System.ValueTuple` can expose these fields
+without element names or a separate tuple projection. The emitter must
+load those fields into the declared locals just as it does for a source tuple.
+
 The compiler already has focused metadata coverage for many of these surfaces,
 including nullable transform flags, tuples, ref structs, attributes, namespace
 members, and generic variance. Raven now emits and imports the conventional
