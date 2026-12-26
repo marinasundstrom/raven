@@ -12,7 +12,7 @@ internal class SemanticModelMacroExpansionServices(private val compilation: Comp
     func RecordFreestandingExpansionInvocation() =>
         compilation.Options.PerformanceInstrumentation.Macros.RecordFreestandingExpansionInvocation()
 
-    func CreateAttachedContext(attribute: AttributeSyntax, target: SyntaxNode, current: SyntaxNode,
+    func CreateAttachedContext(attribute: DeclarationAttachmentSyntax, target: SyntaxNode, current: SyntaxNode,
         cancellationToken: CancellationToken) -> AttachedMacroContext =>
         AttachedMacroContext(compilation, semanticModel, attribute, target, current, cancellationToken)
 

@@ -22,7 +22,7 @@ internal sealed class MacroInvocationSyntaxParser : SyntaxParser
         {
             var checkpoint = CreateCheckpoint("method-clause");
             var name = ParseMacroName();
-            if (name.IsMissing || HasLineBreakBeforePeekToken() ||
+            if (name.IsMissing || !HasAttachedBang(name) ||
                 !ConsumeToken(SyntaxKind.ExclamationToken, out var bang))
             {
                 checkpoint.Rewind();

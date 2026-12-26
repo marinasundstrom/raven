@@ -6,6 +6,50 @@ internal class MacroInvocationSyntaxParser : SyntaxParser {
     init(parent: ParseContext) : base(parent) {
     }
 
+    func ParseMethodClauses() -> SyntaxList {
+        if !CanStartMacroName() {
+            return SyntaxList.Empty
+        }
+
+        // A bodyless method can be followed by a freestanding member macro.
+        let start = CreateCheckpoint("method-clauses")
+        let couldStartMember = HasLineBreakBeforePeekToken() && IsBangInvocationStart()
+        let clauses = System.Collections.Generic.List<GreenNode>()
+        while CanStartMacroName() {
+            let checkpoint = CreateCheckpoint("method-clause")
+            let name = ParseMacroName()
+            if name.IsMissing || !HasAttachedBang(name) ||
+                !ConsumeToken(SyntaxKind.ExclamationToken, out let bang) {
+                checkpoint.Rewind()
+                break
+            }
+
+            if clauses.Count == 0 && couldStartMember && PeekToken().IsKind(SyntaxKind.OpenBraceToken) {
+                start.Rewind()
+                return SyntaxList.Empty
+            }
+
+            let condition: ExpressionSyntax = if PeekToken().IsKind(SyntaxKind.OpenBraceToken) || HasLineBreakBeforePeekToken() {
+                ExpressionSyntax.Missing()
+            } else {
+                ExpressionSyntaxParser(self, stopOnOpenBrace: true, allowBlockOperand: false).ParseExpression()
+            }
+
+            if condition.IsMissing {
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetEndOfLastToken()))
+            }
+
+            clauses.Add(MacroClause(name, bang, ExpressionHeaderMacroCarrier(condition, null)))
+        }
+
+        if couldStartMember && !PeekToken().IsKind(SyntaxKind.OpenBraceToken) {
+            start.Rewind()
+            return SyntaxList.Empty
+        }
+
+        return List(clauses)
+    }
+
     func IsBangInvocationStart(allowExpressionHeader: bool = false) -> bool {
         if !CanStartMacroName() { return false }
 

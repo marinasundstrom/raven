@@ -289,7 +289,7 @@ public sealed class MacroExpansionContractTests
             MacroTarget.Type | MacroTarget.Method, [], false, false);
         public void RecordAttachedExpansionInvocation() => AttachedCalls++;
         public void RecordFreestandingExpansionInvocation() => FreestandingCalls++;
-        public AttachedMacroContext CreateAttachedContext(AttributeSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken)
+        public AttachedMacroContext CreateAttachedContext(DeclarationAttachmentSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken)
             => new(_syntax, attribute, target, current, cancellationToken);
         public TokenTreeMacroContext CreateTokenTreeContext(FreestandingMacroInvocation invocation, IMacroDefinition macro, CancellationToken cancellationToken)
             => new(_syntax, invocation, null, [], cancellationToken);

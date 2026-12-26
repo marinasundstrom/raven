@@ -16,11 +16,15 @@ public static class AttributeSyntaxExtensions {
     }
 
     [Extension]
-    static func TryGetMacroName(attribute: AttributeSyntax, out macroName: string) -> bool {
+    static func TryGetMacroName(attribute: AttributeSyntax, out macroName: string) -> bool =>
+        TryGetMacroName((DeclarationAttachmentSyntax)attribute, out macroName)
+
+    [Extension]
+    static func TryGetMacroName(attribute: DeclarationAttachmentSyntax, out macroName: string) -> bool {
         if attribute is null {
             throw ArgumentNullException(nameof(attribute))
         }
-        if !IsMacroAttribute(attribute) {
+        if attribute is AttributeSyntax ordinary && !IsMacroAttribute(ordinary) {
             macroName = string.Empty
             return false
         }

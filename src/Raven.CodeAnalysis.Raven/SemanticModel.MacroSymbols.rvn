@@ -14,7 +14,12 @@ public open partial class SemanticModel {
             }
         }
 
-        if let attribute: AttributeSyntax = node {
+        let attachment: DeclarationAttachmentSyntax? = if node.Parent is MacroClauseSyntax clause && clause.Name == node {
+            clause
+        } else {
+            node as DeclarationAttachmentSyntax
+        }
+        if let attribute: DeclarationAttachmentSyntax = attachment {
             if attribute.TryGetMacroName(out let attachedName) {
                 let symbol = ResolveMacroSymbol(attribute, attribute.Name, attachedName)
                 return if symbol?.MacroKind == MacroKind.AttachedDeclaration then symbol else null

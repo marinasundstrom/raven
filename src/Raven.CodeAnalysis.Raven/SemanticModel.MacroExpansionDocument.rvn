@@ -13,7 +13,7 @@ public open partial class SemanticModel {
     private readonly field _expandedRootGate = object()
 
     private readonly field _expandedDeclarationCache =
-        ConcurrentDictionary<AttributeSyntax, ImmutableArray<SyntaxNode>>()
+        ConcurrentDictionary<DeclarationAttachmentSyntax, ImmutableArray<SyntaxNode>>()
 
     func GetExpandedRoot(cancellationToken: CancellationToken = default) -> CompilationUnitSyntax {
         use semanticAccess = EnterSemanticAccess(cancellationToken)
@@ -40,6 +40,10 @@ public open partial class SemanticModel {
     }
 
     func GetExpandedDeclaration(attribute: AttributeSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<SyntaxNode> =>
+        GetExpandedDeclaration((DeclarationAttachmentSyntax)attribute, cancellationToken)
+
+    func GetExpandedDeclaration(attribute: DeclarationAttachmentSyntax,
         cancellationToken: CancellationToken = default) -> ImmutableArray<SyntaxNode> {
         ValidateSyntaxNode(attribute, nameof(attribute))
         use semanticAccess = EnterSemanticAccess(cancellationToken)
@@ -56,7 +60,7 @@ public open partial class SemanticModel {
         return expanded
     }
 
-    private func ComputeExpandedDeclaration(attribute: AttributeSyntax,
+    private func ComputeExpandedDeclaration(attribute: DeclarationAttachmentSyntax,
         cancellationToken: CancellationToken) -> ImmutableArray<SyntaxNode> {
         let target: SyntaxNode = TryGetMacroTarget(attribute) else {
             return ImmutableArray<SyntaxNode>.Empty
@@ -134,28 +138,22 @@ public open partial class SemanticModel {
         var rewritten = RewriteMemberInternals(member, semanticModel, cancellationToken)
         let introduced = List<MemberDeclarationSyntax>()
         let peers = List<MemberDeclarationSyntax>()
-        for attributes in member.AttributeLists {
-            for attribute in attributes.Attributes {
-                if !attribute.IsMacroAttribute() {
-                    continue
-                }
-
-                let expansion: MacroExpansionResult = semanticModel.GetMacroExpansion(attribute, cancellationToken) else {
-                    continue
-                }
-
-                introduced.AddRange(RewriteExpandedMembers(expansion.IntroducedMembers, semanticModel.Compilation, cancellationToken))
-                if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
-                    let owner = if let tree: SyntaxTree = replacement.SyntaxTree {
-                        semanticModel.Compilation.GetSemanticModel(tree)
-                    } else {
-                        semanticModel
-                    }
-                    rewritten = RewriteMemberInternals(PrepareExpandedMember(replacement), owner, cancellationToken)
-                }
-
-                peers.AddRange(RewriteExpandedMembers(expansion.PeerDeclarations, semanticModel.Compilation, cancellationToken))
+        for attribute in MacroExpansionService.GetAttachments(member) {
+            let expansion: MacroExpansionResult = semanticModel.GetMacroExpansion(attribute, cancellationToken) else {
+                continue
             }
+
+            introduced.AddRange(RewriteExpandedMembers(expansion.IntroducedMembers, semanticModel.Compilation, cancellationToken))
+            if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
+                let owner = if let tree: SyntaxTree = replacement.SyntaxTree {
+                    semanticModel.Compilation.GetSemanticModel(tree)
+                } else {
+                    semanticModel
+                }
+                rewritten = RewriteMemberInternals(PrepareExpandedMember(replacement), owner, cancellationToken)
+            }
+
+            peers.AddRange(RewriteExpandedMembers(expansion.PeerDeclarations, semanticModel.Compilation, cancellationToken))
         }
 
         introduced.Add(rewritten)

@@ -61,34 +61,29 @@ public open partial class SemanticModel {
 
         var effective = member
         var peers: List<MemberDeclarationSyntax>? = null
-        for list in member.AttributeLists {
-            for attribute in list.Attributes {
-                if !attribute.IsMacroAttribute() {
-                    continue
+        for attribute in MacroExpansionService.GetAttachments(member) {
+            let expansion: MacroExpansionResult = GetMacroExpansion(attribute) else {
+                continue
+            }
+            // The union binder owns its replacement and introduced members.
+            // Only peers of a nested union belong to the enclosing type.
+            if member is not UnionDeclarationSyntax {
+                for introduced in expansion.IntroducedMembers {
+                    RegisterMacroContainingTypeSyntax(introduced, containingType)
+                    builder.Add(EffectiveMemberDeclaration(introduced))
                 }
-                let expansion: MacroExpansionResult = GetMacroExpansion(attribute) else {
-                    continue
+                if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
+                    effective = replacement
+                    RegisterMacroReplacementSyntaxTrees(member,
+                        [replacement, ...expansion.IntroducedMembers, ...expansion.PeerDeclarations])
+                    RegisterMacroContainingTypeSyntax(replacement, containingType)
                 }
-                // The union binder owns its replacement and introduced members.
-                // Only peers of a nested union belong to the enclosing type.
-                if member is not UnionDeclarationSyntax {
-                    for introduced in expansion.IntroducedMembers {
-                        RegisterMacroContainingTypeSyntax(introduced, containingType)
-                        builder.Add(EffectiveMemberDeclaration(introduced))
-                    }
-                    if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
-                        effective = replacement
-                        RegisterMacroReplacementSyntaxTrees(member,
-                            [replacement, ...expansion.IntroducedMembers, ...expansion.PeerDeclarations])
-                        RegisterMacroContainingTypeSyntax(replacement, containingType)
-                    }
-                }
-                for peer in expansion.PeerDeclarations {
-                    RegisterMacroContainingTypeSyntax(peer, containingType)
-                    let pending = peers ?? List<MemberDeclarationSyntax>()
-                    peers = pending
-                    pending.Add(peer)
-                }
+            }
+            for peer in expansion.PeerDeclarations {
+                RegisterMacroContainingTypeSyntax(peer, containingType)
+                let pending = peers ?? List<MemberDeclarationSyntax>()
+                peers = pending
+                pending.Add(peer)
             }
         }
 

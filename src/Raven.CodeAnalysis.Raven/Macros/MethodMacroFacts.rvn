@@ -112,11 +112,11 @@ internal static class MethodMacroFacts {
         if typeof(FreestandingMacroDeclarationSyntax).IsAssignableFrom(parameterType) {
             return MacroParameterSource.DeclarationInput
         }
-        if applicationKind == MacroApplicationKind.Attached && typeof(SyntaxNode).IsAssignableFrom(parameterType) {
-            return MacroParameterSource.AttachedTarget
-        }
         if typeof(ExpressionSyntax).IsAssignableFrom(parameterType) || MacroExpressionTypeFacts.TryGetConstraint(parameterType, out _) {
             return MacroParameterSource.SyntaxInput
+        }
+        if applicationKind == MacroApplicationKind.Attached && typeof(SyntaxNode).IsAssignableFrom(parameterType) {
+            return MacroParameterSource.AttachedTarget
         }
         return MacroParameterSource.Value
     }

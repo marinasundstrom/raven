@@ -36,6 +36,15 @@ ordinary call or index reports an ordinary diagnostic; it does not fall back to
 macro expansion. An unknown, shadowed or unsupported macro-shaped invocation
 likewise does not fall back to ordinary postfix access.
 
+## Attached method clauses
+
+The method clause parser uses the freestanding parser’s adjacency check
+before it consumes the bang. For example, `requires! quantity > 0` may
+introduce a clause, while `requires ! quantity > 0` cannot. A comment
+before the bang has the same effect as a space. For qualified names the
+check uses the final token. The method retains its opening brace even
+when recovery supplies a missing operand in the clause expression.
+
 ## Operand-dependent value semantics
 
 Syntax classification does not choose the meaning of a value operator. Binding

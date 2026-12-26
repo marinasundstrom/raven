@@ -58,7 +58,7 @@ internal static class MacroSemanticValidator {
         TryResolveAttachedMacro(services, attribute, targetDeclaration, diagnostics, out _)
     }
 
-    static func TryResolveAttachedMacro(services: MacroResolutionServices, attribute: AttributeSyntax, targetDeclaration: SyntaxNode,
+    static func TryResolveAttachedMacro(services: MacroResolutionServices, attribute: DeclarationAttachmentSyntax, targetDeclaration: SyntaxNode,
         diagnostics: DiagnosticBag?, out loaded: LoadedAttachedMacro) -> bool {
         if attribute is null {
             throw ArgumentNullException(nameof(attribute))
@@ -87,8 +87,26 @@ internal static class MacroSemanticValidator {
             diagnostics?.Report(Diagnostic.Create(s_macroTargetNotSupported, attribute.Name.GetLocation(), macroName, DescribeTarget(targetDeclaration)))
             return false
         }
-        if attribute.ArgumentList is { Arguments.Count: > 0 } && !loaded.Descriptor.AcceptsArguments {
-            diagnostics?.Report(Diagnostic.Create(s_macroArgumentsNotSupported, attribute.ArgumentList!.GetLocation(), macroName))
+        if attribute is MacroClauseSyntax {
+            let reason: string? = if targetDeclaration is not MethodDeclarationSyntax { Body: not null } {
+                "requires a block-bodied method for a clause attachment"
+            } else if !loaded.Descriptor.CarrierKinds.HasFlag(MacroCarrierKinds.ExpressionHeader) {
+                "does not accept an expression-header clause"
+            } else if loaded.Descriptor.BodyRequirement == MacroBodyRequirement.Required {
+                "requires a token body, which a method clause cannot supply"
+            } else {
+                null
+            }
+
+            if reason is not null {
+                diagnostics?.Report(Diagnostic.Create(s_macroInvocationFormNotSupported, attribute.Name.GetLocation(), macroName, reason))
+                return false
+            }
+        }
+
+        if attribute is AttributeSyntax ordinary && ordinary.ArgumentList is ArgumentListSyntax arguments &&
+            arguments.Arguments.Count > 0 && !loaded.Descriptor.AcceptsArguments {
+            diagnostics?.Report(Diagnostic.Create(s_macroArgumentsNotSupported, arguments.GetLocation(), macroName))
             return false
         }
         return true

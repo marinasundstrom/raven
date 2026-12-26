@@ -185,6 +185,7 @@ internal class ExtensionDeclarationParser : SyntaxParser {
             returnType,
             argumentsBinding: null,
             constraintClauses,
+            SyntaxList.Empty,
             body,
             expressionBody,
             terminatorToken)

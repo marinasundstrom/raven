@@ -137,6 +137,17 @@ public sealed class MethodClauseMacroTests
         Assert.IsType<FreestandingMacroMemberDeclarationSyntax>(members[1]);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("requires ! qty > 0")]
+    [InlineData("requires/* gap */! qty > 0")]
+    [InlineData("Checks.requires ! qty > 0")]
+    public void SeparatedBangDoesNotStartMethodClause(string clause)
+    {
+        var tree = SyntaxTree.ParseText($"class Orders {{ func Place(qty: int) {clause} {{ return }} }}");
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First();
+        Assert.Empty(method.MacroClauses);
+    }
+
     [Theory]
     [InlineData("unknown! qty > 0")]
     [InlineData("unknown!")]

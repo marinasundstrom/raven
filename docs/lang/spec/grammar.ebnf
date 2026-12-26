@@ -284,6 +284,8 @@ MethodDeclaration        ::= MemberModifiers?
                              WhereClauseList?
                              ( MethodMacroClause* Block | '=>' Expression ) ;
 
+(* The bang immediately follows the final name token, without trivia.
+   The expression begins on the same line as the bang. *)
 MethodMacroClause        ::= QualifiedName '!' Expression ;
 
 ConversionOperatorDeclaration

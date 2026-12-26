@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Method macro clauses now require the same adjacent bang as other macro
+  invocations. Spaces and comments between the name and `!` prevent a clause.
+
 - Fixed unverifiable .NET code for indexing read-only spans and iterating
   spans. Both operations now use the runtime indexer.
 

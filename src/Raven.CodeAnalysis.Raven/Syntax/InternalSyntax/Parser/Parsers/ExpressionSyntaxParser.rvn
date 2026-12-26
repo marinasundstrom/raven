@@ -19,6 +19,8 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
 
     private val _stopAtDotDotToken: bool
 
+    private val _allowBlockOperand: bool
+
     private val _stopAtPatternCombinators: bool
 
     private val _stopAtLeadingMatchArmOperator: bool
@@ -41,7 +43,9 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         stopAtLeadingMatchArmOperator: bool = false,
         parseAbruptTransfersInBlocksAsExpressions: bool? = null,
         stopBeforePropagation: bool = false,
-        stopAtPatternCombinators: bool = false) : base(parent) {
+        stopAtPatternCombinators: bool = false,
+        allowBlockOperand: bool = true) : base(parent) {
+        _allowBlockOperand = allowBlockOperand
         _stopBeforePropagation = stopBeforePropagation
         _stopAtPatternCombinators = stopAtPatternCombinators
         _allowMatchExpressionSuffixes = allowMatchExpressionSuffixes
@@ -689,6 +693,10 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                 }
                 expr = PrefixOperatorExpression(SyntaxKind.AwaitExpression, token, expr)
                 expr = AddTrailers(Position, expr)
+            }
+            SyntaxKind.OpenBraceToken when !_allowBlockOperand => {
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetSpanOfPeekedToken()))
+                return ExpressionSyntax.Missing()
             }
             SyntaxKind.OpenBraceToken => {
                 expr = ParseBlockSyntax()

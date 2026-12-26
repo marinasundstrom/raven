@@ -17,11 +17,11 @@ internal static class MacroExpansionService {
 
     private static val s_macroExpansionCategoryMismatch: DiagnosticDescriptor = DiagnosticDescriptor.Create("RAVM022", "Macro expansion has the wrong syntax category", "", "", "Macro '{0}' produced {1} syntax where {2} syntax is required.", "compiler", DiagnosticSeverity.Error, true)
 
-    static func ExpandAttachedMacros(services: MacroExpansionServices, targetDeclaration: SyntaxNode, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> ImmutableDictionary<AttributeSyntax, MacroExpansionResult?> {
+    static func ExpandAttachedMacros(services: MacroExpansionServices, targetDeclaration: SyntaxNode, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?> {
         ArgumentNullException.ThrowIfNull(targetDeclaration)
-        let builder = ImmutableDictionary.CreateBuilder<AttributeSyntax, MacroExpansionResult?>()
+        let builder = ImmutableDictionary.CreateBuilder<DeclarationAttachmentSyntax, MacroExpansionResult?>()
         var currentDeclaration = targetDeclaration
-        for attribute in GetAttachedMacroAttributes(targetDeclaration) {
+        for attribute in GetAttachments(targetDeclaration) {
             cancellationToken.ThrowIfCancellationRequested()
             services.RecordAttachedExpansionInvocation()
             if !MacroSemanticValidator.TryResolveAttachedMacro(services, attribute, targetDeclaration, diagnostics, out let loaded) {
@@ -36,7 +36,7 @@ internal static class MacroExpansionService {
                 }
                 var result = loaded.Executor.Expand(MacroExecutionContext(loaded.Executor, context, GetTypeArguments(services, attribute.Name), context.Arguments, diagnostics)).AttachedResult ?? throw InvalidOperationException("Macro '${loaded.Executor.Name}' returned a freestanding result for an attached invocation.")
                 result = AddReportedDiagnostics(result, context)
-                result = ContextualizeExpansionResult(targetDeclaration, result)
+                result = ContextualizeExpansionResult(targetDeclaration, attribute, result)
                 RegisterGeneratedSyntaxTrees(services, result)
                 ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, attribute.Name.GetLocation(), result.MacroDiagnostics)
                 for diagnostic in result.Diagnostics {
@@ -179,7 +179,7 @@ internal static class MacroExpansionService {
         existing.AddRange(additions)
     })
 
-    private static func ContextualizeExpansionResult(targetDeclaration: SyntaxNode, result: MacroExpansionResult) -> MacroExpansionResult {
+    private static func ContextualizeExpansionResult(targetDeclaration: SyntaxNode, attachment: DeclarationAttachmentSyntax, result: MacroExpansionResult) -> MacroExpansionResult {
         if result == MacroExpansionResult.Empty {
             return result
         }
@@ -205,7 +205,12 @@ internal static class MacroExpansionService {
             introducedStartIndex = rewrittenMembers.Count
             rewrittenMembers.AddRange(result.IntroducedMembers)
             replacementIndex = rewrittenMembers.Count
-            rewrittenMembers.Add(result.ReplacementDeclaration as MemberDeclarationSyntax ?? targetMember)
+            var effectiveReplacement = result.ReplacementDeclaration as MemberDeclarationSyntax ?? targetMember
+            if attachment is MacroClauseSyntax clause && effectiveReplacement is MethodDeclarationSyntax method &&
+                method.MacroClauses.FirstOrDefault(candidate => candidate.Green == clause.Green) is MacroClauseSyntax consumed {
+                effectiveReplacement = method.WithMacroClauses(method.MacroClauses.Remove(consumed))
+            }
+            rewrittenMembers.Add(effectiveReplacement)
             peerStartIndex = rewrittenMembers.Count
             rewrittenMembers.AddRange(result.PeerDeclarations)
         }
@@ -484,5 +489,25 @@ internal static class MacroExpansionService {
         RegisterSyntaxTree(services, node)
     }
 
-    private static func GetAttachedMacroAttributes(targetDeclaration: SyntaxNode) -> IEnumerable<AttributeSyntax> => targetDeclaration.ChildNodes().OfType<AttributeListSyntax>().SelectMany((list) => list.Attributes).Where((attribute) => attribute.IsMacroAttribute())
+    internal static func GetAttachments(targetDeclaration: SyntaxNode) -> IEnumerable<DeclarationAttachmentSyntax> {
+        let lists: IEnumerable<AttributeListSyntax> = if let member: MemberDeclarationSyntax = targetDeclaration {
+            member.AttributeLists
+        } else {
+            targetDeclaration.ChildNodes().OfType<AttributeListSyntax>()
+        }
+
+        for list in lists {
+            for attribute in list.Attributes {
+                if attribute.IsMacroAttribute() {
+                    yield attribute
+                }
+            }
+        }
+
+        if let method: MethodDeclarationSyntax = targetDeclaration {
+            for clause in method.MacroClauses {
+                yield clause
+            }
+        }
+    }
 }

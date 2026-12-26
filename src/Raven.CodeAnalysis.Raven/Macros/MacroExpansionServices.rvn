@@ -9,7 +9,7 @@ internal interface MacroExpansionServices : MacroResolutionServices {
 
     func RecordFreestandingExpansionInvocation() -> ()
 
-    func CreateAttachedContext(attribute: AttributeSyntax, target: SyntaxNode, current: SyntaxNode, cancellationToken: CancellationToken) -> AttachedMacroContext
+    func CreateAttachedContext(attribute: DeclarationAttachmentSyntax, target: SyntaxNode, current: SyntaxNode, cancellationToken: CancellationToken) -> AttachedMacroContext
 
     func CreateTokenTreeContext(invocation: FreestandingMacroInvocation, macro: IMacroDefinition, cancellationToken: CancellationToken) -> TokenTreeMacroContext
 

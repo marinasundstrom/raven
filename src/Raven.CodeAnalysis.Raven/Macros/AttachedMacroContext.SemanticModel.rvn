@@ -8,6 +8,13 @@ public open partial class AttachedMacroContext {
     init(compilation: Compilation, semanticModel: SemanticModel, syntax: AttributeSyntax,
         targetDeclaration: SyntaxNode, currentDeclaration: SyntaxNode,
         cancellationToken: CancellationToken = default)
+        : self(compilation, semanticModel, (DeclarationAttachmentSyntax)syntax,
+            targetDeclaration, currentDeclaration, cancellationToken) {
+    }
+
+    init(compilation: Compilation, semanticModel: SemanticModel, syntax: DeclarationAttachmentSyntax,
+        targetDeclaration: SyntaxNode, currentDeclaration: SyntaxNode,
+        cancellationToken: CancellationToken = default)
         : self(CreateServices(compilation, semanticModel, syntax), syntax,
             targetDeclaration, currentDeclaration, cancellationToken) {
     }
@@ -21,7 +28,7 @@ public open partial class AttachedMacroContext {
             ?? throw InvalidOperationException("This internal context has no semantic-model host adapter.")
 
     private static func CreateServices(compilation: Compilation, semanticModel: SemanticModel,
-        syntax: AttributeSyntax) -> MacroArgumentServices {
+        syntax: DeclarationAttachmentSyntax) -> MacroArgumentServices {
         ArgumentNullException.ThrowIfNull(syntax, nameof(syntax))
         ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
         ArgumentNullException.ThrowIfNull(semanticModel, nameof(semanticModel))

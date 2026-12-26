@@ -99,6 +99,10 @@ class Orders {
 }
 ```
 
+The bang must immediately follow the last token of the clause name.
+Whitespace or comments between the name and the bang prevent recognition
+as a clause, including for qualified names.
+
 Each clause supplies one expression to an attached macro that accepts the
 expression-header carrier without a token body. The method owns its opening
 brace, including when it follows the expression on the same line. The expression

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method macro clauses and enforce bang adjacency (2026-12-26)
+
+The Raven parser, declaration attachments, validation, expansion and
+semantic lookup now follow the method clause changes from main. Both
+parsers require the bang to touch the macro name. Three regression cases
+failed before the fix and now cover spaces, comments and qualified names.
+The generated Raven factories supply empty clause lists for the existing
+method overloads.
+
+The .NET 11 C# and hybrid runs matched 164 focused tests (including 12
+method clause cases) and 7,508 parity tests by name. The hybrid harness
+routed 68 methods through verified Raven IL, including clause parsing,
+validation, expansion and selected symbol lookups. The C# host still
+supplied the surrounding expression and declaration parsers, runtime
+contexts, caches and expansion documents. All 16 changed Raven files
+parsed. The repository build passed and 12 .NET 10 language server
+preview tests passed with documentation generation disabled. This slice
+did not exercise a standalone Raven compiler or a native neoCLR host.
+
 ## Reconcile interpolation clauses and writer selection (2026-12-26)
 
 The port includes the published parser and operation updates as well
