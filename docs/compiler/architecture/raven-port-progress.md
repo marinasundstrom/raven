@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run the Raven operation base with the complete concrete operation set (2026-12-26)
+
+Both internal factories now return `Operation?`, matching the semantic model
+query contract. This lets the hybrid host consume Raven operations without
+requiring them to inherit the C# base. A shared test checks typed dispatch
+through both visitor forms on a literal obtained from the semantic model.
+
+On .NET 11 the C# and hybrid runs matched 112 focused tests and 7,525 parity
+cases by name. The temporary hybrid harness checked constructor references
+and inheritance from the Raven base for all 100 concrete operation classes.
+The emitted assembly passed IL verification. The host still supplies the
+C# interfaces, visitors and semantic model. Compiling those contracts and
+visitors together with the implementations remains unverified.
+
 ## Complete the concrete operation classes with collections and fallback operations (2026-12-26)
 
 Both sources now establish parent links for typed collection children and

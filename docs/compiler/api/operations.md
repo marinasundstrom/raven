@@ -189,9 +189,10 @@ class LoopCounter : OperationWalker {
 }
 ```
 
-Operations delegate child discovery to `OperationFactory`, which walks syntax
-children and converts them into operations. As more `BoundNode` shapes are
-mapped, the factory recognizes additional control-flow and reference patterns.
+The internal `OperationFactory.Create` returns the same `Operation?` contract
+as `SemanticModel.GetOperation`. It selects the implementation for a bound node.
+The base class computes children lazily and links them to their parent.
+Visitors dispatch through the operation interfaces.
 
 ## Supported operation kinds
 

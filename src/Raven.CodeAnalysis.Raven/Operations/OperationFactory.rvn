@@ -4,7 +4,7 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class OperationFactory {
-    static func Create(semanticModel: SemanticModel, syntax: SyntaxNode, bound: BoundNode) -> OperationBase? {
+    static func Create(semanticModel: SemanticModel, syntax: SyntaxNode, bound: BoundNode) -> Operation? {
         var source = syntax
         while let grouped: ParenthesizedPatternSyntax = source {
             source = grouped.Pattern
@@ -240,7 +240,7 @@ internal static class OperationFactory {
     }
 
     private static func CreateMemberReference(semanticModel: SemanticModel, syntax: SyntaxNode, isImplicit: bool,
-        member: Symbol, receiver: BoundExpression?, type: TypeSymbol?) -> OperationBase {
+        member: Symbol, receiver: BoundExpression?, type: TypeSymbol?) -> Operation {
         let kind = OperationClassification.Member(member)
         return if kind == OperationKind.None {
             SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)

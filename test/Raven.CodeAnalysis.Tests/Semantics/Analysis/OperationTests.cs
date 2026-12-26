@@ -15,6 +15,32 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class OperationTests : CompilationTestBase
 {
     [Fact]
+    public void FactoryOperationsDispatchBothVisitorFormsThroughTheContract()
+    {
+        var (compilation, tree) = CreateCompilation("let value = 42");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<LiteralOperation>(model.GetOperation(syntax));
+
+        var walker = new LiteralWalker();
+        walker.Visit(operation);
+        Assert.Same(operation, walker.Seen);
+        Assert.Equal(42, new LiteralValueVisitor().Visit(operation));
+    }
+
+    private sealed class LiteralWalker : OperationWalker
+    {
+        public LiteralOperation? Seen { get; private set; }
+
+        public override void VisitLiteral(LiteralOperation operation) => Seen = operation;
+    }
+
+    private sealed class LiteralValueVisitor : OperationVisitor<object?>
+    {
+        public override object? VisitLiteral(LiteralOperation operation) => operation.Value;
+    }
+
+    [Fact]
     public void TypedChildrenOfConditionalCallHaveParentsBeforeTraversal()
     {
         var (compilation, tree) = CreateCompilation("func Slice(text: string?) => text?.Substring(startIndex: 1)");

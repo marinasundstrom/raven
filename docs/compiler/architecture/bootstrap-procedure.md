@@ -885,8 +885,13 @@ where comments or logical groups benefit from separation.
 
 Use unprefixed operation interfaces in both implementations (`Operation`,
 `ArgumentOperation`). Concrete operation classes use `Implementation` and abstract
-bases use `Base` to keep contract names available. The Raven operation API has not
-yet been ported; translate these renamed contracts when that slice is reached.
+bases use `Base` to keep contract names available. Compile the Raven factory,
+utilities, base class and concrete operations together when checking the
+port. Keep the factory return type at the shared `Operation?` interface so the
+host can use either implementation. Verify that every concrete class derives
+from the Raven base in the hybrid build. Exercise both visitor forms through
+`SemanticModel.GetOperation` because constructing nodes directly in C# can
+bypass the Raven factory. Report which contracts and visitors the host supplies.
 Keep naming migrations in their own commits, update generators and consumers,
 and document breaking public API changes in the changelog.
 

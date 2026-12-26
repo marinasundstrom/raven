@@ -5,7 +5,7 @@ namespace Raven.CodeAnalysis.Operations;
 
 internal static class OperationFactory
 {
-    public static OperationBase? Create(SemanticModel semanticModel, SyntaxNode syntax, BoundNode bound)
+    public static Operation? Create(SemanticModel semanticModel, SyntaxNode syntax, BoundNode bound)
     {
         while (syntax is ParenthesizedPatternSyntax groupedPattern)
             syntax = groupedPattern.Pattern;
@@ -134,7 +134,7 @@ internal static class OperationFactory
             _ => new SimpleOperationImplementation(semanticModel, OperationKind.None, syntax, (bound as BoundExpression)?.Type, isImplicit)
         };
 
-        OperationBase MemberReference(Symbol member, BoundExpression? receiver, TypeSymbol? type)
+        Operation MemberReference(Symbol member, BoundExpression? receiver, TypeSymbol? type)
         {
             var kind = OperationClassification.Member(member);
             return kind == OperationKind.None
