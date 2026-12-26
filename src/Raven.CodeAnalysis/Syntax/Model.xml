@@ -635,6 +635,9 @@
     <Slot Name="DollarToken" Type="Token" DefaultToken="DollarToken" />
     <Slot Name="OpenBraceToken" Type="Token" DefaultToken="OpenBraceToken" />
     <Slot Name="Expression" Type="Expression" />
+    <Slot Name="CommaToken" Type="Token" IsOptionalToken="true" DefaultToken="None" />
+    <Slot Name="AlignmentExpression" Type="Expression" IsNullable="true" />
+    <Slot Name="FormatClauseToken" Type="Token" IsOptionalToken="true" DefaultToken="None" />
     <Slot Name="CloseBraceToken" Type="Token" DefaultToken="CloseBraceToken" />
   </Node>
   <Node Name="BaseNamespaceDeclaration" Inherits="MemberDeclaration" IsAbstract="true">

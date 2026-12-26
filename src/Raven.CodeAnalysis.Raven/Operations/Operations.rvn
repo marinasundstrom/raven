@@ -100,6 +100,9 @@ public interface InterpolatedStringTextOperation : InterpolatedStringContentOper
 }
 
 public interface InterpolationOperation : InterpolatedStringContentOperation {
+    val Alignment: int? { get; }
+    val AlignmentExpression: Operation? { get; }
+    val Format: string? { get; }
     val Expression: Operation? { get; }
 }
 

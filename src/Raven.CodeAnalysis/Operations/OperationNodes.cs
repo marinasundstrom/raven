@@ -550,13 +550,20 @@ internal sealed class InterpolationOperationImplementation : OperationBase, Inte
     {
     }
 
+    public Operation? AlignmentExpression => ((InterpolationSyntax)Syntax).AlignmentExpression is { } width
+        ? SemanticModel.GetOperation(width) : null;
+    public int? Alignment => ((InterpolationSyntax)Syntax).AlignmentExpression is { } width
+        ? SemanticModel.GetConstantValue(width).Value as int? : null;
+    public string? Format => ((InterpolationSyntax)Syntax).FormatClauseToken.Text is [':', ..] clause ? clause[1..] : null;
+
     public Operation? Expression => _expression ??= SemanticModel.GetOperation(((InterpolationSyntax)Syntax).Expression);
 
     protected override ImmutableArray<Operation> GetChildrenCore()
     {
-        return Expression is null
-            ? ImmutableArray<Operation>.Empty
-            : ImmutableArray.Create(Expression);
+        var children = ImmutableArray.CreateBuilder<Operation>();
+        children.AddIfNotNull(Expression);
+        children.AddIfNotNull(AlignmentExpression);
+        return children.ToImmutable();
     }
 }
 

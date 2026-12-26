@@ -4113,93 +4113,116 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
     private BoundExpression BindInterpolatedStringExpression(InterpolatedStringExpressionSyntax syntax)
     {
-        // Normal interpolated strings: bind directly.
-        // Multiline interpolated strings (triple-quoted) should apply indentation trimming in binding/lowering,
-        // because the syntax tree must preserve raw spans while the runtime value should match multiline literal semantics.
-
-        var isMultiline = syntax.StringStartToken.Text == "\"\"\"";
-
+        var writer = Compilation.InterpolationWriter;
+        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
         BoundExpression? result = null;
-
-        if (!isMultiline)
+        foreach (var part in InterpolationParts.Read(syntax))
         {
-            foreach (var content in syntax.Contents)
+            if (part.Content is InterpolationSyntax hole)
             {
-                BoundExpression expr = content switch
+                var value = BindExpression(hole.Expression);
+                if (syntax.Contents.Count == 1 && hole.AlignmentExpression is null && string.IsNullOrEmpty(hole.FormatClauseToken.Text) &&
+                    value.Type?.SpecialType == SpecialType.System_String)
+                    return value;
+                Append(value, hole);
+            }
+            else if (part.Content is InterpolatedStringTextSyntax)
+                Append(Text(part.Text!), null);
+            else
+                return BindInvalidContent(part.Content);
+        }
+        return Finish();
+
+        BoundLiteralExpression Text(string value) =>
+            new(BoundLiteralExpressionKind.StringLiteral, value, stringType);
+
+        BoundExpression Finish() => writer is null || result is null || result is BoundErrorExpression
+            ? result ?? Text(string.Empty)
+            : WriterCall("Finish", result);
+
+        void Append(BoundExpression value, InterpolationSyntax? hole)
+        {
+            if (result is BoundErrorExpression)
+                return;
+            if (value is BoundErrorExpression)
+            {
+                result = value;
+                return;
+            }
+
+            var clause = hole?.FormatClauseToken.Text;
+            var alignment = 0;
+            if (hole?.AlignmentExpression is { } width)
+            {
+                if (!TryEvaluateConstant(BindExpression(width), width, out var constant) || constant is not int signedWidth)
                 {
-                    InterpolatedStringTextSyntax text => new BoundLiteralExpression(
-                        BoundLiteralExpressionKind.StringLiteral,
-                        text.Token.ValueText ?? string.Empty,
-                        Compilation.GetSpecialType(SpecialType.System_String)),
-                    InterpolationSyntax interpolation => BindExpression(interpolation.Expression),
-                    _ => BindInvalidContent(content)
-                };
-
-                result = ConcatOrFirst(result, expr);
+                    _diagnostics.ReportInvalidExpressionTerm(width.ToString(), width.GetLocation());
+                    result = ErrorExpression(reason: BoundExpressionReason.OtherError);
+                    return;
+                }
+                alignment = signedWidth;
+            }
+            var hasFormat = !string.IsNullOrEmpty(clause);
+            if (hasFormat && (clause![0] != ':' || clause.Contains('{') || clause.Contains('}')))
+            {
+                _diagnostics.ReportInvalidExpressionTerm(clause!, hole!.GetLocation());
+                result = ErrorExpression(reason: BoundExpressionReason.OtherError);
+                return;
+            }
+            var formatted = hasFormat || hole?.AlignmentExpression is not null;
+            if (writer is null)
+            {
+                if (formatted)
+                {
+                    var widthText = hole?.AlignmentExpression is null ? "" : "," + alignment.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    var template = Text("{0" + widthText + clause + "}");
+                    var method = ResolveBinaryStringMethod(template, value, "Format");
+                    if (method is null)
+                    {
+                        _diagnostics.ReportNoOverloadForMethod("method", "String.Format", 2, hole!.GetLocation());
+                        result = ErrorExpression(reason: BoundExpressionReason.OtherError);
+                        return;
+                    }
+                    var args = ConvertArguments(method.Parameters,
+                        [new BoundArgument(template, RefKind.None, null),
+                         new BoundArgument(value, RefKind.None, null)], hole);
+                    value = new BoundInvocationExpression(method, args);
+                }
+                result = ConcatOrFirst(result, value);
+                return;
+            }
+            result ??= WriterCall("Begin", null);
+            if (formatted)
+            {
+                result = WriterCall("AppendFormatted", result, value, Text(hasFormat ? clause![1..] : string.Empty),
+                    new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, alignment,
+                        Compilation.GetSpecialType(SpecialType.System_Int32)));
+                return;
             }
 
-            return result ?? new BoundLiteralExpression(
-                BoundLiteralExpressionKind.StringLiteral,
-                string.Empty,
-                Compilation.GetSpecialType(SpecialType.System_String));
+            // Select the same string/object conversion as ordinary concatenation,
+            // including user-defined implicit conversions to string.
+            var asText = hole is null || value.Type?.SpecialType == SpecialType.System_String ||
+                ResolveBinaryStringMethod(Text(string.Empty), value)?.Parameters[1].Type.SpecialType == SpecialType.System_String;
+            result = WriterCall(asText ? "AppendText" : "AppendValue", result, value);
         }
 
-        // Multiline: reconstruct a raw template with sentinels for interpolations, trim indentation on the template,
-        // then split back into text/interpolation parts.
-        const char Sentinel = '\u0001';
-
-        var templateBuilder = new StringBuilder();
-        var interpolations = new List<InterpolationSyntax>();
-
-        foreach (var content in syntax.Contents)
+        BoundExpression WriterCall(string name, BoundExpression? receiver, params BoundExpression[] values)
         {
-            switch (content)
+            if (receiver is BoundErrorExpression)
+                return receiver;
+            var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(writer!, name);
+            var method = provider.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(m =>
+                m.IsStatic == (receiver is null) && m.Parameters.Length == values.Length);
+            if (method is null)
             {
-                case InterpolatedStringTextSyntax text:
-                    templateBuilder.Append(text.Token.ValueText ?? string.Empty);
-                    break;
-
-                case InterpolationSyntax interpolation:
-                    interpolations.Add(interpolation);
-                    templateBuilder.Append(Sentinel);
-                    break;
-
-                default:
-                    _diagnostics.ReportInvalidExpressionTerm(content.ToString(), content.GetLocation());
-                    break;
+                _diagnostics.ReportNoOverloadForMethod("method", writer!.Name + "." + name, values.Length, syntax.GetLocation());
+                return ErrorExpression(reason: BoundExpressionReason.OtherError);
             }
+            var arguments = ConvertArguments(method.Parameters,
+                values.Select(v => new BoundArgument(v, RefKind.None, null)).ToImmutableArray(), syntax);
+            return new BoundInvocationExpression(method, arguments, receiver);
         }
-
-        var trimmedTemplate = TrimMultilineTemplate(templateBuilder.ToString());
-        var parts = SplitBySentinel(trimmedTemplate, Sentinel);
-
-        // Interleave text parts with bound interpolation expressions.
-        var interpIndex = 0;
-        for (var i = 0; i < parts.Count; i++)
-        {
-            var textPart = parts[i];
-            if (!string.IsNullOrEmpty(textPart))
-            {
-                var textExpr = new BoundLiteralExpression(
-                    BoundLiteralExpressionKind.StringLiteral,
-                    textPart,
-                    Compilation.GetSpecialType(SpecialType.System_String));
-
-                result = ConcatOrFirst(result, textExpr);
-            }
-
-            if (interpIndex < interpolations.Count)
-            {
-                var interpolationExpr = BindExpression(interpolations[interpIndex].Expression);
-                result = ConcatOrFirst(result, interpolationExpr);
-                interpIndex++;
-            }
-        }
-
-        return result ?? new BoundLiteralExpression(
-            BoundLiteralExpressionKind.StringLiteral,
-            string.Empty,
-            Compilation.GetSpecialType(SpecialType.System_String));
 
         BoundExpression BindInvalidContent(InterpolatedStringContentSyntax content)
         {
@@ -4221,7 +4244,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                     string.Empty,
                     Compilation.GetSpecialType(SpecialType.System_String));
 
-                var firstConcat = ResolveStringConcatMethod(empty, right);
+                var firstConcat = ResolveBinaryStringMethod(empty, right);
                 if (firstConcat is null)
                 {
                     _diagnostics.ReportNoOverloadForMethod("method", "String.Concat", 2, syntax.GetLocation());
@@ -4242,7 +4265,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (FoldStringConstants(left, right) is { } folded)
                 return folded;
 
-            var concatMethod = ResolveStringConcatMethod(left, right);
+            var concatMethod = ResolveBinaryStringMethod(left, right);
             if (concatMethod is null)
             {
                 _diagnostics.ReportNoOverloadForMethod("method", "String.Concat", 2, syntax.GetLocation());
@@ -4251,64 +4274,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return CreateStringConcatInvocation(concatMethod, left, right, syntax);
         }
 
-        static List<string> SplitBySentinel(string s, char sentinel)
-        {
-            var list = new List<string>();
-            var start = 0;
 
-            for (var i = 0; i < s.Length; i++)
-            {
-                if (s[i] == sentinel)
-                {
-                    list.Add(i > start ? s.Substring(start, i - start) : string.Empty);
-                    start = i + 1;
-                }
-            }
-
-            list.Add(start < s.Length ? s.Substring(start) : string.Empty);
-            return list;
-        }
-
-        static string TrimMultilineTemplate(string template)
-        {
-            if (string.IsNullOrEmpty(template))
-                return string.Empty;
-
-            // Normalize CRLF to LF for trimming logic.
-            template = template.Replace("\r\n", "\n");
-
-            // Remove the first newline if present (common triple-quoted form).
-            if (template.StartsWith("\n", StringComparison.Ordinal))
-                template = template.Substring(1);
-
-            // Determine indentation from the final line (the whitespace before the closing delimiter).
-            var lastNl = template.LastIndexOf('\n');
-            if (lastNl < 0)
-                return template;
-
-            var suffix = template.Substring(lastNl + 1);
-            if (!suffix.All(static ch => ch == ' ' || ch == '\t'))
-                return template;
-
-            var indent = suffix;
-
-            // Drop the final newline + indent line entirely.
-            template = template.Substring(0, lastNl);
-
-            if (indent.Length == 0)
-                return template;
-
-            // Remove the indentation prefix from each line when present.
-            var lines = template.Split('\n');
-            for (var i = 0; i < lines.Length; i++)
-            {
-                var line = lines[i];
-                if (line.StartsWith(indent, StringComparison.Ordinal))
-                    lines[i] = line.Substring(indent.Length);
-            }
-
-            return string.Join("\n", lines);
-        }
     }
 
     private MethodSymbol? ResolveToStringMethod(TypeSymbol type)
@@ -5147,7 +5113,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 if (FoldStringConstants(left, right) is { } folded)
                     return folded;
 
-                var concatMethod = ResolveStringConcatMethod(left, right);
+                var concatMethod = ResolveBinaryStringMethod(left, right);
                 if (concatMethod is not null)
                     return CreateStringConcatInvocation(concatMethod, left, right, callSyntax);
             }
@@ -5897,11 +5863,17 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return new BoundInvocationExpression(method, arguments);
     }
 
-    private MethodSymbol? ResolveStringConcatMethod(BoundExpression left, BoundExpression right)
+    private MethodSymbol? ResolveBinaryStringMethod(BoundExpression left, BoundExpression right, string name = "Concat")
     {
         var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-        var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(stringType, "Concat");
-        var candidates = provider.GetMembers("Concat").OfType<MethodSymbol>();
+        var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(stringType, name);
+        var candidates = provider.GetMembers(name).OfType<MethodSymbol>();
+
+        // A formatted hole always supplies one value, even if it is an object array.
+        if (name == "Format")
+            candidates = candidates.Where(m => m.IsStatic && m.Parameters.Length == 2 &&
+                m.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                m.Parameters[1].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
 
         var resolution = OverloadResolver.ResolveOverload(
             candidates.ToArray(),

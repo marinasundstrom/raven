@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
+
 - `SemanticModel.GetMatchExhaustiveness` now rejects foreign syntax before
   binding and identifies the offending match argument. Concurrent requests
   for a compilation's `NullTypeSymbol` now return the same instance.

@@ -10,6 +10,13 @@ internal sealed partial class NeoClrCliRuntimeContract
     internal override (string Exposed, string Implementation) DefaultKeyedCollectionTypes
         => ("System.Collections.Map`2", "System.Collections.HashMap`2");
 
+    internal override NamedTypeSymbol? InterpolationWriter(RuntimeContractServices compilation)
+    {
+        var type = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
+        return type is not null && type.ContainingAssembly.Name == Options.MetadataImportOptions?.ObjectAssemblyName
+            ? type : null;
+    }
+
     internal override bool SupportsFunctionTypeMethods => true;
     internal override string? ErasedValueCarrierMetadataName => "System.Runtime.Value";
 

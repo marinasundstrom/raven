@@ -7885,3 +7885,5 @@ evaluation and emits the selected conversion only after the operand succeeds.
 A typed null produces the target default directly. Missing source or destination
 types reject the portable plan at the conversion site. These are internal
 target policies with no new project settings.
+
+The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.
