@@ -1,7 +1,6 @@
 namespace Raven.CodeAnalysis
 
 import System.*
-import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Threading.*
@@ -9,8 +8,6 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 public open partial class SemanticModel {
-    private readonly field _binderCache = ConcurrentDictionary<SyntaxNode, Binder>()
-
     private func EnumerateDiagnosticBinders() -> IEnumerable<Binder> {
         // A top-level executable binder can replace the compilation-unit binder in
         // the cache. Its parent still owns declaration diagnostics.

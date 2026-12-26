@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic model binder caching and lifecycle checks (2026-12-26)
+
+Ported exact and structural lookup, insertion, removal, parent anchor storage,
+lifecycle snapshots and symbol keys. Both implementations defer structural keys
+until exact lookup misses or rejects a binder, read the lifecycle snapshot once
+per compatibility check and reuse the structural classification during insertion.
+Contextual function bodies retain their separate lookup policy. Raven uses typed
+bindings for nullable parents and symbols under the default nullability rules.
+
+The .NET 11 baseline and both updated runs matched all 539 focused test names,
+including 41 incremental binder lifecycle cases. C# and hybrid also matched all
+7,494 parity cases. ILVerify passed. The hybrid ran Raven cache methods against
+the C# model's dictionaries and snapshot type. C# still coordinates binder
+construction. Standalone bootstrapping and neoCLR execution remain untested.
+
 ## Port binder creation and namespace import resolution (2026-12-26)
 
 Ported binder selection, namespace imports and alias resolution. Both factories

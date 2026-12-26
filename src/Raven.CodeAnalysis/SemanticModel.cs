@@ -10953,9 +10953,7 @@ public partial class SemanticModel : MacroLoweringServices
         FunctionExpressionSyntax? enclosingFunctionExpression = null;
         var isFunctionExpressionBodyNode = parentBinder is null &&
             TryGetEnclosingFunctionExpression(node, out enclosingFunctionExpression);
-        var nodeKey = GetSyntaxNodeMapKey(node);
-        var useStructuralCache = CanUseStructuralBinderCache(node);
-        if (TryGetCompatibleCachedBinder(node, useStructuralCache, nodeKey, out var existingBinder))
+        if (GetCachedBinder(node, requireCompatible: true) is { } existingBinder)
         {
             if (parentBinder is not null &&
                 !ReferenceEquals(existingBinder.ParentBinder, parentBinder) &&
@@ -11006,14 +11004,11 @@ public partial class SemanticModel : MacroLoweringServices
             {
                 actualParentBinder = GetBinderCore(parentAnchor, null, ensureSourceDeclarations);
             }
-            else if (!TryGetCompatibleCachedBinder(
-                         node.Parent,
-                         CanUseStructuralBinderCache(node.Parent),
-                         GetSyntaxNodeMapKey(node.Parent),
-                         out actualParentBinder))
+            else
             {
-                // Recursively create and cache the parent binder first
-                actualParentBinder = GetBinderCore(node.Parent, null, ensureSourceDeclarations);
+                var parent = node.Parent;
+                actualParentBinder = GetCachedBinder(parent, requireCompatible: true)
+                    ?? GetBinderCore(parent, null, ensureSourceDeclarations);
             }
         }
 
@@ -11113,50 +11108,35 @@ public partial class SemanticModel : MacroLoweringServices
         return newBinder;
     }
 
-    private bool TryGetCompatibleCachedBinder(
-        SyntaxNode node,
-        bool useStructuralCache,
-        SyntaxNodeMapKey nodeKey,
-        out Binder binder)
+    private Binder? GetCachedBinder(SyntaxNode node, bool requireCompatible)
     {
-        if (_binderCache.TryGetValue(node, out binder!) &&
-            IsCachedBinderCompatible(node, binder))
+        if (_binderCache.TryGetValue(node, out var exact) &&
+            (!requireCompatible || IsCachedBinderCompatible(node, exact)))
         {
-            return true;
+            return exact;
         }
 
-        if (useStructuralCache &&
-            _binderCacheByKey.TryGetValue(nodeKey, out binder!) &&
-            IsCachedBinderCompatible(node, binder))
+        if (CanUseStructuralBinderCache(node) &&
+            _binderCacheByKey.TryGetValue(GetSyntaxNodeMapKey(node), out var structural) &&
+            (!requireCompatible || IsCachedBinderCompatible(node, structural)))
         {
-            return true;
+            return structural;
         }
 
-        binder = null!;
-        return false;
+        return null;
     }
 
     private bool IsCachedBinderCompatible(SyntaxNode node, Binder binder)
     {
-        if (Compilation.SourceDeclarationsDeclared &&
-            _binderLifecycleSnapshots.TryGetValue(binder, out var snapshot) &&
-            !snapshot.SourceDeclarationsDeclared)
+        if (_binderLifecycleSnapshots.TryGetValue(binder, out var snapshot))
         {
-            // Executable binders own local, pattern, and statement-derived state. A
-            // semantic query may create one before the source-declaration pass has
-            // completed; once declarations complete, keep that binder and let its
-            // normal binding paths upgrade any error-derived facts. Replacing it here
-            // creates parallel local symbols for the same syntax and makes later
-            // diagnostics look like shadowing or unused-variable noise.
-            if (binder is not BlockBinder)
+            // Keep executable scopes across declaration completion to preserve local symbol identity.
+            if (Compilation.SourceDeclarationsDeclared && !snapshot.SourceDeclarationsDeclared && binder is not BlockBinder)
                 return false;
-        }
 
-        if (_binderLifecycleSnapshots.TryGetValue(binder, out snapshot) &&
-            snapshot.SourceNamespaceLookupSuppressed &&
-            !Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
-        {
-            return false;
+            if (snapshot.SourceNamespaceLookupSuppressed &&
+                !Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
+                return false;
         }
 
         return node switch
@@ -11205,7 +11185,7 @@ public partial class SemanticModel : MacroLoweringServices
         out Binder binder)
     {
         if (TryGetCachedContextualBoundFunctionExpression(enclosingFunctionExpression, out _) &&
-            TryGetCachedBinder(node, out var cachedBinder) &&
+            GetCachedBinder(node, requireCompatible: false) is { } cachedBinder &&
             IsFunctionExpressionBodyBinder(cachedBinder))
         {
             binder = cachedBinder;
@@ -11242,21 +11222,6 @@ public partial class SemanticModel : MacroLoweringServices
         return false;
     }
 
-    private bool TryGetCachedBinder(SyntaxNode node, out Binder binder)
-    {
-        if (_binderCache.TryGetValue(node, out binder))
-            return true;
-
-        if (CanUseStructuralBinderCache(node) &&
-            _binderCacheByKey.TryGetValue(GetSyntaxNodeMapKey(node), out binder))
-        {
-            return true;
-        }
-
-        binder = null!;
-        return false;
-    }
-
     private static bool IsFunctionExpressionBodyBinder(Binder binder)
         => binder is FunctionExpressionBinder || binder.ContainingSymbol is LambdaSymbol;
 
@@ -11286,10 +11251,11 @@ public partial class SemanticModel : MacroLoweringServices
     private void CacheBinder(SyntaxNode node, Binder binder)
     {
         _binderCache[node] = binder;
-        if (CanUseStructuralBinderCache(node))
+        var isStructuralCacheable = CanUseStructuralBinderCache(node);
+        if (isStructuralCacheable)
             _binderCacheByKey[GetSyntaxNodeMapKey(node)] = binder;
 
-        _binderLifecycleSnapshots[binder] = CreateBinderLifecycleSnapshot(node, binder);
+        _binderLifecycleSnapshots[binder] = CreateBinderLifecycleSnapshot(node, binder, isStructuralCacheable);
 
         if (TryComputeBinderParentAnchor(node, out var anchor))
         {
@@ -11299,9 +11265,9 @@ public partial class SemanticModel : MacroLoweringServices
         }
     }
 
-    private BinderLifecycleSnapshot CreateBinderLifecycleSnapshot(SyntaxNode node, Binder binder)
+    private BinderLifecycleSnapshot CreateBinderLifecycleSnapshot(SyntaxNode node, Binder binder, bool isStructuralCacheable)
     {
-        var isStructuralCacheable = CanUseStructuralBinderCache(node);
+        var parent = binder.ParentBinder;
         return new BinderLifecycleSnapshot(
             binder.GetType().Name,
             node.Kind,
@@ -11311,8 +11277,8 @@ public partial class SemanticModel : MacroLoweringServices
             Compilation.SourceDeclarationsDeclared,
             Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed,
             CreateBinderSymbolKey(binder.ContainingSymbol),
-            binder.ParentBinder?.GetType().Name,
-            binder.ParentBinder is null ? null : CreateBinderSymbolKey(binder.ParentBinder.ContainingSymbol));
+            parent?.GetType().Name,
+            parent is null ? null : CreateBinderSymbolKey(parent.ContainingSymbol));
     }
 
     private static string CreateBinderSymbolKey(Symbol? symbol)
