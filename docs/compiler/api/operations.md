@@ -67,6 +67,18 @@ finally block. When projected with only enclosing syntax, these operations
 omit syntax-dependent children. Bound metadata such as the iteration element
 type and try expression result constructors remains available.
 
+Lambda bodies, union case arguments, switch children and operands of
+`is`, logical, constant and comparison patterns establish parent links
+on typed access. Prefix and postfix match expressions and match statements
+share the same traversal order. The input comes first, followed by all
+patterns, written guards and arm results, each group in source order.
+If the syntax and bound arm counts differ, results come from the syntax
+arms to avoid associating a result with the wrong arm.
+
+`ComparisonPatternOperation.OperatorKind` reports a token kind even when
+the factory receives only enclosing syntax. For example, `>=` always returns
+`SyntaxKind.GreaterThanOrEqualsToken`.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes

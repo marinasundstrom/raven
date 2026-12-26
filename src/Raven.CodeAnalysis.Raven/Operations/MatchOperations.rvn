@@ -1,0 +1,308 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class LambdaOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundFunctionExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Lambda, syntax, bound.Type, isImplicit), LambdaOperation {
+    private field _parameters: ImmutableArray<ParameterSymbol>? = null
+
+    val Parameters: ImmutableArray<ParameterSymbol> {
+        get {
+            if let cached: ImmutableArray<ParameterSymbol> = _parameters {
+                return cached
+            }
+
+            let items = ImmutableArray.CreateRange<ParameterSymbol>(bound.Parameters)
+            _parameters = items
+            return items
+        }
+    }
+
+    private field _capturedVariables: ImmutableArray<Symbol>? = null
+
+    val CapturedVariables: ImmutableArray<Symbol> {
+        get {
+            if let cached: ImmutableArray<Symbol> = _capturedVariables {
+                return cached
+            }
+
+            let items = ImmutableArray.CreateRange<Symbol>(bound.CapturedVariables)
+            _capturedVariables = items
+            return items
+        }
+    }
+
+    val ReturnType: TypeSymbol => bound.ReturnType
+
+    val CandidateDelegates: ImmutableArray<NamedTypeSymbol> => bound.CandidateDelegates
+
+    val Body: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let lambda: FunctionExpressionSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        if let block: BlockSyntax = lambda.Body {
+            return OperationUtilities.OneOrNone(SemanticModel.GetOperation(block))
+        }
+
+        return OperationUtilities.ExpressionChild(SemanticModel, lambda.ExpressionBody?.Expression)
+    }
+}
+
+internal class UnionCaseOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundUnionCaseExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.UnionCase, syntax, bound.Type, isImplicit), UnionCaseOperation {
+    val UnionType: NamedTypeSymbol => bound.UnionType
+
+    val CaseType: NamedTypeSymbol => bound.CaseType
+
+    val Constructor: MethodSymbol? => bound.CaseConstructor
+
+    val Arguments: ImmutableArray<Operation> => ChildOperations
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let builder = ImmutableArray.CreateBuilder<Operation>(bound.Arguments.Length)
+        for argument in bound.Arguments {
+            OperationUtilities.AddIfNotNull(builder, OperationUtilities.CreateOperationFromBound(SemanticModel, argument, Syntax))
+        }
+
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class MatchOperationImplementation(
+    semanticModel: SemanticModel,
+    boundArms: ImmutableArray<BoundMatchArm>,
+    syntax: SyntaxNode,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Switch, syntax, type, isImplicit), SwitchOperation {
+    private field _value: Operation? = null
+
+    val Value: Operation? {
+        get {
+            _ = ChildOperations
+            return _value
+        }
+    }
+
+    private field _patterns: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Patterns: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _patterns
+        }
+    }
+
+    private field _guards: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Guards: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _guards
+        }
+    }
+
+    private field _armValues: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val ArmValues: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _armValues
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        Syntax match {
+            MatchExpressionSyntax prefix => BindMatch(prefix.Expression, prefix.Arms)
+            PostfixMatchExpressionSyntax postfix => BindMatch(postfix.Expression, postfix.Arms)
+            MatchStatementSyntax statement => BindMatch(statement.Expression, statement.Arms)
+            _ => ImmutableArray<Operation>.Empty
+        }
+
+    private func BindMatch(input: ExpressionSyntax, arms: SyntaxList<MatchArmSyntax>) -> ImmutableArray<Operation> {
+        _value = SemanticModel.GetOperation(input)
+        let patterns = ImmutableArray.CreateBuilder<Operation>(arms.Count)
+        let guards = ImmutableArray.CreateBuilder<Operation>(0)
+        let values = ImmutableArray.CreateBuilder<Operation>(arms.Count)
+        let aligned = boundArms.Length == arms.Count
+        for i in 0..arms.Count {
+            let arm = arms[i]
+            OperationUtilities.AddIfNotNull(patterns, SemanticModel.GetOperation(arm.Pattern))
+            if let guardExpression: ExpressionOrPatternSyntax = arm.WhenClause?.Guard {
+                OperationUtilities.AddIfNotNull(guards, SemanticModel.GetOperation(guardExpression))
+            }
+
+            let result = if aligned {
+                OperationUtilities.CreateOperationFromBound(SemanticModel, boundArms[i].Expression, arm.Expression)
+            } else {
+                SemanticModel.GetOperation(arm.Expression)
+            }
+            OperationUtilities.AddIfNotNull(values, result)
+        }
+
+        _patterns = patterns.DrainToImmutable()
+        _guards = guards.DrainToImmutable()
+        _armValues = values.DrainToImmutable()
+        let children = ImmutableArray.CreateBuilder<Operation>(1 + _patterns.Length + _guards.Length + _armValues.Length)
+        OperationUtilities.AddIfNotNull(children, _value)
+        children.AddRange(_patterns)
+        children.AddRange(_guards)
+        children.AddRange(_armValues)
+        return children.DrainToImmutable()
+    }
+}
+
+internal class IsPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundIsPatternExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.IsPattern, syntax, bound.Type, isImplicit), IsPatternOperation {
+    private field _value: Operation? = null
+
+    val Value: Operation? {
+        get {
+            _ = ChildOperations
+            return _value
+        }
+    }
+
+    private field _pattern: Operation? = null
+
+    val Pattern: Operation? {
+        get {
+            _ = ChildOperations
+            return _pattern
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        return Syntax match {
+            IsPatternExpressionSyntax test => BindPattern(test.Expression, test.Pattern)
+            IfPatternStatementSyntax statement => BindPattern(statement.Expression, statement.Pattern)
+            IfPatternExpressionSyntax expression => BindPattern(expression.Value, expression.Pattern)
+            WhilePatternStatementSyntax loopStatement => BindPattern(loopStatement.Expression, loopStatement.Pattern)
+            _ => BindPattern(Syntax, Syntax)
+        }
+    }
+
+    private func BindPattern(valueSyntax: SyntaxNode, patternSyntax: SyntaxNode) -> ImmutableArray<Operation> {
+        _value = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Expression, valueSyntax)
+        _pattern = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Pattern, patternSyntax)
+        let children = ImmutableArray.CreateBuilder<Operation>(2)
+        OperationUtilities.AddIfNotNull(children, _value)
+        OperationUtilities.AddIfNotNull(children, _pattern)
+        return children.DrainToImmutable()
+    }
+}
+
+internal class ConstantPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundConstantPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : PatternOperationBase(semanticModel, OperationKind.ConstantPattern, syntax, bound.Type, isImplicit), ConstantPatternOperation {
+    val ConstantValue: object? => bound.ConstantValue
+
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        if let expression: BoundExpression = bound.Expression {
+            if let mapped: SyntaxNode = SemanticModel.GetSyntax(expression) {
+                return OperationUtilities.OneOrNone(SemanticModel.GetOperation(mapped))
+            }
+        }
+
+        let source: ExpressionSyntax? = Syntax match {
+            ConstantPatternSyntax constant => constant.Expression
+            ComparisonPatternSyntax comparison => comparison.Expression
+            _ => null
+        }
+
+        return OperationUtilities.ExpressionChild(SemanticModel, source)
+    }
+}
+
+internal class ComparisonPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundComparisonPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : PatternOperationBase(semanticModel, OperationKind.ComparisonPattern, syntax, bound.Type, isImplicit), ComparisonPatternOperation {
+    val OperatorKind: SyntaxKind => if let comparison: ComparisonPatternSyntax = Syntax {
+        comparison.OperatorToken.Kind
+    } else {
+        bound.Operator match {
+            BoundComparisonPatternOperator.Equals => SyntaxKind.EqualsEqualsToken
+            BoundComparisonPatternOperator.NotEquals => SyntaxKind.NotEqualsToken
+            BoundComparisonPatternOperator.LessThan => SyntaxKind.LessThanToken
+            BoundComparisonPatternOperator.LessThanOrEqual => SyntaxKind.LessThanOrEqualsToken
+            BoundComparisonPatternOperator.GreaterThan => SyntaxKind.GreaterThanToken
+            BoundComparisonPatternOperator.GreaterThanOrEqual => SyntaxKind.GreaterThanOrEqualsToken
+            _ => SyntaxKind.None
+        }
+    }
+
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let fallback: SyntaxNode = (Syntax as ComparisonPatternSyntax)?.Expression ?? Syntax
+        return OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Value, fallback))
+    }
+}
+
+internal class NotPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundNotPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : PatternOperationBase(semanticModel, OperationKind.NotPattern, syntax, bound.Type, isImplicit), NotPatternOperation {
+    val Pattern: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let unary: UnaryPatternSyntax = Syntax {
+            OperationUtilities.OneOrNone(SemanticModel.GetOperation(unary.Pattern))
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class AndPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundAndPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.AndPattern, syntax, bound.Type, isImplicit), AndPatternOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let binary: BinaryPatternSyntax = Syntax {
+            BindOperands(binary.Left, binary.Right)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class OrPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundOrPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.OrPattern, syntax, bound.Type, isImplicit), OrPatternOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let binary: BinaryPatternSyntax = Syntax {
+            BindOperands(binary.Left, binary.Right)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}

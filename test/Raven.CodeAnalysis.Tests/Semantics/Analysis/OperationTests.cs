@@ -292,8 +292,8 @@ class C {
         var conditional = Assert.IsAssignableFrom<ConditionalOperation>(model.GetOperation(ifPatternSyntax));
         var isPattern = Assert.IsAssignableFrom<IsPatternOperation>(conditional.Condition);
 
-        isPattern.Value.ShouldNotBeNull();
-        isPattern.Pattern.ShouldNotBeNull();
+        Assert.Same(isPattern, isPattern.Value!.Parent);
+        Assert.Same(isPattern, isPattern.Pattern!.Parent);
         isPattern.ChildOperations.Length.ShouldBe(2);
     }
 
@@ -662,6 +662,76 @@ class C {
         operation.Parameter.Name.ShouldBe("param");
     }
 
+    [Theory]
+    [InlineData("==", SyntaxKind.EqualsEqualsToken)]
+    [InlineData("!=", SyntaxKind.NotEqualsToken)]
+    [InlineData("<", SyntaxKind.LessThanToken)]
+    [InlineData("<=", SyntaxKind.LessThanOrEqualsToken)]
+    [InlineData(">", SyntaxKind.GreaterThanToken)]
+    [InlineData(">=", SyntaxKind.GreaterThanOrEqualsToken)]
+    public void ComparisonProjectionPreservesOperatorTokenWithEnclosingSyntax(string token, SyntaxKind expected)
+    {
+        var (compilation, tree) = CreateCompilation($"let value = 2\nlet result = match value {{\n {token} value => 1\n _ => 0\n}}");
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().OfType<ComparisonPatternSyntax>().Single();
+        var bound = Assert.IsType<BoundComparisonPattern>(model.GetBoundNode(syntax));
+        var projected = Assert.IsAssignableFrom<ComparisonPatternOperation>(OperationFactory.Create(model, root, bound));
+        Assert.Equal(expected, projected.OperatorKind);
+        Assert.Same(projected, projected.Value!.Parent);
+    }
+
+    [Fact]
+    public void MatchProjectionUsesSyntaxResultsWhenArmCountsDiffer()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let result = match 1 {
+                1 => 10
+                _ => 20
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundMatchExpression>(model.GetBoundNode(syntax));
+        var incomplete = new BoundMatchExpression(bound.Expression, [bound.Arms[1]], bound.Type!);
+        var operation = Assert.IsAssignableFrom<SwitchOperation>(OperationFactory.Create(model, syntax, incomplete));
+        Assert.Equal(2, operation.ArmValues.Length);
+        for (var i = 0; i < syntax.Arms.Count; i++)
+        {
+            Assert.Equal(syntax.Arms[i].Expression.Span, operation.ArmValues[i].Syntax.Span);
+            Assert.Same(operation, operation.ArmValues[i].Parent);
+        }
+    }
+
+    [Fact]
+    public void MatchProjectionPostfixPreservesGuardAndLogicalPatternParents()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let value = 3
+            let result = value match {
+                > 1 and < 5 when true => 1
+                _ => 0
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().OfType<PostfixMatchExpressionSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<SwitchOperation>(model.GetOperation(syntax));
+        var pattern = Assert.IsAssignableFrom<AndPatternOperation>(operation.Patterns[0]);
+        Assert.Same(operation, pattern.Parent);
+        Assert.Same(pattern, pattern.Left!.Parent);
+        Assert.Same(pattern, pattern.Right!.Parent);
+        Assert.Same(operation, Assert.Single(operation.Guards).Parent);
+        Assert.Equal(2, operation.ArmValues.Length);
+        var bound = Assert.IsType<BoundMatchExpression>(model.GetBoundNode(syntax));
+        var projected = Assert.IsAssignableFrom<SwitchOperation>(OperationFactory.Create(model, root, bound));
+        Assert.Null(projected.Value);
+        Assert.Empty(projected.Patterns);
+        Assert.Empty(projected.Guards);
+        Assert.Empty(projected.ArmValues);
+        Assert.Empty(projected.ChildOperations);
+    }
+
     [Fact]
     public void GetOperation_MatchExpression_ExposesSwitchShapeAndPatternChildren()
     {
@@ -682,7 +752,12 @@ var result = match value {
 
         var operation = Assert.IsAssignableFrom<SwitchOperation>(model.GetOperation(matchExpressionSyntax));
 
-        operation.Value.ShouldNotBeNull();
+        Assert.Same(operation, operation.Value!.Parent);
+        Assert.All(operation.Patterns, child => Assert.Same(operation, child.Parent));
+        Assert.All(operation.Guards, child => Assert.Same(operation, child.Parent));
+        Assert.All(operation.ArmValues, child => Assert.Same(operation, child.Parent));
+        Assert.Equal(new[] { operation.Value }.Concat(operation.Patterns).Concat(operation.Guards).Concat(operation.ArmValues),
+            operation.ChildOperations);
         operation.Patterns.Length.ShouldBe(2);
         operation.Guards.Length.ShouldBe(1);
         operation.ArmValues.Length.ShouldBe(2);
@@ -693,7 +768,10 @@ var result = match value {
 
         var notPattern = Assert.IsAssignableFrom<NotPatternOperation>(orPattern.Left);
         var innerConstant = Assert.IsAssignableFrom<ConstantPatternOperation>(notPattern.Pattern);
-        innerConstant.Value.ShouldNotBeNull();
+        Assert.Same(orPattern, notPattern.Parent);
+        Assert.Same(orPattern, orPattern.Right!.Parent);
+        Assert.Same(notPattern, innerConstant.Parent);
+        Assert.Same(innerConstant, innerConstant.Value!.Parent);
 
         operation.Guards[0].Kind.ShouldBe(OperationKind.Literal);
         operation.ArmValues[0].Kind.ShouldBe(OperationKind.Literal);
@@ -746,7 +824,12 @@ match value {
 
         var operation = Assert.IsAssignableFrom<SwitchOperation>(model.GetOperation(matchStatementSyntax));
         operation.Kind.ShouldBe(OperationKind.Switch);
-        operation.Value.ShouldNotBeNull();
+        Assert.Same(operation, operation.Value!.Parent);
+        Assert.All(operation.Patterns, child => Assert.Same(operation, child.Parent));
+        Assert.All(operation.Guards, child => Assert.Same(operation, child.Parent));
+        Assert.All(operation.ArmValues, child => Assert.Same(operation, child.Parent));
+        Assert.Equal(new[] { operation.Value }.Concat(operation.Patterns).Concat(operation.Guards).Concat(operation.ArmValues),
+            operation.ChildOperations);
         operation.Patterns.Length.ShouldBe(2);
         operation.Guards.Length.ShouldBe(0);
         operation.ArmValues.Length.ShouldBe(2);
@@ -884,7 +967,7 @@ let result = match value {
         var operation = Assert.IsAssignableFrom<ComparisonPatternOperation>(model.GetOperation(patternSyntax));
         operation.Kind.ShouldBe(OperationKind.ComparisonPattern);
         operation.OperatorKind.ShouldBe(SyntaxKind.GreaterThanToken);
-        operation.Value.ShouldNotBeNull();
+        Assert.Same(operation, operation.Value!.Parent);
         operation.Value!.Kind.ShouldBe(OperationKind.Literal);
     }
 
@@ -1034,7 +1117,7 @@ var result = match tuple {
 
         var operation = Assert.IsAssignableFrom<ComparisonPatternOperation>(model.GetOperation(comparisonPatternSyntax));
         operation.OperatorKind.ShouldBe(SyntaxKind.EqualsEqualsToken);
-        operation.Value.ShouldNotBeNull();
+        Assert.Same(operation, operation.Value!.Parent);
         operation.Value!.Kind.ShouldBe(OperationKind.LocalReference);
     }
 
@@ -1167,6 +1250,27 @@ var tuple = (1, 2)
     }
 
     [Fact]
+    public void GetOperation_LambdaBlockRetainsCapturesAndParameters()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Run(seed: int) -> int {
+                let add = (offset: int) -> int => {
+                    return offset + seed
+                }
+                return add(2)
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<LambdaOperation>(model.GetOperation(syntax));
+        Assert.Equal("seed", Assert.Single(operation.CapturedVariables).Name);
+        Assert.Equal("offset", Assert.Single(operation.Parameters).Name);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Body, Assert.Single(operation.ChildOperations));
+        Assert.Same(Assert.Single(operation.CapturedVariables), Assert.Single(model.GetCapturedVariables(syntax)));
+    }
+
+    [Fact]
     public void GetOperation_LambdaExpression_ExposesBodyAndParameters()
     {
         const string source = """
@@ -1188,7 +1292,8 @@ var result = Apply(1, v => v + 1)
 
         operation.Parameters.Length.ShouldBe(1);
         operation.Parameters[0].Name.ShouldBe("v");
-        operation.Body.ShouldNotBeNull();
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Body, Assert.Single(operation.ChildOperations));
         operation.Body!.Kind.ShouldBe(OperationKind.Binary);
         operation.ReturnType.Name.ShouldBe("Int32");
     }
@@ -1488,6 +1593,8 @@ let error: Error = MissingName("x")
         operation.Kind.ShouldBe(OperationKind.UnionCase);
         operation.UnionType.Name.ShouldBe("Error");
         operation.CaseType.Name.ShouldBe("MissingName");
+        Assert.Same(operation, Assert.Single(operation.Arguments).Parent);
+        Assert.Same(operation.Arguments[0], Assert.Single(operation.ChildOperations));
         operation.Constructor.ShouldNotBeNull();
         operation.Arguments.Length.ShouldBe(1);
         operation.Arguments[0].Kind.ShouldBe(OperationKind.Literal);

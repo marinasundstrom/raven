@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambdas, union cases, match operations and pattern operands (2026-12-26)
+
+Shared tests reproduced missing parent links and four relational comparisons
+returning expression kinds when only enclosing syntax was available. Both
+versions now report operator tokens, build match children in one pass over
+the arms and retain the established grouped traversal order. Coverage includes
+postfix matches, mismatched arm counts and block lambda captures.
+
+On .NET 11 the C# and hybrid builds passed the same 359 focused tests and
+7,525 parity cases by name. IL verification passed for the Raven assembly
+with 81 concrete implementations routed through its factory. The C# semantic
+model, operation base and remaining operations still host the port. Native
+neoCLR execution was not tested.
+
 ## Port loops, tuples, locks, try statements, catch clauses and try expressions (2026-12-26)
 
 Fourteen cases exposed missing parents or exceptions on enclosing syntax.

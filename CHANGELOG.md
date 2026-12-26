@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed comparison patterns reporting expression kinds instead of operator
+  tokens when projected with enclosing syntax. Lambda bodies, union case
+  arguments, match children and logical, constant, comparison and `is` pattern
+  operands now have parent links before traversal.
+
 - Fixed missing parent links when reading typed children of loops, tuples,
   locks, try statements, catch clauses and try expressions. Projecting
   control flow with only enclosing syntax no longer throws.

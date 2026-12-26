@@ -167,9 +167,9 @@ internal static class OperationFactory {
             BoundTypeOfExpression typeOf =>
                 TypeOfOperationImplementation(semanticModel, typeOf, source, isImplicit)
             BoundMatchExpression matchExpression =>
-                MatchOperationImplementation(semanticModel, matchExpression, source, isImplicit)
+                MatchOperationImplementation(semanticModel, matchExpression.Arms, source, matchExpression.Type, isImplicit)
             BoundMatchStatement matchStatement =>
-                MatchOperationImplementation(semanticModel, matchStatement, source, isImplicit)
+                MatchOperationImplementation(semanticModel, matchStatement.Arms, source, null, isImplicit)
             BoundIsPatternExpression isPattern =>
                 IsPatternOperationImplementation(semanticModel, isPattern, source, isImplicit)
             BoundCasePattern casePattern =>
