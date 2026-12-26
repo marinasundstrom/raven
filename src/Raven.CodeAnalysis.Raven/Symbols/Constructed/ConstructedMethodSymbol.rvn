@@ -368,7 +368,7 @@ internal class ConstructedMethodSymbol : MethodSymbol {
             if let arrayType: ArrayTypeSymbol = type {
                 let element = Substitute(arrayType.ElementType, visiting, cache)
                 if element.Changed {
-                    let result = ArrayTypeSymbolImplementation(arrayType.BaseType, element.Type, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength)
+                    let result = ArrayTypeSymbolImplementation.WithElement(arrayType, element.Type)
                     cache[type] = SubstitutionResult(result, Changed: true)
                     return cache[type]
                 }

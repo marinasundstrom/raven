@@ -59,7 +59,14 @@ public static class MetadataSymbolFixture
         return value;
     }
 
-    internal static void Set(object value, string name, object? result) => ((IdentityProxy)value).Values[name] = result;
+    internal static void Set(object value, string name, object? result)
+    {
+        var values = ((IdentityProxy)value).Values;
+        values[name] = result;
+        // DispatchProxy intercepts the default interface getter too.
+        if (value is ArrayTypeSymbol && name == "get_Rank")
+            values["get_IsSZArray"] = result is 1;
+    }
 
     public class IdentityProxy : DispatchProxy
     {

@@ -98,7 +98,7 @@ public static partial class SymbolExtensions
                 return HaveEquivalentNamedTypeIdentity(leftNamed, rightNamed);
 
             case ArrayTypeSymbol leftArray when right is ArrayTypeSymbol rightArray:
-                return leftArray.Rank == rightArray.Rank &&
+                return leftArray.Rank == rightArray.Rank && leftArray.IsSZArray == rightArray.IsSZArray &&
                        leftArray.IsFixedArray == rightArray.IsFixedArray &&
                        leftArray.FixedLength == rightArray.FixedLength &&
                        HaveEquivalentMetadataIdentity(leftArray.ElementType, rightArray.ElementType);
@@ -188,7 +188,7 @@ public static partial class SymbolExtensions
                 return $"!{definition.OwnerKind}:{ownerIdentity}:{definition.Ordinal}:{definition.Name}";
 
             case ArrayTypeSymbol arrayType:
-                return $"[{arrayType.Rank},{arrayType.IsFixedArray},{arrayType.FixedLength?.ToString() ?? string.Empty}]{GetStableMetadataIdentity(arrayType.ElementType)}";
+                return $"[{arrayType.Rank},{arrayType.IsSZArray},{arrayType.IsFixedArray},{arrayType.FixedLength?.ToString() ?? string.Empty}]{GetStableMetadataIdentity(arrayType.ElementType)}";
 
             case PointerTypeSymbol pointerType:
                 return $"*{GetStableMetadataIdentity(pointerType.PointedAtType)}";
@@ -1039,7 +1039,10 @@ public static partial class SymbolExtensions
             if (arrayType.ElementType is IntersectionTypeSymbol)
                 elementDisplay = $"({elementDisplay})";
 
-            if (arrayType.Rank == 1)
+            if (arrayType.Rank == 1 && !arrayType.IsSZArray)
+                return elementDisplay + "[*]";
+
+            if (arrayType.IsSZArray)
                 return arrayType.FixedLength is int fixedLength
                     ? elementDisplay + $"[{fixedLength}]"
                     : elementDisplay + "[]";

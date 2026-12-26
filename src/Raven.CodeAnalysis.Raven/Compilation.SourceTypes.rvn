@@ -36,7 +36,7 @@ public open partial class Compilation {
 
     internal func GetArrayShape(services: TypeConstructionServices, sourceType: NamedTypeSymbol, array: ArrayTypeSymbol) -> NamedTypeSymbol? {
         if !MetadataTypePolicy.UsesSourceCore(Options) ||
-            sourceType.SpecialType != SpecialType.System_Array || array.Rank != 1 ||
+            sourceType.SpecialType != SpecialType.System_Array || !array.IsSZArray ||
             Options.RuntimeIterationContract is not { ArrayShapeTypeName: { } name } contract {
             return null
         }

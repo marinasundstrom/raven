@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Added `ArrayTypeSymbol.IsSZArray`. .NET reflection import now distinguishes
+  vectors from other rank-one arrays and preserves array rank when applying
+  nullable element annotations.
+
 - Fixed .NET generic substitution for swapped owner parameters, method
   signature placeholders and non-vector rank-one arrays from PE modules.
 

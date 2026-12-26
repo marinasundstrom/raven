@@ -35,8 +35,7 @@ public open partial class SemanticModel {
                 return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
                     type
                 } else {
-                    ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
-                        array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
+                    ArrayTypeSymbolImplementation.WithElement(array, element)
                 }
             }
             FunctionReturnTypeSymbolImplementation projection => return projection.Substitute(func(t) => SubstituteTypeParameters(t, substitutions))

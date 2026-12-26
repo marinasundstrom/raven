@@ -33,6 +33,8 @@ internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, ArrayTypeSymbol
 
     public int Rank => _typeInfo.GetArrayRank();
 
+    public bool IsSZArray => _typeInfo.IsSZArray;
+
     public bool IsFixedArray => false;
 
     public int? FixedLength => null;

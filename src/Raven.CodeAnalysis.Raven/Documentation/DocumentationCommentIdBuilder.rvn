@@ -215,7 +215,7 @@ internal static partial class DocumentationCommentIdBuilder {
         }
         if let arrayType: ArrayTypeSymbol = type {
             let elementType = GetParameterTypeName(arrayType.ElementType)
-            if arrayType.Rank == 1 {
+            if arrayType.IsSZArray {
                 return if let fixedLength: int = arrayType.FixedLength {
                     elementType + "[${fixedLength}]"
                 } else {

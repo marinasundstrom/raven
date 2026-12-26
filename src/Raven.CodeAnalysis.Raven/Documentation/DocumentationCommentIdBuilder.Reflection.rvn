@@ -120,7 +120,7 @@ internal static partial class DocumentationCommentIdBuilder {
         }
         if type.IsArray {
             let elementType = GetParameterTypeName(type.GetElementType()!)
-            if type.GetArrayRank() == 1 {
+            if type.IsSZArray {
                 return elementType + "[]"
             }
             return elementType + "[" + string.Join(",", Enumerable.Repeat("0:", type.GetArrayRank())) + "]"

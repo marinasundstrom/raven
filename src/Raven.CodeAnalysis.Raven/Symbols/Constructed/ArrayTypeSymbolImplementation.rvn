@@ -12,12 +12,13 @@ internal open partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTyp
 
     private field _arraySpecificInterfaces: ImmutableArray<NamedTypeSymbol> = default
 
-    init(baseType: NamedTypeSymbol?, elementType: TypeSymbol, containingSymbol: Symbol?, containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[], rank: int = 1, fixedLength: int? = null)
+    init(baseType: NamedTypeSymbol?, elementType: TypeSymbol, containingSymbol: Symbol?, containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[], rank: int = 1, fixedLength: int? = null, isSZArray: bool = true)
         : base(containingSymbol, containingType, containingNamespace, locations, [], addAsMember: false) {
         BaseType = baseType
         ElementType = elementType
         Rank = rank
-        FixedLength = if rank == 1 {
+        IsSZArray = rank == 1 && isSZArray
+        FixedLength = if IsSZArray {
             fixedLength
         } else {
             null
@@ -27,7 +28,11 @@ internal open partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTyp
 
     override val Name: string {
         get {
-            if Rank == 1 {
+            if Rank == 1 && !IsSZArray {
+                return "${ElementType}[*]"
+            }
+
+            if IsSZArray {
                 if let fixedLength: int = FixedLength {
                     return "${ElementType}[${fixedLength}]"
                 }
@@ -52,6 +57,13 @@ internal open partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTyp
     val IsType: bool => true
 
     val Rank: int { get; }
+
+    val IsSZArray: bool { get; }
+
+    internal static func WithElement(array: ArrayTypeSymbol, element: TypeSymbol) -> ArrayTypeSymbolImplementation {
+        return ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
+            array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength, array.IsSZArray)
+    }
 
     val IsFixedArray: bool => FixedLength is int
 

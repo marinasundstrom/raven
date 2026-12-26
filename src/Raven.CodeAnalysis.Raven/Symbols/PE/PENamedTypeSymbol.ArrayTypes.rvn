@@ -20,7 +20,7 @@ internal partial open class PENamedTypeSymbol {
 
     func IArrayTypeProvider.GetMembers(array: ArrayTypeSymbol) -> ImmutableArray<Symbol> {
         let members = GetMembers()
-        if array.Rank != 1 || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null {
+        if !array.IsSZArray || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null {
             return members
         }
         // Interface members keep their interface owner so calls use normal dispatch.
@@ -36,7 +36,7 @@ internal partial open class PENamedTypeSymbol {
     }
 
     func IArrayTypeProvider.GetAdditionalInterfaces(array: ArrayTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
-        if array.Rank != 1 {
+        if !array.IsSZArray {
             return ImmutableArray<NamedTypeSymbol>.Empty
         }
         let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()        // A target can describe its vector interfaces on a regular generic class.

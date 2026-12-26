@@ -49,7 +49,7 @@ public static partial class SymbolExtensions
             var substitutedElement = SubstituteTypeParameters(arrayType.ElementType, map);
 
             if (!SymbolEqualityComparer.Default.Equals(substitutedElement, arrayType.ElementType))
-                return new ArrayTypeSymbolImplementation(arrayType.BaseType, substitutedElement, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
+                return ArrayTypeSymbolImplementation.WithElement(arrayType, substitutedElement);
 
             return type;
         }

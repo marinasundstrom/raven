@@ -11,16 +11,8 @@ internal static class RuntimeTypeSubstitution {
     internal static func ApplyStateMachine(type: Type, slots: Type?[]) -> Type =>
         Substitute(type, slots, null, true)
 
-    internal static func IsVector(array: ArrayTypeSymbol) -> bool {
-        return if let pe: PEArrayTypeSymbol = array {
-            pe.GetTypeInfo().IsSZArray
-        } else {
-            array.Rank == 1
-        }
-    }
-
     internal static func MakeArray(array: ArrayTypeSymbol, element: Type) -> Type {
-        return if IsVector(array) {
+        return if array.IsSZArray {
             element.MakeArrayType()
         } else {
             element.MakeArrayType(array.Rank)

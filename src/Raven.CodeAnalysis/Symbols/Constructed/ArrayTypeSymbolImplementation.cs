@@ -19,13 +19,15 @@ internal partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTypeSymb
         NamespaceSymbol? containingNamespace,
         Location[] locations,
         int rank = 1,
-        int? fixedLength = null)
+        int? fixedLength = null,
+        bool isSZArray = true)
         : base(containingSymbol, containingType, containingNamespace, locations, [], addAsMember: false)
     {
         BaseType = baseType;
         ElementType = elementType;
         Rank = rank;
-        FixedLength = rank == 1 ? fixedLength : null;
+        IsSZArray = rank == 1 && isSZArray;
+        FixedLength = IsSZArray ? fixedLength : null;
 
         TypeKind = TypeKind.Array;
     }
@@ -34,7 +36,10 @@ internal partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTypeSymb
     {
         get
         {
-            var suffix = Rank == 1
+            if (Rank == 1 && !IsSZArray)
+                return $"{ElementType}[*]";
+
+            var suffix = IsSZArray
                 ? FixedLength is int fixedLength ? $"[{fixedLength}]" : "[]"
                 : "[" + new string(',', Rank - 1) + "]";
 
@@ -57,6 +62,12 @@ internal partial class ArrayTypeSymbolImplementation : SymbolBase, ArrayTypeSymb
     public bool IsType => true;
 
     public int Rank { get; }
+
+    public bool IsSZArray { get; }
+
+    internal static ArrayTypeSymbolImplementation WithElement(ArrayTypeSymbol array, TypeSymbol element)
+        => new(array.BaseType, element, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace,
+            [], array.Rank, array.FixedLength, array.IsSZArray);
 
     public bool IsFixedArray => FixedLength.HasValue;
 

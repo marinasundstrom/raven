@@ -39,8 +39,7 @@ public static partial class SymbolExtensions {
         if let array: ArrayTypeSymbol = type {
             let element = SubstituteTypeParameters(array.ElementType, map)
             if !SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
-                return ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
-                    array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
+                return ArrayTypeSymbolImplementation.WithElement(array, element)
             }
             return type
         }

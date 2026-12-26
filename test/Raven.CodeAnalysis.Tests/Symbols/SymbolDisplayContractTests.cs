@@ -36,14 +36,16 @@ public sealed class SymbolDisplayContractTests
         => Assert.Equal(expected, Display(Type(name, special, Namespace("System"))));
 
     [Theory]
-    [InlineData(1, null, "Widget[]")]
-    [InlineData(2, null, "Widget[,]")]
-    [InlineData(1, 10, "Widget[10]")]
-    public void ArraysRetainRankAndFixedLength(int rank, int? length, string expected)
+    [InlineData(1, true, null, "Widget[]")]
+    [InlineData(1, false, null, "Widget[*]")]
+    [InlineData(2, false, null, "Widget[,]")]
+    [InlineData(1, true, 10, "Widget[10]")]
+    public void ArraysRetainRankAndFixedLength(int rank, bool vector, int? length, string expected)
     {
         var array = Make<ArrayTypeSymbol>("array", TypeKind.Array);
         Set(array, "get_ElementType", Type("Widget"));
         Set(array, "get_Rank", rank);
+        Set(array, "get_IsSZArray", vector);
         Set(array, "get_FixedLength", length);
         Assert.Equal(expected, Display(array));
     }

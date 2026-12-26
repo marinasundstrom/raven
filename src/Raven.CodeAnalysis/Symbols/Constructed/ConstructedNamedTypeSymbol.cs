@@ -363,7 +363,7 @@ internal sealed class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol,
                 var substitutedElement = SubstituteCore(arrayType.ElementType, methodMap, inProgress, cache);
 
                 if (!IsEquivalentForSubstitution(substitutedElement, arrayType.ElementType))
-                    result = new ArrayTypeSymbolImplementation(arrayType.BaseType, substitutedElement, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
+                    result = ArrayTypeSymbolImplementation.WithElement(arrayType, substitutedElement);
                 else
                     result = type;
 
@@ -712,15 +712,7 @@ internal sealed class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol,
             if (IsEquivalentForSubstitution(element, arrayArgument.ElementType))
                 return argument;
 
-            return new ArrayTypeSymbolImplementation(
-                arrayArgument.BaseType,
-                element,
-                arrayArgument.ContainingSymbol,
-                arrayArgument.ContainingType,
-                arrayArgument.ContainingNamespace,
-                [],
-                arrayArgument.Rank,
-                arrayArgument.FixedLength);
+            return ArrayTypeSymbolImplementation.WithElement(arrayArgument, element);
         }
 
         if (argument is RefTypeSymbol refTypeArgument)

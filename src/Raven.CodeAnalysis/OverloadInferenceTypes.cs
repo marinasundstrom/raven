@@ -117,8 +117,7 @@ internal static class OverloadInferenceTypes
                     var element = Rewrite(array.ElementType);
                     return SymbolEqualityComparer.Default.Equals(element, array.ElementType)
                         ? type
-                        : new ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
-                            array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
+                        : ArrayTypeSymbolImplementation.WithElement(array, element);
                 case FunctionReturnTypeSymbolImplementation projection:
                     return projection.Substitute(Rewrite);
                 case StructuralFunctionSubstitution function:

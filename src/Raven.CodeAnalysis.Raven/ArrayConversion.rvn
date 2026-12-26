@@ -24,7 +24,7 @@ internal static class StandardConversion {
 internal static class ArrayConversion {
     internal static func Classify(host: StandardConversionServices, source: ArrayTypeSymbol,
         destination: ArrayTypeSymbol, allowCovariance: bool) -> Conversion {
-        if source.Rank != destination.Rank {
+        if source.Rank != destination.Rank || source.IsSZArray != destination.IsSZArray {
             return Conversion.None
         }
 

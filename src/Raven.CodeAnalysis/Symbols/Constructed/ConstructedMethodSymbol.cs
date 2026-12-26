@@ -372,7 +372,7 @@ internal sealed class ConstructedMethodSymbol : MethodSymbol
 
                 if (element.Changed)
                 {
-                    var result = new ArrayTypeSymbolImplementation(arrayType.BaseType, element.Type, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
+                    var result = ArrayTypeSymbolImplementation.WithElement(arrayType, element.Type);
                     return cache[type] = new SubstitutionResult(result, Changed: true);
                 }
 

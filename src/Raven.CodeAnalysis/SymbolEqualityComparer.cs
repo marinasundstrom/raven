@@ -288,7 +288,7 @@ public sealed class SymbolEqualityComparer : IEqualityComparer<Symbol>
         // Arrays have structural identity. Imported and source-created array
         // symbols may have different construction containers for the same CLI type.
         if (x is ArrayTypeSymbol arrayX && y is ArrayTypeSymbol arrayY)
-            return arrayX.Rank == arrayY.Rank
+            return arrayX.Rank == arrayY.Rank && arrayX.IsSZArray == arrayY.IsSZArray
                 && arrayX.FixedLength == arrayY.FixedLength
                 && EqualsCore(arrayX.ElementType, arrayY.ElementType, visited);
 
@@ -574,6 +574,7 @@ public sealed class SymbolEqualityComparer : IEqualityComparer<Symbol>
 
         if (obj is ArrayTypeSymbol arrayType)
         {
+            hash.Add(arrayType.IsSZArray);
             hash.Add(arrayType.Rank);
             hash.Add(arrayType.FixedLength);
             hash.Add(GetHashCodeCore(arrayType.ElementType, visited));

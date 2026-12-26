@@ -239,7 +239,7 @@ internal static partial class DocumentationCommentIdBuilder
         if (type is ArrayTypeSymbol arrayType)
         {
             var elementType = GetParameterTypeName(arrayType.ElementType);
-            if (arrayType.Rank == 1)
+            if (arrayType.IsSZArray)
                 return arrayType.FixedLength is int fixedLength
                     ? elementType + $"[{fixedLength}]"
                     : elementType + "[]";

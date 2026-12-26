@@ -58,7 +58,7 @@ public static partial class SymbolExtensions {
             return HaveEquivalentNamedTypeIdentity(leftNamed, rightNamed)
         }
         if leftType is ArrayTypeSymbol leftArray && rightType is ArrayTypeSymbol rightArray {
-            return leftArray.Rank == rightArray.Rank && leftArray.IsFixedArray == rightArray.IsFixedArray &&
+            return leftArray.Rank == rightArray.Rank && leftArray.IsSZArray == rightArray.IsSZArray && leftArray.IsFixedArray == rightArray.IsFixedArray &&
                 leftArray.FixedLength == rightArray.FixedLength && HaveEquivalentMetadataIdentity(leftArray.ElementType, rightArray.ElementType)
         }
         if leftType is PointerTypeSymbol leftPointer && rightType is PointerTypeSymbol rightPointer {
@@ -132,7 +132,7 @@ public static partial class SymbolExtensions {
             return "!${definition.OwnerKind}:${ownerIdentity}:${definition.Ordinal}:${definition.Name}"
         }
         if typeSymbol is ArrayTypeSymbol arrayType {
-            return "[${arrayType.Rank},${arrayType.IsFixedArray},${arrayType.FixedLength?.ToString() ?? string.Empty}]${GetStableMetadataIdentity(arrayType.ElementType)}"
+            return "[${arrayType.Rank},${arrayType.IsSZArray},${arrayType.IsFixedArray},${arrayType.FixedLength?.ToString() ?? string.Empty}]${GetStableMetadataIdentity(arrayType.ElementType)}"
         }
         if typeSymbol is PointerTypeSymbol pointerType {
             return "*${GetStableMetadataIdentity(pointerType.PointedAtType)}"

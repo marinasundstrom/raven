@@ -226,7 +226,7 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
                 return (if ReferenceEquals(element, array.ElementType) {
                     current
                 } else {
-                    services.CreateArrayTypeSymbol(element, array.Rank, array.FixedLength)
+                    ArrayTypeSymbolImplementation.WithElement(array, element)
                 })
             }
             if let pointer: PointerTypeSymbol = current {
@@ -439,7 +439,7 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
         if type.IsArray {
             let runtimeElementType = type.GetElementType() ?? throw InvalidOperationException("Array type '${type}' has no element type.")
             let elementType = ResolveType(runtimeElementType) ?? throw InvalidOperationException("Could not resolve element type '${runtimeElementType}' for array type '${type}'.")
-            return ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank())
+            return ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank(), isSZArray: type.IsSZArray)
         }
         let symbol = CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type))
         CacheResolvedType(type, metadataCacheKey, symbol!)
@@ -541,7 +541,7 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
         if typeSymbol is ArrayTypeSymbol array && nullInfo.ElementType is not null {
             let element = ApplyNullability(array.ElementType, nullInfo.ElementType!, useWriteState)
             if !ReferenceEquals(element, array.ElementType) {
-                typeSymbol = services.CreateArrayTypeSymbol(element)
+                typeSymbol = ArrayTypeSymbolImplementation.WithElement(array, element)
             }
         } else if typeSymbol is NamedTypeSymbol named && nullInfo.GenericTypeArguments.Length > 0 {
             let typeArgs = named.TypeArguments.ToArray()
@@ -600,7 +600,7 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
         if let arrayType: ArrayTypeSymbol = typeSymbol {
             let elementType = ApplyExplicitNullableFlags(arrayType.ElementType, flags, ref index)
             if !ReferenceEquals(elementType, arrayType.ElementType) {
-                typeSymbol = services.CreateArrayTypeSymbol(elementType, arrayType.Rank, arrayType.FixedLength)
+                typeSymbol = ArrayTypeSymbolImplementation.WithElement(arrayType, elementType)
             }
         } else {
             if typeSymbol is NamedTypeSymbol namedType && namedType.TypeArguments.Length > 0 {
@@ -683,7 +683,7 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
     }
 
     private func ApplyFixedArrayMetadata(typeSymbol: TypeSymbol, fixedLength: int?) -> TypeSymbol {
-        if fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || arrayType.Rank != 1 {
+        if fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || !arrayType.IsSZArray {
             return typeSymbol
         }
         return services.CreateArrayTypeSymbol(arrayType.ElementType, arrayType.Rank, fixedLength)

@@ -790,6 +790,8 @@ public interface ArrayTypeSymbol : TypeSymbol
 
     public int Rank { get; }
 
+    public bool IsSZArray => Rank == 1;
+
     public bool IsFixedArray { get; }
 
     public int? FixedLength { get; }

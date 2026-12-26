@@ -12,11 +12,8 @@ internal static class RuntimeTypeSubstitution
     internal static Type ApplyStateMachine(Type type, Type?[] slots)
         => Substitute(type, slots, null, true);
 
-    internal static bool IsVector(ArrayTypeSymbol array)
-        => array is PEArrayTypeSymbol pe ? pe.GetTypeInfo().IsSZArray : array.Rank == 1;
-
     internal static Type MakeArray(ArrayTypeSymbol array, Type element)
-        => IsVector(array) ? element.MakeArrayType() : element.MakeArrayType(array.Rank);
+        => array.IsSZArray ? element.MakeArrayType() : element.MakeArrayType(array.Rank);
 
     internal static Type WithElement(Type type, Type element)
     {

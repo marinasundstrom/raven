@@ -24,7 +24,7 @@ internal static class ArrayConversion
     internal static Conversion Classify(StandardConversionServices host, ArrayTypeSymbol source,
         ArrayTypeSymbol destination, bool allowCovariance)
     {
-        if (source.Rank != destination.Rank)
+        if (source.Rank != destination.Rank || source.IsSZArray != destination.IsSZArray)
             return Conversion.None;
 
         var length = destination.FixedLength;

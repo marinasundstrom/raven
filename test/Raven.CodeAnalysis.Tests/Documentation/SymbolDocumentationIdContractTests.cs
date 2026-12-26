@@ -35,13 +35,17 @@ public sealed class SymbolDocumentationIdContractTests
         Set(array, "get_ElementType", f.Int);
         Set(array, "get_Rank", 2);
         Set(array, "get_FixedLength", null);
+        var nonVector = Make<ArrayTypeSymbol>(SymbolKind.Type, "Array", TypeKind.Array);
+        Set(nonVector, "get_ElementType", f.Int);
+        Set(nonVector, "get_Rank", 1);
+        Set(nonVector, "get_IsSZArray", false);
         var fixedArray = Make<ArrayTypeSymbol>(SymbolKind.Type, "Array", TypeKind.Array);
         Set(fixedArray, "get_ElementType", f.Int);
         Set(fixedArray, "get_Rank", 1);
         Set(fixedArray, "get_FixedLength", 4);
         Set(method, "get_Arity", 1);
-        Set(method, "get_Parameters", ImmutableArray.Create(Arg(methodParameter), Arg(f.Int, RefKind.In), Arg(array), Arg(fixedArray)));
-        Assert.Equal("M:Example.Widget.Map``1(``0,System.Int32@,System.Int32[0:,0:],System.Int32[4])",
+        Set(method, "get_Parameters", ImmutableArray.Create(Arg(methodParameter), Arg(f.Int, RefKind.In), Arg(array), Arg(nonVector), Arg(fixedArray)));
+        Assert.Equal("M:Example.Widget.Map``1(``0,System.Int32@,System.Int32[0:,0:],System.Int32[0:],System.Int32[4])",
             DocumentationCommentIdBuilder.GetMethodMemberId(method));
     }
 

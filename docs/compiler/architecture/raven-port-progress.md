@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve CLI array shape through reflection import (2026-12-27)
+
+The public Compilation.GetType reproduction collapsed int[*] to int[] and
+int[*][] to int[][]. Both sources now preserve vector status through array
+import, array identity and element substitution. ArrayTypeSymbol.IsSZArray
+defaults to rank one for providers that have no separate shape information.
+The metadata display form [*] does not introduce new Raven source syntax.
+
+The .NET 11 seed and hybrid passed the same 119 focused and 7,575 shared
+tests. The hybrid used the IL-verified Raven reflection loader, constructed
+array symbol and generated visitor, symbol comparer, array conversions,
+runtime signature comparison and type substitution. Shared tests cover
+PE and general reflection identity, nested arrays, nullable matrix elements
+and documentation IDs. DispatchProxy fixtures now supply vector status.
+Native neoCLR was not run. Review vector-only operations and indexed access
+separately before claiming full non-vector array execution support.
+
 ## Port generic method and async slot substitution (2026-12-27)
 
 A .NET 11 reproduction showed that substituting T[*] produced int[] and

@@ -3943,9 +3943,8 @@ simultaneously so reversing two open slots does not recursively reapply
 the same mapping. Method slots inside replacement arguments still resolve.
 Async state machine slots can be absent, in which case the corresponding
 parameter remains open. Unchanged constructions retain their reflection
-objects. The general reflection importer still constructs some array symbols
-from rank alone, so the PE array projection test covers the module import
-path specifically.
+objects. Both module import and general reflection import
+preserve the difference between vectors and other rank-one arrays.
 Other symbol implementations and shared compiler adapters remain .NET-specific;
 this does not make all symbols platform-neutral.
 Repeated-emission coverage exercises imported generic containers and tuple fields
@@ -4617,6 +4616,19 @@ the actual array rank/element type. Shared code retains interface deduplication,
 inherited-interface closure and array-specific interface caching. Members retain
 their provider-declared owners for dispatch. Assembly/module ownership remains
 namespace-based; array documentation remains absent as before.
+
+The public `ArrayTypeSymbol.IsSZArray` property identifies a zero-based,
+one-dimensional vector. It defaults to true for rank one so existing symbol
+providers retain their behavior. The .NET reflection loader and PE symbols
+use the runtime shape. `Compilation.CreateArrayTypeSymbol(element, 1)` still
+creates a vector. Imported non-vector rank-one arrays display as `T[*]`.
+This is metadata display syntax and does not add a Raven source form.
+
+Vector status participates in equality, hashing, metadata identity and
+array conversions. Only vectors carry a fixed length or receive vector
+collection interfaces. Element substitution, including nullable element
+projection, preserves the original array shape. Native neoCLR vector metadata
+continues to describe vectors.
 
 PE owns CLI vector collection interfaces and RuntimeIterationContract iterable/
 array-shape projection, including validation and rejection of invalid explicit

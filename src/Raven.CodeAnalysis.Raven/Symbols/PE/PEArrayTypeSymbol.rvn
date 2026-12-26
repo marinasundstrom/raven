@@ -44,6 +44,8 @@ internal partial open class PEArrayTypeSymbol : PENamedTypeSymbol, ArrayTypeSymb
 
     val Rank: int => _typeInfo.GetArrayRank()
 
+    val IsSZArray: bool => _typeInfo.IsSZArray
+
     val IsFixedArray: bool => false
 
     val FixedLength: int? => null

@@ -619,6 +619,8 @@ public interface ArrayTypeSymbol : TypeSymbol {
 
     val Rank: int { get; }
 
+    val IsSZArray: bool => Rank == 1
+
     val IsFixedArray: bool { get; }
 
     val FixedLength: int? { get; }

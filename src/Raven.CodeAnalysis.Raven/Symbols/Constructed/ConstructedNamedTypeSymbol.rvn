@@ -315,7 +315,7 @@ internal class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol, UnionC
             if let arrayType: ArrayTypeSymbol = type {
                 let substitutedElement = SubstituteCore(arrayType.ElementType, methodMap, inProgress, cache)
                 if !IsEquivalentForSubstitution(substitutedElement, arrayType.ElementType) {
-                    result = ArrayTypeSymbolImplementation(arrayType.BaseType, substitutedElement, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength)
+                    result = ArrayTypeSymbolImplementation.WithElement(arrayType, substitutedElement)
                 } else {
                     result = type
                 }
@@ -567,7 +567,7 @@ internal class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol, UnionC
             if IsEquivalentForSubstitution(element, arrayArgument.ElementType) {
                 return argument
             }
-            return ArrayTypeSymbolImplementation(arrayArgument.BaseType, element, arrayArgument.ContainingSymbol, arrayArgument.ContainingType, arrayArgument.ContainingNamespace, [], arrayArgument.Rank, arrayArgument.FixedLength)
+            return ArrayTypeSymbolImplementation.WithElement(arrayArgument, element)
         }
         if let refTypeArgument: RefTypeSymbol = argument {
             let element = SubstituteInterfaceTypeArgument(refTypeArgument.ElementType, cache, visiting)

@@ -1502,7 +1502,7 @@ public partial class SemanticModel : MacroLoweringServices
             var substituted = SubstituteTypeParameters(arrayType.ElementType, substitutions);
             return SymbolEqualityComparer.Default.Equals(substituted, arrayType.ElementType)
                 ? type
-                : new ArrayTypeSymbolImplementation(arrayType.BaseType, substituted, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
+                : ArrayTypeSymbolImplementation.WithElement(arrayType, substituted);
         }
 
         if (type is FunctionReturnTypeSymbolImplementation projection)

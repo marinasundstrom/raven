@@ -201,10 +201,67 @@ public sealed class RuntimeResolverContractTests
         Assert.True(RuntimeMethodSignature.MatchesSymbol(runtime, array));
     }
 
+    [Fact]
+    public void ReflectionImportDistinguishesRankOneArrayShapes()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var vector = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.GetType(typeof(int[])));
+        var ranked = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.GetType(typeof(int).MakeArrayType(1)));
+
+        Assert.True(vector.IsSZArray);
+        Assert.False(ranked.IsSZArray);
+        Assert.Equal(1, ranked.Rank);
+        Assert.Equal("int[*]", ranked.ToDisplayString());
+        Assert.False(SymbolEqualityComparer.Default.Equals(vector, ranked));
+        Assert.False(vector.MetadataIdentityEquals(ranked));
+        Assert.False(compilation.ClassifyConversion(vector, ranked).Exists);
+        Assert.False(compilation.ClassifyConversion(ranked, vector).Exists);
+        Assert.DoesNotContain(ranked.Interfaces, type => type.Name == "IList" && type.Arity == 1);
+        Assert.Equal(typeof(int).MakeArrayType(1), generator.RuntimeSymbolResolver.GetType(ranked));
+    }
+
+    [Fact]
+    public void ReflectionImportRetainsNestedArrayShapeAndModuleIdentity()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var shape = typeof(int).MakeArrayType(1);
+        var nested = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.GetType(shape.MakeArrayType()));
+        Assert.True(nested.IsSZArray);
+        var inner = Assert.IsAssignableFrom<ArrayTypeSymbol>(nested.ElementType);
+        Assert.False(inner.IsSZArray);
+        Assert.Equal("int[*][]", nested.ToDisplayString());
+        Assert.Equal(shape.MakeArrayType(), generator.RuntimeSymbolResolver.GetType(nested));
+
+        var module = Assert.IsType<PEModuleSymbol>(inner.ElementType.ContainingModule);
+        var assembly = Assert.IsType<PEAssemblySymbol>(module.ContainingAssembly);
+        var element = assembly.GetAssemblyInfo().GetType("System.Int32")!;
+        var imported = Assert.IsType<PEArrayTypeSymbol>(module.GetType(element.MakeArrayType(1)));
+        Assert.True(SymbolEqualityComparer.Default.Equals(imported, inner));
+        Assert.Equal(SymbolEqualityComparer.Default.GetHashCode(imported), SymbolEqualityComparer.Default.GetHashCode(inner));
+    }
+
+    [Fact]
+    public void NullableElementImportPreservesMultidimensionalArray()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        _ = compilation.GetSpecialType(SpecialType.System_String);
+        var parameter = Assert.Single(typeof(Left).GetMethod(nameof(Left.Matrix))!.GetParameters());
+        var array = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.ReflectionTypeLoader.ResolveType(parameter));
+
+        Assert.Equal(2, array.Rank);
+        Assert.False(array.IsSZArray);
+        Assert.IsAssignableFrom<NullableTypeSymbol>(array.ElementType);
+        Assert.Equal(typeof(string[,]), generator.RuntimeSymbolResolver.GetType(array));
+    }
+
     private static class Left
     {
         public sealed class Item;
         public sealed class Box<T>;
+        public static int Matrix(string?[,] values) => values.Length;
         public static T Identity<T>(ref T value) => value;
         public static Box<T> Select<T>(Item item) => new();
     }

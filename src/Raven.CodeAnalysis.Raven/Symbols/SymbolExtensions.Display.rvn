@@ -502,7 +502,11 @@ public static partial class SymbolExtensions {
             if (arrayType.ElementType is IntersectionTypeSymbol) {
                 elementDisplay = "(${elementDisplay})"
             }
-            if (arrayType.Rank == 1) {
+            if arrayType.Rank == 1 && !arrayType.IsSZArray {
+                return elementDisplay + "[*]"
+            }
+
+            if arrayType.IsSZArray {
                 return if arrayType.FixedLength is int fixedLength { elementDisplay + "[${fixedLength}]" } else { elementDisplay + "[]" }
             }
             let elementType = arrayType.ElementType

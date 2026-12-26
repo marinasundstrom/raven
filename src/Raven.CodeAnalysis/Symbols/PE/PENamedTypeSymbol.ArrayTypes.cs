@@ -13,7 +13,7 @@ internal partial class PENamedTypeSymbol
     ImmutableArray<Symbol> IArrayTypeProvider.GetMembers(ArrayTypeSymbol array)
     {
         var members = GetMembers();
-        if (array.Rank != 1 || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null)
+        if (!array.IsSZArray || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null)
             return members;
         // Interface members keep their interface owner so calls use normal dispatch.
         var projected = ((IArrayTypeProvider)this).GetAdditionalInterfaces(array).SelectMany(i => i.GetMembers())
@@ -37,7 +37,7 @@ internal partial class PENamedTypeSymbol
 
     ImmutableArray<NamedTypeSymbol> IArrayTypeProvider.GetAdditionalInterfaces(ArrayTypeSymbol array)
     {
-        if (array.Rank != 1)
+        if (!array.IsSZArray)
         {
             return ImmutableArray<NamedTypeSymbol>.Empty;
         }

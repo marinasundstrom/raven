@@ -220,7 +220,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
             if (current is ArrayTypeSymbol array)
             {
                 var element = Visit(array.ElementType);
-                return ReferenceEquals(element, array.ElementType) ? current : services.CreateArrayTypeSymbol(element, array.Rank, array.FixedLength);
+                return ReferenceEquals(element, array.ElementType) ? current : ArrayTypeSymbolImplementation.WithElement(array, element);
             }
             if (current is PointerTypeSymbol pointer)
             {
@@ -472,7 +472,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
                 ?? throw new InvalidOperationException($"Array type '{type}' has no element type.");
             var elementType = ResolveType(runtimeElementType)
                 ?? throw new InvalidOperationException($"Could not resolve element type '{runtimeElementType}' for array type '{type}'.");
-            return new ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank());
+            return new ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank(), isSZArray: type.IsSZArray);
         }
 
         var symbol = CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type));
@@ -611,7 +611,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         {
             var element = ApplyNullability(array.ElementType, nullInfo.ElementType, useWriteState);
             if (!ReferenceEquals(element, array.ElementType))
-                typeSymbol = services.CreateArrayTypeSymbol(element);
+                typeSymbol = ArrayTypeSymbolImplementation.WithElement(array, element);
         }
         else if (typeSymbol is NamedTypeSymbol named && nullInfo.GenericTypeArguments.Length > 0)
         {
@@ -673,7 +673,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         {
             var elementType = ApplyExplicitNullableFlags(arrayType.ElementType, flags, ref index);
             if (!ReferenceEquals(elementType, arrayType.ElementType))
-                typeSymbol = services.CreateArrayTypeSymbol(elementType, arrayType.Rank, arrayType.FixedLength);
+                typeSymbol = ArrayTypeSymbolImplementation.WithElement(arrayType, elementType);
         }
         else if (typeSymbol is NamedTypeSymbol namedType && namedType.TypeArguments.Length > 0)
         {
@@ -777,7 +777,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
 
     private TypeSymbol ApplyFixedArrayMetadata(TypeSymbol typeSymbol, int? fixedLength)
     {
-        if (fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || arrayType.Rank != 1)
+        if (fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || !arrayType.IsSZArray)
             return typeSymbol;
 
         return services.CreateArrayTypeSymbol(arrayType.ElementType, arrayType.Rank, fixedLength);
