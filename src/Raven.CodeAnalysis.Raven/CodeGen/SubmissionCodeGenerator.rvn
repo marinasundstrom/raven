@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.Scripting.*
+import Raven.CodeAnalysis.Symbols.*
+
+/// Emits the runtime bridge for compiler-owned submission symbols.
+internal static class SubmissionCodeGenerator {
+    internal static func TryEmitVariableLoad(generator: Generator, local: LocalSymbol, out emitInfo: EmitInfo) -> bool {
+        let variable: SubmissionVariableSymbol = local else {
+            emitInfo = default
+            return false
+        }
+
+        let il = generator.ILGenerator
+        il.Emit(OpCodes.Ldc_I4, variable.Slot)
+        il.Emit(OpCodes.Call, RuntimeMethods.Get.MakeGenericMethod(generator.ResolveClrType(variable.Type)))
+        emitInfo = EmitInfo.ForValue(variable)
+        return true
+    }
+
+    internal static func TryEmitCurrentVariableStore(generator: Generator, local: LocalSymbol, value: IILocal) -> bool {
+        if !generator.Compilation.TryGetSubmissionVariable(local, out let candidate) {
+            return false
+        }
+
+        let variable: SubmissionVariableSymbol = candidate else {
+            return false
+        }
+
+        EmitVariableStore(generator, variable, value)
+        return true
+    }
+
+    internal static func TryEmitResultStore(generator: Generator, local: LocalSymbol, resultType: TypeSymbol) -> bool {
+        if local is not SubmissionResultSymbol {
+            return false
+        }
+
+        generator.ILGenerator.Emit(OpCodes.Call, RuntimeMethods.SetResult.MakeGenericMethod(generator.ResolveClrType(resultType)))
+        return true
+    }
+
+    internal static func EmitVariableStore(generator: Generator, variable: SubmissionVariableSymbol, value: IILocal) {
+        let il = generator.ILGenerator
+        il.Emit(OpCodes.Ldc_I4, variable.Slot)
+        il.Emit(OpCodes.Ldloc, value)
+        il.Emit(OpCodes.Call, RuntimeMethods.Set.MakeGenericMethod(generator.ResolveClrType(variable.Type)))
+    }
+
+    // Cache only definitions. Constructed methods can retain collectible submission types.
+    private static class RuntimeMethods {
+        internal static readonly field Get: MethodInfo = Resolve(nameof(SubmissionRuntime.Get))
+
+        internal static readonly field Set: MethodInfo = Resolve(nameof(SubmissionRuntime.Set))
+
+        internal static readonly field SetResult: MethodInfo = Resolve(nameof(SubmissionRuntime.SetResult))
+
+        private static func Resolve(name: string) -> MethodInfo =>
+            typeof(SubmissionRuntime).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+                ?? throw MissingMethodException(typeof(SubmissionRuntime).FullName, name)
+    }
+}

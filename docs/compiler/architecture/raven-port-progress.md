@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port script variable and result emission (2026-12-26)
+
+Both sources cache the open Get, Set and SetResult method definitions.
+Constructed methods stay local to emission so the cache cannot retain a
+collectible submission type. Raven checks the nullable output explicitly
+because NotNullWhen does not narrow storage in Raven.
+
+On .NET 11 the same 26 C# tests passed on the seed and on a hybrid host
+with all five call sites routed to the IL-verified Raven generator and
+the C# generator removed. The new execution case changes both variable and
+result types across three submissions. The runtime and remaining emitter
+were supplied by the C# host. This .NET scripting bridge does not run on
+native neoCLR.
+
 ## Port script execution and isolate submission assemblies (2026-12-26)
 
 Ported RavenScript, Script, ScriptState and ScriptExecutionSession. Both

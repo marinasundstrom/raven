@@ -8,6 +8,27 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Scripting;
 public sealed class ScriptExecutionTests
 {
     [Fact]
+    public async Task ContinuationsKeepDistinctVariableAndResultTypes()
+    {
+        using var first = await RavenScript.RunAsync("""
+            var count = 40
+            var label = "before"
+            count
+            """);
+        Assert.Equal(40, first.ReturnValue);
+
+        using var next = await first.ContinueWithAsync("""
+            count = count + 2
+            label = "after"
+            label
+            """);
+        Assert.Equal("after", next.ReturnValue);
+
+        using var last = await next.ContinueWithAsync("count + label.Length");
+        Assert.Equal(47, last.ReturnValue);
+    }
+
+    [Fact]
     public async Task FailedAndCanceledContinuationsLeaveLatestStateUsable()
     {
         using var first = await RavenScript.RunAsync("var value = 40");

@@ -22,10 +22,9 @@ internal static class SubmissionCodeGenerator
             return false;
         }
 
-        generator.ILGenerator.Emit(OpCodes.Ldc_I4, variable.Slot);
-        generator.ILGenerator.Emit(OpCodes.Call, GetRuntimeMethod(
-            nameof(SubmissionRuntime.Get),
-            generator.ResolveClrType(variable.Type)));
+        var il = generator.ILGenerator;
+        il.Emit(OpCodes.Ldc_I4, variable.Slot);
+        il.Emit(OpCodes.Call, RuntimeMethods.Get.MakeGenericMethod(generator.ResolveClrType(variable.Type)));
         emitInfo = EmitInfo.ForValue(variable);
         return true;
     }
@@ -50,9 +49,7 @@ internal static class SubmissionCodeGenerator
         if (local is not SubmissionResultSymbol)
             return false;
 
-        generator.ILGenerator.Emit(OpCodes.Call, GetRuntimeMethod(
-            nameof(SubmissionRuntime.SetResult),
-            generator.ResolveClrType(resultType)));
+        generator.ILGenerator.Emit(OpCodes.Call, RuntimeMethods.SetResult.MakeGenericMethod(generator.ResolveClrType(resultType)));
         return true;
     }
 
@@ -61,15 +58,21 @@ internal static class SubmissionCodeGenerator
         SubmissionVariableSymbol variable,
         IILocal value)
     {
-        generator.ILGenerator.Emit(OpCodes.Ldc_I4, variable.Slot);
-        generator.ILGenerator.Emit(OpCodes.Ldloc, value);
-        generator.ILGenerator.Emit(OpCodes.Call, GetRuntimeMethod(
-            nameof(SubmissionRuntime.Set),
-            generator.ResolveClrType(variable.Type)));
+        var il = generator.ILGenerator;
+        il.Emit(OpCodes.Ldc_I4, variable.Slot);
+        il.Emit(OpCodes.Ldloc, value);
+        il.Emit(OpCodes.Call, RuntimeMethods.Set.MakeGenericMethod(generator.ResolveClrType(variable.Type)));
     }
 
-    private static MethodInfo GetRuntimeMethod(string name, Type variableType)
-        => typeof(SubmissionRuntime)
-            .GetMethod(name, BindingFlags.Public | BindingFlags.Static)!
-            .MakeGenericMethod(variableType);
+    // Cache only definitions. Constructed methods can retain collectible submission types.
+    private static class RuntimeMethods
+    {
+        internal static readonly MethodInfo Get = Resolve(nameof(SubmissionRuntime.Get));
+        internal static readonly MethodInfo Set = Resolve(nameof(SubmissionRuntime.Set));
+        internal static readonly MethodInfo SetResult = Resolve(nameof(SubmissionRuntime.SetResult));
+
+        private static MethodInfo Resolve(string name) =>
+            typeof(SubmissionRuntime).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+                ?? throw new MissingMethodException(typeof(SubmissionRuntime).FullName, name);
+    }
 }
