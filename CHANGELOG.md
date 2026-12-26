@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-26: Native emission accepts virtual slots on direct nested cases of a closed class family, including their synthesized record clone overrides.
+
 - 2026-12-26: Added the uninhabited type `!`. Direct .NET method returns use `[DoesNotReturn] void`, generic arguments use `Raven.Never` from Raven.Core, and neoCLR signatures use `System.Never`. The bootstrap sample is qualified against the main-built core. String range access now resolves the declared neoCLR indexer when no slicing helper is present. This clears the six binding errors in the native core source build.
 
 - 2026-12-26: Native neoCLR tagged interpolations share one template shape with decoded segments and their raw source spelling per site and capture new values in evaluation order. The bootstrap instruction deconstruction test covers the optional template-site field.

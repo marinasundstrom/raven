@@ -55,8 +55,11 @@ internal sealed partial record SourceCallablePlan(
         method is
         {
             IsStatic: false, MethodKind: MethodKind.Ordinary, Arity: 0, DeclaredAccessibility: Accessibility.Public,
-            ContainingType: { IsReferenceType: true, ContainingType: null } owner
+            ContainingType: { IsReferenceType: true } owner
         } &&
+        (owner.ContainingType is null ||
+            capabilities.AllowsClosedClassFamilies && owner.ContainingType is { IsSealedHierarchy: true } family &&
+            SymbolEqualityComparer.Default.Equals(owner.BaseType, family)) &&
         (owner.Arity == 0 || capabilities.AllowsGenericClassVirtualSlots && (!method.IsAbstract || capabilities.AllowsAbstractGenericClasses) && ClassifyOverride(method) == EmissionOverrideKind.None) &&
         (owner.OriginalDefinition is SourceNamedTypeSymbol || capabilities.AllowsExternalClassInheritance && owner.TypeKind == TypeKind.Class && CallableSignature.IsExternalReference(owner, allowInternal: capabilities.AllowsInternalExternalSymbols)) && (method.IsAbstract || method.IsVirtual || method.IsOverride);
 

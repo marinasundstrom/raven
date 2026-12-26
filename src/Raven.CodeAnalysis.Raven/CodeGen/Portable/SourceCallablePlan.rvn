@@ -65,7 +65,10 @@ internal partial record SourceCallablePlan(
         }
     }
 
-    internal static func IsClassVirtualSlot(method: MethodSymbol, capabilities: EmissionCapabilities?) -> bool => capabilities is { AllowsClassVirtualSlots: true } slotCapabilities && method is { IsStatic: false, MethodKind: MethodKind.Ordinary, Arity: 0, DeclaredAccessibility: Accessibility.Public, ContainingType: { IsReferenceType: true, ContainingType: null } owner } && (owner.Arity == 0 || slotCapabilities.AllowsGenericClassVirtualSlots && (!method.IsAbstract || slotCapabilities.AllowsAbstractGenericClasses) && ClassifyOverride(method) == EmissionOverrideKind.None) && (owner.OriginalDefinition is SourceNamedTypeSymbol || slotCapabilities.AllowsExternalClassInheritance && owner.TypeKind == TypeKind.Class && CallableSignature.IsExternalReference(owner, allowInternal: slotCapabilities.AllowsInternalExternalSymbols)) && (method.IsAbstract || method.IsVirtual || method.IsOverride)
+    internal static func IsClassVirtualSlot(method: MethodSymbol, capabilities: EmissionCapabilities?) -> bool => capabilities is { AllowsClassVirtualSlots: true } slotCapabilities && method is { IsStatic: false, MethodKind: MethodKind.Ordinary, Arity: 0, DeclaredAccessibility: Accessibility.Public, ContainingType: { IsReferenceType: true } owner } && (owner.ContainingType is null ||
+            slotCapabilities.AllowsClosedClassFamilies && owner.ContainingType is { IsSealedHierarchy: true } family &&
+            SymbolEqualityComparer.Default.Equals(owner.BaseType, family)) &&
+        (owner.Arity == 0 || slotCapabilities.AllowsGenericClassVirtualSlots && (!method.IsAbstract || slotCapabilities.AllowsAbstractGenericClasses) && ClassifyOverride(method) == EmissionOverrideKind.None) && (owner.OriginalDefinition is SourceNamedTypeSymbol || slotCapabilities.AllowsExternalClassInheritance && owner.TypeKind == TypeKind.Class && CallableSignature.IsExternalReference(owner, allowInternal: slotCapabilities.AllowsInternalExternalSymbols)) && (method.IsAbstract || method.IsVirtual || method.IsOverride)
 
     internal val IsObjectRootSlot: bool => IsRootSlot(Symbol)
 
