@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port cached symbol lookup and declaration retries (2026-12-26)
+
+Moved the early GetSymbolInfo paths into matching C# and Raven helpers.
+Resolve type and value collisions using the member access. When an available
+method group still needs a delegate context, retry after preparing declarations
+without consulting unrelated fallback paths. A warm declaration query used
+to count one symbol mapping twice. Both implementations now leave the
+counter with the lookup that supplied the result.
+
+The new shared regression reproduced two hits before the fix. On .NET 11,
+C# and the verified hybrid passed the same 197 focused tests and 7,523 parity
+tests. The hybrid routes all five new helpers, 296 semantic methods in total,
+and the out analyzer. The full dispatcher, binders and declaration services
+still use the C# host. After integrating raw template segments through
+c04559d3a, both parity runs again matched 7,523 cases. All 55 focused .NET
+tests passed, including LF and CRLF cases. The neoCLR backend built on
+.NET 10. Native neoCLR execution was not tested here.
+
 ## Port contextual symbol queries and delegate overload selection (2026-12-26)
 
 Extracted constructor initializers, macro references, patterns, type names,

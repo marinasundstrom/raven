@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate cache-hit counts for `GetSymbolInfo` on previously
+  resolved symbols. Bound-node hits remain separate from symbol mapping hits.
+
 - Fixed `TryGetSymbolInfo` returning unresolved method candidates when a
   delegate type selects an overload. Macro parameters also no longer hide
   same-named members in symbol queries.

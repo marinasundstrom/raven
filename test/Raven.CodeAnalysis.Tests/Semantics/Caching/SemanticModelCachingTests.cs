@@ -1427,6 +1427,27 @@ class C {
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void GetSymbolInfo_RecordsOneHitForAWarmDeclaration()
+    {
+        var tree = SyntaxTree.ParseText("class C { func Test() { let scope: string = \"\" } }");
+        var instrumentation = new PerformanceInstrumentation();
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, performanceInstrumentation: instrumentation);
+        var model = CreateCompilation(tree, options: options).GetSemanticModel(tree);
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(declarator).Symbol);
+
+        instrumentation.BinderReentry.Reset();
+        var before = instrumentation.SemanticQuery.CaptureSnapshot();
+        var result = model.GetSymbolInfo(declarator);
+        var delta = SemanticQueryInstrumentation.Subtract(instrumentation.SemanticQuery.CaptureSnapshot(), before);
+
+        Assert.Same(local, result.Symbol);
+        Assert.Equal(1, delta.SymbolInfoCacheHits);
+        Assert.Equal(0, delta.SymbolInfoBoundCacheHits);
+        Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
+    }
+
     [Fact]
     public void TryGetAvailableSymbolInfo_CachesLocalDeclarationSymbolInfo()
     {

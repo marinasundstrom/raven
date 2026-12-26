@@ -121,6 +121,12 @@ available, retain contextual binding so method-group overload selection remains
 authoritative. This ordering belongs in the shared semantic API, not in analyzer
 or language-server workarounds.
 
+For repeated `GetSymbolInfo` queries, the cache lookup records a symbol
+mapping hit or a bound-node hit. Returning that answer through the public
+API must not count it a second time. Reconstructing a symbol from a stored
+node-interest descriptor counts as a mapping hit when the ordinary cache
+misses. Projecting a backing field to its property does not add another hit.
+
 When available lookup returns only method candidates, `TryGetSymbolInfo`
 must allow contextual selection before reporting the group. For example,
 the delegate type in `let callback: System.Action<string> = Logger.Log`

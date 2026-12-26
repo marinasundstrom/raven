@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetSymbolBeforeBinding(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        if TryGetSymbolFromSemanticState(node, out info) ||
+            TryGetSymbolBeforeDeclarations(node, out info) {
+            return true
+        }
+
+        EnsureDeclarations()
+        EnsureMemberSignaturesDeclared()
+        if let compilationUnit: CompilationUnitSyntax = SyntaxTree.GetRoot() {
+            EnsureTopLevelFunctionDeclarations(compilationUnit)
+        }
+
+        return TryGetAvailableSymbolInfo(node, out let available) &&
+            HasSymbolInfo(available) &&
+            TryCompleteAvailableSymbolInfo(node, available, out info)
+    }
+
+    private func TryGetSymbolFromSemanticState(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        // TryGetCachedSymbolInfo already accounts for mapping and bound-node hits.
+        if TryGetCachedSymbolInfo(node, out let cached) {
+            if node is ExpressionSyntax expression &&
+                TryBindTargetTypedMethodGroup(expression, cached, out info) {
+                StoreSymbolMapping(node, info)
+                return true
+            }
+
+            return CacheProjectedSymbolAndDescriptor(node, cached, out info)
+        }
+
+        if TryGetCachedNodeInterestSymbolInfo(node, out let interest) {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoCacheHit()
+            return CacheProjectedSymbolInfo(node, interest, out info)
+        }
+
+        if TryGetPatternConstantValueSymbolInfo(node, out info) {
+            StoreSymbolMapping(node, info)
+            return true
+        }
+
+        if node is ExpressionSyntax source &&
+            TryGetCachedBoundNode(source) is BoundExpression bound &&
+            !IsLikelyStaleFunctionBodyNode(bound) {
+            let candidate = bound.GetSymbolInfo()
+            if HasSymbolInfo(candidate) {
+                if !TryBindTargetTypedMethodGroup(source, candidate, out info) {
+                    return CacheProjectedSymbolInfo(node, candidate, out info)
+                }
+
+                StoreSymbolMapping(node, info)
+                return true
+            }
+        }
+
+        info = default
+        return false
+    }
+
+    private func TryGetSymbolBeforeDeclarations(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        if TryGetAvailableInvocationSymbolInfo(node, out let invocation) {
+            info = ProjectBackingFieldSymbolsToAssociatedProperty(node, invocation)
+            if HasSymbolInfo(info) {
+                StoreSymbolMapping(node, info)
+                return true
+            }
+        }
+
+        if node is IdentifierNameSyntax identifier && identifier.Parent is MemberAccessExpressionSyntax access &&
+            IsSameSyntaxNode(access.Expression, identifier) &&
+            TryGetReceiverCollisionSymbol(identifier, access, out info) {
+            return true
+        }
+
+        // A method group awaiting its delegate context must retry after declarations.
+        if TryGetAvailableSymbolInfo(node, out let available) && HasSymbolInfo(available) {
+            return TryCompleteAvailableSymbolInfo(node, available, out info)
+        }
+
+        if node is IdentifierNameSyntax member && member.Parent is MemberAccessExpressionSyntax parent &&
+            IsSameSyntaxNode(parent.Name, member) &&
+            TryResolveMemberAccessFromVisibleReceiver(parent, member, out let resolved) {
+            return CacheProjectedSymbolAndDescriptor(node, resolved, out info)
+        }
+
+        if TryGetNodeInterestSymbolInfo(node, out let interest) {
+            return CacheProjectedSymbolInfo(node, interest, out info)
+        }
+
+        info = default
+        return false
+    }
+
+    private func TryGetReceiverCollisionSymbol(receiver: IdentifierNameSyntax, access: MemberAccessExpressionSyntax,
+        out info: SymbolInfo) -> bool {
+        // Only the member context can distinguish static access from an instance
+        // member on a differently typed value with the same name as the type.
+        let name = receiver.Identifier.ValueText
+        if TryLookupAvailableNamedType(name, 0, out _) &&
+            GetBinderForIncrementalSemanticQuery(receiver).LookupSymbol(name) is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol &&
+            TryGetBoundNodeForSemanticQuery(access, out _) &&
+            TryGetCachedBoundNode(receiver) is BoundExpression bound {
+            let candidate = bound.GetSymbolInfo()
+            if HasSymbolInfo(candidate) {
+                return CacheProjectedSymbolInfo(receiver, candidate, out info)
+            }
+        }
+
+        info = default
+        return false
+    }
+
+    private func CacheProjectedSymbolAndDescriptor(node: SyntaxNode, candidate: SymbolInfo, out info: SymbolInfo) -> bool {
+        info = ProjectBackingFieldSymbolsToAssociatedProperty(node, candidate)
+        if let symbol: Symbol = info.Symbol {
+            StoreNodeInterestSymbolDescriptor(node, symbol)
+        }
+
+        StoreSymbolMapping(node, info)
+        return true
+    }
+}
