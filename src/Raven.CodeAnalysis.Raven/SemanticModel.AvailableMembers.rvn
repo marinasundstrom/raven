@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetWithReceiverType(receiver: ExpressionSyntax, out receiverType: NamedTypeSymbol?) -> bool {
+        receiverType = null
+        if let syntax: TypeSyntax = receiver {
+            receiverType = GetTypeInfo(syntax).Type as NamedTypeSymbol
+            if receiverType is NamedTypeSymbol { TypeKind: not TypeKind.Error } {
+                return true
+            }
+        }
+
+        if GetTypeInfo(receiver).Type is NamedTypeSymbol { TypeKind: not TypeKind.Error } expressionType {
+            receiverType = expressionType
+            return true
+        }
+
+        receiverType = GetSymbolInfo(receiver).Symbol match {
+            NamedTypeSymbol named => named
+            LocalSymbol { Type: NamedTypeSymbol localType } => localType
+            ParameterSymbol { Type: NamedTypeSymbol parameterType } => parameterType
+            PropertySymbol { Type: NamedTypeSymbol propertyType } => propertyType
+            FieldSymbol { Type: NamedTypeSymbol fieldType } => fieldType
+            _ => null
+        }
+        if receiverType is NamedTypeSymbol { TypeKind: not TypeKind.Error } {
+            return true
+        }
+
+        receiverType = TryGetCachedBoundNode(receiver) match {
+            BoundTypeExpression { Type: NamedTypeSymbol boundType } => boundType
+            BoundObjectCreationExpression { Type: NamedTypeSymbol createdType } => createdType
+            _ => receiverType
+        }
+        return receiverType is NamedTypeSymbol { TypeKind: not TypeKind.Error }
+    }
+
+    private func GetAvailableMemberAccessTypeInfo(memberAccess: MemberAccessExpressionSyntax) -> TypeInfo? {
+        if !TryGetAvailableTypeInfo(memberAccess.Expression, out let receiverInfo) {
+            return null
+        }
+
+        let receiverType = receiverInfo.Type ?? receiverInfo.ConvertedType
+        let receiver: NamedTypeSymbol = receiverType?.GetNonNullableType() else {
+            return null
+        }
+        if receiver.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let name = memberAccess.Name.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+
+        var member = TryGetAvailableInstanceValueMember(receiver, name)
+        var memberType = GetTypeFromSymbol(member)
+        if memberType is not TypeSymbol { TypeKind: not TypeKind.Error } &&
+            TryEnsureSourceTypeValueMemberSignatureDeclared(receiver, name, out _, out let values) {
+            member = values.FirstOrDefault()
+            memberType = GetTypeFromSymbol(member)
+        }
+
+        if memberType is not TypeSymbol { TypeKind: not TypeKind.Error } &&
+            TryEnsureSourceTypeMemberSignaturesDeclared(receiver, out let ensuredReceiver) {
+            member = TryGetAvailableInstanceValueMember(ensuredReceiver, name)
+            memberType = GetTypeFromSymbol(member)
+        }
+
+        let resolved: TypeSymbol = memberType else {
+            return null
+        }
+        if resolved.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let info = AvailableIdentity(resolved)
+        if let symbol: Symbol = member {
+            StoreSymbolMapping(memberAccess, SymbolInfo(symbol))
+        }
+        return info
+    }
+
+    private static func TryGetAvailableInstanceValueMember(receiverType: NamedTypeSymbol, memberName: string) -> Symbol? {
+        for member in GetMemberCandidates(receiverType, memberName) {
+            if member.CanBeReferencedByName && member is FieldSymbol or PropertySymbol or EventSymbol {
+                return member
+            }
+        }
+
+        return null
+    }
+
+    private static func GetMemberCandidates(receiverType: NamedTypeSymbol, memberName: string) -> ImmutableArray<Symbol> =>
+        if let source: SourceNamedTypeSymbol = receiverType {
+            source.GetDeclaredMembersWithoutEnsuring(memberName)
+        } else {
+            receiverType.GetMembers(memberName)
+        }
+
+    private static func GetAvailableMethods(receiverType: NamedTypeSymbol, memberName: string) -> ImmutableArray<MethodSymbol> {
+        var methods: ImmutableArray<MethodSymbol>.Builder? = null
+        for member in GetMemberCandidates(receiverType, memberName) {
+            if let method: MethodSymbol = member {
+                if method.CanBeReferencedByName {
+                    methods ??= ImmutableArray.CreateBuilder<MethodSymbol>()
+                    methods?.Add(method)
+                }
+            }
+        }
+
+        return methods?.ToImmutable() ?? ImmutableArray<MethodSymbol>.Empty
+    }
+
+    private func GetAvailableMethodMembers(receiverType: NamedTypeSymbol, memberName: string) -> ImmutableArray<MethodSymbol> {
+        let methods = GetAvailableMethods(receiverType, memberName)
+        if !methods.IsDefaultOrEmpty {
+            return methods
+        }
+
+        if TryEnsureSourceTypeMethodSignaturesDeclared(receiverType, memberName, out _, out let declared) {
+            return declared
+        }
+
+        return if TryEnsureSourceTypeMemberSignaturesDeclared(receiverType, out let ensuredReceiver) {
+            GetAvailableMethods(ensuredReceiver, memberName)
+        } else {
+            ImmutableArray<MethodSymbol>.Empty
+        }
+    }
+}

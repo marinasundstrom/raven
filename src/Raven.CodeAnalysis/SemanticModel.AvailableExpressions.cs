@@ -116,7 +116,7 @@ public partial class SemanticModel
 
     private TypeInfo? GetAvailableReferenceType(ExpressionSyntax expression)
     {
-        if (expression is MemberAccessExpressionSyntax member && TryGetAvailableMemberAccessTypeInfo(member, out var info))
+        if (expression is MemberAccessExpressionSyntax member && GetAvailableMemberAccessTypeInfo(member) is { } info)
             return info;
 
         if (expression is InvocationExpressionSyntax invocation && GetAvailableInvocationType(invocation) is { } inferred)

@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetAvailableVisibleLocalType(identifier: IdentifierNameSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        let position = identifier.Span.Start
+        for scopeNode in EnumerateVisibleValueScopes(identifier) {
+            let symbols = GetVisibleValueDeclarations(scopeNode)
+            for candidate in symbols {
+                if !string.Equals(candidate.Name, name, StringComparison.Ordinal) || candidate.Start > position {
+                    continue
+                }
+                let declarator: VariableDeclaratorSyntax = candidate.DeclarationNode else {
+                    continue
+                }
+
+                if TryBindLocalDeclarationForStableLocalSymbol(declarator, out let local,
+                    allowErrorType: false, allowInitializerBinding: true, allowBindingFallback: false,
+                    allowBoundInitializerBindingWithoutFallback: true) &&
+                    local is LocalSymbol { Type: TypeSymbol { TypeKind: not TypeKind.Error } localType } symbol {
+                    type = localType
+                    StoreSymbolInfo(identifier, symbol)
+                    return true
+                }
+
+                if declarator.Initializer is not null &&
+                    TryBindLocalDeclarationForStableLocalSymbol(declarator, out let rebound,
+                        allowErrorType: false, allowInitializerBinding: true, allowBindingFallback: true) &&
+                    rebound is LocalSymbol { Type: TypeSymbol { TypeKind: not TypeKind.Error } reboundType } reboundSymbol {
+                    type = reboundType
+                    StoreSymbolInfo(identifier, reboundSymbol)
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private func TryGetEnclosingParameterTypeFromSyntax(identifier: IdentifierNameSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?, allowCandidateLookup: bool = true) -> bool {
+        type = null
+        let name = identifier.Identifier.ValueText
+        for ancestor in identifier.Ancestors() {
+            if let simple: SimpleFunctionExpressionSyntax = ancestor {
+                let single = simple.Parameter
+                if string.Equals(single.Identifier.ValueText, name, StringComparison.Ordinal) &&
+                    TryGetAvailableParameterType(single, out type, allowCandidateLookup) {
+                    return true
+                }
+                continue
+            }
+
+            let list: ParameterListSyntax = ancestor match {
+                BaseMethodDeclarationSyntax method => method.ParameterList
+                FunctionStatementSyntax function => function.ParameterList
+                MacroDeclarationSyntax macro => macro.ParameterList
+                ParenthesizedFunctionExpressionSyntax lambda => lambda.ParameterList
+                _ => continue
+            }
+            for parameter in list.Parameters {
+                if string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal) &&
+                    TryGetAvailableParameterType(parameter, out type, allowCandidateLookup) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private func TryGetAvailableParameterType(parameter: ParameterSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?, allowCandidateLookup: bool = true) -> bool {
+        type = null
+        if !parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any() &&
+            TryResolveParameterSymbolFast(parameter, out let symbol) &&
+            symbol?.Type is TypeSymbol { TypeKind: not TypeKind.Error } symbolType {
+            type = symbolType
+            return true
+        }
+
+        if TryResolveFunctionExpressionParameterSymbolFast(parameter, out let functionSymbol, allowCandidateLookup) &&
+            functionSymbol?.Type is TypeSymbol { TypeKind: not TypeKind.Error } functionType {
+            type = functionType
+            return true
+        }
+
+        if parameter.TypeAnnotation?.Type is TypeSyntax typeSyntax &&
+            TryGetAvailableFunctionParameterType(typeSyntax, out let resolved) &&
+            resolved is TypeSymbol { TypeKind: not TypeKind.Error } syntaxType {
+            type = syntaxType
+            return true
+        }
+
+        return false
+    }
+}

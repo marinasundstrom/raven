@@ -1808,53 +1808,6 @@ public partial class SemanticModel : MacroLoweringServices
         return true;
     }
 
-    private bool TryGetWithReceiverType(ExpressionSyntax receiver, out NamedTypeSymbol? receiverType)
-    {
-        receiverType = null;
-
-        if (receiver is TypeSyntax typeSyntax)
-        {
-            receiverType = GetTypeInfo(typeSyntax).Type as NamedTypeSymbol;
-            if (receiverType is not null && receiverType.TypeKind != TypeKind.Error)
-                return true;
-        }
-
-        if (GetTypeInfo(receiver).Type is NamedTypeSymbol expressionType &&
-            expressionType.TypeKind != TypeKind.Error)
-        {
-            receiverType = expressionType;
-            return true;
-        }
-
-        var symbol = GetSymbolInfo(receiver).Symbol;
-        receiverType = symbol switch
-        {
-            NamedTypeSymbol namedType => namedType,
-            LocalSymbol { Type: NamedTypeSymbol localType } => localType,
-            ParameterSymbol { Type: NamedTypeSymbol parameterType } => parameterType,
-            PropertySymbol { Type: NamedTypeSymbol propertyType } => propertyType,
-            FieldSymbol { Type: NamedTypeSymbol fieldType } => fieldType,
-            _ => null
-        };
-
-        if (receiverType is not null && receiverType.TypeKind != TypeKind.Error)
-            return true;
-
-        if (TryGetCachedBoundNode(receiver) is BoundTypeExpression { Type: NamedTypeSymbol boundType })
-        {
-            receiverType = boundType;
-            return receiverType.TypeKind != TypeKind.Error;
-        }
-
-        if (TryGetCachedBoundNode(receiver) is BoundObjectCreationExpression { Type: NamedTypeSymbol createdType })
-        {
-            receiverType = createdType;
-            return receiverType.TypeKind != TypeKind.Error;
-        }
-
-        return false;
-    }
-
     public bool TryGetSymbolInfo(SyntaxNode node, out SymbolInfo info, CancellationToken cancellationToken = default)
     {
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
@@ -4808,143 +4761,6 @@ public partial class SemanticModel : MacroLoweringServices
     /// Tries to retrieve type information from semantic state that is already available.
     /// This method does not bind cold bodies, create operations, or run diagnostics.
     /// </summary>
-    private bool TryGetAvailableVisibleLocalType(
-        IdentifierNameSyntax identifier,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? type)
-    {
-        type = null;
-
-        var name = identifier.Identifier.ValueText;
-        if (string.IsNullOrEmpty(name))
-            return false;
-
-        var position = identifier.Span.Start;
-        foreach (var scopeNode in EnumerateVisibleValueScopes(identifier))
-        {
-            var symbols = GetVisibleValueDeclarations(scopeNode);
-
-            for (var i = 0; i < symbols.Length; i++)
-            {
-                var candidate = symbols[i];
-                if (!string.Equals(candidate.Name, name, StringComparison.Ordinal) ||
-                    candidate.Start > position ||
-                    candidate.DeclarationNode is not VariableDeclaratorSyntax variableDeclarator)
-                {
-                    continue;
-                }
-
-                if (TryBindLocalDeclarationForStableLocalSymbol(
-                        variableDeclarator,
-                        out var localSymbol,
-                        allowErrorType: false,
-                        allowInitializerBinding: true,
-                        allowBindingFallback: false,
-                        allowBoundInitializerBindingWithoutFallback: true) &&
-                    localSymbol.Type is { TypeKind: not TypeKind.Error } localType)
-                {
-                    type = localType;
-                    StoreSymbolInfo(identifier, localSymbol);
-                    return true;
-                }
-
-                if (variableDeclarator.Initializer is not null &&
-                    TryBindLocalDeclarationForStableLocalSymbol(
-                        variableDeclarator,
-                        out localSymbol,
-                        allowErrorType: false,
-                        allowInitializerBinding: true,
-                        allowBindingFallback: true) &&
-                    localSymbol.Type is { TypeKind: not TypeKind.Error } reboundLocalType)
-                {
-                    type = reboundLocalType;
-                    StoreSymbolInfo(identifier, localSymbol);
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private bool TryGetAvailableMemberAccessTypeInfo(
-        MemberAccessExpressionSyntax memberAccess,
-        out TypeInfo typeInfo)
-    {
-        typeInfo = new TypeInfo(null, null);
-
-        if (!TryGetAvailableTypeInfo(memberAccess.Expression, out var receiverTypeInfo))
-            return false;
-
-        var receiverType = receiverTypeInfo.Type ?? receiverTypeInfo.ConvertedType;
-        if (receiverType?.GetNonNullableType() is not NamedTypeSymbol namedReceiver ||
-            namedReceiver.TypeKind == TypeKind.Error)
-        {
-            return false;
-        }
-
-        var memberName = memberAccess.Name.Identifier.ValueText;
-        if (string.IsNullOrEmpty(memberName))
-            return false;
-
-        var lookupReceiver = namedReceiver;
-        var member = TryGetAvailableInstanceValueMember(lookupReceiver, memberName);
-        var memberType = GetTypeFromSymbol(member);
-        if ((member is null || memberType is null || memberType.TypeKind == TypeKind.Error) &&
-            TryEnsureSourceTypeValueMemberSignatureDeclared(namedReceiver, memberName, out var ensuredValueReceiverType, out var valueMembers))
-        {
-            lookupReceiver = ensuredValueReceiverType;
-            member = valueMembers.FirstOrDefault();
-            memberType = GetTypeFromSymbol(member);
-        }
-
-        if ((member is null || memberType is null || memberType.TypeKind == TypeKind.Error) &&
-            TryEnsureSourceTypeMemberSignaturesDeclared(namedReceiver, out var ensuredReceiverType))
-        {
-            lookupReceiver = ensuredReceiverType;
-            member = TryGetAvailableInstanceValueMember(lookupReceiver, memberName);
-            memberType = GetTypeFromSymbol(member);
-        }
-
-        if (memberType is null || memberType.TypeKind == TypeKind.Error)
-            return false;
-
-        typeInfo = new TypeInfo(memberType, memberType, ComputeConversion(memberType, memberType));
-        if (member is not null)
-            StoreSymbolMapping(memberAccess, new SymbolInfo(member));
-
-        return true;
-    }
-
-    private static Symbol? TryGetAvailableInstanceValueMember(NamedTypeSymbol receiverType, string memberName)
-        => GetAvailableMembers(receiverType, memberName)
-            .FirstOrDefault(static symbol =>
-                symbol is FieldSymbol or PropertySymbol or EventSymbol);
-
-    private static ImmutableArray<Symbol> GetAvailableMembers(NamedTypeSymbol receiverType, string memberName)
-        => (receiverType is SourceNamedTypeSymbol sourceType
-            ? sourceType.GetDeclaredMembersWithoutEnsuring(memberName)
-            : receiverType.GetMembers(memberName))
-            .Where(static member => member.CanBeReferencedByName)
-            .ToImmutableArray();
-
-    private ImmutableArray<MethodSymbol> GetAvailableMethodMembers(NamedTypeSymbol receiverType, string memberName)
-    {
-        var methods = GetAvailableMembers(receiverType, memberName)
-            .OfType<MethodSymbol>()
-            .ToImmutableArray();
-        if (!methods.IsDefaultOrEmpty)
-            return methods;
-
-        if (TryEnsureSourceTypeMethodSignaturesDeclared(receiverType, memberName, out _, out methods))
-            return methods;
-
-        return TryEnsureSourceTypeMemberSignaturesDeclared(receiverType, out var ensuredReceiverType)
-            ? GetAvailableMembers(ensuredReceiverType, memberName)
-                .OfType<MethodSymbol>()
-                .ToImmutableArray()
-            : ImmutableArray<MethodSymbol>.Empty;
-    }
-
     internal bool TryEnsureSourceTypeMemberSignatureDeclared(
         NamedTypeSymbol receiverType,
         string memberName,
@@ -5026,9 +4842,7 @@ public partial class SemanticModel : MacroLoweringServices
             if (declaringModel.Compilation.TryGetDeclaredTypeSymbol(declaration, out var declaredType))
                 ensuredReceiverType = ReconstructSourceReceiverType(receiverType, declaredType);
 
-            methods = GetAvailableMembers(ensuredReceiverType, memberName)
-                .OfType<MethodSymbol>()
-                .ToImmutableArray();
+            methods = GetAvailableMethods(ensuredReceiverType, memberName);
             if (!methods.IsDefaultOrEmpty)
                 return true;
 
@@ -5065,7 +4879,9 @@ public partial class SemanticModel : MacroLoweringServices
             {
                 var enumModel = GetDeclaringSemanticModel(sourceType, enumDeclaration.SyntaxTree);
                 enumModel.EnsureMemberSignaturesDeclared();
-                members = GetAvailableMembers(sourceType, memberName).OfType<FieldSymbol>().Cast<Symbol>().ToImmutableArray();
+                members = GetMemberCandidates(sourceType, memberName)
+                    .Where(static member => member.CanBeReferencedByName && member is FieldSymbol)
+                    .ToImmutableArray();
                 if (!members.IsDefaultOrEmpty)
                     return true;
                 continue;
@@ -5141,8 +4957,8 @@ public partial class SemanticModel : MacroLoweringServices
             if (declaringModel.Compilation.TryGetDeclaredTypeSymbol(declaration, out var declaredType))
                 ensuredReceiverType = ReconstructSourceReceiverType(receiverType, declaredType);
 
-            members = GetAvailableMembers(ensuredReceiverType, memberName)
-                .Where(static symbol => symbol is FieldSymbol or PropertySymbol or EventSymbol)
+            members = GetMemberCandidates(ensuredReceiverType, memberName)
+                .Where(static symbol => symbol.CanBeReferencedByName && symbol is FieldSymbol or PropertySymbol or EventSymbol)
                 .ToImmutableArray();
             if (!members.IsDefaultOrEmpty)
                 return true;
@@ -5265,74 +5081,6 @@ public partial class SemanticModel : MacroLoweringServices
         }
 
         return returnType;
-    }
-
-    private bool TryGetEnclosingParameterTypeFromSyntax(
-        IdentifierNameSyntax identifier,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? type,
-        bool allowCandidateLookup = true)
-    {
-        type = null;
-        var name = identifier.Identifier.ValueText;
-
-        foreach (var ancestor in identifier.Ancestors())
-        {
-            IEnumerable<ParameterSyntax> parameters = ancestor switch
-            {
-                BaseMethodDeclarationSyntax { ParameterList: { } parameterList } => parameterList.Parameters,
-                FunctionStatementSyntax { ParameterList: { } parameterList } => parameterList.Parameters,
-                MacroDeclarationSyntax { ParameterList: { } parameterList } => parameterList.Parameters,
-                SimpleFunctionExpressionSyntax { Parameter: { } parameter } => [parameter],
-                ParenthesizedFunctionExpressionSyntax { ParameterList: { } parameterList } => parameterList.Parameters,
-                _ => Enumerable.Empty<ParameterSyntax>()
-            };
-
-            foreach (var parameter in parameters)
-            {
-                if (!string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (TryGetAvailableParameterType(parameter, out type, allowCandidateLookup) && type is not null)
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private bool TryGetAvailableParameterType(
-        ParameterSyntax parameter,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? type,
-        bool allowCandidateLookup = true)
-    {
-        type = null;
-
-        if (!parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any() &&
-            TryResolveParameterSymbolFast(parameter, out var parameterSymbol) &&
-            parameterSymbol?.Type is { TypeKind: not TypeKind.Error } symbolType)
-        {
-            type = symbolType;
-            return true;
-        }
-
-        if (TryResolveFunctionExpressionParameterSymbolFast(parameter, out var functionParameterSymbol, allowCandidateLookup) &&
-            functionParameterSymbol?.Type is { TypeKind: not TypeKind.Error } functionParameterType)
-        {
-            type = functionParameterType;
-            return true;
-        }
-
-        if (parameter.TypeAnnotation?.Type is { } typeSyntax &&
-            TryGetAvailableFunctionParameterType(typeSyntax, out var syntaxType) &&
-            syntaxType.TypeKind != TypeKind.Error)
-        {
-            type = syntaxType;
-            return true;
-        }
-
-        return false;
     }
 
     private bool TryGetBestAvailableInvocationReturnType(

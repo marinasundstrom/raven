@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port local, parameter and member type lookup (2026-12-26)
+
+Both compilers now scan visible declarations and enclosing parameter lists
+without creating a collection for a single lambda parameter. Value member
+lookup stops at the first referenceable field, property or event. Method
+lookup filters candidates in one pass and allocates its builder only when
+it finds a method. The with-expression fallback reads the bound node once.
+Two new cases verify the cached property type through a constructed generic
+parameter and through a local copy.
+
+On .NET 11, 479 focused tests and 7,499 parity cases matched by name across
+the C# and hybrid runs. The verified Raven assembly combined expression
+and carrier queries with the new lookup methods. The host retained source
+signature declaration, local binding and cache storage. Two neoCLR
+imported-factory compiler cases ran on .NET. Native neoCLR was not exercised.
+
 ## Port available expression type queries and operator resolution (2026-12-26)
 
 Both sources check cached type information before syntax, cached bound

@@ -10,6 +10,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("input")]
+    [InlineData("copy")]
+    public void AvailableMemberType_UsesConstructedReceiverAndCachesItsProperty(string receiver)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            record class Box<T>(val Value: T)
+            class Reader {
+                func Read(input: Box<int>) -> int {
+                    let copy: Box<int> = input
+                    return {{receiver}}.Value
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var access = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single();
+
+        Assert.True(model.TryGetAvailableTypeInfo(access, out var info));
+        Assert.Equal(SpecialType.System_Int32, info.Type?.SpecialType);
+        Assert.True(model.TryGetCachedSymbolInfo(access, out var cached));
+        var property = Assert.IsAssignableFrom<PropertySymbol>(cached.Symbol);
+        Assert.Equal("Value", property.Name);
+        Assert.Equal(SpecialType.System_Int32, property.Type.SpecialType);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("1")]
     [InlineData("1 + 2")]
     public void AvailableExpressionType_PreservesNumericConversionAcrossRepeatedQueries(string expression)
