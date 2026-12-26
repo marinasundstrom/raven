@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile .NET interpolation handlers with the closed bound hierarchy (2026-12-26)
+
+Integrated the handler work from main (9cc091b06) via the port-specific
+adaptation edcadab9d. The split overload services forward parameter ref
+kinds for handler applicability. A capture without a handler still requires
+an ordinary by-value parameter.
+
+The first merged parity run caught an extra subclass of BoundBlockExpression.
+Keep the block final in both sources. The C# binder associates a forwarded
+receiver with its argument using a weak key while assembling the invocation.
+This avoids adding storage to every block or keeping speculative arguments
+alive. Preserve the existing closed hierarchy test when porting this binder.
+
+After rebuilding, identical sets of 302 focused and 7,520 parity tests passed
+on .NET 11 with C# and the verified Raven semantic-model hybrid. The hybrid
+uses the C# handler binder and emitter. No native neoCLR execution was run.
+
 ## Port cached and available symbol queries (2026-12-26)
 
 Ported TryGetSymbolInfo, cached symbol recovery and available lookup for

@@ -6,6 +6,10 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class DotNetRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    internal override func IsInterpolationHandler(type: TypeSymbol?) -> bool => (if type is RefTypeSymbol reference { reference.ElementType } else { type }) is NamedTypeSymbol named &&
+        named.GetAttributes().Any(attribute => attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
+            "System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute")
+
     protected override val ArraySliceMethodName: string => "GetSubArray"
 
     // Controlled callers still use the historical probe-core trigger without

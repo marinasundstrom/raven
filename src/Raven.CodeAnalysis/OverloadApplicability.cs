@@ -104,7 +104,7 @@ internal static class OverloadApplicability
 
             // Captures are expression conversions. An arbitrary string has no such conversion.
             if (mapped.Value.DirectInterpolation is not null && mapped.Value.RefKind == RefKind.None &&
-                parameters[parameterIndex].RefKind == RefKind.None && services.IsInterpolationCapture(parameters[parameterIndex].Type))
+                services.IsInterpolationCapture(parameters[parameterIndex].Type, parameters[parameterIndex].RefKind))
                 continue;
 
             if (!services.TryEvaluateArgument(parameters[parameterIndex], mapped.Value.Expression, mapped.Value.RefKind, ref score))

@@ -188,7 +188,7 @@ public sealed class OverloadApplicabilityContractTests
     private sealed class Services : OverloadApplicabilityServices
     {
         internal TypeSymbol? CaptureType { get; init; }
-        public bool IsInterpolationCapture(TypeSymbol? type) => type is not null && ReferenceEquals(type, CaptureType);
+        public bool IsInterpolationCapture(TypeSymbol? type, RefKind refKind) => refKind == RefKind.None && type is not null && ReferenceEquals(type, CaptureType);
 
         public bool NormalConversion { get; init; }
         public bool Reject { get; init; }

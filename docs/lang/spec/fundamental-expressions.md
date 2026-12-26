@@ -242,6 +242,27 @@ let msg = "Name: ${name}, Age: ${age}"
 Console.WriteLine(msg)
 ```
 
+On .NET, a direct interpolation with holes prefers a parameter marked through
+its type with `System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute`
+over an otherwise equally good `string` overload. A stored string or plain
+literal continues to select `string`. Recompiling a caller after adding a
+handler overload can therefore change which method runs.
+
+Raven constructs the handler with the UTF-16 literal length and hole count.
+`InterpolatedStringHandlerArgumentAttribute` can forward earlier by-value
+parameters and the reference-type instance receiver (the empty name). A
+constructor ending in `out bool` can disable all appends. When enabled,
+`AppendLiteral` receives decoded text and `AppendFormatted` receives each
+hole's value, with named `alignment` and `format` arguments when present.
+An append returning false skips subsequent parts. In either case the receiving
+method still runs with the constructed handler. See the [.NET handler
+pattern](https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/performance/interpolated-string-handler).
+
+A handler controls evaluation at the call site. The .NET `FormattableString`
+contract instead stores a composite format and evaluated arguments for later
+rendering. Raven's handler conversion does not yet provide a conversion to
+`FormattableString`.
+
 On neoCLR, an interpolation with holes can also bind to the core library's
 `System.Text.InterpolatedText` parameter. When applicable overloads are
 otherwise equally good, this expression prefers the capture parameter over a
