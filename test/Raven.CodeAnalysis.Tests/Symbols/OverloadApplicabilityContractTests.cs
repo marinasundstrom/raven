@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Syntax;
+
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 namespace Raven.CodeAnalysis.Tests.Symbols;
@@ -7,6 +9,25 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class OverloadApplicabilityContractTests
 {
+    [Theory]
+    [InlineData("\"value: ${value}\"", true)]
+    [InlineData("((\"${value}\"))", true)]
+    [InlineData("\"plain\"", false)]
+    [InlineData("stored", false)]
+    public void CaptureConversionRequiresADirectInterpolationWithHoles(string source, bool expected)
+    {
+        var syntax = SyntaxTree.ParseText($"Log({source})").GetRoot().DescendantNodes().OfType<ArgumentSyntax>().Single();
+        var parameter = P("text");
+        Set(parameter, "get_RefKind", RefKind.None);
+        var services = new Services { CaptureType = parameter.Type, Reject = true };
+        var argument = Arg() with { Syntax = syntax };
+
+        Assert.Equal(expected, Match([parameter], [argument], services, out _, out _));
+        Assert.False(Match([parameter], [argument with { RefKind = RefKind.Ref }], services, out _, out _));
+        Set(parameter, "get_RefKind", RefKind.Ref);
+        Assert.False(Match([parameter], [argument], services, out _, out _));
+    }
+
     [Fact]
     public void EmptyCandidateIsApplicableWithoutEvaluation()
     {
@@ -166,7 +187,8 @@ public sealed class OverloadApplicabilityContractTests
 
     private sealed class Services : OverloadApplicabilityServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => false;
+        internal TypeSymbol? CaptureType { get; init; }
+        public bool IsInterpolationCapture(TypeSymbol? type) => type is not null && ReferenceEquals(type, CaptureType);
 
         public bool NormalConversion { get; init; }
         public bool Reject { get; init; }

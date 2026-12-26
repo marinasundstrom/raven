@@ -572,6 +572,12 @@ a follow-up phase after the compiler port is complete (author direction,
 while retaining the C# parity suite; keep this bounded and secondary to compiler
 porting. Avoid combining compiler sources and tests into a monolithic project.
 
+Rebuild the parity test project whenever a linked test or a compiler
+interface implemented by its test doubles changes. The main test project
+and the parity project compile separate copies of linked tests. Replacing
+only the compiler assembly can leave stale implementations in the parity
+assembly and cause a `TypeLoadException` before an assertion runs.
+
 Use the same build configuration and conditional symbols for both compilers.
 When a parity harness parses Raven sources directly, pass the relevant project
 `DefineConstants` through `ParseOptions.WithPreprocessorSymbols` on each tree.

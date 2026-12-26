@@ -12,13 +12,19 @@ internal readonly record struct BoundArgument(
     val DirectInterpolation: InterpolatedStringExpressionSyntax? => GetDirectInterpolation(Syntax)
 
     internal static func GetDirectInterpolation(syntax: SyntaxNode?) -> InterpolatedStringExpressionSyntax? {
-        var expression: ExpressionSyntax? = if syntax is ArgumentSyntax argument { argument.Expression } else { syntax as ExpressionSyntax }
+        var expression: ExpressionSyntax? = if syntax is ArgumentSyntax argument {
+            argument.Expression
+        } else {
+            syntax as ExpressionSyntax
+        }
         while expression is ParenthesizedExpressionSyntax grouped {
             expression = grouped.Expression
         }
         if expression is InterpolatedStringExpressionSyntax interpolation {
             for part in interpolation.Contents {
-                if part is InterpolationSyntax { return interpolation }
+                if part is InterpolationSyntax {
+                    return interpolation
+                }
             }
         }
         return null

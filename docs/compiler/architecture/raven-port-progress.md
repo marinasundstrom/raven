@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile guarded interpolation and verify overload selection (2026-12-26)
+
+Integrated main cb2c51c14 through the port's split overload services
+from 4e2191f45, retaining the explicit Object provider check. Both
+BoundArgument implementations now scan interpolation parts directly.
+Shared tests cover parenthesized arguments, literals, stored strings,
+by-reference restrictions and both overload comparison orders.
+
+On .NET 11 the C# and hybrid runs matched 181 focused tests and 7,520
+parity tests by name after rebuilding the linked test assembly. Verified
+Raven IL handled direct interpolation detection, applicability, specificity
+and the three capture methods. The C# host supplied the call-site binder.
+The tests did not execute native neoCLR guard branches.
+
 ## Port expression, type syntax and constant queries (2026-12-26)
 
 Both sources preserve the bound conversion while resolving the contextual

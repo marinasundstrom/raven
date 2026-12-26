@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +10,25 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class OverloadSpecificityContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DirectInterpolationPrefersCaptureOnlyWhenTheTargetSupportsIt(bool enabled)
+    {
+        var text = Type("String");
+        Set(text, "get_SpecialType", SpecialType.System_String);
+        var capture = Type("InterpolatedText");
+        var services = new Services { CaptureType = enabled ? capture : null };
+        services.StandardConversions.Add((text, text));
+        var syntax = SyntaxTree.ParseText("Log(\"${value}\")").GetRoot().DescendantNodes().OfType<ArgumentSyntax>().Single();
+        var argument = Arg(text) with { Syntax = syntax.Expression };
+        var captureMethod = Method(P(capture));
+        var textMethod = Method(P(text));
+
+        Assert.Equal(enabled, Better(captureMethod, textMethod, [argument], services));
+        Assert.Equal(!enabled, Better(textMethod, captureMethod, [argument], services));
+    }
+
     [Fact]
     public void EquivalentSignaturesDoNotInventAWinner()
     {
@@ -362,7 +382,8 @@ public sealed class OverloadSpecificityContractTests
 
     private sealed class Services : OverloadSpecificityServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => false;
+        internal TypeSymbol? CaptureType { get; init; }
+        public bool IsInterpolationCapture(TypeSymbol? type) => type is not null && ReferenceEquals(type, CaptureType);
 
         internal HashSet<MethodSymbol> Extensions { get; } = new();
         internal HashSet<(TypeSymbol, TypeSymbol)> Conversions { get; } = new();

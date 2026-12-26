@@ -1,4 +1,3 @@
-using System.Linq;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
@@ -17,8 +16,16 @@ internal readonly record struct BoundArgument(
         var expression = syntax is ArgumentSyntax argument ? argument.Expression : syntax as ExpressionSyntax;
         while (expression is ParenthesizedExpressionSyntax parenthesized)
             expression = parenthesized.Expression;
-        return expression is InterpolatedStringExpressionSyntax interpolation &&
-            interpolation.Contents.Any(part => part is InterpolationSyntax) ? interpolation : null;
+        if (expression is InterpolatedStringExpressionSyntax interpolation)
+        {
+            foreach (var part in interpolation.Contents)
+            {
+                if (part is InterpolationSyntax)
+                    return interpolation;
+            }
+        }
+
+        return null;
     }
 
     public TypeSymbol? Type => Expression.Type;
