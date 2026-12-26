@@ -23607,7 +23607,7 @@ A future native lowering can consume the same parts directly.
 
 ## Captured interpolations for neoCLR structured logging (development)
 
-With the selected neoCLR object assembly's `System.Text.InterpolatedText` as
+With the selected neoCLR object assembly's `System.Text.FormattableText` as
 the expected type, Raven lowers a source interpolation to ordinary calls to
 `Begin`, builder append methods and `Finish`. A builder captures literal
 segments, values, simple identifier names, format strings and constant
@@ -23619,7 +23619,7 @@ library owns rendering and logging dispatch. The .NET target keeps its
 existing string behavior. The neoCLR structured logging sample exercises
 capture, deferred display and composition.
 
-Direct interpolations containing holes are applicable to a by-value InterpolatedText
+Direct interpolations containing holes are applicable to a by-value FormattableText
 parameter during overload resolution. Between otherwise equally good string and
 capture parameters they favor capture. The selected parameter controls binding.
 A literal or stored string selects string. No general string-to-capture conversion
