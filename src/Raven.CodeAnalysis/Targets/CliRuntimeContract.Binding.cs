@@ -16,6 +16,19 @@ internal abstract partial class CliRuntimeContract
 
     // Language availability is separate from runtime representation. Defaults
     // preserve .NET; concrete targets opt into exclusive language capabilities.
+    internal virtual bool SupportsRuntimeAsync(RuntimeContractServices compilation)
+    {
+        var objectType = compilation.GetSpecialType(SpecialType.System_Object);
+        if (objectType.TypeKind == TypeKind.Error)
+            return false;
+
+        var helpers = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers");
+        return helpers is { TypeKind: TypeKind.Class, IsStatic: true } &&
+            SymbolEqualityComparer.Default.Equals(objectType.ContainingAssembly, helpers.ContainingAssembly) &&
+            helpers.GetMembers("HandleAsyncEntryPoint").OfType<MethodSymbol>()
+                .Any(static method => method.IsStatic && method.Arity == 0 && method.Parameters.Length == 1);
+    }
+
     internal virtual bool SupportsCovariantMethodReturns(RuntimeContractServices compilation)
         => compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeFeature")?
             .GetMembers("CovariantReturnsOfClasses").Any() == true &&

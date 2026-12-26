@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    internal func GetMethodReferenceDelegate(methodSymbol: MethodSymbol) -> NamedTypeSymbol =>
+        GetMethodReferenceDelegate(self, methodSymbol)
+
+    internal func CreateAsyncStateMachine(method: MethodSymbol, selfType: TypeSymbol? = null) -> SynthesizedAsyncStateMachineTypeSymbol =>
+        CreateAsyncStateMachine(self, method, selfType)
+
+    internal func CreateIteratorStateMachine(method: MethodSymbol, iteratorKind: IteratorMethodKind,
+        elementType: TypeSymbol, selfType: TypeSymbol? = null) -> SynthesizedIteratorTypeSymbol =>
+        CreateIteratorStateMachine(self, method, iteratorKind, elementType, selfType)
+}

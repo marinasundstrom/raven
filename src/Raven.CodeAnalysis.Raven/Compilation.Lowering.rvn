@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation : LoweringContext {
+    val LoweringTrace: ILoweringTraceSink? => Options.LoweringTrace
+
+    val LoweringContext.Operators: BinaryOperatorServices => self
+
+    val LoweringContext.HasIterationContract: bool => Options.RuntimeIterationContract is not null
+
+    val LoweringContext.HasPropagationContract: bool => Options.RuntimePropagationContract is not null
+
+    func LoweringContext.GetLockMethods() -> LockMethods? => GetLockMethods()
+
+    val LoweringContext.MatchFailureType: NamedTypeSymbol? => GetTypeByMetadataName("System.InvalidOperationException")
+
+    val LoweringContext.ExpressionFactoryType: NamedTypeSymbol? => GetTypeByMetadataName("System.Linq.Expressions.Expression")
+
+    val LoweringContext.ExpressionParameterType: NamedTypeSymbol? => GetTypeByMetadataName("System.Linq.Expressions.ParameterExpression")
+}

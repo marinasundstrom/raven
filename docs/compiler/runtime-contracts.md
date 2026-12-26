@@ -7803,6 +7803,21 @@ execution on both runtimes. Both compiler sources provide the
 compilation adapter. The bootstrap host still supplies the concrete C# generator.
 
 
+## Runtime async selection and lowering
+
+When `UseRuntimeAsync` is enabled, the compilation asks the selected CLI
+contract whether its references support runtime async. The contract requires
+a resolved `System.Object` and a static `System.Runtime.CompilerServices.AsyncHelpers`
+class in the same assembly. The helper must declare a static, nongeneric
+`HandleAsyncEntryPoint` with one parameter. The first published result is
+shared by lowering and emission within that compilation. A disabled option
+skips the lookup.
+
+Both compiler sources expose async preparation, iterator rewriting, disposal,
+cancellation and state-machine construction through the lowering services.
+The CLI helper check is independent of the experimental neoCLR native
+runtime-async option. See [the native option](neoclr-cli-bridge.md#raven-runtime-async-language-poc-2026-10-11).
+
 ## Binder access to compilation and runtime services
 
 The C# and Raven compilation adapters implement `BinderRuntime`. Lookup uses

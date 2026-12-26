@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect lowering, async and iterator compilation services (2026-12-26)
+
+Ported the lowering context, async preparation callbacks, iterator rewriter
+factory, state-machine policy and synthesized type adapters. The CLI
+runtime contract checks the selected core for async support in both
+sources. The compilation retains the option gate and uses the result of
+atomic publication to avoid a second volatile read.
+
+The .NET 11 bootstrap and IL-verified hybrid matched by name on 402 async
+and iterator tests, 93 target and emission tests and 7,499 parity tests.
+Two new cases exercise the CLI helper requirements for .NET and neoCLR.
+The hybrid routed the capability check and compilation adapters through
+Raven. The host retained the state-machine caches, underlying lowering
+implementations and backend. Native neoCLR and standalone self-hosting
+remain unverified.
+
 ## Port binder runtime, indexed lookup and target adapters (2026-12-26)
 
 Connected the Raven compilation to binder and namespace lookup services,

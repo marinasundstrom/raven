@@ -370,6 +370,46 @@ public sealed class RuntimeTargetContractTests
         Assert.Contains("public empty non-void", contract.GetResolvedConfigurationError(services, null));
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetRuntimeAsyncRequiresCoreEntryPoint()
+        => CheckRuntimeAsync(new DotNetRuntimeContract(CompilationOptions.DotNet));
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrCliRuntimeAsyncRequiresCoreEntryPoint()
+        => CheckRuntimeAsync(new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR));
+
+    private static void CheckRuntimeAsync(CliRuntimeContract contract)
+    {
+        var services = new Services();
+        var root = Type("Object", SpecialType.System_Object);
+        services.SpecialTypes[SpecialType.System_Object] = root;
+        Assert.False(contract.SupportsRuntimeAsync(services));
+
+        var helpers = Type("AsyncHelpers");
+        services.Types["System.Runtime.CompilerServices.AsyncHelpers"] = helpers;
+        Set(helpers, "get_ContainingAssembly", root.ContainingAssembly);
+        var entry = Method("HandleAsyncEntryPoint", root, Parameter(root));
+        SetMembers(helpers, entry);
+        Set(helpers, "get_IsStatic", true);
+        Assert.False(contract.SupportsRuntimeAsync(services));
+
+        Set(entry, "get_IsStatic", true);
+        Assert.True(contract.SupportsRuntimeAsync(services));
+        Set(entry, "get_Arity", 1);
+        Assert.False(contract.SupportsRuntimeAsync(services));
+        Set(entry, "get_Arity", 0);
+        Set(entry, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        Assert.False(contract.SupportsRuntimeAsync(services));
+        Set(entry, "get_Parameters", ImmutableArray.Create(Parameter(root)));
+        Set(helpers, "get_IsStatic", false);
+        Assert.False(contract.SupportsRuntimeAsync(services));
+        Set(helpers, "get_IsStatic", true);
+        Set(helpers, "get_ContainingAssembly", Make<AssemblySymbol>(SymbolKind.Assembly, "Other"));
+        Assert.False(contract.SupportsRuntimeAsync(services));
+    }
+
     private static NamedTypeSymbol Type(string name, SpecialType special = SpecialType.None, TypeKind kind = TypeKind.Class)
     {
         var type = Named("Runtime", name);

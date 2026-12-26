@@ -129,28 +129,10 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
             if (cached >= 0)
                 return cached == 1;
 
-            var objectType = GetSpecialType(SpecialType.System_Object);
-            var asyncHelpers = GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers");
-            var supported = objectType.TypeKind is not TypeKind.Error &&
-                            asyncHelpers is { TypeKind: TypeKind.Class, IsStatic: true } &&
-                            SymbolEqualityComparer.Default.Equals(
-                                objectType.ContainingAssembly,
-                                asyncHelpers.ContainingAssembly) &&
-                            HasRuntimeAsyncEntryPointContract(asyncHelpers);
-
-            Interlocked.CompareExchange(ref _runtimeSupportsAsyncMethods, supported ? 1 : 0, -1);
-            return Volatile.Read(ref _runtimeSupportsAsyncMethods) == 1;
+            var supported = _target.RuntimeContract.SupportsRuntimeAsync(this);
+            var previous = Interlocked.CompareExchange(ref _runtimeSupportsAsyncMethods, supported ? 1 : 0, -1);
+            return previous == -1 ? supported : previous == 1;
         }
-    }
-
-    private static bool HasRuntimeAsyncEntryPointContract(NamedTypeSymbol asyncHelpers)
-    {
-        return asyncHelpers.GetMembers("HandleAsyncEntryPoint")
-            .OfType<MethodSymbol>()
-            .Any(static method =>
-                method.IsStatic &&
-                method.Arity == 0 &&
-                method.Parameters.Length == 1);
     }
 
     /// <summary>
