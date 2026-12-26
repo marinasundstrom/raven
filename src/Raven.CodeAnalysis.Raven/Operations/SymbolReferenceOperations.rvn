@@ -55,3 +55,17 @@ internal class MethodReferenceOperationImplementation : SymbolReferenceOperation
 
     val Method: MethodSymbol => Symbol
 }
+
+internal class MemberReferenceOperationImplementation(
+    semanticModel: SemanticModel, kind: OperationKind, syntax: SyntaxNode, member: Symbol,
+    type: TypeSymbol?, receiver: BoundExpression?, isImplicit: bool
+) : SymbolReferenceOperationBase<Symbol>(semanticModel, kind, syntax, member, type, isImplicit), MemberReferenceOperation {
+    val Instance: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if Symbol.IsStatic {
+            ImmutableArray<Operation>.Empty
+        } else {
+            OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(SemanticModel, receiver, Syntax))
+        }
+}

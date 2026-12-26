@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed operator queries throwing when only enclosing syntax is available.
+  Reading an operand or member receiver now establishes its parent before
+  operation tree traversal.
+
 - Fixed .NET type loading when a derived class introduces an interface and
   inherits its public method or property accessor from a Raven source base.
 

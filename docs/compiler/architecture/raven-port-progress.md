@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port operator and member receiver operations (2026-12-26)
+
+Added nine Raven implementations for unary, binary, coalescing, grouping,
+name queries, conversions, propagation, dereference and member receivers.
+The paired sources use the operation child cache for typed access. Binary
+operands preserve their distinct positions and use a single child array.
+Four regression cases failed on the previous C# implementation, including
+an exception when an enclosing node supplied no unary operand.
+
+On .NET 11, 212 focused tests and 7,525 parity cases matched by name in C#
+and the Raven hybrid. The combined probe verified the emitted assembly and
+confirmed construction of all 46 ported operations. C# still supplies
+the semantic model, operation base and interfaces for this run. Native
+neoCLR was not executed.
+
 ## Fix inherited .NET interface dispatch during the operations port (2026-12-26)
 
 The combined operations probe exposed four missing interface getter mappings

@@ -108,6 +108,14 @@ conditional jump has no condition child. Interpolation children follow
 source order, with the value before the alignment. An omitted format is null,
 while an explicit colon with no format text yields an empty string.
 
+Operator operands and member receivers use the same parent and identity
+rules. Reading either binary operand populates both positions and traversal
+keeps left-to-right order, omitting unavailable children. Unary, binary,
+coalescing, grouping and `nameof` projections with only enclosing syntax
+keep the operation but expose no unrelated operand. Implicit conversions,
+propagation, dereferences and member references can still project their
+bound operands when a dedicated syntax node is unavailable.
+
 Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
 before using cached state. A matching span in a different tree cannot identify
 a symbol in this model.

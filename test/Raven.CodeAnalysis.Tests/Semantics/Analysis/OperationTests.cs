@@ -1117,6 +1117,49 @@ func Message(name: string) -> string {
         interpolation.Expression!.Kind.ShouldBe(OperationKind.ParameterReference);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void OperatorOperandsHaveParentsBeforeTraversal()
+    {
+        var (compilation, tree) = CreateCompilation("func Negate(value: int) -> int => -(value + 1)");
+        var model = compilation.GetSemanticModel(tree);
+        var prefix = tree.GetRoot().DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
+        var unary = Assert.IsAssignableFrom<UnaryOperation>(model.GetOperation(prefix));
+        var grouped = Assert.IsAssignableFrom<ParenthesizedOperation>(unary.Operand);
+        Assert.Same(unary, grouped.Parent);
+        var sum = Assert.IsAssignableFrom<BinaryOperation>(grouped.Operand);
+        Assert.Same(grouped, sum.Parent);
+        var right = Assert.IsAssignableFrom<LiteralOperation>(sum.Right);
+        Assert.Same(sum, right.Parent);
+        var left = Assert.IsAssignableFrom<ParameterReferenceOperation>(sum.Left);
+        Assert.Same(sum, left.Parent);
+        Assert.Collection(sum.ChildOperations, child => Assert.Same(left, child), child => Assert.Same(right, child));
+        Assert.Same(grouped, Assert.Single(unary.ChildOperations));
+        Assert.Same(sum, Assert.Single(grouped.ChildOperations));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void OperatorProjectionWithEnclosingSyntaxDoesNotInventOperands()
+    {
+        var (compilation, tree) = CreateCompilation("func Negate(value: int) -> int => -(value + 1)");
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var prefix = root.DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
+        var infix = root.DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
+        var unary = Assert.IsType<BoundUnaryExpression>(model.GetBoundNode(prefix));
+        var binary = Assert.IsType<BoundBinaryExpression>(model.GetBoundNode(infix));
+        var value = new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Int32));
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        BoundExpression[] expressions = [unary, binary, new BoundParenthesizedExpression(value),
+            new BoundNameOfExpression(text, text), new BoundNullCoalesceExpression(value, value, value.Type!)];
+
+        foreach (var expression in expressions)
+        {
+            var operation = Assert.IsAssignableFrom<Operation>(OperationFactory.Create(model, root, expression));
+            Assert.Same(root, operation.Syntax);
+            Assert.Empty(operation.ChildOperations);
+        }
+    }
+
     [Fact]
     public void GetOperation_NameOfExpression_ReturnsNameOfOperation()
     {
@@ -1135,6 +1178,8 @@ let memberName = nameof(System.Console.WriteLine)
         operation.Kind.ShouldBe(OperationKind.NameOf);
         operation.Name.ShouldBe("WriteLine");
         operation.Operand.ShouldNotBeNull();
+        Assert.Same(operation, operation.Operand!.Parent);
+        Assert.Same(operation.Operand, Assert.Single(operation.ChildOperations));
     }
 
     [Fact]
@@ -1159,7 +1204,10 @@ func M(name: string?) -> string {
         operation.Left!.Kind.ShouldBe(OperationKind.ParameterReference);
         operation.Right.ShouldNotBeNull();
         operation.Right!.Kind.ShouldBe(OperationKind.Literal);
-        operation.ChildOperations.Length.ShouldBe(2);
+        Assert.Same(operation, operation.Left.Parent);
+        Assert.Same(operation, operation.Right.Parent);
+        Assert.Collection(operation.ChildOperations,
+            child => Assert.Same(operation.Left, child), child => Assert.Same(operation.Right, child));
     }
 
     [Fact]
