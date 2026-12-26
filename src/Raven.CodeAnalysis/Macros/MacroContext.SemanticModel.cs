@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -19,6 +20,17 @@ internal sealed class SemanticModelMacroServices(Compilation compilation, Semant
         ArgumentNullException.ThrowIfNull(semanticModel);
         return new SemanticModelMacroServices(compilation, semanticModel);
     }
+
+    public MacroArgumentServices ForExpression(ExpressionSyntax expression)
+    {
+        if (expression.Parent?.Parent is not MacroClauseSyntax || Compilation.IsMethodHeaderCompilation)
+            return this;
+        var headers = Compilation.GetMethodHeaderCompilation();
+        return new SemanticModelMacroServices(headers, headers.GetSemanticModel(SemanticModel.SyntaxTree));
+    }
+
+    public (TypeSymbol? Type, ImmutableArray<Diagnostic> Diagnostics) BindArgument(ExpressionSyntax expression)
+        => SemanticModel.BindMacroArgument(expression);
 
     public TypeSymbol GetSpecialType(SpecialType specialType) => SemanticModel.Compilation.GetSpecialType(specialType);
     public TypeSymbol? GetArgumentType(ExpressionSyntax expression) => SemanticModel.GetMacroArgumentType(expression);
