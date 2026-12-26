@@ -67,6 +67,11 @@ public sealed class GenericConstraintConversionTests(ITestOutputHelper output)
             import System.Collections.Generic.*
 
             class Probe {
+                static func Increment<T>(box: T) -> int where T: System.Runtime.CompilerServices.StrongBox<int> {
+                    box.Value = box.Value + 1
+                    return box.Value
+                }
+
                 static func Seek<T>(values: List<T>, position: long) -> long where T: Stream {
                     values[0].Position = position
                     return values[0].Position
@@ -99,6 +104,9 @@ public sealed class GenericConstraintConversionTests(ITestOutputHelper output)
             using var image = File.OpenRead(path);
             using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
             var probe = loaded.Assembly.GetType("Probe")!;
+            var box = new System.Runtime.CompilerServices.StrongBox<int>(41);
+            Assert.Equal(42, probe.GetMethod("Increment")!.MakeGenericMethod(box.GetType()).Invoke(null, [box]));
+            Assert.Equal(42, box.Value);
             using var item = new MemoryStream();
             var seek = probe.GetMethod("Seek")!.MakeGenericMethod(typeof(MemoryStream));
             Assert.Equal(7L, seek.Invoke(null, [new List<MemoryStream> { item }, 7L]));

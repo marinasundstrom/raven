@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify .NET field access through class-constrained type parameters (2026-12-26)
+
+The macro document port exposed an invalid receiver for SyntaxNode.Green.
+The .NET emitter now supplies the required object reference for field
+loads, stores and addresses. A StrongBox<int> regression failed IL
+verification on both reads and the write before the fix. It now verifies
+and the caller observes the updated value on the original instance.
+
+All 43 focused field and generic tests and 7,494 C# parity tests passed
+on .NET 11. The Reflection.Emit generator has not yet been ported.
+The C# and Raven portable receiver paths do not emit this CLI instruction
+sequence. No native neoCLR execution was attempted.
+
 ## Recognize iterator tails before contextual expression binding (2026-12-26)
 
 The prefix match statement already checked for iterator bodies. Both

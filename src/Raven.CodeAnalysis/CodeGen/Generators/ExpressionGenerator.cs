@@ -555,8 +555,9 @@ internal partial class ExpressionGenerator : Generator
                 // Instance field: need an addressable receiver for ldflda.
                 if (fieldAccess.Receiver is not null)
                 {
-                    // Prefer address for value-type receivers to avoid copies.
-                    if (!TryEmitValueTypeReceiverAddress(fieldAccess.Receiver, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType))
+                    if (fieldAccess.Field.ContainingType?.IsReferenceType == true)
+                        EmitReferenceFieldReceiver(fieldAccess.Receiver, fieldAccess.Field);
+                    else if (!TryEmitValueTypeReceiverAddress(fieldAccess.Receiver, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType))
                     {
                         EmitExpression(fieldAccess.Receiver, emitAddress: fieldAccess.Field.ContainingType?.IsValueType == true);
 
@@ -2233,6 +2234,8 @@ internal partial class ExpressionGenerator : Generator
 
                         ILGenerator.Emit(OpCodes.Ldarg_0);
                     }
+                    else if (field.ContainingType?.IsReferenceType == true)
+                        EmitReferenceFieldReceiver(addressOf.Receiver, field);
                     else if (!TryEmitValueTypeReceiverAddress(addressOf.Receiver, addressOf.Receiver.Type, field.ContainingType))
                     {
                         EmitExpression(addressOf.Receiver);
@@ -4872,7 +4875,9 @@ internal partial class ExpressionGenerator : Generator
                         }
                         else
                         {
-                            if (!TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, containingType))
+                            if (containingType?.IsReferenceType == true)
+                                EmitReferenceFieldReceiver(receiver, fieldSymbol);
+                            else if (!TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, containingType))
                             {
                                 if (receiver is not null)
                                 {
@@ -4916,11 +4921,7 @@ internal partial class ExpressionGenerator : Generator
                     {
                         // Evaluate the receiver first, but leave an empty stack for RHS returns.
                         // Reload this same object after the RHS, even if it changes the receiver variable.
-                        if (receiver is not null)
-                            EmitExpression(receiver);
-                        else
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-
+                        EmitReferenceFieldReceiver(receiver, fieldSymbol);
                         cachedReceiverLocal = ILGenerator.DeclareLocal(ResolveClrType(containingType));
                         ILGenerator.Emit(OpCodes.Stloc, cachedReceiverLocal);
                     }
@@ -4941,6 +4942,10 @@ internal partial class ExpressionGenerator : Generator
                         if (cachedReceiverLocal is not null)
                         {
                             ILGenerator.Emit(OpCodes.Ldloc, cachedReceiverLocal);
+                        }
+                        else if (containingType?.IsReferenceType == true)
+                        {
+                            EmitReferenceFieldReceiver(receiver, fieldSymbol);
                         }
                         else if (needsAddress)
                         {
@@ -6741,7 +6746,7 @@ internal partial class ExpressionGenerator : Generator
                 }
                 else
                 {
-                    EmitReceiverIfNeeded(receiver, fieldSymbol, receiverAlreadyLoaded);
+                    EmitReferenceFieldReceiver(receiver, fieldSymbol, receiverAlreadyLoaded);
                 }
 
                 if (fieldSymbol.IsConst)
@@ -6972,6 +6977,14 @@ internal partial class ExpressionGenerator : Generator
             throw new InvalidOperationException($"Instance member '{symbol.Name}' requires a receiver.");
 
         ILGenerator.Emit(OpCodes.Ldarg_0);
+    }
+
+    private void EmitReferenceFieldReceiver(BoundExpression? receiver, FieldSymbol field, bool receiverAlreadyLoaded = false)
+    {
+        EmitReceiverIfNeeded(receiver, field, receiverAlreadyLoaded);
+        // CLI field instructions require an object reference, even when T has a class constraint.
+        if (!field.IsStatic && receiver?.Type is TypeParameterSymbol parameter)
+            ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(ResolveClrType(parameter)));
     }
 
     // A constrained call needs the address before the arguments, and the prefix immediately before the call.
@@ -7209,7 +7222,7 @@ internal partial class ExpressionGenerator : Generator
                     // address for a value owner. Taking a class local's address here
                     // addresses the reference slot rather than the object's field.
                     if (fieldSymbol.ContainingType?.IsValueType == false && memberAccess.Receiver is not null)
-                        EmitPreservedValue(memberAccess.Receiver);
+                        EmitReferenceFieldReceiver(memberAccess.Receiver, fieldSymbol);
                     else if (!TryEmitInvocationReceiverAddress(memberAccess.Receiver))
                         return false;
 
@@ -8453,10 +8466,15 @@ internal partial class ExpressionGenerator : Generator
             }
             else if (fieldAccess.Receiver is not null)
             {
-                EmitExpression(fieldAccess.Receiver);
-
                 if (requiresReceiverAddress)
+                {
+                    EmitExpression(fieldAccess.Receiver);
                     EmitValueTypeAddressIfNeeded(fieldAccess.Receiver.Type, containingType);
+                }
+                else
+                {
+                    EmitReferenceFieldReceiver(fieldAccess.Receiver, fieldSymbol);
+                }
             }
             else
             {

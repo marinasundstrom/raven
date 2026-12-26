@@ -1,3 +1,10 @@
+> **Fields on class-constrained generic receivers (.NET only).** The CLI
+> field instructions require an object reference when the declaring type
+> is a class. For a receiver of type `T` constrained to that class, emit
+> `box T` before reading, storing or taking the field address. This
+> preserves reference identity. Value-type owners still use addressable
+> storage. The portable receiver model does not expose this CLI encoding.
+
 > **Token-tree fragment queries, 2026-12-20.** Parsed fragments can be
 > detached from the source tree. Nested identifiers resolve in the scope
 > of the invocation through the same fragment binder as editor queries.

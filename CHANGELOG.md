@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unverifiable .NET field reads and writes through generic receivers
+  constrained to a class. Writes update the original object.
+
 - Fixed `RAV1503` on a trailing postfix `match` in an iterator. Its arms
   can yield elements just like those of a prefix `match`.
 
