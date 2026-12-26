@@ -21,6 +21,19 @@ internal interface CompilationEmissionServices : LocalMacroCompilationServices {
 }
 
 public open partial class Compilation {
+    func Emit(peStream: Stream, pdbStream: Stream? = null) -> EmitResult =>
+        Emit(peStream, pdbStream, diagnostics: null, emitOptions: null)
+
+    func Emit(peStream: Stream, pdbStream: Stream?, emitOptions: EmitOptions) -> EmitResult =>
+        Emit(peStream, pdbStream, diagnostics: null, emitOptions)
+
+    internal func Emit(peStream: Stream, pdbStream: Stream?, diagnostics: ImmutableArray<Diagnostic>?) -> EmitResult =>
+        Emit(peStream, pdbStream, diagnostics, emitOptions: null)
+
+    internal func Emit(peStream: Stream, pdbStream: Stream?, diagnostics: ImmutableArray<Diagnostic>?,
+        emitOptions: EmitOptions?) -> EmitResult =>
+        EmitWithServices(BootstrapCompilationServices.Instance, peStream, pdbStream, diagnostics, emitOptions)
+
     internal func EmitWithServices(services: CompilationEmissionServices, peStream: Stream,
         pdbStream: Stream?, diagnostics: ImmutableArray<Diagnostic>?, emitOptions: EmitOptions?) -> EmitResult {
         if let setupDiagnostic: Diagnostic = GetSetupDiagnostic(services) {

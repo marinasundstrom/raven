@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect bootstrap services, compilation containers and emission in Raven (2026-12-26)
+
+Ported the bootstrap adapter and the compilation entry points for setup,
+assembly and namespace queries, metadata references, the declaration index,
+macro references and all four emission overloads. Runtime selection remains
+on the compilation target. The optional syntax tree uses a typed binding
+because a null test alone preserves its nullable type in Raven.
+
+On .NET 11, 326 focused tests, 51 target initialization and emission tests
+and 7,499 parity tests passed by matching name in C# and the IL-verified
+Raven hybrid harness. The harness routes the setup body, reference loading,
+namespace construction, emission preparation, setup diagnostics and target
+dispatch through Raven. Metadata inspection confirmed the private binder
+factory setter and the optional null debug stream on the public overload.
+
+The C# host still supplies compilation storage, target construction, source
+container services, local macro plugin construction, diagnostic queries and
+the reflection backend. Native neoCLR execution remains unverified.
+
 ## Port compilation-owned symbols and discard failed setup state (2026-12-26)
 
 Ported the error, error-type and unit getters, unit construction and

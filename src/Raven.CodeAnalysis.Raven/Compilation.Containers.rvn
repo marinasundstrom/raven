@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : SourceNamespaceServices {
+    private field _sourceDeclarationIndex: SourceDeclarationIndex?
+
+    internal val BinderFactory: BinderFactory { private set; }
+
+    internal val SourceDeclarationIndex: SourceDeclarationIndex {
+        get {
+            if let index: SourceDeclarationIndex = _sourceDeclarationIndex {
+                return index
+            }
+
+            let created = Raven.CodeAnalysis.SourceDeclarationIndex(
+                SyntaxTrees, func(node) => GetEffectiveNamespaceMembers(node), IsFileScopeLocalFunction)
+            _sourceDeclarationIndex = created
+            return created
+        }
+    }
+
+    val Assembly: AssemblySymbol => GetSourceModule(BootstrapCompilationServices.Instance).ContainingAssembly
+
+    val Module: ModuleSymbol => GetSourceModule(BootstrapCompilationServices.Instance)
+
+    val ReferencedAssemblySymbols: IEnumerable<AssemblySymbol> => Module.ReferencedAssemblySymbols
+
+    val MacroReferences: IEnumerable<MacroReference> {
+        get {
+            EnsureSetup()
+            return _activeMacroReferences
+        }
+    }
+
+    val GlobalNamespace: NamespaceSymbol => GetGlobalNamespace(BootstrapCompilationServices.Instance)
+
+    func GetSourceGlobalNamespace() -> NamespaceSymbol {
+        EnsureSetup()
+        return SourceGlobalNamespace
+    }
+
+    func GetAssemblyOrModuleSymbol(metadataReference: MetadataReference) -> Symbol? =>
+        GetAssemblyOrModuleSymbol(BootstrapCompilationServices.Instance, metadataReference)
+
+    internal func GetOrCreateNamespaceSymbol(ns: string?) -> SourceNamespaceSymbol =>
+        GetOrCreateNamespaceSymbol(self, ns)
+
+    val SourceNamespaceServices.SourceGlobalNamespace: SourceNamespaceSymbol => SourceGlobalNamespace
+
+    val SourceNamespaceServices.SourceDeclarationIndex: SourceDeclarationIndex => SourceDeclarationIndex
+}

@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.IO.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    private class BootstrapCompilationServices : CompilationEmissionServices, CompilationSetupServices {
+        internal static readonly field Instance: BootstrapCompilationServices = BootstrapCompilationServices()
+
+        func BeginSetup(compilation: Compilation) -> ISemanticDataLoader {
+            compilation._target.BeginSetup()
+            return compilation._target.InitializeSemanticData()
+        }
+
+        func InitializeBinders(compilation: Compilation) -> SourceContainerServices {
+            compilation.BinderFactory = Raven.CodeAnalysis.BinderFactory(compilation)
+            return compilation
+        }
+
+        func EnsureSourceTypesInitialized(compilation: Compilation) =>
+            compilation.EnsureSourceTypesInitialized()
+
+        func InitializePrograms(compilation: Compilation, registry: MacroRegistry) {
+            for name in registry.Namespaces {
+                compilation.GetOrCreateNamespaceSymbol(name)
+            }
+
+            compilation.InitializeTopLevelPrograms(compilation, registry, compilation.SourceGlobalNamespace,
+                compilation.GetOrCreateNamespaceSymbol)
+        }
+
+        func GetTargetOptionsDiagnostic(compilation: Compilation) -> Diagnostic? =>
+            compilation.GetTargetOptionsDiagnostic()
+
+        func EnsureSetup(compilation: Compilation) => compilation.EnsureSetup()
+
+        func EnsureSourceDeclarationsComplete(compilation: Compilation) =>
+            compilation.EnsureSourceDeclarationsComplete()
+
+        func GetResolvedTargetDiagnostic(compilation: Compilation) -> Diagnostic? =>
+            compilation.GetTargetCoreConfigurationDiagnostic()
+
+        func GetEmitter(compilation: Compilation) -> ICompilationEmitter => compilation._target.Emitter
+
+        func GetDiagnostics(compilation: Compilation, tree: SyntaxTree?) -> ImmutableArray<Diagnostic> =>
+            if let syntaxTree: SyntaxTree = tree {
+                compilation.GetDiagnostics(syntaxTree)
+            } else {
+                compilation.GetDiagnostics()
+            }
+
+        func GetModel(compilation: Compilation, tree: SyntaxTree) -> MacroLoweringServices =>
+            compilation.GetSemanticModel(tree)
+
+        func Emit(compilation: Compilation, image: Stream) -> EmitResult => compilation.Emit(image)
+    }
+
+    private func GetTargetOptionsDiagnostic() -> Diagnostic? => _target.GetConfigurationDiagnostic()
+
+    private func GetTargetCoreConfigurationDiagnostic() -> Diagnostic? => _target.GetResolvedConfigurationDiagnostic()
+
+    internal func EnsureSetup() => EnsureSetup(BootstrapCompilationServices.Instance)
+}
