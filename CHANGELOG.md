@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagated unit writes need no discard. The native project driver now runs this analyzer before emitting.
+
 - 2026-12-26: Method inference can recover a missing type argument from a unique invariant interface bound on .NET and neoCLR. Such candidates participate in normal overload ranking. Native emission retains the method-scoped parameter of an imported unary interface bound.
 
 - 2026-12-26: A record-class `with` update through a base-typed receiver now preserves the runtime subtype and its data on .NET and neoCLR. Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields. Synthesized copy constructors are protected on inheritable classes and private on sealed classes. Use `with { }` to copy from unrelated code and recompile existing record libraries and consumers. A regression test now checks that positional records declared in separate files reuse the inherited property and backing storage in either file order.

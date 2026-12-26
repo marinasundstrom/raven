@@ -5,6 +5,35 @@ namespace Raven.CodeAnalysis.Tests.Diagnostics;
 
 public sealed class UnusedExpressionResultAnalyzerTests : AnalyzerTestBase
 {
+    [Fact]
+    public void DefaultModeChecksDiscardedCarriersAfterPropagation()
+    {
+        const string code = """
+import System.*
+func Write(value: Result<unit, string>) -> Result<unit, string> => value
+func Read(value: Optional<int>) -> Optional<int> => value
+func Nested(value: Result<Optional<int>, string>) -> Result<Optional<int>, string> => value
+func Test(value: Result<unit, string>, page: Optional<int>, nested: Result<Optional<int>, string>) -> Result<unit, string> {
+    Write(value)
+    Read(page)
+    Write(value)?
+    Nested(nested)?
+    _ = Read(page)
+    return Write(value)
+}
+""";
+        CreateAnalyzerVerifier<UnusedExpressionResultAnalyzer>(
+            code,
+            expectedDiagnostics:
+            [
+                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(6, 5, 6, 17),
+                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(7, 5, 7, 15),
+                new DiagnosticResult(UnusedExpressionResultAnalyzer.DiagnosticId).WithSpan(9, 5, 9, 20)
+            ],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id],
+            additionalReferences: [TestMetadataReferences.RavenCore]).Verify();
+    }
+
     [Theory]
     [InlineData("Console", "Console")]
     [InlineData("System.Console", "Console")]

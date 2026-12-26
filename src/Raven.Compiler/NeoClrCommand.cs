@@ -4,6 +4,7 @@ using NeoCLR.Metadata.Experimental.Model;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.NeoClr;
+using Raven.CodeAnalysis.Diagnostics;
 using Raven.CodeAnalysis.Syntax;
 
 using MetadataReference = Raven.CodeAnalysis.MetadataReference;
@@ -14,6 +15,13 @@ namespace Raven;
 // default CLI emitter and its project/publish/runtime artifact policies.
 internal static class NeoClrCommand
 {
+    private static void ReportDiagnostic(Diagnostic diagnostic)
+    {
+        var span = diagnostic.Location.GetLineSpan();
+        var prefix = string.IsNullOrEmpty(span.Path) ? "" : $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): ";
+        Console.Error.WriteLine(prefix + diagnostic);
+    }
+
     private static int RunProject(string[] args, bool buildReferences = true)
     {
         try
@@ -52,14 +60,25 @@ internal static class NeoClrCommand
             var config = provider.GetConfiguration(projectPath);
             var compilation = workspace.GetCompilation(id);
             config.Validate(compilation);
+            var unusedResults = new UnusedExpressionResultAnalyzer();
+            if (compilation.Options.RunAnalyzers &&
+                !AnalyzerOptionUtilities.IsAnalyzerDisabled(unusedResults.GetType(), compilation.Options.DisabledAnalyzers))
+            {
+                var hasErrors = false;
+                foreach (var diagnostic in unusedResults.Analyze(compilation))
+                {
+                    if (compilation.ApplyCompilationOptions(diagnostic, false) is not { } effective)
+                        continue;
+                    ReportDiagnostic(effective);
+                    hasErrors |= effective.Severity == DiagnosticSeverity.Error;
+                }
+                if (hasErrors)
+                    return 1;
+            }
             using var image = new MemoryStream();
             var result = compilation.Emit(image, null, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!)));
             foreach (var diagnostic in result.Diagnostics)
-            {
-                var span = diagnostic.Location.GetLineSpan();
-                var prefix = string.IsNullOrEmpty(span.Path) ? "" : $"{span.Path}({span.StartLinePosition.Line + 1},{span.StartLinePosition.Character + 1}): ";
-                Console.Error.WriteLine(prefix + diagnostic);
-            }
+                ReportDiagnostic(diagnostic);
             if (!result.Success) return 1;
             var output = provider.GetOutputPath(projectPath, project.AssemblyName!);
             if (project.Documents.Any(d => string.Equals(d.FilePath, output, StringComparison.OrdinalIgnoreCase)) ||

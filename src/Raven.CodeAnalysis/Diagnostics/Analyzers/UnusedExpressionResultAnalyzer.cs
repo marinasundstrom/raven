@@ -51,6 +51,7 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
             context.Compilation.Options.ReturnedValueHandlingMode == ReturnedValueHandlingMode.Full;
 
         if (!isTrailingValueInUnitCallable &&
+            !HasHandlingObligation(operation.Type) &&
             !IsValueFormingExpression(operation) &&
             !(isFullReturnedValueHandling && IsUnhandledMemberResult(operation)))
         {
@@ -59,6 +60,12 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, operation.Syntax.GetLocation()));
     }
+
+    private static bool HasHandlingObligation(ITypeSymbol? type)
+        => type is INamedTypeSymbol { ContainingType: null } named &&
+            ((named.Name == "Result" && named.Arity == 2) ||
+             (named.Name == OptionalFacts.TypeName && named.Arity == 1)) &&
+            named.ContainingNamespace?.ToMetadataName() == "System";
 
     private static bool IsValueFormingExpression(IOperation operation)
     {
