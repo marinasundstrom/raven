@@ -1,0 +1,308 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryEnsureSourceTypeMemberSignatureDeclared(receiverType: NamedTypeSymbol,
+        memberName: string, out ensuredReceiverType: NamedTypeSymbol) -> bool {
+        EnsureSourceBaseHeaderDeclared(receiverType)
+        ensuredReceiverType = receiverType
+        var ensured = false
+        if TryEnsureSourceTypeValueMemberSignatureDeclared(receiverType, memberName, out let valueReceiver, out _) {
+            ensuredReceiverType = valueReceiver
+            ensured = true
+        }
+
+        if TryEnsureSourceTypeMethodSignaturesDeclared(ensuredReceiverType, memberName, out let methodReceiver, out _) {
+            ensuredReceiverType = methodReceiver
+            ensured = true
+        }
+
+        return ensured
+    }
+
+    private func TryEnsureSourceTypeMethodSignaturesDeclared(receiverType: NamedTypeSymbol, memberName: string,
+        out ensuredReceiverType: NamedTypeSymbol, out methods: ImmutableArray<MethodSymbol>) -> bool {
+        ensuredReceiverType = receiverType
+        methods = ImmutableArray<MethodSymbol>.Empty
+        let sourceType: SourceNamedTypeSymbol = GetSourceReceiver(receiverType) else {
+            return false
+        }
+
+        for reference in sourceType.DeclaringSyntaxReferences {
+            let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            let tree: SyntaxTree = declaration.SyntaxTree else {
+                continue
+            }
+
+            let declarations = declaration.Members
+            var first = 0
+            while first < declarations.Count && !MatchesMethod(declarations[first], memberName) {
+                first++
+            }
+            if first == declarations.Count {
+                continue
+            }
+
+            let declaringModel = PrepareMemberDeclaration(sourceType, declaration, tree)
+            let directMethods = ImmutableArray.CreateBuilder<MethodSymbol>()
+            let directMethodKeys = HashSet<string>(StringComparer.Ordinal)
+            var index = first
+            while index < declarations.Count {
+                let member = declarations[index]
+                index++
+                let method: MethodDeclarationSyntax = member else {
+                    continue
+                }
+                if GetDeclaredMethodLookupName(method) != memberName {
+                    continue
+                }
+
+                MemberSignatureDeclarationPass.DeclareMethodSignature(declaringModel, method)
+                if declaringModel.Compilation.TryGetMethodSymbol(method, out let candidate) &&
+                    candidate is MethodSymbol declaredMethod && directMethodKeys.Add(declaredMethod.GetShallowLookupIdentityKey()) {
+                    directMethods.Add(declaredMethod)
+                }
+            }
+
+            if declaringModel.Compilation.TryGetDeclaredTypeSymbol(declaration, out let declared) &&
+                declared is SourceNamedTypeSymbol declaredType {
+                ensuredReceiverType = ReconstructSourceReceiverType(receiverType, declaredType)
+            }
+
+            methods = GetAvailableMethods(ensuredReceiverType, memberName)
+            if !methods.IsDefaultOrEmpty {
+                return true
+            }
+
+            if directMethods.Count > 0 {
+                methods = directMethods.ToImmutable()
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func TryEnsureSourceTypeValueMemberSignatureDeclared(receiverType: NamedTypeSymbol, memberName: string,
+        out ensuredReceiverType: NamedTypeSymbol, out members: ImmutableArray<Symbol>) -> bool {
+        ensuredReceiverType = receiverType
+        members = ImmutableArray<Symbol>.Empty
+        let sourceType: SourceNamedTypeSymbol = GetSourceReceiver(receiverType) else {
+            return false
+        }
+
+        for reference in sourceType.DeclaringSyntaxReferences {
+            // Indexed lookup can publish an enum before its constants are declared.
+            let syntax = reference.GetSyntax()
+            if syntax is EnumDeclarationSyntax { SyntaxTree: SyntaxTree enumTree } {
+                let enumModel = GetDeclaringSemanticModel(sourceType, enumTree)
+                enumModel.EnsureMemberSignaturesDeclared()
+                members = GetMemberCandidates(sourceType, memberName)
+                    .Where(static func(member) => member.CanBeReferencedByName && member is FieldSymbol)
+                    .ToImmutableArray()
+                if !members.IsDefaultOrEmpty {
+                    return true
+                }
+                continue
+            }
+
+            let declaration: TypeDeclarationSyntax = syntax else {
+                continue
+            }
+            let tree: SyntaxTree = declaration.SyntaxTree else {
+                continue
+            }
+
+            let declarations = GetEffectiveTypeMembers(declaration)
+            var first = 0
+            while first < declarations.Length && !MatchesValueMember(declarations[first].EffectiveSyntax, memberName) {
+                first++
+            }
+            if first == declarations.Length {
+                continue
+            }
+
+            let declaringModel = PrepareMemberDeclaration(sourceType, declaration, tree)
+            let directMembers = ImmutableArray.CreateBuilder<Symbol>()
+            var index = first
+            while index < declarations.Length {
+                let matchingMember = declarations[index].EffectiveSyntax
+                let matches = index == first || MatchesValueMember(matchingMember, memberName)
+                index++
+                if !matches {
+                    continue
+                }
+
+                matchingMember match {
+                    FieldDeclarationSyntax fieldDeclaration => {
+                        MemberSignatureDeclarationPass.DeclareFieldSignature(declaringModel, fieldDeclaration)
+                        for declarator in fieldDeclaration.Declaration.Declarators {
+                            if string.Equals(declarator.Identifier.ValueText, memberName, StringComparison.Ordinal) {
+                                for candidate in sourceType.GetDeclaredMembersWithoutEnsuring(memberName) {
+                                    if candidate is FieldSymbol fieldSymbol && SymbolDeclarationUtilities.HasDeclaringSpan(fieldSymbol, declarator) {
+                                        directMembers.Add(fieldSymbol)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    PropertyDeclarationSyntax propertyDeclaration => {
+                        MemberSignatureDeclarationPass.DeclarePropertySignature(declaringModel, propertyDeclaration)
+                        if declaringModel.Compilation.TryGetPropertySymbol(propertyDeclaration, out let property) &&
+                            property is PropertySymbol propertySymbol {
+                            directMembers.Add(propertySymbol)
+                        }
+                    }
+                    EventDeclarationSyntax eventDeclaration => {
+                        MemberSignatureDeclarationPass.DeclareEventSignature(declaringModel, eventDeclaration)
+                        if declaringModel.Compilation.TryGetEventSymbol(eventDeclaration, out let candidate) &&
+                            candidate is EventSymbol eventSymbol {
+                            directMembers.Add(eventSymbol)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if declaringModel.Compilation.TryGetDeclaredTypeSymbol(declaration, out let declared) &&
+                declared is SourceNamedTypeSymbol declaredType {
+                ensuredReceiverType = ReconstructSourceReceiverType(receiverType, declaredType)
+            }
+
+            members = GetMemberCandidates(ensuredReceiverType, memberName)
+                .Where(static func(symbol) => symbol.CanBeReferencedByName && symbol is FieldSymbol or PropertySymbol or EventSymbol)
+                .ToImmutableArray()
+            if !members.IsDefaultOrEmpty {
+                return true
+            }
+
+            if directMembers.Count > 0 {
+                members = directMembers.ToImmutable()
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func GetSourceReceiver(receiverType: NamedTypeSymbol) -> SourceNamedTypeSymbol? =>
+        (receiverType.GetNonNullableType() as SourceNamedTypeSymbol) ?? (receiverType.ConstructedFrom as SourceNamedTypeSymbol)
+
+    private static func MatchesMethod(member: MemberDeclarationSyntax, name: string) -> bool =>
+        member is MethodDeclarationSyntax method && GetDeclaredMethodLookupName(method) == name
+
+    private static func MatchesValueMember(member: MemberDeclarationSyntax, name: string) -> bool {
+        member match {
+            FieldDeclarationSyntax fieldDeclaration => {
+                for declarator in fieldDeclaration.Declaration.Declarators {
+                    if declarator.Identifier.ValueText == name {
+                        return true
+                    }
+                }
+                return false
+            }
+            PropertyDeclarationSyntax property => return property.Identifier.ValueText == name
+            EventDeclarationSyntax eventDeclaration => return eventDeclaration.Identifier.ValueText == name
+            _ => return false
+        }
+    }
+
+    private func PrepareMemberDeclaration(sourceType: SourceNamedTypeSymbol, declaration: TypeDeclarationSyntax,
+        tree: SyntaxTree) -> SemanticModel {
+        let model = GetDeclaringSemanticModel(sourceType, tree)
+        if !Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            model.Compilation.EnsureSourceTypeDeclarationsDeclared()
+        }
+        model.EnsureDeclarations()
+        model.RegisterSourceReceiver(sourceType, declaration, tree)
+        return model
+    }
+
+    private func RegisterSourceReceiver(sourceType: SourceNamedTypeSymbol, declaration: TypeDeclarationSyntax, tree: SyntaxTree) {
+        if Compilation.TryGetDeclaredTypeSymbol(declaration, out _) {
+            return
+        }
+
+        for reference in sourceType.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == tree && reference.Span == declaration.Span {
+                RegisterDeclaredTypeSymbol(declaration, sourceType)
+                return
+            }
+        }
+    }
+
+    private static func GetDeclaredMethodLookupName(method: MethodDeclarationSyntax) -> string =>
+        if method.Identifier.Kind == SyntaxKind.SelfKeyword then "Invoke" else method.Identifier.ValueText
+
+    private func TryEnsureSourceTypeMemberSignaturesDeclared(receiverType: NamedTypeSymbol,
+        out ensuredReceiverType: NamedTypeSymbol) -> bool {
+        ensuredReceiverType = receiverType
+        let sourceType: SourceNamedTypeSymbol = GetSourceReceiver(receiverType) else {
+            return false
+        }
+
+        var syntax: TypeDeclarationSyntax? = null
+        for reference in sourceType.DeclaringSyntaxReferences {
+            if let declaration: TypeDeclarationSyntax = reference.GetSyntax() {
+                syntax = declaration
+                break
+            }
+        }
+        let declarationSyntax: TypeDeclarationSyntax = syntax else {
+            return false
+        }
+        let tree: SyntaxTree = declarationSyntax.SyntaxTree else {
+            return false
+        }
+
+        let declaringModel = GetDeclaringSemanticModel(sourceType, tree)
+        declaringModel.Compilation.EnsureSourceDeclarationsDeclared()
+        declaringModel.RegisterSourceReceiver(sourceType, declarationSyntax, tree)
+
+        let ensured = declaringModel.TryEnsureTypeMemberSignaturesDeclared(sourceType)
+        if declaringModel.Compilation.TryGetDeclaredTypeSymbol(declarationSyntax, out let declared) &&
+            declared is SourceNamedTypeSymbol declaredType {
+            ensuredReceiverType = ReconstructSourceReceiverType(receiverType, declaredType)
+        }
+
+        return ensured
+    }
+
+    internal func GetDeclaringSemanticModel(sourceType: SourceNamedTypeSymbol, syntaxTree: SyntaxTree) -> SemanticModel {
+        let declaringCompilation = if let sourceAssembly: SourceAssemblySymbol = sourceType.ContainingAssembly {
+            sourceAssembly.Compilation
+        } else {
+            Compilation
+        }
+
+        return if object.ReferenceEquals(declaringCompilation, Compilation) && object.ReferenceEquals(syntaxTree, SyntaxTree) {
+            self
+        } else {
+            declaringCompilation.GetSemanticModel(syntaxTree)
+        }
+    }
+
+    private static func ReconstructSourceReceiverType(receiverType: NamedTypeSymbol,
+        declaredType: SourceNamedTypeSymbol) -> NamedTypeSymbol {
+        let typeArguments = TypeSubstitution.GetShallowTypeArguments(receiverType)
+        if typeArguments.Length != declaredType.TypeParameters.Length {
+            return declaredType
+        }
+
+        if receiverType.ContainingType is NamedTypeSymbol containingType && declaredType.ContainingType is not null {
+            let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(TypeParameterSubstitutionComparer.Instance)
+            TypeSubstitution.AddContainingTypeSubstitutions(containingType, substitutions)
+            return ConstructedNamedTypeSymbol.ReanchorNested(declaredType, containingType, substitutions, typeArguments)
+        }
+
+        return if typeArguments.IsDefaultOrEmpty then declaredType else (NamedTypeSymbol)declaredType.Construct(typeArguments.ToArray())
+    }
+}

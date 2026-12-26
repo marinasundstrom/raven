@@ -10,6 +10,36 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SourceMemberLookup_ReconstructsGenericReceiverAcrossTrees(bool reverseTrees)
+    {
+        var definition = SyntaxTree.ParseText("""
+            class Box<T> {
+                val Value: T { get; }
+                func Read() -> T => Value
+                func Read(fallback: T) -> T => fallback
+            }
+            """);
+        var consumer = SyntaxTree.ParseText("class Consumer {}");
+        var compilation = CreateCompilation(reverseTrees ? new[] { consumer, definition } : new[] { definition, consumer });
+        var declaration = definition.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        var box = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(definition).GetDeclaredSymbol(declaration));
+        var receiver = Assert.IsAssignableFrom<NamedTypeSymbol>(box.Construct(compilation.GetSpecialType(SpecialType.System_Int32)));
+        var model = compilation.GetSemanticModel(consumer);
+
+        Assert.True(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Read", out var methods));
+        var overloads = methods.GetMembers("Read").OfType<MethodSymbol>().ToArray();
+        Assert.Equal(2, overloads.Length);
+        Assert.All(overloads, method => Assert.Equal(SpecialType.System_Int32, method.ReturnType.SpecialType));
+        Assert.True(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Value", out var properties));
+        var property = Assert.Single(properties.GetMembers("Value").OfType<PropertySymbol>());
+        Assert.Equal(SpecialType.System_Int32, property.Type.SpecialType);
+        Assert.False(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Missing", out var unchanged));
+        Assert.Same(receiver, unchanged);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("input")]
     [InlineData("copy")]
     public void AvailableMemberType_UsesConstructedReceiverAndCachesItsProperty(string receiver)

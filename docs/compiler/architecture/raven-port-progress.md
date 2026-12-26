@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port source member signature lookup across syntax trees (2026-12-26)
+
+Both sources locate matching declarations before preparing the owning
+semantic model. Method and value lookup share source receiver registration
+and avoid materializing arrays of matching syntax. Generic receivers retain
+their type arguments after signature declaration. Two new query-order cases
+exercise overloaded methods, a property and a missing member from another
+syntax tree.
+
+On .NET 11, 658 focused cases and 7,499 parity cases matched by name in
+the C# and hybrid runs. The verified Raven assembly combined source member
+lookup with the available expression, local and member queries. The host
+provided effective member expansion, signature declaration passes and
+compilation state. The focused run included neoCLR tuple property overrides
+and imported factories. Native neoCLR was not exercised.
+
 ## Port local, parameter and member type lookup (2026-12-26)
 
 Both compilers now scan visible declarations and enclosing parameter lists
