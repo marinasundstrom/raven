@@ -3926,6 +3926,15 @@ ConstructedMethodSymbol retains semantic substitution and exposes an internal lo
 for a parameter's existing substitution. The backend does not rebuild that map or
 store reflection handles on the symbol; runtime caches stay on CodeGenerator.
 ConstructedMethodSymbol no longer contains reflection or codegen dependencies.
+
+Ordinary and constructed method lookup share `RuntimeMethodSignature` in the
+.NET backend. It compares CLI signatures across reference and runtime
+reflection contexts. Nested names include the declaring type. Generic slots
+match by position and method or type ownership, independent of parameter
+names. Matching descends through constructed arguments, pointers, by-reference
+parameters and arrays. Array rank alone cannot distinguish a vector (`T[]`)
+from a rank-one multidimensional array (`T[*]`). Both rank and vector status
+must agree. This comparison does not change native neoCLR metadata identity.
 Other symbol implementations and shared compiler adapters remain .NET-specific;
 this does not make all symbols platform-neutral.
 Repeated-emission coverage exercises imported generic containers and tuple fields

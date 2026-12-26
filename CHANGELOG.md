@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET method signature matching for same-named nested types in
+  different owners and for vector versus non-vector rank-one arrays.
+
 - Fixed .NET parameter flags advertising a default constant for
   `Type.Missing`. Explicit null defaults still carry a constant.
 

@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share and port .NET method signature matching (2026-12-27)
+
+Both previous reflection matchers accepted same-named nested types under
+different owners and treated vectors as rank-one non-vector arrays. The two
+resolvers now use RuntimeMethodSignature. Structural comparison replaces
+recursive string keys and compares generic parameters by kind and position.
+
+The .NET 11 seed and hybrid passed the same 132 focused tests and 7,566
+shared tests. The IL-verified assembly replaced seven C# files. Four new
+contracts cover nested types, array shape, generic slots and symbol matching.
+The remaining generic method resolver still runs in C#. This change concerns
+CLI reflection and does not change native neoCLR metadata identity.
+
 ## Port substituted member resolution (2026-12-27)
 
 Both implementations resolve constructors, methods and fields on constructed

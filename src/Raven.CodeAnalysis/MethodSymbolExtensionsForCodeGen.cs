@@ -1219,7 +1219,7 @@ internal static class MethodSymbolCodeGenResolver
             return false;
 
         if (methodSymbol.ReflectionMethodBase is MethodInfo metadataMethod &&
-            !RuntimeMethodMatchesMetadataSignature(candidate, metadataMethod))
+            !RuntimeMethodSignature.Matches(candidate, metadataMethod))
         {
             return false;
         }
@@ -1263,121 +1263,6 @@ internal static class MethodSymbolCodeGenResolver
             return false;
 
         return ReturnTypesMatch(candidate.ReturnType, methodSymbol.ReturnType, codeGen);
-    }
-
-    private static bool RuntimeMethodMatchesMetadataSignature(MethodInfo runtimeMethod, MethodInfo metadataMethod)
-    {
-        if (!string.Equals(runtimeMethod.Name, metadataMethod.Name, StringComparison.Ordinal))
-            return false;
-
-        if (runtimeMethod.IsStatic != metadataMethod.IsStatic)
-            return false;
-
-        if (runtimeMethod.IsGenericMethod != metadataMethod.IsGenericMethod)
-            return false;
-
-        if (runtimeMethod.IsGenericMethod &&
-            runtimeMethod.GetGenericArguments().Length != metadataMethod.GetGenericArguments().Length)
-        {
-            return false;
-        }
-
-        var runtimeParameters = runtimeMethod.GetParameters();
-        var metadataParameters = metadataMethod.GetParameters();
-        if (runtimeParameters.Length != metadataParameters.Length)
-            return false;
-
-        for (var i = 0; i < runtimeParameters.Length; i++)
-        {
-            if (!RuntimeTypeMatchesMetadataType(runtimeParameters[i].ParameterType, metadataParameters[i].ParameterType))
-                return false;
-        }
-
-        return RuntimeTypeMatchesMetadataType(runtimeMethod.ReturnType, metadataMethod.ReturnType);
-    }
-
-    private static bool RuntimeTypeMatchesMetadataType(Type runtimeType, Type metadataType)
-    {
-        if (runtimeType.IsByRef || metadataType.IsByRef)
-        {
-            if (runtimeType.IsByRef != metadataType.IsByRef)
-                return false;
-
-            return RuntimeTypeMatchesMetadataType(runtimeType.GetElementType()!, metadataType.GetElementType()!);
-        }
-
-        if (runtimeType.IsPointer || metadataType.IsPointer)
-        {
-            if (runtimeType.IsPointer != metadataType.IsPointer)
-                return false;
-
-            return RuntimeTypeMatchesMetadataType(runtimeType.GetElementType()!, metadataType.GetElementType()!);
-        }
-
-        if (runtimeType.IsArray || metadataType.IsArray)
-        {
-            if (runtimeType.IsArray != metadataType.IsArray)
-                return false;
-
-            if (runtimeType.GetArrayRank() != metadataType.GetArrayRank())
-                return false;
-
-            return RuntimeTypeMatchesMetadataType(runtimeType.GetElementType()!, metadataType.GetElementType()!);
-        }
-
-        if (runtimeType.IsGenericParameter || metadataType.IsGenericParameter)
-        {
-            if (runtimeType.IsGenericParameter != metadataType.IsGenericParameter)
-                return false;
-
-            if (runtimeType.GenericParameterPosition != metadataType.GenericParameterPosition)
-                return false;
-
-            return (runtimeType.DeclaringMethod is not null) == (metadataType.DeclaringMethod is not null);
-        }
-
-        if (runtimeType.IsGenericType || metadataType.IsGenericType)
-        {
-            if (runtimeType.IsGenericType != metadataType.IsGenericType)
-                return false;
-
-            var runtimeDefinition = runtimeType.IsGenericTypeDefinition
-                ? runtimeType
-                : runtimeType.GetGenericTypeDefinition();
-            var metadataDefinition = metadataType.IsGenericTypeDefinition
-                ? metadataType
-                : metadataType.GetGenericTypeDefinition();
-
-            if (!MetadataTypeIdentityEquals(runtimeDefinition, metadataDefinition))
-                return false;
-
-            var runtimeArgs = runtimeType.GetGenericArguments();
-            var metadataArgs = metadataType.GetGenericArguments();
-            if (runtimeArgs.Length != metadataArgs.Length)
-                return false;
-
-            for (var i = 0; i < runtimeArgs.Length; i++)
-            {
-                if (!RuntimeTypeMatchesMetadataType(runtimeArgs[i], metadataArgs[i]))
-                    return false;
-            }
-
-            return true;
-        }
-
-        return MetadataTypeIdentityEquals(runtimeType, metadataType);
-    }
-
-    private static bool MetadataTypeIdentityEquals(Type runtimeType, Type metadataType)
-    {
-        if (runtimeType == metadataType)
-            return true;
-
-        if (string.Equals(runtimeType.FullName, metadataType.FullName, StringComparison.Ordinal))
-            return true;
-
-        return string.Equals(runtimeType.Name, metadataType.Name, StringComparison.Ordinal)
-               && string.Equals(runtimeType.Namespace, metadataType.Namespace, StringComparison.Ordinal);
     }
 
     private static bool RuntimeConstructorMatchesSymbol(ConstructorInfo candidate, PEMethodSymbol constructorSymbol, CodeGenerator codeGen)
@@ -1621,10 +1506,7 @@ internal static class MethodSymbolCodeGenResolver
 
         if (left.IsArray || right.IsArray)
         {
-            if (left.IsArray != right.IsArray)
-                return false;
-
-            if (left.GetArrayRank() != right.GetArrayRank())
+            if (!RuntimeMethodSignature.SameArrayShape(left, right))
                 return false;
 
             return TypesEquivalentCore(left.GetElementType()!, right.GetElementType()!);

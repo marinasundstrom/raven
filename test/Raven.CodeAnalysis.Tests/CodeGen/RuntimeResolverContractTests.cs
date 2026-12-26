@@ -94,6 +94,69 @@ public sealed class RuntimeResolverContractTests
         Assert.Throws<ArgumentNullException>("fieldSymbol", () => generator.RuntimeSymbolResolver.GetFieldInfo(null!));
     }
 
+    [Fact]
+    public void MetadataSignaturesPreserveArrayShapeInsideGenericArguments()
+    {
+        var vector = typeof(int[]);
+        var ranked = typeof(int).MakeArrayType(1);
+        Assert.False(RuntimeMethodSignature.MatchesType(vector, ranked));
+        Assert.False(RuntimeMethodSignature.MatchesType(typeof(List<int[]>), typeof(List<>).MakeGenericType(ranked)));
+        Assert.False(RuntimeMethodSignature.MatchesType(ranked, typeof(int[,])));
+        Assert.True(RuntimeMethodSignature.MatchesType(ranked, typeof(int).MakeArrayType(1)));
+    }
+
+    [Fact]
+    public void MetadataSignaturesDistinguishNestedOwners()
+    {
+        Assert.False(RuntimeMethodSignature.MatchesType(typeof(Left.Item), typeof(Right.Item)));
+        Assert.False(RuntimeMethodSignature.MatchesType(typeof(Left.Box<int>), typeof(Right.Box<int>)));
+        var left = typeof(Left).GetMethod(nameof(Left.Select))!;
+        var right = typeof(Right).GetMethod(nameof(Right.Select))!;
+        Assert.False(RuntimeMethodSignature.Matches(left, right));
+    }
+
+    [Fact]
+    public void MetadataSignaturesCompareGenericSlotsByPositionAndKind()
+    {
+        var first = typeof(Left).GetMethod(nameof(Left.Identity))!;
+        var second = typeof(Right).GetMethod(nameof(Right.Identity))!;
+        var slot = Assert.Single(first.GetGenericArguments());
+        Assert.True(RuntimeMethodSignature.Matches(first, second));
+        Assert.True(RuntimeMethodSignature.MatchesType(slot, Type.MakeGenericMethodParameter(0)));
+        Assert.False(RuntimeMethodSignature.MatchesType(slot, Type.MakeGenericMethodParameter(1)));
+        Assert.False(RuntimeMethodSignature.MatchesType(slot, typeof(List<>).GetGenericArguments()[0]));
+        Assert.False(RuntimeMethodSignature.MatchesType(slot.MakeByRefType(), slot.MakePointerType()));
+    }
+
+    [Fact]
+    public void MetadataSignaturesMatchArrayAndParameterSymbols()
+    {
+        var compilation = CreateGenerator().Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var parameter = definition.TypeParameters[0];
+        var array = compilation.CreateArrayTypeSymbol(parameter, 1);
+        var slot = typeof(List<>).GetGenericArguments()[0];
+        Assert.True(RuntimeMethodSignature.MatchesSymbol(slot.MakeArrayType(), array));
+        Assert.False(RuntimeMethodSignature.MatchesSymbol(slot.MakeArrayType(1), array));
+        Assert.False(RuntimeMethodSignature.MatchesSymbol(Type.MakeGenericMethodParameter(0), parameter));
+    }
+
+    private static class Left
+    {
+        public sealed class Item;
+        public sealed class Box<T>;
+        public static T Identity<T>(ref T value) => value;
+        public static Box<T> Select<T>(Item item) => new();
+    }
+
+    private static class Right
+    {
+        public sealed class Item;
+        public sealed class Box<T>;
+        public static U Identity<U>(ref U value) => value;
+        public static Box<U> Select<U>(Item item) => new();
+    }
+
     private static CodeGenerator CreateGenerator()
     {
         var compilation = Compilation.Create("RuntimeResolverContracts",
