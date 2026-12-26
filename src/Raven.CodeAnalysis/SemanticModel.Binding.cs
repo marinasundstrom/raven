@@ -4010,6 +4010,23 @@ public partial class SemanticModel
             methodKind: MethodKind.Constructor,
             declaredAccessibility: constructorAccessibility);
 
+        // A source base can still be a declaration shell when the derived file binds first.
+        if (isRecord && classSymbol.BaseType?.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } parent)
+        {
+            foreach (var reference in parent.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } declaration ||
+                    FindPrimaryConstructor(parent, declaration) is not null)
+                    continue;
+
+                var model = GetDeclaringSemanticModel(parent, reference.SyntaxTree);
+                model.EnsureSourceBaseHeaderDeclared(parent);
+                if (model.GetBinderForIncrementalSemanticQuery(declaration) is ClassDeclarationBinder parentBinder)
+                    model.RegisterPrimaryConstructor(declaration, parentBinder);
+                break;
+            }
+        }
+
         // A base call or a member initializer can read the parameter directly.
         // Inspect effective members across all parts before publishing storage.
         HashSet<string>? constructorOnly = null;

@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
-- 2026-12-26: Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields.
+- 2026-12-26: Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields. Within one assembly, positional records declared in separate files now reuse inherited properties and backing storage in either file order.
 
 - Fixed invalid casts when declaration and control-transfer operations have
   only enclosing syntax. Typed child access now establishes the same parent

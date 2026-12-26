@@ -36,6 +36,24 @@ public open partial class SemanticModel {
                 owner, owner, ns, [classDecl.GetLocation()], [classDecl.GetReference()],
                 isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: access)
 
+        // A source base can still be a declaration shell when the derived file binds first.
+        if isRecord && owner.BaseType?.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } parent {
+            for reference in parent.DeclaringSyntaxReferences {
+                let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                    continue
+                }
+                if declaration.ParameterList is null || FindPrimaryConstructor(parent, declaration) is not null {
+                    continue
+                }
+                let model = GetDeclaringSemanticModel(parent, reference.SyntaxTree)
+                model.EnsureSourceBaseHeaderDeclared(parent)
+                if let parentBinder: ClassDeclarationBinder = model.GetBinderForIncrementalSemanticQuery(declaration) {
+                    model.RegisterPrimaryConstructor(declaration, parentBinder)
+                }
+                break
+            }
+        }
+
         var constructorOnly: HashSet<string>? = null
         if !isRecord {
             for parameter in parameterList.Parameters {

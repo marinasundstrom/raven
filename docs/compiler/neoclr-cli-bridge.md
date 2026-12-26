@@ -25603,3 +25603,9 @@ Rebuild older libraries that emitted an internal copy constructor before derivin
 records in another assembly. The synthesized constructor on an inheritable
 record class is protected and the one on a sealed record class is private,
 following [C# record copying](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-9.0/records.md#copy-and-clone-members).
+
+When a derived positional record and its base are source types in separate
+files, the binder declares the base primary constructor before deciding which
+positional members the derived record owns. A repeated parameter such as
+`Station` uses the inherited property and contributes no derived field.
+Both targets use this declaration information.
