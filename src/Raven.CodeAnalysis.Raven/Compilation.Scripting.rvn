@@ -10,6 +10,11 @@ import Raven.CodeAnalysis.Symbols.*
 public open partial class Compilation : SubmissionServices {
     private field _submissionState: SubmissionCompilationState?
 
+    // The session supplies runtime identities before metadata setup reads earlier submissions.
+    internal func RegisterSubmissionAssemblies(assemblies: ImmutableDictionary<string, System.Reflection.Assembly>) {
+        _target.HostRuntime.RegisterSubmissionAssemblies(assemblies)
+    }
+
     internal val SubmissionState: SubmissionCompilationState {
         get {
             if let current: SubmissionCompilationState = Volatile.Read(ref _submissionState) {

@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// Represents one unexecuted Raven script submission.
+public class Script {
+    internal init(code: string, options: ScriptOptions) {
+        Code = code
+        Options = options
+    }
+
+    /// Gets the source text for this submission.
+    val Code: string { get; }
+
+    /// Gets the options used for this submission and its continuations.
+    val Options: ScriptOptions { get; }
+
+    /// Compiles the submission without executing it.
+    func Compile(cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> =>
+        CreateCompilation().GetDiagnostics(cancellationToken: cancellationToken)
+
+    /// Compiles and executes this submission in a new script session.
+    async func RunAsync(cancellationToken: CancellationToken = default) -> Task<ScriptState> {
+        let session = ScriptExecutionSession(Options)
+        try {
+            return await session.ExecuteAsync(self, null, cancellationToken).ConfigureAwait(false)
+        } catch {
+            session.Dispose()
+            throw
+        }
+    }
+
+    internal func CreateCompilation(previousCompilation: Compilation? = null,
+        previousReference: MetadataReference? = null) -> Compilation {
+        let syntaxTree = SyntaxTree.ParseText(Code, ParseOptions() { Kind = SourceCodeKind.Script },
+            path: "<submission-${Guid.NewGuid():N}>")
+        let preludeTree = SyntaxTree.ParseText(RavenPrelude.CreateDefaultSourceText(),
+            path: "Raven.Script.Prelude.g.rvn")
+
+        return Compilation.CreateScriptCompilation("Raven.Script.${Guid.NewGuid():N}",
+            syntaxTree, Options.MetadataReferences.ToArray(),
+            CompilationOptions(OutputKind.ConsoleApplication), previousCompilation, previousReference)
+            .AddSyntaxTrees(preludeTree)
+    }
+}

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
@@ -11,6 +12,8 @@ internal sealed class ScriptExecutionSession : IDisposable
     private readonly string _temporaryDirectory = Path.Combine(
         Path.GetTempPath(),
         $"raven-script-{Guid.NewGuid():N}");
+    private ImmutableDictionary<string, Assembly> _assemblies =
+        ImmutableDictionary<string, Assembly>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase);
     private object?[] _variables = [];
     private ScriptState? _latestState;
     private bool _disposed;
@@ -42,16 +45,19 @@ internal sealed class ScriptExecutionSession : IDisposable
             var compilation = script.CreateCompilation(
                 previousState?.Compilation,
                 previousState?.EmittedReference);
+            if (previousState is not null)
+                compilation.RegisterSubmissionAssemblies(_assemblies);
+
             using var peStream = new MemoryStream();
             cancellationToken.ThrowIfCancellationRequested();
             var emitResult = compilation.Emit(peStream);
             if (!emitResult.Success)
                 throw new RavenCompilationException(emitResult.Diagnostics);
 
-            var image = peStream.ToArray();
             var imagePath = Path.Combine(_temporaryDirectory, $"{compilation.AssemblyName}.dll");
-            var emittedReference = MetadataReference.CreateFromImage(image, imagePath);
-            var assembly = _loadContext.Load(image);
+            var emittedReference = MetadataReference.CreateFromImage(peStream.ToArray(), imagePath);
+            peStream.Position = 0;
+            var assembly = _loadContext.LoadFromStream(peStream);
 
             if (_variables.Length < compilation.SubmissionVariableCount)
                 Array.Resize(ref _variables, compilation.SubmissionVariableCount);
@@ -71,6 +77,7 @@ internal sealed class ScriptExecutionSession : IDisposable
                 emittedReference,
                 hasReturnValue,
                 returnValue);
+            _assemblies = _assemblies.Add(compilation.AssemblyName, assembly);
             _latestState = state;
             return state;
         }
@@ -143,12 +150,6 @@ internal sealed class ScriptExecutionSession : IDisposable
             return AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(assembly =>
                 !assembly.IsDynamic &&
                 AssemblyName.ReferenceMatchesDefinition(assembly.GetName(), assemblyName));
-        }
-
-        internal Assembly Load(byte[] image)
-        {
-            using var stream = new MemoryStream(image);
-            return LoadFromStream(stream);
         }
     }
 }

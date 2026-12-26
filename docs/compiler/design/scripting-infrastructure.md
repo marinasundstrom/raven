@@ -133,7 +133,25 @@ executed `ScriptState` executes only the new submission and returns a new state.
 `rvn eval` creates and runs one script. `rvn repl` retains the latest successful
 state and continues from it.
 
-Compilation diagnostics and runtime failures remain distinct:
+Only the latest successful state can continue the chain. A compilation failure
+or cancellation before execution leaves that state available for another
+attempt. Disposing any state closes the session for every state in the chain.
+
+### Session isolation (.NET only)
+
+Before metadata setup, each continuation receives an immutable snapshot of the
+assemblies loaded by earlier successful submissions. The host resolves these
+assemblies from that snapshot and keeps their paths out of process-wide caches.
+This prevents unrelated runtime compilations from referencing a temporary
+file that another session can delete. A failed submission never publishes
+an assembly into the snapshot.
+
+The .NET host writes the metadata reference and rewinds the same emission
+stream to load executable code into the session's collectible load context.
+A synchronous exception raised through reflection is rethrown with its original
+stack. An asynchronous entry point is awaited before the result is read.
+
+Compilation diagnostics and runtime failures remain distinct.
 
 - compilation produces ordinary Raven diagnostics and does not start execution
   when errors are present;
@@ -143,8 +161,8 @@ Compilation diagnostics and runtime failures remain distinct:
 - output formatting belongs to the host, not the compiler API.
 
 `ScriptExecutionSession` abstracts the runtime mechanism behind the public
-`RavenScript`, `Script`, `ScriptOptions`, and `ScriptState` APIs. It owns typed
-variable cells, sequential execution, emitted reference files, and a
+`RavenScript`, `Script`, `ScriptOptions`, and `ScriptState` APIs. It owns indexed
+variable storage, sequential execution, emitted reference files, and a
 collectible `AssemblyLoadContext`. Disposing a state releases the entire chain;
 the load context is not a security boundary and unload remains cooperative.
 The host mechanism stays internal so it can evolve without leaking runtime

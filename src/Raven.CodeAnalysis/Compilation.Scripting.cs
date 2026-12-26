@@ -13,6 +13,10 @@ public partial class Compilation : SubmissionServices
 {
     private SubmissionCompilationState? _submissionState;
 
+    // The session supplies runtime identities before metadata setup reads earlier submissions.
+    internal void RegisterSubmissionAssemblies(ImmutableDictionary<string, System.Reflection.Assembly> assemblies) =>
+        _target.HostRuntime.RegisterSubmissionAssemblies(assemblies);
+
     internal SubmissionCompilationState SubmissionState
     {
         get

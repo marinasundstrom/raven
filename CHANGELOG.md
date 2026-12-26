@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET script continuations loading earlier submissions into the default
+  assembly context. Concurrent runtime compilations no longer inherit script
+  metadata files that can disappear when a session closes.
+
 - Fixed invalid .NET calls when an object initializer precedes an omitted
   nullable reference argument, and when an async method passes an implicit
   instance field by reference after awaiting.

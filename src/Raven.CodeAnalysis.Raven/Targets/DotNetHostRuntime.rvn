@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis.Targets
 import System.*
 import System.Collections.Concurrent.*
 import System.Collections.Generic.*
+import System.Collections.Immutable.*
 import System.IO.*
 import System.Linq.*
 import System.Reflection.*
@@ -48,8 +49,18 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         return _assemblyPathMap.Values
     }
 
-    internal static func RegisterSharedMetadataAssemblyPath(name: string, path: string) {
-        s_globalAssemblyPathMap[name] = path
+    // A continuation must reuse the session's collectible assemblies. Their
+    // file paths expire at disposal and must never enter process-wide caches.
+    private field _submissionAssemblies: ImmutableDictionary<string, Assembly>?
+
+    internal func RegisterSubmissionAssemblies(assemblies: ImmutableDictionary<string, Assembly>) {
+        _submissionAssemblies = assemblies
+    }
+
+    private func RegisterSharedMetadataAssemblyPath(name: string, path: string) {
+        if _submissionAssemblies?.ContainsKey(name) != true {
+            s_globalAssemblyPathMap[name] = path
+        }
     }
 
     internal func ResolveEmitCoreAssembly() -> Assembly? {
@@ -76,7 +87,7 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
 
     internal func RegisterMetadataAssemblyPath(name: string, path: string) {
         _assemblyPathMap[name] = path
-        s_globalAssemblyPathMap[name] = path
+        RegisterSharedMetadataAssemblyPath(name, path)
     }
 
     internal func GetRegisteredMetadataAssemblyPath(name: string) -> string? =>(if _assemblyPathMap.TryGetValue(name, out let path) {
@@ -105,6 +116,13 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
                 }
             } catch (NotSupportedException) {
                 // Dynamic assemblies can throw when querying Location.
+            }
+        }
+        if let submissions: ImmutableDictionary<string, Assembly> = _submissionAssemblies {
+            if identityName is string name && submissions.TryGetValue(name, out let submission) {
+                _metadataToRuntimeAssemblyMap[sourceAssembly] = submission
+                _runtimeAssemblyCache[name] = submission
+                return submission
             }
         }
         if identityName is string presentIdentityName && !_runtimeAssemblyCache.ContainsKey(presentIdentityName) && s_globalRuntimeAssemblyCache.TryGetValue(presentIdentityName, out let sharedRuntimeAssembly) {

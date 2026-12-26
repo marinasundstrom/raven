@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port script execution and isolate submission assemblies (2026-12-26)
+
+Ported RavenScript, Script, ScriptState and ScriptExecutionSession. Both
+implementations reuse the emission stream and pass an immutable snapshot
+of earlier successful submissions to the .NET host before metadata setup.
+
+Concurrent runtime compilation exposed a missing temporary DLL after session
+disposal. A focused test reproduced an earlier submission entering the default
+load context. The regression now checks the default context, runtime references
+and shared host paths. The 15 shared execution cases cover cancellation, failed
+compilation, stale state, disposal, exception propagation and chained execution.
+
+On .NET 11 all 7,553 C# cases matched by name on the seed and a hybrid host
+using the IL-verified Raven scripting classes, .NET host runtime, invocation
+lowering and async storage rewriter. The temporary host forwards types and
+supplies the C# compilation, metadata loader and emitter. This is component
+parity. The compiler still needs a C# bootstrap host. Native neoCLR was not run.
+
 ## Preserve call arguments across blocks and suspension (2026-12-26)
 
 Porting script execution exposed two shared lowering defects. Hoisting

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -43,8 +44,18 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         return _assemblyPathMap.Values;
     }
 
-    internal static void RegisterSharedMetadataAssemblyPath(string name, string path)
-        => s_globalAssemblyPathMap[name] = path;
+    // A continuation must reuse the session's collectible assemblies. Their
+    // file paths expire at disposal and must never enter process-wide caches.
+    private ImmutableDictionary<string, Assembly>? _submissionAssemblies;
+
+    internal void RegisterSubmissionAssemblies(ImmutableDictionary<string, Assembly> assemblies) =>
+        _submissionAssemblies = assemblies;
+
+    private void RegisterSharedMetadataAssemblyPath(string name, string path)
+    {
+        if (_submissionAssemblies?.ContainsKey(name) != true)
+            s_globalAssemblyPathMap[name] = path;
+    }
 
     internal Assembly? ResolveEmitCoreAssembly()
     {
@@ -82,7 +93,7 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
     internal void RegisterMetadataAssemblyPath(string name, string path)
     {
         _assemblyPathMap[name] = path;
-        s_globalAssemblyPathMap[name] = path;
+        RegisterSharedMetadataAssemblyPath(name, path);
     }
 
     internal string? GetRegisteredMetadataAssemblyPath(string name)
@@ -116,6 +127,14 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             {
                 // Dynamic assemblies can throw when querying Location.
             }
+        }
+
+        if (identityName is not null && _submissionAssemblies is { } submissions &&
+            submissions.TryGetValue(identityName, out var submission))
+        {
+            _metadataToRuntimeAssemblyMap[metadataAssembly] = submission;
+            _runtimeAssemblyCache[identityName] = submission;
+            return submission;
         }
 
         if (identityName is not null &&
