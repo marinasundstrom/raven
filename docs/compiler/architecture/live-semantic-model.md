@@ -89,7 +89,13 @@ a symbol in this model.
 Only use local and lambda parameter lookup for identifiers in value positions.
 In `Size => Size.Size`, the receiver refers to the parameter and the name after
 the dot refers to a member. Preserve that distinction before and after binding
-the body. Available-state queries can use the fast parameter lookup. Only
+the body. The same rule applies when resolving an individual node after
+available lookup misses. For example, in a function returning an enum,
+a local named `CPU` cannot supply the symbol for the name in `.CPU`.
+Resolve the enum member from its target type even before diagnostics run.
+Avoid caching a local declaration descriptor for that member name.
+
+Available-state queries can use the fast parameter lookup. Only
 authoritative queries may fall back to contextual parameter binding.
 
 For an identifier used as an invocation argument, resolve a visible local or

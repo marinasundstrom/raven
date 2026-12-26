@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declaration and incremental symbol lookup (2026-12-26)
+
+Ported declaration lookup, symbol queries for individual nodes, and recovery
+from declaration descriptors after edits. Both implementations now perform
+one visible-value lookup only in value positions and walk parameter parents
+directly when checking for a surrounding lambda. In a function returning
+Device, the name in .CPU resolves to the enum field even if a local named CPU
+is in scope. Both public query paths previously returned the local before
+diagnostics ran.
+
+Reconciled .NET deferred interpolation via the split overload services first.
+The C# integration passed 104 focused cases and 7,520 parity cases. After the
+lookup changes the same 298 focused and 7,520 parity tests passed on .NET 11
+with C# and the verified hybrid, including incremental compilation reuse and
+four query-order regressions. All five new methods ran through Raven routing
+among 248 routed methods. C# still provides the main GetSymbolInfo dispatcher,
+pattern designation resolution and descriptor storage in this harness.
+Native neoCLR was not run.
+
 ## Reconcile .NET interpolation handlers with the closed bound hierarchy (2026-12-26)
 
 Integrated the handler work from main (9cc091b06) via the port-specific

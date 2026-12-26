@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed symbol lookup for target-typed member names such as `.CPU` when
+  a local has the same name and diagnostics have not run yet.
+
 - Fixed symbol queries that returned a same-named lambda parameter for a
   member name. `TryGetSymbolInfo` now rejects foreign syntax nodes before
   lookup and identifies the invalid `node` argument.

@@ -42,6 +42,44 @@ public sealed class NodeInterestBindingTests
         Assert.Equal("Item", parameter.Type.Name);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void TargetTypedMemberNameDoesNotResolveToSameNamedLocal(bool tryFirst, bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            enum Device {
+                CPU
+            }
+
+            func Pick() -> Device {
+                let CPU = 1
+                return .CPU
+            }
+            """);
+        var compilation = Compilation.Create("target-member-name", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(tree);
+        var binding = tree.GetRoot().DescendantNodes().OfType<MemberBindingExpressionSyntax>().Single();
+        if (tryFirst)
+        {
+            Assert.True(model.TryGetSymbolInfo(binding.Name, out var first));
+            Assert.IsAssignableFrom<FieldSymbol>(first.Symbol);
+        }
+
+        var field = Assert.IsAssignableFrom<FieldSymbol>(model.GetSymbolInfo(binding.Name).Symbol);
+        Assert.Equal("Device", field.ContainingType?.Name);
+        Assert.Equal("CPU", field.Name);
+        Assert.True(SymbolEqualityComparer.Default.Equals(field, model.GetSymbolInfo(binding).Symbol));
+        Assert.True(model.TryGetSymbolInfo(binding.Name, out var info));
+        Assert.True(SymbolEqualityComparer.Default.Equals(field, info.Symbol));
+    }
+
     [Fact]
     public void GetSymbolInfo_ResolvesLocalFromSyntaxNodeWithoutPrecomputingDiagnostics()
     {

@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetCachedNodeInterestSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        if Compilation.TryGetNodeInterestSymbolDescriptor(node, out let descriptor) &&
+            ResolveNodeInterestSymbolDescriptor(descriptor) is Symbol symbol {
+            info = SymbolInfo(symbol)
+            return true
+        }
+
+        info = default
+        return false
+    }
+
+    private func TryGetDeclarationSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        let candidate: SyntaxNode? = node match {
+            ParameterSyntax or VariableDeclaratorSyntax or SingleVariableDesignationSyntax or FunctionExpressionSyntax => node
+            IdentifierNameSyntax identifier => TryGetIdentifierDeclarationParent(identifier)
+            _ => null
+        }
+
+        info = default
+        let declaration: SyntaxNode = candidate else {
+            return false
+        }
+
+        let symbol: Symbol? = declaration match {
+            FunctionExpressionSyntax function when TryGetFunctionExpressionSymbol(function, out let method) => method
+            ParameterSyntax parameter when TryResolveFunctionExpressionParameterSymbolFast(parameter, out let fast) => fast
+            ParameterSyntax parameter when parameter.FirstAncestorOrSelf<FunctionExpressionSyntax>() is not null => null
+            ParameterSyntax parameter when TryResolveParameterSymbolFast(parameter, out let resolved) => resolved
+            VariableDeclaratorSyntax variable when TryGetAvailableLocalDeclarationSymbol(variable, out let local, allowErrorType: true) => local
+            SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation,
+                out let designated, allowErrorType: true) => designated
+            _ => GetDeclaredSymbol(declaration)
+        }
+
+        return symbol is Symbol result && CacheAvailableSymbol(node, result, out info)
+    }
+
+    private static func TryGetIdentifierDeclarationParent(identifier: IdentifierNameSyntax) -> SyntaxNode? {
+        let span = identifier.Identifier.Span
+        return identifier.Parent match {
+            TypeDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            UnionDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            CaseDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            DelegateDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            MethodDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            ConstructorDeclarationSyntax declaration when declaration.InitKeyword.Span == span => declaration
+            ParameterlessConstructorDeclarationSyntax declaration when declaration.InitKeyword.Span == span => declaration
+            FunctionStatementSyntax declaration when declaration.Identifier.Span == span => declaration
+            PropertyDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            EventDeclarationSyntax declaration when declaration.Identifier.Span == span => declaration
+            AccessorDeclarationSyntax declaration when declaration.Keyword.Span == span => declaration
+            ParameterSyntax declaration when declaration.Identifier.Span == span => declaration
+            VariableDeclaratorSyntax declaration when declaration.Identifier.Span == span => declaration
+            _ => null
+        }
+    }
+
+    internal func TryGetNodeInterestSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        if TryGetCachedNodeInterestSymbolInfo(node, out info) {
+            return true
+        }
+
+        let symbol: Symbol? = node match {
+            IdentifierNameSyntax identifier when TryGetPropertySubpatternMemberSymbol(identifier, out let property) => property
+            MemberPatternPathSyntax path when TryGetCasePatternPathSymbol(path, out let pathCase) => pathCase
+            SimpleNameSyntax name when name is IdentifierNameSyntax or GenericNameSyntax &&
+                TryGetCasePatternHeadSymbol(name, out let head) => head
+            TypeSyntax type when TryGetProjectedPatternTypeSymbol(type, out let projected) => projected
+            IdentifierNameSyntax identifier when IsValueIdentifierLookupContext(identifier) => TryLookupVisibleValueSymbol(identifier)
+            ParameterSyntax parameter when TryResolveFunctionExpressionParameterSymbolFast(parameter, out let fast) => fast
+            ParameterSyntax parameter when parameter.FirstAncestorOrSelf<FunctionExpressionSyntax>() is null => GetDeclaredSymbol(parameter)
+            VariableDeclaratorSyntax variable => GetDeclaredSymbol(variable)
+            SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation,
+                out let local, allowErrorType: true) => local
+            SingleVariableDesignationSyntax designation => GetDeclaredSymbol(designation)
+            FunctionExpressionSyntax function when TryGetFunctionExpressionSymbol(function, out let method) => method
+            _ => null
+        }
+
+        let result: Symbol = symbol else {
+            return false
+        }
+
+        info = SymbolInfo(result)
+        StoreNodeInterestSymbolDescriptor(node, result)
+        return true
+    }
+
+    private func ResolveNodeInterestSymbolDescriptor(descriptor: NodeInterestSymbolDescriptor) -> Symbol? {
+        let current: SyntaxNode = descriptor.FindDeclaration(SyntaxTree) else {
+            return null
+        }
+
+        return current match {
+            ParameterSyntax parameter when parameter.FirstAncestorOrSelf<FunctionExpressionSyntax>() is not null => null
+            ParameterSyntax parameter when TryResolveParameterSymbolFast(parameter, out let resolved) => resolved
+            VariableDeclaratorSyntax variable when
+                variable.Initializer?.Value.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any() == true => null
+            VariableDeclaratorSyntax variable when TryGetAvailableLocalDeclarationSymbol(variable, out let local, allowErrorType: true) => local
+            SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation,
+                out let designated, allowErrorType: true) => designated
+            FunctionExpressionSyntax function when TryGetFunctionExpressionSymbol(function, out let method) => method
+            SyntaxNode declaration when TryResolveAvailableDeclaredSymbol(declaration, out let declared) => declared
+            _ => GetDeclaredSymbol(current)
+        }
+    }
+}
