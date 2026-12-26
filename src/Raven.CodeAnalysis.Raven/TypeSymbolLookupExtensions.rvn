@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Runtime.CompilerServices.*
+
+public static class TypeSymbolLookupExtensions {
+    [Extension]
+    static func GetMethodRecursive(type: TypeSymbol, name: string, returnType: TypeSymbol, paramTypes: TypeSymbol[]) -> MethodSymbol? {
+        var current: TypeSymbol? = type
+        while let owner: TypeSymbol = current {
+            for member in owner.GetMembers(name) {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+                if MatchesSignature(method, returnType, paramTypes) {
+                    return method
+                }
+            }
+
+            current = owner.BaseType
+        }
+
+        return null
+    }
+
+    private static func MatchesSignature(method: MethodSymbol, returnType: TypeSymbol, paramTypes: TypeSymbol[]) -> bool {
+        if !SymbolEqualityComparer.Default.Equals(method.ReturnType, returnType) {
+            return false
+        }
+
+        let parameters = method.Parameters
+        if parameters.Length != paramTypes.Length {
+            return false
+        }
+
+        for i in 0..paramTypes.Length {
+            if !SymbolEqualityComparer.Default.Equals(parameters[i].Type, paramTypes[i]) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    [Flags]
+    enum MemberLookupFlags {
+        None = 0,
+        Methods = 1 << 0,
+        Properties = 1 << 1,
+        Fields = 1 << 2,
+        Types = 1 << 3,
+        Events = 1 << 4,
+
+        IncludeBaseTypes = 1 << 16,
+
+        AnyMember = Methods | Properties | Fields | Types | Events,
+        Default = AnyMember | IncludeBaseTypes
+    }
+
+    [Extension]
+    static func GetFirstMemberRecursive(type: TypeSymbol, name: string,
+        flags: MemberLookupFlags = MemberLookupFlags.Default, predicate: ((Symbol) -> bool)? = null) -> Symbol? {
+        let kinds = MemberKinds(flags)
+        let includeBaseTypes = (flags & MemberLookupFlags.IncludeBaseTypes) != 0
+        var current: TypeSymbol? = type
+        while let owner: TypeSymbol = current {
+            for member in owner.GetMembers(name) {
+                if IsAllowedKind(member, kinds) && predicate?(member) != false {
+                    return member
+                }
+            }
+
+            if !includeBaseTypes {
+                break
+            }
+            current = owner.BaseType
+        }
+
+        return null
+    }
+
+    [Extension]
+    static func GetMembersRecursive(type: TypeSymbol, flags: MemberLookupFlags = MemberLookupFlags.Default,
+        predicate: ((Symbol) -> bool)? = null) -> IEnumerable<Symbol> {
+        let kinds = MemberKinds(flags)
+        let includeBaseTypes = (flags & MemberLookupFlags.IncludeBaseTypes) != 0
+        let yielded = HashSet<Symbol>(SymbolEqualityComparer.Default)
+        var current: TypeSymbol? = type
+        while let owner: TypeSymbol = current {
+            for member in owner.GetMembers() {
+                if IsAllowedKind(member, kinds) && predicate?(member) != false && yielded.Add(member) {
+                    yield member
+                }
+            }
+
+            if !includeBaseTypes {
+                break
+            }
+            current = owner.BaseType
+        }
+    }
+
+    private static func MemberKinds(flags: MemberLookupFlags) -> MemberLookupFlags =>
+        if (flags & MemberLookupFlags.AnyMember) == 0 then MemberLookupFlags.AnyMember else flags
+
+    private static func IsAllowedKind(member: Symbol, kinds: MemberLookupFlags) -> bool => member match {
+        MethodSymbol => (kinds & MemberLookupFlags.Methods) != 0
+        PropertySymbol => (kinds & MemberLookupFlags.Properties) != 0
+        FieldSymbol => (kinds & MemberLookupFlags.Fields) != 0
+        TypeSymbol => (kinds & MemberLookupFlags.Types) != 0
+        EventSymbol => (kinds & MemberLookupFlags.Events) != 0
+        _ => false
+    }
+}

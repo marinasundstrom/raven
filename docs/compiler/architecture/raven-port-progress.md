@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port recursive type member lookup (2026-12-26)
+
+Both implementations now scan named members directly, read each candidate's
+parameters once and share the flag and member-kind checks. A read-once fixture
+exposed the repeated parameter lookup in the C# seed. Removed the unused
+binder helper that searched the base chain repeatedly. Raven uses conditional
+invocation for the optional predicate because a boolean null test does not
+narrow the original storage.
+
+On .NET 11 the C# seed and a host built with the Raven extension class in
+place of the C# source matched 47 lookup tests, 80 related completion,
+nullable-delegate and interpolation tests, and 7,533 shared parity cases by
+name. The Raven assembly passed IL verification. The tests cover the nested
+flags, default arguments, lazy repeated enumeration, filtering and ordering.
+
 ## Validate the full Raven operations API and reconcile interface-bound inference (2026-12-26)
 
 On the a9e5d4a61 seed, the two-pass operations build described in the

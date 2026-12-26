@@ -106,6 +106,20 @@ neoCLR execution. These wrapper implementations remain C# bootstrap dependencies
 until their Raven translations are integrated.
 
 
+## Recursive type member lookup
+
+`TypeSymbolLookupExtensions` searches the receiver before its base types.
+`GetMethodRecursive` compares the return type and ordered parameter types
+with `SymbolEqualityComparer.Default`. It reads each candidate's parameters
+once after matching the return type.
+
+`GetFirstMemberRecursive` searches by name. `GetMembersRecursive` enumerates
+lazily and yields the first occurrence of each symbol according to the same
+comparer. Both apply the member-kind filter before the optional predicate.
+Omitting flags includes base types. Passing `MemberLookupFlags.None` includes
+all supported member kinds on the receiver alone.
+
+
 ## Internal type identity facts
 
 `SymbolEqualityComparer` consumes internal provider contracts for nullable,

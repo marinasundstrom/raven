@@ -4293,29 +4293,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
     }
 
-    private MethodSymbol? ResolveToStringMethod(TypeSymbol type)
-    {
-        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-
-        if (type is TypeParameterSymbol)
-        {
-            var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-            return objectType.GetMethodRecursive("ToString", stringType, []);
-        }
-
-        var currentType = type;
-        while (currentType != null)
-        {
-            var method = currentType.GetMethodRecursive("ToString", stringType, []);
-
-            if (method != null)
-                return method;
-
-            currentType = currentType.BaseType;
-        }
-        return null;
-    }
-
     private static bool IsErrorOrNull(BoundExpression expression)
     {
         return expression.Type is null || expression.Type.TypeKind == TypeKind.Error;

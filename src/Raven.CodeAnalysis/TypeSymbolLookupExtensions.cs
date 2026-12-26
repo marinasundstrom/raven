@@ -4,40 +4,34 @@ public static class TypeSymbolLookupExtensions
 {
     public static MethodSymbol? GetMethodRecursive(this TypeSymbol type, string name, TypeSymbol returnType, TypeSymbol[] paramTypes)
     {
-        var currentType = type;
-        while (currentType != null)
+        for (TypeSymbol? owner = type; owner is not null; owner = owner.BaseType)
         {
-            var method = currentType
-                .GetMembers(name)
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(MatchesSignature);
-
-            if (method is not null)
-                return method;
-
-            currentType = currentType.BaseType;
+            foreach (var member in owner.GetMembers(name))
+            {
+                if (member is MethodSymbol method && MatchesSignature(method, returnType, paramTypes))
+                    return method;
+            }
         }
 
         return null;
+    }
 
-        bool MatchesSignature(MethodSymbol m)
+    private static bool MatchesSignature(MethodSymbol method, TypeSymbol returnType, TypeSymbol[] paramTypes)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, returnType))
+            return false;
+
+        var parameters = method.Parameters;
+        if (parameters.Length != paramTypes.Length)
+            return false;
+
+        for (var i = 0; i < paramTypes.Length; i++)
         {
-            // Match by return type.
-            if (!SymbolEqualityComparer.Default.Equals(m.ReturnType, returnType))
+            if (!SymbolEqualityComparer.Default.Equals(parameters[i].Type, paramTypes[i]))
                 return false;
-
-            // Match by parameter list.
-            if (m.Parameters.Length != paramTypes.Length)
-                return false;
-
-            for (var i = 0; i < paramTypes.Length; i++)
-            {
-                if (!SymbolEqualityComparer.Default.Equals(m.Parameters[i].Type, paramTypes[i]))
-                    return false;
-            }
-
-            return true;
         }
+
+        return true;
     }
 
     [Flags]
@@ -67,22 +61,14 @@ public static class TypeSymbolLookupExtensions
         MemberLookupFlags flags = MemberLookupFlags.Default,
         Func<Symbol, bool>? predicate = null)
     {
-        if ((flags & MemberLookupFlags.AnyMember) == 0)
-            flags |= MemberLookupFlags.AnyMember;
-
+        var kinds = MemberKinds(flags);
         var includeBaseTypes = (flags & MemberLookupFlags.IncludeBaseTypes) != 0;
-
-        for (var currentType = type; currentType != null; currentType = includeBaseTypes ? currentType.BaseType : null)
+        for (TypeSymbol? owner = type; owner is not null; owner = owner.BaseType)
         {
-            foreach (var member in currentType.GetMembers(name))
+            foreach (var member in owner.GetMembers(name))
             {
-                if (!IsAllowedKind(member, flags))
-                    continue;
-
-                if (predicate is not null && !predicate(member))
-                    continue;
-
-                return member;
+                if (IsAllowedKind(member, kinds) && predicate?.Invoke(member) != false)
+                    return member;
             }
 
             if (!includeBaseTypes)
@@ -90,19 +76,6 @@ public static class TypeSymbolLookupExtensions
         }
 
         return null;
-
-        static bool IsAllowedKind(Symbol member, MemberLookupFlags flags)
-        {
-            return member switch
-            {
-                MethodSymbol => (flags & MemberLookupFlags.Methods) != 0,
-                PropertySymbol => (flags & MemberLookupFlags.Properties) != 0,
-                FieldSymbol => (flags & MemberLookupFlags.Fields) != 0,
-                TypeSymbol => (flags & MemberLookupFlags.Types) != 0,
-                EventSymbol => (flags & MemberLookupFlags.Events) != 0,
-                _ => false,
-            };
-        }
     }
 
     public static IEnumerable<Symbol> GetMembersRecursive(
@@ -110,41 +83,32 @@ public static class TypeSymbolLookupExtensions
         MemberLookupFlags flags = MemberLookupFlags.Default,
         Func<Symbol, bool>? predicate = null)
     {
-        if ((flags & MemberLookupFlags.AnyMember) == 0)
-            flags |= MemberLookupFlags.AnyMember;
-
+        var kinds = MemberKinds(flags);
         var includeBaseTypes = (flags & MemberLookupFlags.IncludeBaseTypes) != 0;
         var yielded = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-
-        for (var currentType = type; currentType != null; currentType = includeBaseTypes ? currentType.BaseType : null)
+        for (TypeSymbol? owner = type; owner is not null; owner = owner.BaseType)
         {
-            foreach (var member in currentType.GetMembers())
+            foreach (var member in owner.GetMembers())
             {
-                if (!IsAllowedKind(member, flags))
-                    continue;
-
-                if (predicate is not null && !predicate(member))
-                    continue;
-
-                if (yielded.Add(member))
+                if (IsAllowedKind(member, kinds) && predicate?.Invoke(member) != false && yielded.Add(member))
                     yield return member;
             }
 
             if (!includeBaseTypes)
-                yield break;
-        }
-
-        static bool IsAllowedKind(Symbol member, MemberLookupFlags flags)
-        {
-            return member switch
-            {
-                MethodSymbol => (flags & MemberLookupFlags.Methods) != 0,
-                PropertySymbol => (flags & MemberLookupFlags.Properties) != 0,
-                FieldSymbol => (flags & MemberLookupFlags.Fields) != 0,
-                TypeSymbol => (flags & MemberLookupFlags.Types) != 0,
-                EventSymbol => (flags & MemberLookupFlags.Events) != 0,
-                _ => false,
-            };
+                break;
         }
     }
+
+    private static MemberLookupFlags MemberKinds(MemberLookupFlags flags) =>
+        (flags & MemberLookupFlags.AnyMember) == 0 ? MemberLookupFlags.AnyMember : flags;
+
+    private static bool IsAllowedKind(Symbol member, MemberLookupFlags kinds) => member switch
+    {
+        MethodSymbol => (kinds & MemberLookupFlags.Methods) != 0,
+        PropertySymbol => (kinds & MemberLookupFlags.Properties) != 0,
+        FieldSymbol => (kinds & MemberLookupFlags.Fields) != 0,
+        TypeSymbol => (kinds & MemberLookupFlags.Types) != 0,
+        EventSymbol => (kinds & MemberLookupFlags.Events) != 0,
+        _ => false,
+    };
 }
