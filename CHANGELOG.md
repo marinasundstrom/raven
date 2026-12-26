@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET IL when a nested conditional call such as
+  `root?.Child?.Touch()` was used as a statement.
+
 - Fixed compilation setup retries reusing error, null and unit symbols
   from a failed attempt. Concurrent first queries now share a single
   instance of each symbol.

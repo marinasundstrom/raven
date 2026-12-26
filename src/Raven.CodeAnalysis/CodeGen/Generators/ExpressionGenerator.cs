@@ -6836,7 +6836,9 @@ internal partial class ExpressionGenerator : Generator
 
             EmitWhenNotNull(conditional.WhenNotNull);
 
-            if (conditional.WhenNotNull.Type.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit)
+            // A nested conditional access already discards its own result on the taken path.
+            if (conditional.WhenNotNull is not BoundConditionalAccessExpression &&
+                conditional.WhenNotNull.Type.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit)
                 ILGenerator.Emit(OpCodes.Pop);
 
             ILGenerator.MarkLabel(endLabel);

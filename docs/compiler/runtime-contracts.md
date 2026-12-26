@@ -163,6 +163,13 @@
 
 # Runtime Contracts
 
+## Discarded conditional calls (.NET)
+
+When a conditional access chain is a statement, the .NET emitter discards
+a returned value once on the path that invokes the final member. A void
+call and a skipped call leave no result to discard. Each nullable receiver
+still short-circuits independently.
+
 ## Nullable conversion endpoints (2026-12-15)
 
 The binder, conversion classifier and .NET emitter share the recognition of

@@ -109,6 +109,52 @@ public class ConditionalAccessChainTests
         Assert.Equal(11, discard.Invoke(null, new object?[] { "abc" }));
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Touch", 1)]
+    [InlineData("Count", 10)]
+    public void DotNet_DiscardedNestedCallRunsOnceOnlyWhenBothReceiversExist(string member, int expected)
+    {
+        var source = $$"""
+            class Leaf {
+                var Calls: int = 0
+
+                func Touch() {
+                    Calls += 1
+                }
+
+                func Count() -> int {
+                    Calls += 10
+                    return Calls
+                }
+            }
+
+            class Root(val Child: Leaf?)
+
+            class Probe {
+                static func Discard(root: Root?) {
+                    root?.Child?.{{member}}()
+                }
+
+                static func Run() -> int {
+                    let leaf = Leaf()
+                    Discard(null)
+                    Discard(Root(null))
+                    Discard(Root(leaf))
+                    return leaf.Calls
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("DiscardNestedCall", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        Assert.Equal(expected, loaded.Assembly.GetType("Probe", true)!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Fact]
     public void Chain_NestedNullableAccessShortCircuitsEachReceiver()
     {
