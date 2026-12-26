@@ -7,6 +7,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fixed unverifiable .NET code for indexing read-only spans and iterating
   spans. Both operations now use the runtime indexer.
 
+- Fixed neoCLR interpolation writer selection when metadata lookup returns
+  a type without an owning assembly. The compiler now falls back to the
+  ordinary string library calls.
+
 - 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
 
 - Fixed constructor lookup for interfaces. Querying an invalid call such

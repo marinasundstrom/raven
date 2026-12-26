@@ -7979,4 +7979,10 @@ A typed null produces the target default directly. Missing source or destination
 types reject the portable plan at the conversion site. These are internal
 target policies with no new project settings.
 
+The neoCLR contract looks up the interpolation writer only when an Object
+provider is configured. A writer must belong to that assembly. An unrelated
+type with the same name or a symbol without an assembly leaves the ordinary
+string conversion path in place. The .NET contract always uses the ordinary
+library path.
+
 The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.

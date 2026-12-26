@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile interpolation clauses and writer selection (2026-12-26)
+
+The port includes the published parser and operation updates as well
+as the four-argument syntax overloads and runtime target hooks. Both
+implementations require a writer from the configured Object provider.
+A metadata symbol without an assembly previously caused a null dereference.
+The .NET contract continues to use the ordinary string library.
+
+On .NET 11 the C# and hybrid runs matched 140 focused cases and 7,499
+parity cases by name. The hybrid routed the interpolation parser and
+neoCLR writer selection to Raven. The operation property names and types
+matched. The Raven assembly passed IL verification. The tests cover
+alignment, explicit empty formats, nested commas and updating an expression
+without losing its clauses. The host supplied the public red syntax nodes,
+operation implementation and compilation plumbing. The Raven generator
+output was inspected separately. Native neoCLR execution and a standalone
+Raven build of the public syntax overloads remain unverified.
+
 ## Use verifiable span access in the .NET emitter (2026-12-26)
 
 The Raven interpolation scanner exposed five IL verification failures.

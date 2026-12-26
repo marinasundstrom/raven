@@ -12,9 +12,11 @@ internal sealed partial class NeoClrCliRuntimeContract
 
     internal override NamedTypeSymbol? InterpolationWriter(RuntimeContractServices compilation)
     {
-        var type = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
-        return type is not null && type.ContainingAssembly.Name == Options.MetadataImportOptions?.ObjectAssemblyName
-            ? type : null;
+        if (Options.MetadataImportOptions?.ObjectAssemblyName is not { } provider)
+            return null;
+
+        var writer = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
+        return writer?.ContainingAssembly?.Name == provider ? writer : null;
     }
 
     internal override bool SupportsFunctionTypeMethods => true;

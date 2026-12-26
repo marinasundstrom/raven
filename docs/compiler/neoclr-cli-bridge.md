@@ -25377,7 +25377,8 @@ code generation can use the same lookup and indexing contracts.
 
 A neoCLR target with `System.Runtime.CompilerServices.InterpolationWriter` in
 its configured Object provider emits ordinary calls to Begin, append methods and
-Finish. Plain holes retain Concat's string conversion or parameterless object
+Finish. Writer selection requires an assembly identity matching that provider.
+A missing identity or a different provider uses the library fallback. Plain holes retain Concat's string conversion or parameterless object
 display. Formatted holes carry a signed constant alignment and the exact format
 string to AppendFormatted. The runtime shares its composite field renderer.
 A sole unformatted string expression can pass through directly. Older references

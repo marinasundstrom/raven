@@ -6,6 +6,15 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class NeoClrCliRuntimeContract {
+    internal override func InterpolationWriter(compilation: RuntimeContractServices) -> NamedTypeSymbol? {
+        let provider: string = Options.MetadataImportOptions?.ObjectAssemblyName else {
+            return null
+        }
+
+        let writer = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter")
+        return if writer?.ContainingAssembly?.Name == provider then writer else null
+    }
+
     internal override func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? {
         let name = if keyed {
             "System.Collections.Map`2"
