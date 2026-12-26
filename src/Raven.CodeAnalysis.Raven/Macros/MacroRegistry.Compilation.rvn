@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class MacroRegistry {
+    func TryResolveAttachedMacro(compilation: Compilation, context: SyntaxNode, macroName: string,
+        out macro: LoadedAttachedMacro, out isAmbiguous: bool) -> bool =>
+        TryResolveAttachedMacro(compilation.SyntaxTrees, context, macroName, out macro, out isAmbiguous)
+
+    func TryResolveFreestandingMacro(compilation: Compilation, context: SyntaxNode, macroName: string,
+        out macro: LoadedFreestandingMacro, out isAmbiguous: bool) -> bool =>
+        TryResolveFreestandingMacro(compilation.SyntaxTrees, context, macroName, out macro, out isAmbiguous)
+
+    func GetVisibleMacros(compilation: Compilation, context: SyntaxNode, kind: MacroKind)
+        -> IEnumerable<(Name: string, Descriptor: MacroDefinitionDescriptor)> =>
+        GetVisibleMacros(compilation.SyntaxTrees, context, kind)
+
+    internal static func IsNamespaceInScope(compilation: Compilation, context: SyntaxNode, macroNamespace: string) -> bool =>
+        IsNamespaceInScope(compilation.SyntaxTrees, context, macroNamespace)
+
+    func TryResolveMacroSymbol(compilation: Compilation, context: SyntaxNode, macroName: string,
+        [NotNullWhen(true)] out symbol: MacroSymbol?, out isAmbiguous: bool) -> bool {
+        let hasAttached = TryResolveAttachedMacro(
+            compilation, context, macroName, out let attached, out let attachedAmbiguous)
+        let hasFreestanding = TryResolveFreestandingMacro(
+            compilation, context, macroName, out let freestanding, out let freestandingAmbiguous)
+
+        isAmbiguous = attachedAmbiguous || freestandingAmbiguous || (hasAttached && hasFreestanding)
+        if isAmbiguous || (!hasAttached && !hasFreestanding) {
+            symbol = null
+            return false
+        }
+
+        let canonicalName = if hasAttached then attached.CanonicalName else freestanding.CanonicalName
+        let aliases = if hasAttached then attached.Aliases else freestanding.Aliases
+        let descriptor = if hasAttached then attached.Descriptor else freestanding.Descriptor
+        let declaredName = GetSimpleName(canonicalName)
+        let useDeclaredName = IsQualifiedName(macroName) ||
+            (hasAttached && !aliases.Contains(macroName, StringComparer.Ordinal) &&
+                MacroNaming.MatchesDeclaredName(declaredName, macroName, allowSuffix: true))
+        let resolvedName = if useDeclaredName then declaredName else macroName
+        let macroNamespace = GetNamespace(canonicalName)
+        let containingNamespace: NamespaceSymbol = if string.IsNullOrEmpty(macroNamespace) {
+            compilation.GetSourceGlobalNamespace()
+        } else {
+            compilation.GetOrCreateNamespaceSymbol(macroNamespace)
+        }
+        let implementationTypeName = descriptor.Definition.GetType().FullName ?? ""
+        let implementationType = if string.IsNullOrWhiteSpace(implementationTypeName) {
+            null
+        } else {
+            compilation.GetTypeByMetadataName(implementationTypeName)
+        }
+        let expressionResultType = if let runtimeResultType: Type = descriptor.ExpressionResultType {
+            MacroExpressionTypeFacts.ResolveConstraint(compilation, runtimeResultType)
+        } else {
+            null
+        }
+
+        symbol = SynthesizedMacroSymbol(resolvedName, canonicalName, aliases, descriptor,
+            containingNamespace, implementationType, expressionResultType)
+        return true
+    }
+}

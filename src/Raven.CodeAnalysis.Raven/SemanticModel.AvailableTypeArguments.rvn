@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func ResolveAvailableTypeArguments(typeArgumentList: TypeArgumentListSyntax) -> ImmutableArray<TypeSymbol> {
+        let builder = ImmutableArray.CreateBuilder<TypeSymbol>(typeArgumentList.Arguments.Count)
+        for argument in typeArgumentList.Arguments {
+            if !TryResolveAvailableTypeSyntax(argument.Type, out let type) {
+                return default
+            }
+
+            builder.Add(type)
+        }
+
+        return builder.MoveToImmutable()
+    }
+
+    private func TryResolveAvailableTypeSyntax(typeSyntax: TypeSyntax, out type: TypeSymbol) -> bool {
+        if TryGetAvailableTypeInfo(typeSyntax, out let info) {
+            if let available: TypeSymbol = info.Type ?? info.ConvertedType {
+                if available.TypeKind != TypeKind.Error {
+                    type = available
+                    return true
+                }
+            }
+        }
+
+        if TryGetSpecialType(typeSyntax.ToString(), out type) {
+            return true
+        }
+
+        if let identifier: IdentifierNameSyntax = typeSyntax {
+            if TryLookupAvailableNamedType(identifier.Identifier.ValueText, 0, out let candidate) {
+                if let named: NamedTypeSymbol = candidate {
+                    type = named
+                    return true
+                }
+            }
+        }
+
+        type = Compilation.ErrorTypeSymbol
+        return false
+    }
+
+    private func TryGetSpecialType(typeName: string, out type: TypeSymbol) -> bool {
+        type = typeName match {
+            "bool" => Compilation.GetSpecialType(SpecialType.System_Boolean)
+            "double" => Compilation.GetSpecialType(SpecialType.System_Double)
+            "float" => Compilation.GetSpecialType(SpecialType.System_Single)
+            "int" => Compilation.GetSpecialType(SpecialType.System_Int32)
+            "nint" => Compilation.GetSpecialType(SpecialType.System_IntPtr)
+            "nuint" => Compilation.GetSpecialType(SpecialType.System_UIntPtr)
+            "string" => Compilation.GetSpecialType(SpecialType.System_String)
+            "uint" => Compilation.GetSpecialType(SpecialType.System_UInt32)
+            "unit" => Compilation.GetSpecialType(SpecialType.System_Unit)
+            _ => Compilation.ErrorTypeSymbol
+        }
+
+        return type.TypeKind != TypeKind.Error
+    }
+}

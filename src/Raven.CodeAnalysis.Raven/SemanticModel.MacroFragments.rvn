@@ -320,14 +320,7 @@ public open partial class SemanticModel {
                 return null
             }
 
-            Compilation.TryResolveLocalMacroDeclarationSymbol(resolutionContext, name,
-                invocation.Name.GetMacroArity(), out let candidate, out _)
-            if let local: MacroDeclarationSymbol = candidate {
-                return ConstructLocalMacroSymbol(invocation.Name, local)
-            }
-
-            return if Compilation.GetMacroRegistry().TryResolveMacroSymbol(
-                Compilation, resolutionContext, name, out let loaded, out _) then loaded else null
+            return ResolveMacroSymbol(resolutionContext, invocation.Name, name)
         }
 
         return null

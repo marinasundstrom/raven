@@ -390,24 +390,6 @@ public partial class SemanticModel : MacroLoweringServices
             _ => null
         };
 
-    internal MacroDeclarationSymbol ConstructLocalMacroSymbol(
-        TypeSyntax name,
-        MacroDeclarationSymbol macroSymbol)
-    {
-        var typeArguments = ResolveMacroTypeArguments(name);
-        if (typeArguments.IsDefaultOrEmpty)
-            return macroSymbol;
-
-        return typeArguments.Length != macroSymbol.Arity
-            ? macroSymbol
-            : macroSymbol.Construct(typeArguments.ToArray());
-    }
-
-    internal ImmutableArray<TypeSymbol> ResolveMacroTypeArguments(TypeSyntax name)
-        => name.TryGetMacroTypeArgumentList(out var typeArgumentList)
-            ? ResolveAvailableTypeArguments(typeArgumentList)
-            : [];
-
     /// <summary>
     /// Gets symbol information about a syntax node
     /// </summary>
@@ -432,76 +414,12 @@ public partial class SemanticModel : MacroLoweringServices
                 : SymbolInfo.None;
         }
 
-        var macroExpression = node as FreestandingMacroExpressionSyntax
-            ?? node.Ancestors()
-                .OfType<FreestandingMacroExpressionSyntax>()
-                .FirstOrDefault(expression =>
-                    ReferenceEquals(expression.Name, node) ||
-                    expression.Name.DescendantNodes().Any(descendant => ReferenceEquals(descendant, node)));
-        if (macroExpression is not null &&
-            macroExpression.TryGetMacroName(out var macroName))
+        if (ResolveMacroReference(node) is { } macroSymbol)
         {
-            MacroSymbol? macroSymbol = null;
-            if (Compilation.TryResolveLocalMacroDeclarationSymbol(
-                    macroExpression,
-                    macroName,
-                    macroExpression.Name.GetMacroArity(),
-                    out var localMacroSymbol,
-                    out _))
-            {
-                macroSymbol = ConstructLocalMacroSymbol(macroExpression.Name, localMacroSymbol);
-            }
-            else if (Compilation.GetMacroRegistry().TryResolveMacroSymbol(
-                    Compilation,
-                    macroExpression,
-                    macroName,
-                    out var loadedMacroSymbol,
-                    out _))
-            {
-                macroSymbol = loadedMacroSymbol;
-            }
-
-            if (macroSymbol is not null)
-            {
-                var macroInfo = new SymbolInfo(macroSymbol);
-                StoreSymbolMapping(node, macroInfo);
-                StoreNodeInterestSymbolDescriptor(node, macroSymbol);
-                return macroInfo;
-            }
-        }
-
-        if (node is AttributeSyntax macroAttribute &&
-            macroAttribute.TryGetMacroName(out var attachedMacroName))
-        {
-            MacroSymbol? attachedMacroSymbol = null;
-            if (Compilation.TryResolveLocalMacroDeclarationSymbol(
-                    macroAttribute,
-                    attachedMacroName,
-                    macroAttribute.Name.GetMacroArity(),
-                    out var localAttachedMacroSymbol,
-                    out _))
-            {
-                attachedMacroSymbol = ConstructLocalMacroSymbol(
-                    macroAttribute.Name,
-                    localAttachedMacroSymbol);
-            }
-            else if (Compilation.GetMacroRegistry().TryResolveMacroSymbol(
-                    Compilation,
-                    macroAttribute,
-                    attachedMacroName,
-                    out var loadedAttachedMacroSymbol,
-                    out _))
-            {
-                attachedMacroSymbol = loadedAttachedMacroSymbol;
-            }
-
-            if (attachedMacroSymbol?.MacroKind == MacroKind.AttachedDeclaration)
-            {
-                var macroInfo = new SymbolInfo(attachedMacroSymbol);
-                StoreSymbolMapping(node, macroInfo);
-                StoreNodeInterestSymbolDescriptor(node, attachedMacroSymbol);
-                return macroInfo;
-            }
+            var macroInfo = new SymbolInfo(macroSymbol);
+            StoreSymbolMapping(node, macroInfo);
+            StoreNodeInterestSymbolDescriptor(node, macroSymbol);
+            return macroInfo;
         }
 
         EnsureContainingFreestandingMacroReplacementSyntax(node);
@@ -4495,62 +4413,6 @@ public partial class SemanticModel : MacroLoweringServices
 
         type = null;
         return false;
-    }
-
-    private ImmutableArray<TypeSymbol> ResolveAvailableTypeArguments(TypeArgumentListSyntax typeArgumentList)
-    {
-        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(typeArgumentList.Arguments.Count);
-        foreach (var argument in typeArgumentList.Arguments)
-        {
-            if (!TryResolveAvailableTypeSyntax(argument.Type, out var type))
-                return default;
-
-            builder.Add(type);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private bool TryResolveAvailableTypeSyntax(TypeSyntax typeSyntax, out TypeSymbol type)
-    {
-        if (TryGetAvailableTypeInfo(typeSyntax, out var typeInfo) &&
-            (typeInfo.Type ?? typeInfo.ConvertedType) is { TypeKind: not TypeKind.Error } availableType)
-        {
-            type = availableType;
-            return true;
-        }
-
-        if (TryGetSpecialType(typeSyntax.ToString(), out type))
-            return true;
-
-        if (typeSyntax is IdentifierNameSyntax identifier &&
-            TryLookupAvailableNamedType(identifier.Identifier.ValueText, 0, out var namedType))
-        {
-            type = namedType;
-            return true;
-        }
-
-        type = Compilation.ErrorTypeSymbol;
-        return false;
-    }
-
-    private bool TryGetSpecialType(string typeName, out TypeSymbol type)
-    {
-        type = typeName switch
-        {
-            "bool" => Compilation.GetSpecialType(SpecialType.System_Boolean),
-            "double" => Compilation.GetSpecialType(SpecialType.System_Double),
-            "float" => Compilation.GetSpecialType(SpecialType.System_Single),
-            "int" => Compilation.GetSpecialType(SpecialType.System_Int32),
-            "nint" => Compilation.GetSpecialType(SpecialType.System_IntPtr),
-            "nuint" => Compilation.GetSpecialType(SpecialType.System_UIntPtr),
-            "string" => Compilation.GetSpecialType(SpecialType.System_String),
-            "uint" => Compilation.GetSpecialType(SpecialType.System_UInt32),
-            "unit" => Compilation.GetSpecialType(SpecialType.System_Unit),
-            _ => Compilation.ErrorTypeSymbol
-        };
-
-        return type.TypeKind != TypeKind.Error;
     }
 
     private void AddAvailableConstructors(NamedTypeSymbol type, Action<MethodSymbol?> addIfNotPresent)

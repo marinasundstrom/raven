@@ -410,12 +410,7 @@ public partial class SemanticModel
             if (!macro.TryGetMacroName(out var name))
                 return null;
 
-            if (Compilation.TryResolveLocalMacroDeclarationSymbol(
-                    resolutionContext, name, macro.Name.GetMacroArity(), out var local, out _))
-                return ConstructLocalMacroSymbol(macro.Name, local);
-
-            return Compilation.GetMacroRegistry().TryResolveMacroSymbol(
-                Compilation, resolutionContext, name, out var loaded, out _) ? loaded : null;
+            return ResolveMacroSymbol(resolutionContext, macro.Name, name);
         }
 
         return null;

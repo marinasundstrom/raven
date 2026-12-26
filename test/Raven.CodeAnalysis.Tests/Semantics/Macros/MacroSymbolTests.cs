@@ -304,8 +304,13 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<FreestandingMacroExpressionSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
-            compilation.GetSemanticModel(tree).GetSymbolInfo(invocation.Name).Symbol);
+        var model = compilation.GetSemanticModel(tree);
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(model.GetSymbolInfo(invocation.Name).Symbol);
+        var typeArgument = invocation.Name.DescendantNodes().OfType<TypeArgumentListSyntax>().Single();
+        var carrier = invocation.Carrier;
+        Assert.Same(symbol.OriginalDefinition,
+            Assert.IsAssignableFrom<MacroDeclarationSymbol>(model.GetSymbolInfo(typeArgument).Symbol).OriginalDefinition);
+        Assert.False(model.GetSymbolInfo(carrier).Symbol is MacroSymbol);
 
         Assert.NotSame(symbol, symbol.OriginalDefinition);
         Assert.Equal("Identity", symbol.Name);

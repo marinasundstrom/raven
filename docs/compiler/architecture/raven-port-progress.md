@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic macro references and available type arguments (2026-12-26)
+
+Freestanding references, attributes and fragments now share local-first
+resolution. Fragments supply the authored context, and attributes accept
+only attached declarations. Walking parent links identifies descendants
+of the invocation name without scanning each enclosing name subtree.
+The generic macro test checks both the type argument list and the carrier.
+Both compilers move the fully populated type argument builder into its
+immutable result without a second copy.
+
+On .NET 11, 455 focused cases and 7,499 parity cases matched by name in
+the C# and hybrid runs. The verified Raven assembly supplied the semantic
+macro helpers, fragment lookup, available type argument resolution and
+compilation overloads on the registry. The C# host retained GetSymbolInfo
+dispatch, available type queries and the underlying registry storage.
+Native neoCLR was not exercised.
+
 ## Connect compilation macro resolution and local declaration lookup (2026-12-26)
 
 Both compilers pass syntax trees to the registry for attached and freestanding
