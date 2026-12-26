@@ -9,6 +9,10 @@ public partial class Compilation : BinderRuntime
     bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
 
+    internal bool IsInterpolationTarget(TypeSymbol? type, RefKind refKind = RefKind.None) =>
+        (refKind == RefKind.None && IsInterpolationCapture(type)) ||
+        (refKind is RefKind.None or RefKind.Ref or RefKind.In && IsInterpolationHandler(type));
+    internal bool IsInterpolationHandler(TypeSymbol? type) => _target.RuntimeContract.IsInterpolationHandler(type);
     internal bool IsInterpolationCapture(TypeSymbol? target) => _target.RuntimeContract.IsInterpolationCapture(target);
     internal NamedTypeSymbol? InterpolationWriter => _target.RuntimeContract.InterpolationWriter(this);
     internal NamedTypeSymbol? PatternCollection(NamedTypeSymbol input, bool keyed) => _target.RuntimeContract.PatternCollection(input, keyed);

@@ -1,7 +1,7 @@
 namespace Raven.CodeAnalysis
 
 internal interface OverloadApplicabilityServices : TypeInferenceServices {
-    func IsInterpolationCapture(type: TypeSymbol?) -> bool
+    func IsInterpolationCapture(type: TypeSymbol?, refKind: RefKind) -> bool
 
     func ThrowIfCancellationRequested()
 

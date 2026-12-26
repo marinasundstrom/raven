@@ -4,7 +4,7 @@ import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 
-internal partial class BoundBlockExpression : BoundExpression {
+internal open partial class BoundBlockExpression : BoundExpression {
     init(statements: IEnumerable<BoundStatement>?, unitType: TypeSymbol,
         localsToDispose: ImmutableArray<LocalSymbol> = default, introduceILScope: bool = true)
         : self(MaterializeStatements(statements), unitType, localsToDispose, introduceILScope) { }

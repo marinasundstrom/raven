@@ -68,7 +68,7 @@ internal static class OverloadApplicability {
 
             if let mapped: BoundArgument = mappedArguments[currentIndex] {
                 if mapped.DirectInterpolation is not null && mapped.RefKind == RefKind.None &&
-                    parameters[currentIndex].RefKind == RefKind.None && services.IsInterpolationCapture(parameters[currentIndex].Type) {
+                    services.IsInterpolationCapture(parameters[currentIndex].Type, parameters[currentIndex].RefKind) {
                     continue
                 }
                 if !services.TryEvaluateArgument(parameters[currentIndex], mapped.Expression, mapped.RefKind, ref score) {

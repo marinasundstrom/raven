@@ -16,6 +16,10 @@ public open partial class Compilation : BinderRuntime {
     func BinderRuntime.IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool =>
         AccessibilityUtilities.IsAccessible(symbol, within, filePath)
 
+    internal func IsInterpolationTarget(type: TypeSymbol?, refKind: RefKind = RefKind.None) -> bool =>
+        (refKind == RefKind.None && IsInterpolationCapture(type)) ||
+        ((refKind == RefKind.None || refKind == RefKind.Ref || refKind == RefKind.In) && _target.RuntimeContract.IsInterpolationHandler(type))
+
     internal func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
         _target.RuntimeContract.IsInterpolationCapture(target)
 

@@ -129,7 +129,7 @@ internal sealed class OverloadResolver
 
     private sealed class InferenceServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => compilation.IsInterpolationCapture(type);
+        public bool IsInterpolationCapture(TypeSymbol? type) => compilation.IsInterpolationTarget(type);
 
         public bool HasExtensionReceiver(MethodSymbol method) => method.ExtensionMemberKind != ExtensionMemberKind.None;
 
@@ -239,7 +239,7 @@ internal sealed class OverloadResolver
         Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
         List<OverloadArgumentComparisonLog>? comparisonLog) : OverloadApplicabilityServices, ArgumentEvaluationServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => compilation.IsInterpolationCapture(type);
+        public bool IsInterpolationCapture(TypeSymbol? type, RefKind refKind) => compilation.IsInterpolationTarget(type, refKind);
 
         public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
             => compilation.ClassifyConversion(source, destination, includeUserDefined: includeUserDefined);

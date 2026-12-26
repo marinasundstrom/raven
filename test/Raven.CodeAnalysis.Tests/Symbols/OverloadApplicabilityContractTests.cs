@@ -166,7 +166,7 @@ public sealed class OverloadApplicabilityContractTests
 
     private sealed class Services : OverloadApplicabilityServices
     {
-        public bool IsInterpolationCapture(TypeSymbol? type) => false;
+        public bool IsInterpolationCapture(TypeSymbol? type, RefKind refKind) => false;
 
         public bool NormalConversion { get; init; }
         public bool Reject { get; init; }

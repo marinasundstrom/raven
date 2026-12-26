@@ -105,7 +105,7 @@ internal static class OverloadResolver {
 
     private class InferenceServices(compilation: Compilation, binder: Binder?)
         : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices {
-        func IsInterpolationCapture(type: TypeSymbol?) -> bool => compilation.IsInterpolationCapture(type)
+        func IsInterpolationCapture(type: TypeSymbol?) -> bool => compilation.IsInterpolationTarget(type)
 
         func HasExtensionReceiver(method: MethodSymbol) -> bool => SymbolExtensions.GetExtensionMemberKind(method) != ExtensionMemberKind.None
 
@@ -179,7 +179,7 @@ internal static class OverloadResolver {
     private class ApplicabilityServices(compilation: Compilation, binder: Binder?, inference: InferenceServices,
         canBindLambda: ((ParameterSymbol, BoundFunctionExpression) -> bool)?, comparisonLog: List<OverloadArgumentComparisonLog>?)
         : OverloadApplicabilityServices, ArgumentEvaluationServices {
-        func IsInterpolationCapture(type: TypeSymbol?) -> bool => compilation.IsInterpolationCapture(type)
+        func IsInterpolationCapture(type: TypeSymbol?, refKind: RefKind) -> bool => compilation.IsInterpolationTarget(type, refKind)
 
         func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion =>
             compilation.ClassifyConversion(source, destination, includeUserDefined)
