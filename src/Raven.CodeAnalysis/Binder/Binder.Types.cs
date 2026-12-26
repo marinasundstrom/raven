@@ -626,6 +626,14 @@ internal abstract partial class Binder
         PredefinedTypeSyntax p,
         IReadOnlyList<INamespaceOrTypeSymbol> importedScopes)
     {
+        if (p.Keyword.Kind == SyntaxKind.ExclamationToken)
+        {
+            var never = Compilation.NeverType;
+            if (never.TypeKind == TypeKind.Error)
+                return Fail(p, TypeResolutionFailureKind.FrameworkTypeNotFound);
+            return new ResolveTypeResult { ResolvedType = never, ResolvedNamedDefinition = never };
+        }
+
         var specialType = p.Keyword.Kind switch
         {
             SyntaxKind.IntKeyword => SpecialType.System_Int32,

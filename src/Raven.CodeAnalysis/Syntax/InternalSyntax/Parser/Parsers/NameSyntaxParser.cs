@@ -642,6 +642,7 @@ internal class NameSyntaxParser : SyntaxParser
             case SyntaxKind.NIntKeyword:
             case SyntaxKind.NUIntKeyword:
             case SyntaxKind.ObjectKeyword:
+            case SyntaxKind.ExclamationToken:
             case SyntaxKind.UnitKeyword:
                 return true;
         }

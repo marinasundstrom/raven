@@ -2265,6 +2265,11 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
                 case BoundParenthesizedExpression parenthesized:
                     return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary);
+                case BoundConversionExpression conversion when conversion.Expression.Type.IsNever() &&
+                    conversion.Expression.Type.GetMembers("Absurd").OfType<IMethodSymbol>().SingleOrDefault() is { } absurd:
+                    if (!LowerValue(conversion.Expression)) return false;
+                    Add(LinearInstructionKind.Call, Syntax(expression), method: absurd.Construct(conversion.Type));
+                    return true;
                 case BoundConversionExpression { IsUserDefined: true, MethodSymbol: { IsStatic: true, Parameters: [{ RefKind: RefKind.None } parameter] } conversionMethod } conversion when
                     CallableSignature.SameStorageType(parameter.Type, conversion.Expression.Type) &&
                     CallableSignature.SameStorageType(conversionMethod.ReturnType, conversion.Type) &&

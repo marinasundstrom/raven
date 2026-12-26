@@ -176,8 +176,13 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(methodInfo.ReturnParameter)
                         ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
-                    if (_returnType.SpecialType == SpecialType.System_Void)
-                        _returnType = _reflectionTypeLoader.Compilation.GetSpecialType(SpecialType.System_Unit);
+                    if (_reflectionTypeLoader.Compilation.Options.TargetPlatform == TargetPlatform.DotNet &&
+                        methodInfo.ReturnType.FullName == "System.Void" &&
+                        methodInfo.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute") &&
+                        _reflectionTypeLoader.Compilation.NeverType is { TypeKind: not TypeKind.Error } never)
+                        _returnType = never;
+                    else if (_returnType.SpecialType == SpecialType.System_Void)
+                        _returnType = _reflectionTypeLoader.Compilation.UnitTypeSymbol;
                 }
                 else if (MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
                 {

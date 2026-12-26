@@ -1,0 +1,6 @@
+namespace Raven
+
+/// Metadata representation of Raven's uninhabited type in generic arguments.
+public sealed class Never {
+    private init() { }
+}

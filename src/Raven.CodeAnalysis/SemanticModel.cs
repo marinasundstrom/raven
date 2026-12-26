@@ -8229,6 +8229,12 @@ public partial class SemanticModel
 
     private bool TryGetAvailablePredefinedTypeInfo(TypeSyntax typeSyntax, out TypeInfo typeInfo)
     {
+        if (typeSyntax is PredefinedTypeSyntax { Keyword.Kind: SyntaxKind.ExclamationToken })
+        {
+            typeInfo = new TypeInfo(Compilation.NeverType, Compilation.NeverType);
+            return Compilation.NeverType.TypeKind != TypeKind.Error;
+        }
+
         var specialType = typeSyntax switch
         {
             PredefinedTypeSyntax predefined => predefined.Keyword.Kind switch

@@ -142,13 +142,16 @@ internal class MethodGenerator
                 var hasPInvokeSignature = MethodSymbol.IsExtern
                     && !MethodSymbol.IsGenericMethod
                     && TryGetDllImportData(methodAttributes, out dllImportData);
+                // Accessors and operators must retain the value type required by their CLI signature.
+                var neverReturnsVoid = MethodSymbol.ReturnType.IsNever() &&
+                    MethodSymbol.MethodKind is MethodKind.Function or MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
                 var emittedMethodName = GetEmittedMethodName(MethodSymbol);
 
                 MethodBuilder methodBuilder;
                 var sharedSignatureDefined = false;
                 if (hasPInvokeSignature)
                 {
-                    var returnType = MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit
+                    var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
                         ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
                         : ResolveClrType(MethodSymbol.ReturnType);
 
@@ -169,7 +172,7 @@ internal class MethodGenerator
                 }
                 // Generic declarations use the registration below before resolving their signatures;
                 // their bodies can still use the shared target-neutral plan.
-                else if (_lambdaClosure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
+                else if (!neverReturnsVoid && _lambdaClosure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
                     MethodSymbol.MethodKind is (MethodKind.Ordinary or MethodKind.Function) &&
                     TypeGenerator.GetExtensionTypeParameters().IsDefaultOrEmpty &&
                     Portable.SourceCallablePlan.TryCreate(MethodSymbol, out var declaration, Portable.ReflectionEmitCapabilities.Shared))
@@ -235,7 +238,7 @@ internal class MethodGenerator
                 {
                     if (!hasPInvokeSignature && !sharedSignatureDefined)
                     {
-                        var returnType = MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit
+                        var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
                             ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
                             : ResolveClrType(MethodSymbol.ReturnType);
 
@@ -268,6 +271,10 @@ internal class MethodGenerator
                         TypeGenerator.CodeGen.UnregisterGenericParameters(_methodTypeParameters);
                 }
             }
+
+            if (MethodBase is MethodBuilder neverMethod && MethodSymbol.ReturnType.IsNever())
+                neverMethod.SetCustomAttribute(new CustomAttributeBuilder(
+                    typeof(System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute).GetConstructor(Type.EmptyTypes)!, []));
 
             ParameterBuilder? returnParamBuilder = MethodBase is MethodBuilder methodBuilderInstance
                 ? methodBuilderInstance.DefineParameter(0, ParameterAttributes.Retval, null)

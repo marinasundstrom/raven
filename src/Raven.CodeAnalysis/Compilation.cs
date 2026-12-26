@@ -2489,6 +2489,8 @@ public partial class Compilation
     public ITypeSymbol ResolvePredefinedType(PredefinedTypeSyntax predefinedType)
     {
         var keywordKind = predefinedType.Keyword.Kind;
+        if (keywordKind == SyntaxKind.ExclamationToken)
+            return NeverType;
         if (keywordKind == SyntaxKind.CharKeyword && !SupportsCharKeyword)
             return ErrorTypeSymbol;
 

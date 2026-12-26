@@ -23644,3 +23644,12 @@ The native metadata and runtime use existing type initialization, array,
 boxing and call instructions. This feature requires matching System.Runtime
 and the native emitter. It adds no conversion on the .NET target. Raw segments exclude the delimiters and hole source. Multiline raw segments
 retain indentation and original line endings, including whitespace trimmed from decoded text.
+
+### Never in method and generic signatures
+
+The native image carries `System.Never` from System.Runtime in both positions.
+The marker has a private constructor. A native conversion from an impossible
+value to a required type can call `Never.Absurd<T>`, which terminates if reached.
+The .NET projection emits a direct method return as `[DoesNotReturn] void` and
+uses `Raven.Never` in generic arguments. Both targets retain their existing
+terminal mechanisms.

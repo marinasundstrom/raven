@@ -152,6 +152,11 @@ public partial class Compilation
 
         var aliasInvolved = sourceUsedAlias || destinationUsedAlias;
 
+        if (source.IsNever())
+            return Finalize(new Conversion(isImplicit: true, isIdentity: SymbolEqualityComparer.Default.Equals(source, destination)));
+        if (destination.IsNever())
+            return Conversion.None;
+
         if (source.SpecialType is SpecialType.System_Unit &&
             destination.SpecialType is SpecialType.System_Void ||
             source.SpecialType is SpecialType.System_Void &&

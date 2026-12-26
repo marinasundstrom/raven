@@ -1354,6 +1354,7 @@ internal static class MemberSignatureDeclarationPass
             SyntaxKind.ULongKeyword => compilation.GetSpecialType(SpecialType.System_UInt64),
             SyntaxKind.StringKeyword => compilation.GetSpecialType(SpecialType.System_String),
             SyntaxKind.UIntKeyword => compilation.GetSpecialType(SpecialType.System_UInt32),
+            SyntaxKind.ExclamationToken => compilation.NeverType,
             SyntaxKind.UnitKeyword => compilation.GetSpecialType(SpecialType.System_Unit),
             _ => fallbackType
         };
