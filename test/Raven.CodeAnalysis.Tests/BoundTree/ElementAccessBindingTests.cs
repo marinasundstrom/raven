@@ -77,9 +77,9 @@ public sealed class ElementAccessBindingTests
     public void StringRangeUsesDeclaredIndexerWhenTargetSuppliesNoSliceHelper()
     {
         var host = new StringIndexerServices();
-        var compilation = Compilation.Create("StringIndexer", [], TestMetadataReferences.Default,
-            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var text = Named("System", "System.String");
+        Set(text, "get_Arity", 0);
+        Set(text, "get_SpecialType", SpecialType.System_String);
         var receiver = new BoundTypeExpression(text);
         var syntax = Parse("range");
         var diagnostics = new DiagnosticBag();
