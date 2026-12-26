@@ -7,6 +7,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fixed missing parent links when analyzers read conditional jump conditions
   or interpolated string parts before traversing the operation tree.
 
+- 2026-12-26: Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields.
+
 - Fixed invalid casts when declaration and control-transfer operations have
   only enclosing syntax. Typed child access now establishes the same parent
   links as operation tree traversal for these nodes.

@@ -201,6 +201,10 @@ members retain their referenced objects unless replaced by an update.
 **.NET interop:** C# consumers can use `with` on emitted Raven record classes,
 including base-typed references and generic records.
 
+A synthesized record-class copy constructor is protected on an inheritable
+record and private on a sealed record. A derived copy constructor calls its
+parent copy constructor even when the parent comes from another assembly.
+
 ### Copy conventions for other types
 
 For non-record reference types, Raven tries the following conventions in
