@@ -3003,6 +3003,18 @@ Shared C# tests inspect metadata and PE round trips, and execute both paths of a
 branch spanning expanded unit materialization. These tests validate the component
 on modern .NET, not a complete Raven-hosted compiler or native neoCLR execution.
 
+## Optional parameter constants (.NET only)
+
+Method and delegate emission use `ParameterDefaultMetadata` for both
+the parameter flags and the optional value. An explicit null or primitive
+default sets `Optional` and `HasDefault` and writes a constant. The reflection
+sentinel `Type.Missing` denotes an optional parameter without a constant.
+Raven's `Optional<T>.None` also omits the constant and uses the
+`RavenOptionNoneDefaultValueAttribute` marker for round trips.
+
+These flags belong to the CLI representation. Native neoCLR emission uses
+its own parameter metadata writer.
+
 ## External enum defaults during final PE writing (2026-11-06)
 
 The final PE pass resolves external enum definitions from the compilation's

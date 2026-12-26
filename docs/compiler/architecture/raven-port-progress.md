@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port optional parameter metadata emission (2026-12-26)
+
+The C# flag regression reproduced HasDefault for Type.Missing even though
+the writer intentionally skips its constant. Both implementations distinguish
+missing values and the Optional.None marker from actual null and primitive
+constants. The same policy serves methods and delegate signatures.
+
+All 45 baseline cases and three new cases matched on .NET 11 with the C#
+seed and the IL-verified Raven helper. The temporary host removed the C#
+helper and routed all four method and delegate call sites to Raven. Tests
+include metadata round trips, external enums, union cases, constructors and
+neoCLR semantic checks with host references. Native neoCLR uses a separate
+writer and was not executed.
+
 ## Port script variable and result emission (2026-12-26)
 
 Both sources cache the open Get, Set and SetResult method definitions.

@@ -17,17 +17,15 @@ internal static class ParameterDefaultMetadata
         if (!parameter.HasExplicitDefaultValue)
             return ParameterAttributes.None;
 
-        return parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue
+        return parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing
             ? ParameterAttributes.Optional
             : ParameterAttributes.Optional | ParameterAttributes.HasDefault;
     }
 
     internal static void Apply(CodeGenerator codeGen, ParameterBuilder parameterBuilder, ParameterSymbol parameterSymbol)
     {
-        if (parameterBuilder is null)
-            throw new ArgumentNullException(nameof(parameterBuilder));
-        if (parameterSymbol is null)
-            throw new ArgumentNullException(nameof(parameterSymbol));
+        ArgumentNullException.ThrowIfNull(parameterBuilder);
+        ArgumentNullException.ThrowIfNull(parameterSymbol);
 
         if (!parameterSymbol.HasExplicitDefaultValue)
             return;
@@ -41,9 +39,8 @@ internal static class ParameterDefaultMetadata
             return;
         }
 
-        // Reflection.Emit accepts null for reference/nullable defaults.
-        // If the symbol uses Type.Missing / Missing.Value to represent “no default”, don't set a constant.
-        if (ReferenceEquals(defaultValue, Type.Missing) || ReferenceEquals(defaultValue, System.Reflection.Missing.Value))
+        // Missing denotes an absent constant. An explicit null is a real default.
+        if (defaultValue is Missing)
             return;
 
         parameterBuilder.SetConstant(defaultValue);
