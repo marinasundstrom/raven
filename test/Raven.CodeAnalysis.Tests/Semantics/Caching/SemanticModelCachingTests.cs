@@ -717,6 +717,54 @@ class C {
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Result<T, E>", "Ok(value: T, extra: int)", "Failure(error: E)", "Result<int, string>")]
+    [InlineData("Optional<T>", "Some(value: T, extra: int)", "None", "Optional<int>")]
+    public void AvailableCarrierPayload_RejectsMultipleSuccessFields(
+        string declaration, string success, string failure, string annotation)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            union class {{declaration}} {
+                case {{success}}
+                case {{failure}}
+            }
+            class C {
+                func Test(input: {{annotation}}) -> {{annotation}} {
+                    let value = input?
+                    return input
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var propagation = tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableTypeInfo(propagation.Expression, out _));
+        Assert.False(model.TryGetAvailableTypeInfo(propagation, out _));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void AvailableCarrierFailure_RejectsMultipleFailureFields()
+    {
+        var tree = SyntaxTree.ParseText("""
+            union class Result<T, E> {
+                case Ok(value: T)
+                case Failure(error: E, extra: int)
+            }
+            class C {
+                func Test(input: Result<int, string>) -> Result<int, string> {
+                    let value = input?
+                    return input
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var operand = tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>().Single().Expression;
+        Assert.True(model.TryGetAvailableTypeInfo(operand, out _));
+        Assert.False(model.TryGetCarrierFailureInfo(operand, out var name, out var payload, out var hasPayload));
+        Assert.Empty(name);
+        Assert.Null(payload);
+        Assert.False(hasPayload);
+    }
+
     [Fact]
     public void TryGetCarrierFailureInfo_ForPropagationAndConditionalAccess_UsesAvailableSemanticState()
     {

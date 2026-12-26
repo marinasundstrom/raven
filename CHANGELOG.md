@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic queries throwing when a user-defined `Result.Ok`,
+  `Result.Failure`, `Result.Error` or `Optional.Some` case has multiple fields.
+
 - Fixed a false `RAV0269` when a call writes one `out` parameter and its
   return value is assigned to another.
 

@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func GetAvailableCarrier(expression: ExpressionSyntax, allowBindingFallback: bool) -> UnionSymbol? {
+        if !TryGetAvailableTypeInfo(expression, out var info) {
+            if !allowBindingFallback {
+                return null
+            }
+
+            info = GetTypeInfo(expression)
+        }
+
+        let operand = (info.Type ?? info.ConvertedType)?.GetNonNullableType()
+        return operand match {
+            NamedTypeSymbol { TypeKind: not TypeKind.Error } named => named.TryGetUnion()
+            _ => null
+        }
+    }
+
+    private func TryGetAvailablePropagationExpressionType(expression: PropagateExpressionSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let carrier: UnionSymbol = GetAvailableCarrier(expression.Expression, allowBindingFallback: false) else {
+            return false
+        }
+
+        let success: string = carrier.Name match {
+            "Result" => ResultFacts.OkCaseName
+            OptionalFacts.TypeName => OptionalFacts.SomeCaseName
+            _ => return false
+        }
+        let variant: UnionCaseTypeSymbol = FindCarrierCase(carrier, success) else {
+            return false
+        }
+
+        let parameters = variant.ConstructorParameters
+        if parameters.IsDefaultOrEmpty || parameters.Length != 1 || parameters[0].Type.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        let normalized = TypeSymbolNormalization.NormalizeForInference(parameters[0].Type)
+        type = normalized
+        return normalized.TypeKind != TypeKind.Error
+    }
+
+    private static func FindCarrierCase(carrier: UnionSymbol, name: string) -> UnionCaseTypeSymbol? {
+        for variant in carrier.DeclaredCaseTypes {
+            if variant.Name == name {
+                return variant
+            }
+        }
+
+        return null
+    }
+
+    internal func TryGetCarrierFailureInfo(carrierExpression: ExpressionSyntax, out caseName: string,
+        out payloadType: TypeSymbol?, out hasPayload: bool, allowBindingFallback: bool = false) -> bool {
+        caseName = string.Empty
+        payloadType = null
+        hasPayload = false
+        let carrier: UnionSymbol = GetAvailableCarrier(carrierExpression, allowBindingFallback) else {
+            return false
+        }
+
+        if carrier.Name == OptionalFacts.TypeName {
+            let none: UnionCaseTypeSymbol = FindCarrierCase(carrier, OptionalFacts.NoneCaseName) else {
+                return false
+            }
+
+            caseName = none.Name
+            return true
+        }
+
+        if carrier.Name != "Result" {
+            return false
+        }
+        let failure: UnionCaseTypeSymbol = ResultFacts.FindFailureCase(carrier) else {
+            return false
+        }
+
+        let parameters = failure.ConstructorParameters
+        if !parameters.IsDefaultOrEmpty {
+            if parameters.Length != 1 {
+                return false
+            }
+
+            payloadType = TypeSymbolNormalization.NormalizeForInference(parameters[0].Type)
+            hasPayload = true
+        }
+
+        caseName = failure.Name
+        return payloadType is not TypeSymbol { TypeKind: TypeKind.Error }
+    }
+}

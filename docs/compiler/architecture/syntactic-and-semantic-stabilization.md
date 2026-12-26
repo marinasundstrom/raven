@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Propagation queries on user-defined unions
+
+The semantic model can inspect a union before binding its enclosing body.
+A user-defined union named `Result` or `Optional` may have cases with
+several fields. Selecting a single parameter with `SingleOrDefault` threw
+during propagation type lookup and failure queries used by inlay hints.
+
+Both implementations now inspect the case parameters before returning a
+payload. A success case requires exactly one field. A result failure can
+have zero or one. Extra fields leave the query unresolved. This check
+does not change union declarations or the binding rules for propagation.
+The `AvailableCarrier` tests in `SemanticModelCachingTests` cover these
+queries without requiring a bound function body.
+
 ## Union cardinality after macro replacement (2026-12-20)
 
 The diagnostic pass used the expanded variant count with the original

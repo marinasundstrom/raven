@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port propagation and failure queries for Result and Optional (2026-12-26)
+
+Both sources resolve the operand union once and check case arity before
+reading a single payload. Three focused cases reproduced exceptions on
+multi-field success and failure cases before the fix. The available-state
+query now declines unsupported shapes without forcing body binding.
+
+On .NET 11, 448 focused tests and 7,499 parity cases matched by name in
+the C# and hybrid runs. The verified Raven assembly supplied the carrier
+queries and case lookup. The C# host supplied operand type queries and
+the optional full binding fallback. Native neoCLR was not exercised.
+
 ## Port available type information and source and import lookup (2026-12-26)
 
 The type syntax query now has a Raven implementation covering cached
