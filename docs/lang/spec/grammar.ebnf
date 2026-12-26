@@ -282,7 +282,9 @@ MethodDeclaration        ::= MemberModifiers?
                              '(' ParameterList? ')'
                              ReturnTypeClause?
                              WhereClauseList?
-                             ( Block | '=>' Expression ) ;
+                             ( MethodMacroClause* Block | '=>' Expression ) ;
+
+MethodMacroClause        ::= QualifiedName '!' Expression ;
 
 ConversionOperatorDeclaration
                          ::= MemberModifiers?

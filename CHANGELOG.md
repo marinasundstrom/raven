@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
 
+- Block-bodied methods in type declarations accept attached macro clauses such as
+  `requires! quantity > 0`. Compact macros and class providers receive the
+  authored condition and can rewrite the method through the attached macro API.
+
 - Fixed constructor lookup for interfaces. Querying an invalid call such
   as `Foo()` when `Foo` is an interface no longer adds a public constructor
   to the interface symbol.

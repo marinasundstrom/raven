@@ -12,23 +12,27 @@ public partial class AttachedMacroContext : MacroContext
 
     internal AttachedMacroContext(
         MacroArgumentServices services,
-        AttributeSyntax syntax,
+        DeclarationAttachmentSyntax syntax,
         SyntaxNode targetDeclaration,
         SyntaxNode currentDeclaration,
         CancellationToken cancellationToken = default)
         : base(syntax ?? throw new ArgumentNullException(nameof(syntax)))
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
-        Syntax = syntax;
+        Attachment = syntax;
         TargetDeclaration = targetDeclaration ?? throw new ArgumentNullException(nameof(targetDeclaration));
         CurrentDeclaration = currentDeclaration ?? throw new ArgumentNullException(nameof(currentDeclaration));
-        Arguments = CreateArguments(syntax.ArgumentList, services);
+        Arguments = syntax is MacroClauseSyntax clause
+            ? [new MacroArgument(clause.Carrier.Expression, services)]
+            : CreateArguments(ArgumentList, services);
         CancellationToken = cancellationToken;
     }
 
-    public AttributeSyntax Syntax { get; }
+    public DeclarationAttachmentSyntax Attachment { get; }
 
-    public ArgumentListSyntax? ArgumentList => Syntax.ArgumentList;
+    public AttributeSyntax? Syntax => Attachment as AttributeSyntax;
+
+    public ArgumentListSyntax? ArgumentList => Syntax?.ArgumentList;
 
     public ImmutableArray<MacroArgument> Arguments { get; }
 
@@ -43,7 +47,7 @@ public partial class AttachedMacroContext : MacroContext
         DiagnosticSeverity severity = DiagnosticSeverity.Error,
         SyntaxNode? syntax = null,
         string? code = null)
-        => new(severity, message, syntax?.GetLocation() ?? Syntax.Name.GetLocation(), code);
+        => new(severity, message, syntax?.GetLocation() ?? Attachment.Name.GetLocation(), code);
 
     public MacroExpansionDiagnostic CreateArgumentDiagnostic(
         MacroArgument argument,

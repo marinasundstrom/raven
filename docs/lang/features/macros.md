@@ -92,8 +92,8 @@ Raven distinguishes where a macro is applied from how it receives input.
 - A **freestanding macro** occupies its own source location and expands to the
   syntax category declared by its return annotation. It can produce an
   expression, statement, declaration, or supported list of declarations.
-- An **attached macro** occupies an attribute-like position and transforms an
-  existing declaration.
+- An **attached macro** transforms an existing declaration. It can appear as
+  an attribute or as an expression clause before a method body.
 
 ```raven
 let digest = sha256Digest!("hello")

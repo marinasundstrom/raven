@@ -22,9 +22,9 @@ public partial class SemanticModel : MacroLoweringServices
     private static readonly CompletionService s_completionService = new();
     private readonly SemanticBindingState _bindingState = new();
     private readonly ConcurrentDictionary<SyntaxNodeMapKey, byte> _asyncLoweringInProgress = new();
-    private readonly ConcurrentDictionary<SyntaxNode, ImmutableDictionary<AttributeSyntax, MacroExpansionResult?>> _macroExpansionCache = new();
+    private readonly ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>> _macroExpansionCache = new();
     private readonly ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> _freestandingMacroExpansionCache = new();
-    private readonly ConcurrentDictionary<AttributeSyntax, ImmutableArray<SyntaxNode>> _expandedDeclarationCache = new();
+    private readonly ConcurrentDictionary<DeclarationAttachmentSyntax, ImmutableArray<SyntaxNode>> _expandedDeclarationCache = new();
     private readonly ConcurrentDictionary<MacroSyntaxKey, SyntaxNode> _macroReplacementSyntaxMap = new();
     private readonly ConcurrentDictionary<MacroSyntaxKey, BaseTypeDeclarationSyntax> _macroContainingTypeSyntaxMap = new();
     private readonly ConcurrentDictionary<SyntaxNode, ImmutableArray<MacroFragmentRegion>> _macroFragmentRegionCache = new();
@@ -382,8 +382,8 @@ public partial class SemanticModel : MacroLoweringServices
         return s_completionService.GetCompletionsAsync(this, position, cancellationToken);
     }
 
-    private static SyntaxNode? TryGetMacroTarget(AttributeSyntax attributeSyntax)
-        => attributeSyntax.Parent?.Parent switch
+    private static SyntaxNode? TryGetMacroTarget(DeclarationAttachmentSyntax attributeSyntax)
+        => attributeSyntax is MacroClauseSyntax ? attributeSyntax.Parent : attributeSyntax.Parent?.Parent switch
         {
             AttributeListSyntax { Parent: SyntaxNode parent } => parent,
             SyntaxNode parent => parent,
@@ -3806,12 +3806,17 @@ public partial class SemanticModel : MacroLoweringServices
     public MacroExpansionResult? GetMacroExpansion(
         AttributeSyntax attribute,
         CancellationToken cancellationToken = default)
+        => GetMacroExpansion((DeclarationAttachmentSyntax)attribute, cancellationToken);
+
+    public MacroExpansionResult? GetMacroExpansion(
+        DeclarationAttachmentSyntax attribute,
+        CancellationToken cancellationToken = default)
     {
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
 
         ArgumentNullException.ThrowIfNull(attribute);
 
-        if (!attribute.IsMacroAttribute())
+        if (attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute())
             return null;
 
         if (TryGetMacroTarget(attribute) is not { } targetDeclaration)

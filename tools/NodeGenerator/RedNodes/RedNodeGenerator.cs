@@ -725,6 +725,9 @@ public static class RedNodeGenerator
         if (defaultDefinition.Token is { } tokenName)
             return CreateDefaultTokenExpression(tokenName);
 
+        if (defaultDefinition.EmptyList)
+            return ImplicitObjectCreationExpression();
+
         if (defaultDefinition.Null)
             return LiteralExpression(SyntaxKind.NullLiteralExpression);
 

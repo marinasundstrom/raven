@@ -82,7 +82,7 @@ public static class SemanticClassifier
             // Identifiers (with symbol resolution)
             else if (kind == SyntaxKind.IdentifierToken)
             {
-                if (model is not null && IsFreestandingMacroAlias(descendant, model))
+                if (model is not null && IsMacroAlias(descendant, model))
                 {
                     tokenMap[descendant] = SemanticClassification.Keyword;
                 }
@@ -125,12 +125,18 @@ public static class SemanticClassifier
         return new SemanticClassificationResult(tokenMap, triviaMap);
     }
 
-    private static bool IsFreestandingMacroAlias(SyntaxToken token, SemanticModel model)
+    private static bool IsMacroAlias(SyntaxToken token, SemanticModel model)
     {
         var carrier = token.Parent?.AncestorsAndSelf().FirstOrDefault(static node =>
             node is FreestandingMacroExpressionSyntax or
                 FreestandingMacroMemberDeclarationSyntax or
-                FreestandingMacroDeclarationSyntax);
+                FreestandingMacroDeclarationSyntax or MacroClauseSyntax);
+        if (carrier is MacroClauseSyntax clause)
+        {
+            return clause.Name.Span.Contains(token.Span) && clause.TryGetMacroName(out var clauseName) &&
+                model.Compilation.GetMacroRegistry().TryResolveAttachedMacro(model.Compilation, clause, clauseName, out var attached, out _) &&
+                attached.Aliases.Contains(clauseName, StringComparer.Ordinal);
+        }
         if (carrier is null ||
             !FreestandingMacroInvocation.TryCreate(carrier, out var invocation) ||
             !invocation.Name.Span.Contains(token.Span) ||

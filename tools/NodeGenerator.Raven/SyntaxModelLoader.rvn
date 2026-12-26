@@ -82,6 +82,7 @@ internal static class SyntaxModelLoader
                     Defaults = overloadElement.Elements(XName.Get("Default")).Select(defaultElement => FactoryDefaultModel() {
                         Slot = defaultElement.Attribute(XName.Get("Slot"))?.Value ?? throw Exception("Factory default missing Slot"),
                         Token = defaultElement.Attribute(XName.Get("Token"))?.Value,
+                        EmptyList = ParseBool(defaultElement.Attribute(XName.Get("EmptyList")))
                         Null = ParseBool(defaultElement.Attribute(XName.Get("Null")))
                     }).ToList()
                 }).ToList()

@@ -13,7 +13,9 @@ public partial class SemanticModel
         if (FindMacroInvocation(node) is { } invocation && invocation.TryGetMacroName(out var name))
             return ResolveMacroSymbol(invocation, invocation.Name, name);
 
-        if (node is AttributeSyntax attribute && attribute.TryGetMacroName(out var attachedName))
+        var attribute = node as DeclarationAttachmentSyntax ??
+            (node.Parent is MacroClauseSyntax clause && clause.Name == node ? clause : null);
+        if (attribute is not null && attribute.TryGetMacroName(out var attachedName))
         {
             var symbol = ResolveMacroSymbol(attribute, attribute.Name, attachedName);
             return symbol?.MacroKind == MacroKind.AttachedDeclaration ? symbol : null;

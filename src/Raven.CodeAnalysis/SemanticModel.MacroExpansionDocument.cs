@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
@@ -38,6 +39,11 @@ public partial class SemanticModel
     public ImmutableArray<SyntaxNode> GetExpandedDeclaration(
         AttributeSyntax attribute,
         CancellationToken cancellationToken = default)
+        => GetExpandedDeclaration((DeclarationAttachmentSyntax)attribute, cancellationToken);
+
+    public ImmutableArray<SyntaxNode> GetExpandedDeclaration(
+        DeclarationAttachmentSyntax attribute,
+        CancellationToken cancellationToken = default)
     {
         ValidateSyntaxNode(attribute, nameof(attribute));
 
@@ -55,7 +61,7 @@ public partial class SemanticModel
     }
 
     private ImmutableArray<SyntaxNode> ComputeExpandedDeclaration(
-        AttributeSyntax attribute,
+        DeclarationAttachmentSyntax attribute,
         CancellationToken cancellationToken)
     {
         if (TryGetMacroTarget(attribute) is not { } targetDeclaration)
@@ -171,10 +177,8 @@ public partial class SemanticModel
         var introducedMembers = new List<MemberDeclarationSyntax>();
         var peerDeclarations = new List<MemberDeclarationSyntax>();
 
-        foreach (var attribute in member.AttributeLists.SelectMany(static list => list.Attributes))
+        foreach (var attribute in MacroExpansionService.GetAttachments(member))
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
 
             var expansion = semanticModel.GetMacroExpansion(attribute, cancellationToken);
             if (expansion is null)

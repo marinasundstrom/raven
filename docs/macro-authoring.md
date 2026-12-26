@@ -1086,6 +1086,63 @@ larger attached-transform example: its Raven implementation preserves the
 authored union, adds `System.IError` to the typed base list when necessary, and
 introduces only the missing `Message` and `Cause` properties.
 
+### Attach an expression clause to a method
+
+A library can let callers write a precondition next to a method signature:
+
+```raven
+class Orders {
+    func Place(quantity: int) requires! quantity > 0 {
+        ReserveStock(quantity)
+    }
+}
+```
+
+Select the expression-header carrier and declare the method target. The
+condition arrives as authored Raven syntax. The macro inserts a check that
+runs each time the caller invokes the method.
+
+```raven
+[MacroAlias("requires")]
+[MacroCarrier(MacroCarrierKinds.ExpressionHeader, MacroBodyRequirement.None)]
+public macro Requires(condition: ExpressionSyntax, on method: MethodDeclarationSyntax, context: AttachedMacroContext) {
+    replace Guards.Prepend(context.CurrentDeclaration, condition)
+}
+```
+
+The same implementation can be packaged as a provider:
+
+```raven
+public class RequiresMacro : IMacroDefinition {
+    val Name: string => "requires"
+    val CarrierKinds: MacroCarrierKinds => MacroCarrierKinds.ExpressionHeader
+
+    func Expand(condition: ExpressionSyntax, method: MethodDeclarationSyntax, context: AttachedMacroContext) -> MacroExpansionResult {
+        return MacroExpansionResult.FromReplacement(Guards.Prepend(context.CurrentDeclaration, condition))
+    }
+}
+```
+
+Both definitions use this library helper with the syntax factory methods
+imported. Editing the current method preserves earlier rewrites. With two
+clauses that both prepend checks, the last check inserted runs first.
+
+```raven
+public class Guards {
+    public static func Prepend(target: SyntaxNode, condition: ExpressionSyntax) -> MethodDeclarationSyntax {
+        if target is MethodDeclarationSyntax method && method.Body is BlockStatementSyntax body {
+            let failed = PrefixOperatorExpression(SyntaxKind.LogicalNotExpression, ExclamationToken, ParenthesizedExpression(condition))
+            let guard = IfStatement(failed, ParseStatement("throw System.ArgumentException()"))
+            return method.WithBody(body.WithStatements(body.Statements.Insert(0, guard)))
+        }
+        throw System.ArgumentException()
+    }
+}
+```
+
+Use `context.Attachment` to inspect either attachment site.
+`context.Arguments[0].Expression` exposes the clause condition.
+
 ## 8. Package a reusable library
 
 A reusable Raven macro project marks its assembly as a compiler plugin. A bare

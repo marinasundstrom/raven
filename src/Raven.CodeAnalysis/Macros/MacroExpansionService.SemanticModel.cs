@@ -7,7 +7,7 @@ namespace Raven.CodeAnalysis.Macros;
 
 internal static partial class MacroExpansionService
 {
-    public static ImmutableDictionary<AttributeSyntax, MacroExpansionResult?> ExpandAttachedMacros(
+    public static ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?> ExpandAttachedMacros(
         Compilation compilation, SemanticModel semanticModel, SyntaxNode targetDeclaration,
         DiagnosticBag diagnostics, CancellationToken cancellationToken = default)
         => ExpandAttachedMacros(new SemanticModelMacroExpansionServices(compilation, semanticModel), targetDeclaration, diagnostics, cancellationToken);
@@ -34,7 +34,7 @@ internal sealed class SemanticModelMacroExpansionServices(Compilation compilatio
 
     public void RecordFreestandingExpansionInvocation() => compilation.PerformanceInstrumentation.Macros.RecordFreestandingExpansionInvocation();
 
-    public AttachedMacroContext CreateAttachedContext(AttributeSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken)
+    public AttachedMacroContext CreateAttachedContext(DeclarationAttachmentSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken)
         => new(compilation, semanticModel, attribute, target, current, cancellationToken);
 
     public TokenTreeMacroContext CreateTokenTreeContext(FreestandingMacroInvocation invocation, IMacroDefinition macro, CancellationToken cancellationToken)

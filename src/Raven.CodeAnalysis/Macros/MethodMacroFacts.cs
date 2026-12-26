@@ -123,14 +123,14 @@ internal static class MethodMacroFacts
             return MacroParameterSource.TokenBody;
         if (typeof(FreestandingMacroDeclarationSyntax).IsAssignableFrom(parameterType))
             return MacroParameterSource.DeclarationInput;
+        if (typeof(ExpressionSyntax).IsAssignableFrom(parameterType) ||
+            MacroExpressionTypeFacts.TryGetConstraint(parameterType, out _))
+            return MacroParameterSource.SyntaxInput;
         if (applicationKind == MacroApplicationKind.Attached &&
             typeof(SyntaxNode).IsAssignableFrom(parameterType))
         {
             return MacroParameterSource.AttachedTarget;
         }
-        if (typeof(ExpressionSyntax).IsAssignableFrom(parameterType) ||
-            MacroExpressionTypeFacts.TryGetConstraint(parameterType, out _))
-            return MacroParameterSource.SyntaxInput;
         return MacroParameterSource.Value;
     }
 }

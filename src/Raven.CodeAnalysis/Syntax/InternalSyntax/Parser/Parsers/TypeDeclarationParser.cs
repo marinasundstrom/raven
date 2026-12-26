@@ -983,6 +983,7 @@ internal class TypeDeclarationParser : SyntaxParser
         }
 
         var constraintClauses = new ConstrainClauseListParser(this).ParseConstraintClauseList();
+        var clauses = new MacroInvocationSyntaxParser(this).ParseMethodClauses();
 
         var token = PeekToken();
 
@@ -1002,14 +1003,14 @@ internal class TypeDeclarationParser : SyntaxParser
 
         if (expressionBody is not null)
         {
-            return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, null, expressionBody, terminatorToken);
+            return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, clauses, null, expressionBody, terminatorToken);
         }
         else if (body is not null)
         {
-            return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, body, null, terminatorToken);
+            return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, clauses, body, null, terminatorToken);
         }
 
-        return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, null, null, terminatorToken);
+        return MethodDeclaration(attributeLists, modifiers, funcKeyword, explicitInterfaceSpecifier, identifier, typeParameterList, functionType, parameterList, returnParameterAnnotation, argumentsBinding, constraintClauses, clauses, null, null, terminatorToken);
     }
 
     private (ExplicitInterfaceSpecifierSyntax? ExplicitInterfaceSpecifier, SyntaxToken Identifier) ParseMemberNameWithExplicitInterface()

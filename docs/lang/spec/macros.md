@@ -68,8 +68,7 @@ ordinary postfix `!` expression.
 
 ### 2.2 Attached macros
 
-An attached macro occupies an attribute-like position directly before a
-declaration:
+An attached macro can appear directly before its declaration:
 
 ```raven
 #[Observable]
@@ -86,6 +85,27 @@ It may take positional or named arguments:
 Attached macro attributes follow declaration-attribute placement rules. No
 blank line may separate the macro attribute from its declaration. Ordinary and
 macro attribute lists may be mixed in the same declaration prelude.
+
+A block-bodied method in a type declaration can also carry one or more attached
+macro clauses after its constraints and before its opening brace:
+
+```raven
+class Orders {
+    func Place(quantity: int)
+        requires! quantity > 0
+    {
+        ReserveStock(quantity)
+    }
+}
+```
+
+Each clause supplies one expression to an attached macro that accepts the
+expression-header carrier without a token body. The method owns its opening
+brace, including when it follows the expression on the same line. The expression
+starts on the same line as the bang. The parser retains the clause when the
+macro name is unknown. Attributes apply first, then clauses in source order.
+Each expansion sees the authored target and the effective declaration produced
+by earlier expansions.
 
 Exactly one macro declaration parameter marked with contextual `on` selects
 attached application and its accepted declaration syntax:

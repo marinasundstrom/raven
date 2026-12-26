@@ -16,6 +16,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 {
     private readonly bool _allowMatchExpressionSuffixes;
     private readonly bool _stopOnOpenBrace;
+    private readonly bool _allowBlockOperand;
     private readonly bool _allowLambdaExpressions;
     private readonly bool _stopOnLeadingNewlineBinaryOperator;
     private readonly bool _stopAtDotDotToken;
@@ -36,13 +37,15 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         bool stopAtLeadingMatchArmOperator = false,
         bool? parseAbruptTransfersInBlocksAsExpressions = null,
         bool stopBeforePropagation = false,
-        bool stopAtPatternCombinators = false)
+        bool stopAtPatternCombinators = false,
+        bool allowBlockOperand = true)
         : base(parent)
     {
         _stopBeforePropagation = stopBeforePropagation;
         _stopAtPatternCombinators = stopAtPatternCombinators;
         _allowMatchExpressionSuffixes = allowMatchExpressionSuffixes;
         _stopOnOpenBrace = stopOnOpenBrace;
+        _allowBlockOperand = allowBlockOperand;
         _allowLambdaExpressions = allowLambdaExpressions;
         _stopOnLeadingNewlineBinaryOperator = stopOnLeadingNewlineBinaryOperator;
         _stopAtDotDotToken = stopAtDotDotToken;
@@ -841,6 +844,10 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 expr = PrefixOperatorExpression(SyntaxKind.AwaitExpression, token, expr);
                 expr = AddTrailers(Position, expr);
                 break;
+
+            case SyntaxKind.OpenBraceToken when !_allowBlockOperand:
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetSpanOfPeekedToken()));
+                return new ExpressionSyntax.Missing();
 
             case SyntaxKind.OpenBraceToken:
                 expr = ParseBlockSyntax();

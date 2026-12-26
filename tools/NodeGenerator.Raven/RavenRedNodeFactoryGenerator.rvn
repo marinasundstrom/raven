@@ -35,7 +35,11 @@ public static partial class RavenRedNodeGenerator
                         values[slot.Name] = Camel(slot.Name)
                     }
                 }
-                for value in overload.Defaults { values[value.Slot] = FactoryDefault(value) }
+                for value in overload.Defaults {
+                    values[value.Slot] = if value.EmptyList {
+                        MapType(node.Slots.Single(s => s.Name == value.Slot).FullTypeName, false) + ".Empty"
+                    } else { FactoryDefault(value) }
+                }
                 let arguments = List<string>()
                 if node.HasExplicitKind { arguments.Add(values["Kind"]) }
                 arguments.AddRange(node.Slots.Select(s => values[s.Name]))

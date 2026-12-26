@@ -35,7 +35,9 @@ public static partial class RavenRedNodeGenerator
                     }
                 }
                 foreach (var value in overload.Defaults)
-                    values[value.Slot] = FactoryDefault(value);
+                    values[value.Slot] = value.EmptyList
+                        ? MapType(node.Slots.Single(s => s.Name == value.Slot).FullTypeName, false) + ".Empty"
+                        : FactoryDefault(value);
                 var arguments = new List<string>();
                 if (node.HasExplicitKind)
                     arguments.Add(values["Kind"]);

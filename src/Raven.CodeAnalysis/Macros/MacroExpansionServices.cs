@@ -9,7 +9,7 @@ internal interface MacroExpansionServices : MacroResolutionServices
 {
     void RecordAttachedExpansionInvocation();
     void RecordFreestandingExpansionInvocation();
-    AttachedMacroContext CreateAttachedContext(AttributeSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken);
+    AttachedMacroContext CreateAttachedContext(DeclarationAttachmentSyntax attribute, SyntaxNode target, SyntaxNode current, CancellationToken cancellationToken);
     TokenTreeMacroContext CreateTokenTreeContext(FreestandingMacroInvocation invocation, IMacroDefinition macro, CancellationToken cancellationToken);
     FreestandingMacroContext CreateFreestandingContext(FreestandingMacroInvocation invocation, CancellationToken cancellationToken);
     ImmutableArray<TypeSymbol> ResolveMacroTypeArguments(TypeSyntax name);

@@ -249,8 +249,8 @@ internal sealed class DefinitionHandler : IDefinitionHandler
         string? macroName = null;
         TextSpan originSpan = default;
 
-        var attribute = token.Parent?.AncestorsAndSelf().OfType<AttributeSyntax>()
-            .FirstOrDefault(static candidate => candidate.IsMacroAttribute());
+        var attribute = token.Parent?.AncestorsAndSelf().OfType<DeclarationAttachmentSyntax>()
+            .FirstOrDefault(static candidate => candidate.TryGetMacroName(out _));
         if (attribute is not null && attribute.Name.Span.Contains(token.Span) && attribute.TryGetMacroName(out var attributeMacroName))
         {
             macroName = attributeMacroName;

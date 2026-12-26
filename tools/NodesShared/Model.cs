@@ -66,5 +66,6 @@ public class FactoryDefaultModel
 {
     public string Slot { get; set; } = string.Empty;
     public string? Token { get; set; }
+    public bool EmptyList { get; set; }
     public bool Null { get; set; }
 }

@@ -67,7 +67,7 @@ internal static class MacroSemanticValidator
 
     public static bool TryResolveAttachedMacro(
         MacroResolutionServices services,
-        AttributeSyntax attribute,
+        DeclarationAttachmentSyntax attribute,
         SyntaxNode targetDeclaration,
         DiagnosticBag? diagnostics,
         out LoadedAttachedMacro loaded)
@@ -120,11 +120,28 @@ internal static class MacroSemanticValidator
             return false;
         }
 
-        if (attribute.ArgumentList is { Arguments.Count: > 0 } && !loaded.Descriptor.AcceptsArguments)
+        if (attribute is MacroClauseSyntax)
+        {
+            var reason = targetDeclaration is not MethodDeclarationSyntax { Body: not null }
+                ? "requires a block-bodied method for a clause attachment"
+                : !loaded.Descriptor.CarrierKinds.HasFlag(MacroCarrierKinds.ExpressionHeader)
+                    ? "does not accept an expression-header clause"
+                    : loaded.Descriptor.BodyRequirement == MacroBodyRequirement.Required
+                        ? "requires a token body, which a method clause cannot supply"
+                        : null;
+            if (reason is not null)
+            {
+                diagnostics?.Report(Diagnostic.Create(s_macroInvocationFormNotSupported,
+                    attribute.Name.GetLocation(), macroName, reason));
+                return false;
+            }
+        }
+
+        if (attribute is AttributeSyntax { ArgumentList: { Arguments.Count: > 0 } arguments } && !loaded.Descriptor.AcceptsArguments)
         {
             diagnostics?.Report(Diagnostic.Create(
                 s_macroArgumentsNotSupported,
-                attribute.ArgumentList.GetLocation(),
+                arguments.GetLocation(),
                 macroName));
             return false;
         }

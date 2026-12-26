@@ -1236,42 +1236,38 @@ public partial class SemanticModel
         MemberDeclarationSyntax effectiveMember = member;
         List<MemberDeclarationSyntax>? peerDeclarations = null;
 
-        foreach (var list in member.AttributeLists)
-            foreach (var attribute in list.Attributes)
+        foreach (var attribute in MacroExpansionService.GetAttachments(member))
+        {
+            var expansion = GetMacroExpansion(attribute);
+            if (expansion is null)
+                continue;
+
+            // The union binder owns its replacement and introduced members.
+            // Only peers of a nested union belong to the enclosing type.
+            if (member is not UnionDeclarationSyntax)
             {
-                if (!attribute.IsMacroAttribute())
-                    continue;
-
-                var expansion = GetMacroExpansion(attribute);
-                if (expansion is null)
-                    continue;
-
-                // The union binder owns its replacement and introduced members.
-                // Only peers of a nested union belong to the enclosing type.
-                if (member is not UnionDeclarationSyntax)
+                foreach (var introducedMember in expansion.IntroducedMembers)
                 {
-                    foreach (var introducedMember in expansion.IntroducedMembers)
-                    {
-                        RegisterMacroContainingTypeSyntax(introducedMember, containingType);
-                        builder.Add(new EffectiveMemberDeclaration(introducedMember));
-                    }
-
-                    if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
-                    {
-                        effectiveMember = replacementMember;
-                        RegisterMacroReplacementSyntaxTrees(
-                            member,
-                            [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
-                        RegisterMacroContainingTypeSyntax(replacementMember, containingType);
-                    }
+                    RegisterMacroContainingTypeSyntax(introducedMember, containingType);
+                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
                 }
 
-                foreach (var peerDeclaration in expansion.PeerDeclarations)
+                if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
                 {
-                    RegisterMacroContainingTypeSyntax(peerDeclaration, containingType);
-                    (peerDeclarations ??= []).Add(peerDeclaration);
+                    effectiveMember = replacementMember;
+                    RegisterMacroReplacementSyntaxTrees(
+                        member,
+                        [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
+                    RegisterMacroContainingTypeSyntax(replacementMember, containingType);
                 }
             }
+
+            foreach (var peerDeclaration in expansion.PeerDeclarations)
+            {
+                RegisterMacroContainingTypeSyntax(peerDeclaration, containingType);
+                (peerDeclarations ??= []).Add(peerDeclaration);
+            }
+        }
 
         builder.Add(new EffectiveMemberDeclaration(effectiveMember, member));
 
