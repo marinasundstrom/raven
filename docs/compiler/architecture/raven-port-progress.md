@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic model binder construction and recovery (2026-12-26)
+
+Ported ordinary and incremental lookup, parent resolution, declaration and
+method body binders, and contextual lambda recovery. Both versions use the
+same parent selection and avoid a repeated declared type lookup. Interfaces
+are handled by the type declaration branch. Explicit function scope changes
+still trigger rebinding, and incremental lookup scopes namespace suppression
+to the query.
+
+On .NET 11 the C# and hybrid runs matched the 539 previous cases and 98
+additional lambda and scope cases by name, plus 7,494 parity cases. ILVerify
+passed. The hybrid ran Raven binder construction, cache, factory, attribute
+binding and diagnostic coordination with C# compilation unit binding and
+symbol resolution. A separate ownership probe exposed a null cache key
+when resolving a detached expression without a parent scope in both runs.
+
 ## Port semantic model binder caching and lifecycle checks (2026-12-26)
 
 Ported exact and structural lookup, insertion, removal, parent anchor storage,

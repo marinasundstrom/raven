@@ -10936,176 +10936,107 @@ public partial class SemanticModel : MacroLoweringServices
             parentBinder,
             ensureSourceDeclarations: false);
 
-    private static bool IsInsideTopLevelFunctionMember(SyntaxNode node)
-        => node.AncestorsAndSelf()
-            .OfType<FunctionStatementSyntax>()
-            .Any(IsTopLevelFunctionMember);
-
     private Binder GetBinderCore(SyntaxNode node, Binder? parentBinder, bool ensureSourceDeclarations)
     {
-        if (ensureSourceDeclarations && !Compilation.SourceDeclarationsDeclared)
+        if (!ensureSourceDeclarations)
+        {
+            using var suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+            return GetOrCreateBinder(node, parentBinder, ensureSourceDeclarations);
+        }
+
+        if (!Compilation.SourceDeclarationsDeclared)
             Compilation.EnsureSourceDeclarationsDeclared();
 
-        using var sourceNamespaceLookupSuppression = ensureSourceDeclarations
-            ? null
-            : Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+        return GetOrCreateBinder(node, parentBinder, ensureSourceDeclarations);
+    }
 
-        FunctionExpressionSyntax? enclosingFunctionExpression = null;
-        var isFunctionExpressionBodyNode = parentBinder is null &&
-            TryGetEnclosingFunctionExpression(node, out enclosingFunctionExpression);
-        if (GetCachedBinder(node, requireCompatible: true) is { } existingBinder)
+    private Binder GetOrCreateBinder(SyntaxNode node, Binder? parentBinder, bool ensureSourceDeclarations)
+    {
+        var existing = GetCachedBinder(node, requireCompatible: true);
+        if (existing is not null)
         {
-            if (parentBinder is not null &&
-                !ReferenceEquals(existingBinder.ParentBinder, parentBinder) &&
-                node is FunctionStatementSyntax)
+            // Rebinding a function in a different scope must not reuse its old parameters.
+            if (parentBinder is not null && !ReferenceEquals(existing.ParentBinder, parentBinder) &&
+                (node is FunctionStatementSyntax || IsFunctionExpressionBodyBinder(parentBinder)))
             {
-                return Compilation.BinderFactory.GetBinder(node, parentBinder) ?? existingBinder;
+                return Compilation.BinderFactory.GetBinder(node, parentBinder) ?? existing;
             }
 
-            if (isFunctionExpressionBodyNode &&
-                !IsFunctionExpressionBodyBinder(existingBinder) &&
-                TryEnsureFunctionExpressionBodyBinder(node, enclosingFunctionExpression!, out var functionBodyBinder))
+            if (parentBinder is not null || IsFunctionExpressionBodyBinder(existing))
+                return existing;
+        }
+
+        if (node is CompilationUnitSyntax unit)
+        {
+            if (existing is not null)
+                return existing;
+
+            var root = BindCompilationUnit(unit, parentBinder ?? Compilation.GlobalBinder, allowSourceDeclarationCompletion: ensureSourceDeclarations);
+            CacheBinder(unit, root);
+            return root;
+        }
+
+        if (parentBinder is null && TryGetEnclosingFunctionExpression(node, out var function) &&
+            HasCachedContextualFunction(function) &&
+            GetCachedBinder(node, requireCompatible: false) is { } contextual &&
+            IsFunctionExpressionBodyBinder(contextual))
+        {
+            return contextual;
+        }
+
+        if (existing is not null)
+            return existing;
+
+        var parent = parentBinder ?? ResolveBinderParent(node, ensureSourceDeclarations);
+        var binder = CreateNodeBinder(node, parent);
+        CacheBinder(node, binder);
+        return binder;
+    }
+
+    private Binder ResolveBinderParent(SyntaxNode node, bool ensureSourceDeclarations)
+    {
+        if (TryGetBinderParentAnchor(node, out var anchor))
+            return GetBinderCore(anchor, null, ensureSourceDeclarations);
+
+        var parent = node.Parent!;
+        return GetCachedBinder(parent, requireCompatible: true) ?? GetBinderCore(parent, null, ensureSourceDeclarations);
+    }
+
+    private Binder CreateNodeBinder(SyntaxNode node, Binder parent)
+    {
+        if (node is TypeDeclarationSyntax declaration)
+        {
+            var type = GetDeclaredTypeSymbol(declaration);
+            if (parent is not TypeDeclarationBinder || !ReferenceEquals(parent.ContainingSymbol, type))
             {
-                return functionBodyBinder;
+                return declaration switch
+                {
+                    InterfaceDeclarationSyntax contract => new InterfaceDeclarationBinder(parent, type, contract),
+                    _ => new ClassDeclarationBinder(parent, type, declaration)
+                };
             }
-
-            if (parentBinder is not null &&
-                !ReferenceEquals(existingBinder.ParentBinder, parentBinder) &&
-                (parentBinder is FunctionExpressionBinder || parentBinder.ContainingSymbol is LambdaSymbol))
-            {
-                // Lambda rebinds must not reuse cached binders from other scopes,
-                // or lambda parameters may resolve incorrectly.
-                return Compilation.BinderFactory.GetBinder(node, parentBinder) ?? existingBinder;
-            }
-
-            return existingBinder;
         }
 
-        // special case for CompilationUnitSyntax
-        if (node is CompilationUnitSyntax cu)
+        return node switch
         {
-            var binder = BindCompilationUnit(cu, parentBinder ?? Compilation.GlobalBinder, allowSourceDeclarationCompletion: ensureSourceDeclarations);
-            CacheBinder(cu, binder);
-            return binder;
-        }
-
-        if (isFunctionExpressionBodyNode &&
-            TryEnsureFunctionExpressionBodyBinder(node, enclosingFunctionExpression!, out var contextualFunctionBodyBinder))
-        {
-            return contextualFunctionBodyBinder;
-        }
-
-        // Ensure parent binder is constructed and cached first
-        Binder? actualParentBinder = parentBinder;
-
-        if (actualParentBinder == null)
-        {
-            if (TryGetBinderParentAnchor(node, out var parentAnchor))
-            {
-                actualParentBinder = GetBinderCore(parentAnchor, null, ensureSourceDeclarations);
-            }
-            else
-            {
-                var parent = node.Parent;
-                actualParentBinder = GetCachedBinder(parent, requireCompatible: true)
-                    ?? GetBinderCore(parent, null, ensureSourceDeclarations);
-            }
-        }
-
-        Binder? newBinder;
-
-        if (node is TypeDeclarationSyntax typeDeclaration &&
-            (actualParentBinder is not TypeDeclarationBinder ||
-             !ReferenceEquals(actualParentBinder.ContainingSymbol, GetDeclaredTypeSymbol(typeDeclaration))))
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var typeSymbol = GetDeclaredTypeSymbol(typeDeclaration);
-            newBinder = typeDeclaration switch
-            {
-                InterfaceDeclarationSyntax interfaceDeclaration => new InterfaceDeclarationBinder(typeParentBinder, typeSymbol, interfaceDeclaration),
-                _ => new ClassDeclarationBinder(typeParentBinder, typeSymbol, typeDeclaration)
-            };
-        }
-        else if (node is InterfaceDeclarationSyntax interfaceDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var interfaceSymbol = GetDeclaredTypeSymbol(interfaceDeclaration);
-            newBinder = new InterfaceDeclarationBinder(typeParentBinder, interfaceSymbol, interfaceDeclaration);
-        }
-        else if (node is ExtensionDeclarationSyntax extensionDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var extensionSymbol = GetDeclaredTypeSymbol(extensionDeclaration);
-            newBinder = new ExtensionDeclarationBinder(typeParentBinder, extensionSymbol, extensionDeclaration);
-        }
-        else if (node is UnionDeclarationSyntax unionDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var unionSymbol = GetDeclaredTypeSymbol(unionDeclaration);
-            newBinder = new UnionDeclarationBinder(typeParentBinder, unionSymbol, unionDeclaration);
-        }
-        else if (node is EnumDeclarationSyntax enumDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var enumSymbol = GetDeclaredTypeSymbol(enumDeclaration);
-            newBinder = new EnumDeclarationBinder(typeParentBinder, enumSymbol, enumDeclaration);
-        }
-        else if (node is DelegateDeclarationSyntax delegateDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
-        {
-            var typeParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            var delegateSymbol = GetDeclaredTypeSymbol(delegateDeclaration);
-            newBinder = new DelegateDeclarationBinder(typeParentBinder, delegateSymbol, delegateDeclaration);
-        }
-        else if (node is MethodDeclarationSyntax methodDeclaration &&
-            TryCreateMethodDeclarationBinder(methodDeclaration, actualParentBinder, out var methodDeclarationBinder))
-        {
-            newBinder = methodDeclarationBinder;
-        }
-        else if (node is BaseMethodDeclarationSyntax &&
-            actualParentBinder is not MethodBinder &&
-            TryResolveMethodSymbolForDeclaration(node, out var recoveredDeclarationMethodSymbol))
-        {
-            var methodParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            newBinder = new MethodBinder(recoveredDeclarationMethodSymbol, methodParentBinder);
-        }
-        else if (node is AccessorDeclarationSyntax accessorDeclaration &&
-            actualParentBinder is not MethodBinder &&
-            TryResolveShallowAccessorSymbol(accessorDeclaration, out var recoveredAccessorSymbol))
-        {
-            var accessorParentBinder = actualParentBinder ??
-                (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
-            newBinder = new MethodBinder(recoveredAccessorSymbol, accessorParentBinder);
-        }
-        else if ((node is BlockSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax) &&
-            node.Parent is { } parentMethodDeclaration &&
-            actualParentBinder is not MethodBinder &&
-            TryResolveMethodSymbolForDeclaration(parentMethodDeclaration, out var recoveredMethodSymbol))
-        {
-            var methodBodyParentBinder = GetMethodBodyParentBinder(
-                parentMethodDeclaration,
-                actualParentBinder,
-                ensureSourceDeclarations);
-            newBinder = new MethodBodyBinder(recoveredMethodSymbol, methodBodyParentBinder);
-        }
-        else
-        {
-            newBinder = Compilation.BinderFactory.GetBinder(node, actualParentBinder);
-        }
-
-        CacheBinder(node, newBinder);
-        return newBinder;
+            ExtensionDeclarationSyntax extension when parent is not TypeDeclarationBinder =>
+                new ExtensionDeclarationBinder(parent, GetDeclaredTypeSymbol(extension), extension),
+            UnionDeclarationSyntax union when parent is not TypeDeclarationBinder =>
+                new UnionDeclarationBinder(parent, GetDeclaredTypeSymbol(union), union),
+            EnumDeclarationSyntax enumeration when parent is not TypeDeclarationBinder =>
+                new EnumDeclarationBinder(parent, GetDeclaredTypeSymbol(enumeration), enumeration),
+            DelegateDeclarationSyntax callback when parent is not TypeDeclarationBinder =>
+                new DelegateDeclarationBinder(parent, GetDeclaredTypeSymbol(callback), callback),
+            MethodDeclarationSyntax method when CreateMethodDeclarationBinder(method, parent) is { } methodBinder => methodBinder,
+            BaseMethodDeclarationSyntax when parent is not MethodBinder && TryResolveMethodSymbolForDeclaration(node, out var symbol) =>
+                new MethodBinder(symbol, parent),
+            AccessorDeclarationSyntax accessor when parent is not MethodBinder && TryResolveShallowAccessorSymbol(accessor, out var accessorSymbol) =>
+                new MethodBinder(accessorSymbol, parent),
+            BlockSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax
+                when parent is not MethodBinder && node.Parent is { } owner && TryResolveMethodSymbolForDeclaration(owner, out var bodySymbol) =>
+                new MethodBodyBinder(bodySymbol, parent is FunctionBinder function ? function.GetMethodBodyBinder() : parent),
+            _ => Compilation.BinderFactory.GetBinder(node, parent) ?? parent
+        };
     }
 
     private Binder? GetCachedBinder(SyntaxNode node, bool requireCompatible)
@@ -11148,78 +11079,37 @@ public partial class SemanticModel : MacroLoweringServices
         };
     }
 
-    private bool TryCreateMethodDeclarationBinder(
-        MethodDeclarationSyntax methodDeclaration,
-        Binder? parentBinder,
-        out MethodBinder methodBinder)
+    private MethodBinder? CreateMethodDeclarationBinder(MethodDeclarationSyntax declaration, Binder parent)
     {
-        if (parentBinder is TypeMemberBinder typeMemberBinder)
+        var members = parent switch
         {
-            methodBinder = typeMemberBinder.BindMethodDeclaration(methodDeclaration);
-            if (methodBinder.ContainingSymbol is MethodSymbol methodSymbol)
-                RegisterMethodSymbol(methodDeclaration, methodSymbol);
-            return true;
-        }
+            TypeMemberBinder existing => existing,
+            TypeDeclarationBinder { ContainingSymbol: NamedTypeSymbol type } => new TypeMemberBinder(parent, type,
+                parent is ExtensionDeclarationBinder && declaration.Parent is ExtensionDeclarationSyntax extension
+                    ? extension.ReceiverType : null),
+            _ => null
+        };
 
-        if (parentBinder is TypeDeclarationBinder { ContainingSymbol: NamedTypeSymbol containingType })
-        {
-            var extensionReceiverTypeSyntax = parentBinder is ExtensionDeclarationBinder &&
-                methodDeclaration.Parent is ExtensionDeclarationSyntax extensionDeclaration
-                    ? extensionDeclaration.ReceiverType
-                    : null;
+        if (members is null)
+            return null;
 
-            var memberBinder = new TypeMemberBinder(parentBinder, containingType, extensionReceiverTypeSyntax);
-            methodBinder = memberBinder.BindMethodDeclaration(methodDeclaration);
-            if (methodBinder.ContainingSymbol is MethodSymbol methodSymbol)
-                RegisterMethodSymbol(methodDeclaration, methodSymbol);
-            return true;
-        }
+        var binder = members.BindMethodDeclaration(declaration);
+        if (binder.ContainingSymbol is MethodSymbol method)
+            RegisterMethodSymbol(declaration, method);
 
-        methodBinder = null!;
-        return false;
+        return binder;
     }
 
-    private bool TryEnsureFunctionExpressionBodyBinder(
-        SyntaxNode node,
-        FunctionExpressionSyntax enclosingFunctionExpression,
-        out Binder binder)
+    private bool HasCachedContextualFunction(FunctionExpressionSyntax function)
     {
-        if (TryGetCachedContextualBoundFunctionExpression(enclosingFunctionExpression, out _) &&
-            GetCachedBinder(node, requireCompatible: false) is { } cachedBinder &&
-            IsFunctionExpressionBodyBinder(cachedBinder))
-        {
-            binder = cachedBinder;
+        if (TryGetCachedBoundNode(function) is BoundFunctionExpression cached && !IsLikelyStaleFunctionBodyNode(cached))
             return true;
-        }
 
-        binder = null!;
-        return false;
-    }
-
-    private bool TryGetCachedContextualBoundFunctionExpression(
-        FunctionExpressionSyntax functionExpression,
-        out BoundFunctionExpression boundFunction)
-    {
-        if (TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedFunction &&
-            !IsLikelyStaleFunctionBodyNode(cachedFunction))
-        {
-            boundFunction = cachedFunction;
-            return true;
-        }
-
-        var contextualRoot = GetFunctionExpressionRebindRoot(functionExpression);
-        if (!ReferenceEquals(contextualRoot, functionExpression) &&
-            TryGetCachedBoundNode(contextualRoot) is { } contextualBoundRoot &&
-            TryFindBoundNodeBySyntax(contextualBoundRoot, functionExpression, out var cachedContextualNode) &&
-            cachedContextualNode is BoundFunctionExpression cachedContextualFunction &&
-            !IsLikelyStaleFunctionBodyNode(cachedContextualFunction))
-        {
-            boundFunction = cachedContextualFunction;
-            return true;
-        }
-
-        boundFunction = null!;
-        return false;
+        var root = GetFunctionExpressionRebindRoot(function);
+        return !ReferenceEquals(root, function) &&
+            TryGetCachedBoundNode(root) is { } boundRoot &&
+            TryFindBoundNodeBySyntax(boundRoot, function, out var contextual) &&
+            contextual is BoundFunctionExpression bound && !IsLikelyStaleFunctionBodyNode(bound);
     }
 
     private static bool IsFunctionExpressionBodyBinder(Binder binder)
@@ -11230,12 +11120,6 @@ public partial class SemanticModel : MacroLoweringServices
         Binder? actualParentBinder,
         bool ensureSourceDeclarations)
     {
-        if (actualParentBinder is MethodBinder methodBinder)
-            return methodBinder;
-
-        if (actualParentBinder is FunctionBinder functionBinder)
-            return functionBinder.GetMethodBodyBinder();
-
         var declarationBinder = actualParentBinder ?? GetBinderCore(methodDeclaration, null, ensureSourceDeclarations);
         return declarationBinder switch
         {
