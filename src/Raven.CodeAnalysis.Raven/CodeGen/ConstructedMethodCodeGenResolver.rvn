@@ -1,0 +1,384 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Semantic symbols supply substitutions. Runtime mappings and caches belong to this emission.
+internal static class ConstructedMethodCodeGenResolver {
+    internal static func GetMethodInfo(construction: ConstructedMethodSymbol, codeGen: CodeGenerator) -> MethodInfo {
+        if codeGen is null {
+            throw ArgumentNullException(nameof(codeGen))
+        }
+
+        let containingType = construction.ContainingType ??
+            throw InvalidOperationException("Constructed method is missing a containing type.")
+        let owner = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(containingType, codeGen)
+        let projectOwner = owner.GetType().FullName == "System.Reflection.Emit.TypeBuilderInstantiation"
+        let searchType = if projectOwner {
+            owner.GetGenericTypeDefinition()
+        } else {
+            owner
+        }
+        let parameters = construction.Parameters
+        let debug = ConstructedMethodDebugging.IsEnabled()
+        let arguments = ConstructedMethodProjection.Arguments(construction, codeGen)
+
+        // Resolve the source declaration before mapping its builder onto a substituted owner.
+        if searchType is TypeBuilder && construction.OriginalDefinition is SourceMethodSymbol source {
+            let builder: MethodBuilder = codeGen.GetMemberBuilder(source) else {
+                throw InvalidOperationException("Method builder for '${source.Name}' is unavailable.")
+            }
+
+            var method: MethodInfo = builder
+            if owner.IsGenericType {
+                let constructed = if owner.IsGenericTypeDefinition {
+                    owner.MakeGenericType(owner.GetGenericArguments())
+                } else {
+                    owner
+                }
+                method = TypeBuilder.GetMethod(constructed, builder)
+            }
+
+            return if method.IsGenericMethodDefinition {
+                method.MakeGenericMethod(arguments)
+            } else {
+                method
+            }
+        }
+
+        if debug {
+            ConstructedMethodDebugging.TraceArguments(construction, arguments)
+        }
+
+        for i in 0..arguments.Length {
+            let parameter: TypeParameterSymbol = construction.TypeArguments[i] else {
+                continue
+            }
+            if parameter.OwnerKind != TypeParameterOwnerKind.Method {
+                continue
+            }
+
+            // A closure or state machine can own the active slot instead of the original method.
+            if codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out let resolved) &&
+                resolved is Type active {
+                arguments[i] = active
+                continue
+            }
+
+            let argument = arguments[i]
+            if parameter.DeclaringMethodParameterOwner is MethodSymbol declaring &&
+                argument.IsGenericParameter && !argument.IsGenericMethodParameter {
+                if let mapped: Type = ConstructedMethodProjection.MethodParameter(declaring, parameter.Ordinal, codeGen) {
+                    arguments[i] = mapped
+                }
+            }
+        }
+
+        if let cached: MethodInfo = ResolveCached(construction, codeGen, owner, projectOwner, arguments, debug) {
+            return cached
+        }
+
+        let flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+        let definition = construction.Definition
+        let methods = searchType.GetMethods(flags)
+        for method in methods {
+            if method.Name != definition.Name || method.IsGenericMethodDefinition != definition.IsGenericMethod {
+                continue
+            }
+
+            // MakeGenericMethod enforces constraints immediately. An unrelated
+            // overload must not reject arguments selected for the bound method.
+            if definition is PEMethodSymbol imported && !RuntimeMethodSignature.MatchesDefinition(method, imported) {
+                if debug {
+                    Console.Error.WriteLine("  Rejected candidate ${method} due to symbol-signature mismatch.")
+                }
+                continue
+            }
+
+            let candidate: MethodInfo = CloseMethod(method, owner, projectOwner, arguments) else {
+                continue
+            }
+            if !candidate.IsGenericMethod && candidate.ContainsGenericParameters {
+                continue
+            }
+            if Matches(construction, candidate, codeGen, debug) {
+                return candidate
+            }
+        }
+
+        if debug {
+            Console.Error.WriteLine("[ConstructedMethodSymbol] Unable to resolve '${definition}' on '${owner}'.")
+            let parameterNames = string.Join(", ", parameters.Select(func(p) => p.Type.ToString()))
+            let typeNames = string.Join(", ", construction.TypeArguments.Select(func(a) => a.ToString()))
+            let runtimeNames = string.Join(", ", arguments.Select(func(t) => t.FullName ?? t.ToString()))
+            Console.Error.WriteLine("  Parameters: ${parameterNames}")
+            Console.Error.WriteLine("  Type arguments: ${typeNames}")
+            Console.Error.WriteLine("  Runtime type arguments: ${runtimeNames}")
+        }
+
+        // A metadata definition is authoritative. Never substitute another
+        // overload just because its name and parameter count happen to match.
+        if arguments.Length > 0 && definition is not PEMethodSymbol {
+            for method in methods {
+                if method.Name != definition.Name || !method.IsGenericMethodDefinition ||
+                    method.GetGenericArguments().Length != arguments.Length ||
+                    method.GetParameters().Length != parameters.Length {
+                    continue
+                }
+
+                try {
+                    let relaxed = method.MakeGenericMethod(arguments)
+                    if debug {
+                        Console.Error.WriteLine("[ConstructedMethodSymbol] Relaxed generic match for '${definition}' -> ${relaxed}")
+                    }
+                    return relaxed
+                } catch (ArgumentException) {
+                    continue
+                }
+            }
+        }
+
+        throw InvalidOperationException("Unable to resolve constructed method '${definition.Name}'.")
+    }
+
+    private static func CloseMethod(method: MethodInfo, owner: Type, projectOwner: bool, arguments: Type[]) -> MethodInfo? {
+        var candidate = method
+        if projectOwner {
+            try {
+                candidate = TypeBuilder.GetMethod(owner, method)
+            } catch (ArgumentException) {
+                return null
+            }
+        }
+
+        if !candidate.IsGenericMethodDefinition {
+            return candidate
+        }
+
+        return if candidate.GetGenericArguments().Length == arguments.Length {
+            candidate.MakeGenericMethod(arguments)
+        } else {
+            null
+        }
+    }
+
+    private static func ResolveCached(construction: ConstructedMethodSymbol, codeGen: CodeGenerator,
+        owner: Type, projectOwner: bool, arguments: Type[], debug: bool) -> MethodInfo? {
+        let source: SourceSymbol = SourceDefinition(construction.Definition) else {
+            return null
+        }
+
+        var cached: MethodInfo? = null
+        if codeGen.TryGetMemberBuilder(source, construction.TypeArguments, out let member) {
+            cached = member as MethodInfo
+        }
+        if cached is null && codeGen.TryGetMemberBuilder(source, out let builder) {
+            cached = builder as MethodInfo
+        }
+        let info: MethodInfo = cached else {
+            return null
+        }
+
+        let definition = if info.IsGenericMethod && !info.IsGenericMethodDefinition {
+            info.GetGenericMethodDefinition()
+        } else {
+            info
+        }
+        let candidate: MethodInfo = CloseMethod(definition, owner, projectOwner, arguments) else {
+            return null
+        }
+
+        if candidate is not MethodBuilder && candidate.GetType().FullName != "System.Reflection.Emit.MethodBuilderInstantiation" &&
+            !Matches(construction, candidate, codeGen, debug) {
+            return null
+        }
+
+        codeGen.AddMemberBuilder(source, candidate, construction.TypeArguments)
+        return candidate
+    }
+
+    private static func SourceDefinition(method: MethodSymbol) -> SourceSymbol? {
+        if let source: SourceSymbol = method {
+            return source
+        }
+        if method is AliasSymbol alias && alias.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, method) {
+            return SourceDefinition(underlying)
+        }
+
+        let original = method.OriginalDefinition
+        if original is MethodSymbol originalMethod && !ReferenceEquals(originalMethod, method) {
+            if let definition: SourceSymbol = SourceDefinition(originalMethod) {
+                return definition
+            }
+        }
+
+        if method.ConstructedFrom is MethodSymbol constructed && !ReferenceEquals(constructed, method) &&
+            !ReferenceEquals(constructed, original) {
+            return SourceDefinition(constructed)
+        }
+
+        return null
+    }
+
+    private static func Matches(construction: ConstructedMethodSymbol, candidate: MethodInfo, codeGen: CodeGenerator, debug: bool) -> bool {
+        let parameters = candidate.GetParameters()
+        let arguments = if candidate.IsGenericMethod {
+            candidate.GetGenericArguments()
+        } else {
+            Type.EmptyTypes
+        }
+        let ownerArguments = if candidate.DeclaringType is Type owner && owner.IsGenericType {
+            owner.GetGenericArguments()
+        } else {
+            Type.EmptyTypes
+        }
+
+        if !ParametersMatch(construction, parameters, construction.Parameters, arguments, ownerArguments, codeGen, debug) {
+            if debug {
+                Console.Error.WriteLine("  Rejected candidate ${candidate} due to parameter mismatch.")
+                let types = string.Join(", ", parameters.Select(func(p) => p.ParameterType.ToString()))
+                Console.Error.WriteLine("    Candidate params: ${types}")
+            }
+            return false
+        }
+
+        let result = RuntimeTypeSubstitution.Apply(candidate.ReturnType, arguments, ownerArguments)
+        if MethodSymbolCodeGenResolver.ReturnTypesMatch(result, construction.ReturnType, codeGen) {
+            return true
+        }
+        if debug {
+            Console.Error.WriteLine("  Rejected candidate ${candidate} due to return type mismatch: ${result} vs ${construction.ReturnType}.")
+        }
+        return false
+    }
+
+    private static func ParametersMatch(construction: ConstructedMethodSymbol, parameters: ParameterInfo[],
+        symbols: ImmutableArray<ParameterSymbol>, arguments: Type[], ownerArguments: Type[], codeGen: CodeGenerator, debug: bool) -> bool {
+        if parameters.Length != symbols.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            if ParameterMatches(construction, parameters[i], symbols[i], arguments, ownerArguments, codeGen) {
+                continue
+            }
+
+            if debug {
+                let normalized = RuntimeTypeSubstitution.Apply(parameters[i].ParameterType, arguments, ownerArguments)
+                let symbol = symbols[i]
+                let symbolType = if RefKindFacts.IsByRef(symbol.RefKind) {
+                    symbol.GetByRefElementType()
+                } else {
+                    symbol.Type
+                }
+                let expected = ExpectedType(construction, symbolType, codeGen)
+                Console.Error.WriteLine("    Parameter mismatch at ${i}: runtime=${normalized} expected=${expected} symbol=${symbol.Type}")
+            }
+            return false
+        }
+
+        return true
+    }
+
+    private static func ExpectedType(construction: ConstructedMethodSymbol, symbolType: TypeSymbol, codeGen: CodeGenerator) -> Type {
+        try {
+            return ConstructedMethodProjection.Project(construction, symbolType, codeGen)
+        } catch {
+            return TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbolType, codeGen)
+        }
+    }
+
+    private static func ParameterMatches(construction: ConstructedMethodSymbol, parameter: ParameterInfo,
+        symbol: ParameterSymbol, arguments: Type[], ownerArguments: Type[], codeGen: CodeGenerator) -> bool {
+        if symbol.RefKind == RefKind.Out && !parameter.IsOut {
+            return false
+        }
+        if symbol.RefKind == RefKind.Ref && !parameter.ParameterType.IsByRef {
+            return false
+        }
+        if symbol.RefKind == RefKind.In && !(parameter.IsIn || parameter.ParameterType.IsByRef) {
+            return false
+        }
+
+        var runtimeType = parameter.ParameterType
+        var symbolType = symbol.Type
+        if RefKindFacts.IsByRef(symbol.RefKind) {
+            if !runtimeType.IsByRef {
+                return false
+            }
+
+            runtimeType = runtimeType.GetElementType() ?? runtimeType
+            symbolType = symbol.GetByRefElementType()
+        }
+
+        let normalized = RuntimeTypeSubstitution.Apply(runtimeType, arguments, ownerArguments)
+        if MethodSymbolCodeGenResolver.TypesEquivalent(normalized, symbolType, codeGen) {
+            return true
+        }
+
+        try {
+            let projected = ConstructedMethodProjection.Project(construction, symbolType, codeGen)
+            if RuntimeMethodSignature.MatchesType(normalized, projected) {
+                return true
+            }
+        } catch {
+            // Reflection builders may not support projection before the type is complete.
+        }
+
+        let clr = TypeSymbolExtensionsForCodeGen.GetClrType(symbolType, codeGen)
+        return RuntimeMethodSignature.MatchesType(normalized, clr)
+    }
+}
+
+internal static class ConstructedMethodDebugging {
+    static func IsEnabled() -> bool =>
+        Environment.GetEnvironmentVariable("RAVEN_DEBUG_CONSTRUCTED_METHOD") == "1"
+
+    internal static func TraceArguments(construction: ConstructedMethodSymbol, arguments: Type[]) {
+        for i in 0..arguments.Length {
+            let runtime = arguments[i]
+            let symbol = construction.TypeArguments[i]
+            let description = if let named: NamedTypeSymbol = symbol {
+                let names = string.Join(", ", named.TypeArguments.Select(func(a) => "${a} (kind=${a.TypeKind})"))
+                "${named.ConstructedFrom}<${names}>"
+            } else {
+                symbol.ToString()
+            }
+            Console.Error.WriteLine("[ConstructedMethodSymbol] Type argument ${i}: symbol=${description} runtime=${FormatType(runtime)} containsGP=${runtime.ContainsGenericParameters}")
+        }
+    }
+
+    private static func FormatType(type: Type) -> string {
+        if type is null {
+            return "<null>"
+        }
+
+        var owner = "n/a"
+        var position = -1
+        if type.IsGenericParameter {
+            try {
+                owner = if type.DeclaringMethod is null {
+                    "type"
+                } else {
+                    "method"
+                }
+            } catch (NotSupportedException) {
+                owner = "signature"
+            }
+            position = type.GenericParameterPosition
+        }
+
+        let formatted = "${type} (gp=${type.IsGenericParameter}, owner=${owner}, pos=${position})"
+        if !type.IsGenericType {
+            return formatted
+        }
+
+        let names = string.Join(", ", type.GetGenericArguments().Select(func(a) => FormatType(a)))
+        return "${formatted}[${names}]"
+    }
+}

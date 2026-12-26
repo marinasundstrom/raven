@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
@@ -30,7 +29,6 @@ internal static class ConstructedMethodCodeGenResolver
             ? containingClrType.GetGenericTypeDefinition()
             : containingClrType;
         var parameterSymbols = construction.Parameters;
-        var returnTypeSymbol = construction.ReturnType;
         var debug = ConstructedMethodDebugging.IsEnabled();
         var runtimeTypeArguments = ConstructedMethodProjection.Arguments(construction, codeGen);
 
@@ -115,116 +113,40 @@ internal static class ConstructedMethodCodeGenResolver
             if (methodTypeParameter.DeclaringMethodParameterOwner is MethodSymbol methodSymbol &&
                 runtimeTypeArguments[i] is Type runtimeArgument &&
                 runtimeArgument.IsGenericParameter &&
-                runtimeArgument.DeclaringMethod is null &&
+                !runtimeArgument.IsGenericMethodParameter &&
                 ConstructedMethodProjection.MethodParameter(methodSymbol, methodTypeParameter.Ordinal, codeGen) is { } remapped)
             {
                 runtimeTypeArguments[i] = remapped;
             }
         }
 
-        if (TryResolveFromCachedDefinition(
-                construction, codeGen,
-                containingClrType,
-                isTypeBuilderInstantiation,
-                parameterSymbols,
-                returnTypeSymbol,
-                runtimeTypeArguments,
-                out var cached,
-                debug))
-        {
+        var cached = ResolveCached(construction, codeGen, containingClrType, isTypeBuilderInstantiation, runtimeTypeArguments, debug);
+        if (cached is not null)
             return cached;
-        }
 
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        var peDefinitionMethod = construction.Definition as PEMethodSymbol;
-        var usePeDefinitionSymbolMatch = peDefinitionMethod is not null;
-
-        foreach (var method in methodSearchType.GetMethods(Flags))
+        var definition = construction.Definition;
+        var methods = methodSearchType.GetMethods(Flags);
+        foreach (var method in methods)
         {
-            MethodInfo candidate = method;
-
-            if (isTypeBuilderInstantiation)
-            {
-                try
-                {
-                    var instantiated = TypeBuilder.GetMethod(containingClrType, method);
-                    if (instantiated is null)
-                        continue;
-
-                    candidate = instantiated;
-                }
-                catch (ArgumentException)
-                {
-                    continue;
-                }
-            }
-
-            if (!string.Equals(candidate.Name, construction.Definition.Name, StringComparison.Ordinal))
+            if (method.Name != definition.Name || method.IsGenericMethodDefinition != definition.IsGenericMethod)
                 continue;
 
-            if (candidate.IsGenericMethodDefinition != construction.Definition.IsGenericMethod)
-            {
-                if (!candidate.IsGenericMethodDefinition)
-                    continue;
-            }
-
-            if (candidate.IsGenericMethodDefinition)
-            {
-                if (candidate.GetGenericArguments().Length != runtimeTypeArguments.Length)
-                    continue;
-                candidate = candidate.MakeGenericMethod(runtimeTypeArguments);
-            }
-            else if (candidate.ContainsGenericParameters)
-            {
-                continue;
-            }
-
-            var candidateParameters = candidate.GetParameters();
-            var methodRuntimeArguments = candidate.IsGenericMethod
-                ? candidate.GetGenericArguments()
-                : Array.Empty<Type>();
-            var typeRuntimeArguments = candidate.DeclaringType is not null && candidate.DeclaringType.IsGenericType
-                ? candidate.DeclaringType.GetGenericArguments()
-                : Array.Empty<Type>();
-
-            if (usePeDefinitionSymbolMatch)
-            {
-                var candidateDefinition = candidate.IsGenericMethod && !candidate.IsGenericMethodDefinition
-                    ? candidate.GetGenericMethodDefinition()
-                    : candidate;
-
-                if (!RuntimeMethodSignature.MatchesDefinition(candidateDefinition, peDefinitionMethod!))
-                {
-                    if (debug)
-                    {
-                        Console.Error.WriteLine($"  Rejected candidate {candidate} due to symbol-signature mismatch.");
-                    }
-                    continue;
-                }
-            }
-
-            var parametersMatch = ParametersMatch(construction, candidateParameters, parameterSymbols, methodRuntimeArguments, typeRuntimeArguments, codeGen, debug);
-            if (!parametersMatch)
+            // MakeGenericMethod enforces constraints immediately. An unrelated
+            // overload must not reject arguments selected for the bound method.
+            if (definition is PEMethodSymbol imported && !RuntimeMethodSignature.MatchesDefinition(method, imported))
             {
                 if (debug)
-                {
-                    Console.Error.WriteLine($"  Rejected candidate {candidate} due to parameter mismatch.");
-                    Console.Error.WriteLine($"    Candidate params: {string.Join(", ", candidateParameters.Select(p => p.ParameterType))}");
-                }
+                    Console.Error.WriteLine($"  Rejected candidate {method} due to symbol-signature mismatch.");
                 continue;
             }
 
-            var normalizedReturnType = RuntimeTypeSubstitution.Apply(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
-            if (!MethodSymbolCodeGenResolver.ReturnTypesMatch(normalizedReturnType, returnTypeSymbol, codeGen))
-            {
-                if (debug)
-                {
-                    Console.Error.WriteLine($"  Rejected candidate {candidate} due to return type mismatch: {normalizedReturnType} vs {returnTypeSymbol}.");
-                }
+            var candidate = CloseMethod(method, containingClrType, isTypeBuilderInstantiation, runtimeTypeArguments);
+            if (candidate is null || (!candidate.IsGenericMethod && candidate.ContainsGenericParameters))
                 continue;
-            }
 
-            return candidate;
+            if (Matches(construction, candidate, codeGen, debug))
+                return candidate;
         }
 
         if (debug)
@@ -235,11 +157,11 @@ internal static class ConstructedMethodCodeGenResolver
             Console.Error.WriteLine($"  Runtime type arguments: {string.Join(", ", runtimeTypeArguments.Select(t => t?.FullName ?? t?.ToString() ?? "<null>"))}");
         }
 
-        if (runtimeTypeArguments.Length > 0)
+        // A metadata definition is authoritative. Never substitute another
+        // overload just because its name and parameter count happen to match.
+        if (runtimeTypeArguments.Length > 0 && definition is not PEMethodSymbol)
         {
-            const BindingFlags relaxedFlags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-
-            foreach (var method in methodSearchType.GetMethods(relaxedFlags))
+            foreach (var method in methods)
             {
                 if (!string.Equals(method.Name, construction.Definition.Name, StringComparison.Ordinal))
                     continue;
@@ -272,121 +194,94 @@ internal static class ConstructedMethodCodeGenResolver
         throw new InvalidOperationException($"Unable to resolve constructed method '{construction.Definition.Name}'.");
     }
 
-    private static bool TryResolveFromCachedDefinition(
-        ConstructedMethodSymbol construction,
-        CodeGenerator codeGen,
-        Type containingClrType,
-        bool isTypeBuilderInstantiation,
-        ImmutableArray<ParameterSymbol> parameterSymbols,
-        TypeSymbol returnTypeSymbol,
-        Type[] runtimeTypeArguments,
-        out MethodInfo methodInfo,
-        bool debug)
+    private static MethodInfo? CloseMethod(MethodInfo method, Type owner, bool projectOwner, Type[] arguments)
     {
-        methodInfo = null!;
-
-        if (!TryGetSourceDefinitionSymbol(construction.Definition, out var sourceDefinition))
-            return false;
-
-        if (!codeGen.TryGetMemberBuilder(sourceDefinition, construction.TypeArguments, out var member) ||
-            member is not MethodInfo definitionMethod)
-        {
-            if (!codeGen.TryGetMemberBuilder(sourceDefinition, out member) ||
-                member is not MethodInfo definitionMethodFromDefinition)
-            {
-                return false;
-            }
-
-            definitionMethod = definitionMethodFromDefinition;
-        }
-
-        var candidateDefinition = definitionMethod;
-
-        if (candidateDefinition.IsGenericMethod && !candidateDefinition.IsGenericMethodDefinition)
-            candidateDefinition = candidateDefinition.GetGenericMethodDefinition();
-
-        if (isTypeBuilderInstantiation)
+        if (projectOwner)
         {
             try
             {
-                var projected = TypeBuilder.GetMethod(containingClrType, candidateDefinition);
-                if (projected is null)
-                    return false;
-                candidateDefinition = projected;
+                method = TypeBuilder.GetMethod(owner, method);
             }
             catch (ArgumentException)
             {
-                return false;
+                return null;
             }
         }
 
-        var candidate = candidateDefinition;
+        if (!method.IsGenericMethodDefinition)
+            return method;
 
-        if (candidate.IsGenericMethodDefinition)
-        {
-            if (runtimeTypeArguments.Length != candidate.GetGenericArguments().Length)
-                return false;
-
-            candidate = candidate.MakeGenericMethod(runtimeTypeArguments);
-        }
-
-        if (candidate is MethodBuilder ||
-            string.Equals(candidate.GetType().FullName, "System.Reflection.Emit.MethodBuilderInstantiation", StringComparison.Ordinal))
-        {
-            codeGen.AddMemberBuilder(sourceDefinition, candidate, construction.TypeArguments);
-            methodInfo = candidate;
-            return true;
-        }
-
-        var candidateParameters = candidate.GetParameters();
-        var methodRuntimeArguments = candidate.IsGenericMethod
-            ? candidate.GetGenericArguments()
-            : Array.Empty<Type>();
-        var typeRuntimeArguments = candidate.DeclaringType is not null && candidate.DeclaringType.IsGenericType
-            ? candidate.DeclaringType.GetGenericArguments()
-            : Array.Empty<Type>();
-
-        if (!ParametersMatch(construction, candidateParameters, parameterSymbols, methodRuntimeArguments, typeRuntimeArguments, codeGen, debug))
-            return false;
-
-        var normalizedReturnType = RuntimeTypeSubstitution.Apply(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
-        if (!MethodSymbolCodeGenResolver.ReturnTypesMatch(normalizedReturnType, returnTypeSymbol, codeGen))
-            return false;
-
-        methodInfo = candidate;
-        codeGen.AddMemberBuilder(sourceDefinition, candidate, construction.TypeArguments);
-        return true;
+        return method.GetGenericArguments().Length == arguments.Length ? method.MakeGenericMethod(arguments) : null;
     }
 
-    private static bool TryGetSourceDefinitionSymbol(MethodSymbol methodSymbol, out SourceSymbol sourceSymbol)
+    private static MethodInfo? ResolveCached(ConstructedMethodSymbol construction, CodeGenerator codeGen,
+        Type owner, bool projectOwner, Type[] arguments, bool debug)
     {
-        switch (methodSymbol)
+        if (SourceDefinition(construction.Definition) is not { } source)
+            return null;
+
+        var definition = codeGen.TryGetMemberBuilder(source, construction.TypeArguments, out var cached)
+            ? cached as MethodInfo : null;
+        if (definition is null && codeGen.TryGetMemberBuilder(source, out var builder))
+            definition = builder as MethodInfo;
+        if (definition is null)
+            return null;
+
+        if (definition.IsGenericMethod && !definition.IsGenericMethodDefinition)
+            definition = definition.GetGenericMethodDefinition();
+
+        var candidate = CloseMethod(definition, owner, projectOwner, arguments);
+        if (candidate is null)
+            return null;
+
+        if (candidate is not MethodBuilder && candidate.GetType().FullName != "System.Reflection.Emit.MethodBuilderInstantiation" &&
+            !Matches(construction, candidate, codeGen, debug))
+            return null;
+
+        codeGen.AddMemberBuilder(source, candidate, construction.TypeArguments);
+        return candidate;
+    }
+
+    private static SourceSymbol? SourceDefinition(MethodSymbol method)
+    {
+        if (method is SourceSymbol source)
+            return source;
+        if (method is AliasSymbol { UnderlyingSymbol: MethodSymbol underlying } && !ReferenceEquals(underlying, method))
+            return SourceDefinition(underlying);
+
+        var original = method.OriginalDefinition;
+        if (original is not null && !ReferenceEquals(original, method) && SourceDefinition(original) is { } definition)
+            return definition;
+
+        var from = method.ConstructedFrom;
+        return from is not null && !ReferenceEquals(from, method) && !ReferenceEquals(from, original)
+            ? SourceDefinition(from)
+            : null;
+    }
+
+    private static bool Matches(ConstructedMethodSymbol construction, MethodInfo candidate, CodeGenerator codeGen, bool debug)
+    {
+        var parameters = candidate.GetParameters();
+        var arguments = candidate.IsGenericMethod ? candidate.GetGenericArguments() : Type.EmptyTypes;
+        var ownerArguments = candidate.DeclaringType is { IsGenericType: true } owner
+            ? owner.GetGenericArguments() : Type.EmptyTypes;
+
+        if (!ParametersMatch(construction, parameters, construction.Parameters, arguments, ownerArguments, codeGen, debug))
         {
-            case SourceSymbol source:
-                sourceSymbol = source;
-                return true;
-            case AliasSymbol alias when alias.UnderlyingSymbol is MethodSymbol underlyingMethod:
-                return TryGetSourceDefinitionSymbol(underlyingMethod, out sourceSymbol);
-            default:
-                {
-                    var originalDefinition = methodSymbol.OriginalDefinition;
-                    if (originalDefinition is not null && !ReferenceEquals(originalDefinition, methodSymbol) &&
-                        TryGetSourceDefinitionSymbol(originalDefinition, out sourceSymbol))
-                    {
-                        return true;
-                    }
-
-                    var constructedFrom = methodSymbol.ConstructedFrom;
-                    if (constructedFrom is not null && !ReferenceEquals(constructedFrom, methodSymbol) &&
-                        TryGetSourceDefinitionSymbol(constructedFrom, out sourceSymbol))
-                    {
-                        return true;
-                    }
-
-                    sourceSymbol = null!;
-                    return false;
-                }
+            if (debug)
+            {
+                Console.Error.WriteLine($"  Rejected candidate {candidate} due to parameter mismatch.");
+                Console.Error.WriteLine($"    Candidate params: {string.Join(", ", parameters.Select(p => p.ParameterType))}");
+            }
+            return false;
         }
+
+        var result = RuntimeTypeSubstitution.Apply(candidate.ReturnType, arguments, ownerArguments);
+        if (MethodSymbolCodeGenResolver.ReturnTypesMatch(result, construction.ReturnType, codeGen))
+            return true;
+        if (debug)
+            Console.Error.WriteLine($"  Rejected candidate {candidate} due to return type mismatch: {result} vs {construction.ReturnType}.");
+        return false;
     }
 
     private static bool ParametersMatch(ConstructedMethodSymbol construction,

@@ -6,6 +6,42 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConstructedMethodSelectsDefinitionBeforeApplyingConstraints(bool array)
+    {
+        var compilation = Compilation.Create("OverloadedMethod", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(ConstructedOverloads).Assembly.Location));
+        var owner = compilation.GetTypeByMetadataName(typeof(ConstructedOverloads).FullName!)!;
+        var definition = Assert.Single(owner.GetMembers(nameof(ConstructedOverloads.Select)).OfType<MethodSymbol>(),
+            method => (method.Parameters[0].Type is ArrayTypeSymbol) == array);
+        var argument = compilation.GetSpecialType(array ? SpecialType.System_Int32 : SpecialType.System_String);
+        var construction = new ConstructedMethodSymbol(definition, [argument]);
+
+        var method = ConstructedMethodCodeGenResolver.GetMethodInfo(construction, new CodeGenerator(compilation));
+
+        Assert.Equal(array ? typeof(int[]) : typeof(string), Assert.Single(method.GetParameters()).ParameterType);
+        Assert.Equal(array ? "array" : "scalar", method.Invoke(null, [array ? new[] { 1 } : "text"]));
+    }
+
+    [Fact]
+    public void ConstructedMethodInvokesImportedByRefOverload()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var owner = compilation.GetTypeByMetadataName("System.Array")!;
+        var definition = Assert.Single(owner.GetMembers("Resize").OfType<MethodSymbol>());
+        var construction = new ConstructedMethodSymbol(definition, [compilation.GetSpecialType(SpecialType.System_Int32)]);
+
+        var method = ConstructedMethodCodeGenResolver.GetMethodInfo(construction, generator);
+        object?[] values = [new[] { 42 }, 3];
+        method.Invoke(null, values);
+
+        Assert.Equal(new[] { 42, 0, 0 }, Assert.IsType<int[]>(values[0]));
+    }
+
     [Fact]
     public void ConstructedMethodProjectsRepeatedSlotsAndArrayShapes()
     {
@@ -332,4 +368,11 @@ public sealed class RuntimeResolverContractTests
             .AddReferences(MetadataReference.CreateFromFile(typeof(object).Assembly.Location));
         return new CodeGenerator(compilation);
     }
+}
+
+public static class ConstructedOverloads
+{
+    public static string Select<T>(T[] values) where T : struct => "array";
+
+    public static string Select<T>(T value) where T : class => "scalar";
 }

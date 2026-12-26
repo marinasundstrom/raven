@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the constructed method resolver and check overloads before construction (2026-12-27)
+
+Ported .NET candidate selection, builder caching, parameter and return
+matching and optional tracing. Both implementations reuse the reflected
+method list and share checks for cached and reflected candidates. The Raven
+source calls RefKindFacts directly, as the C# IsByRefParameter extension
+property was unavailable in the component build.
+
+Before the fix, the array overload rejected string on its struct constraint
+before the selected scalar overload could run. Both implementations now
+check the imported definition before applying constraints. The C# tests
+invoke both overloads and verify a by-reference Array.Resize call.
+
+The .NET 11 baseline passed 180 tests. Both hosts matched 183 focused and
+7,586 shared tests by name. Six resolver cases also passed with tracing on
+and produced matching argument and rejection messages. The Raven resolver,
+projection, substitution and signature components passed IL verification.
+Native neoCLR was not exercised.
+
 ## Port constructed method argument projection (2026-12-27)
 
 Extracted ConstructedMethodProjection from the .NET method resolver and

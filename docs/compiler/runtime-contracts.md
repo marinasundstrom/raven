@@ -3928,6 +3928,15 @@ uses the substitution recorded on `ConstructedMethodSymbol` once, then
 projects the replacement in caller scope. The current emission owns runtime
 mappings. No reflection handles are stored on semantic symbols.
 
+For imported .NET methods the selected metadata definition determines
+the overload. The resolver compares the open signature before calling
+`MakeGenericMethod`, so constraints from an unrelated overload cannot
+reject the selected type arguments. A name and arity match alone cannot
+replace that definition. The source builder path still maps the declaration
+onto its constructed owner and prefers the active closure or async slot.
+Both cached and reflected candidates use the same parameter and return
+checks when reflection exposes a complete signature.
+
 Projection shares a reference-identity recursion guard across sibling arguments
 and removes each symbol on exit. This permits repeated slots in a tuple or
 generic argument list. State machine normalization reuses the newly allocated
