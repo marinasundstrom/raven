@@ -92,6 +92,17 @@ expression. Without that syntax, preserve `OperationKind.StackAlloc`, the
 type and the supplied location without inventing a count child. Array
 creation follows the same rule for missing invocation syntax.
 
+For local and use declarations, prefer the syntax mapped to each bound
+declarator. If a mapping is missing, use the corresponding source declarator
+by position. When only enclosing syntax is available, retain the symbol and
+omit the initializer. Return, yield and throw operations likewise omit a
+value child when their syntax cannot identify one. Return expressions also
+accept macro expansion syntax.
+
+Declaration and control-transfer operations expose typed children through
+the same lazy collection as `ChildOperations`. Reading a typed child first
+therefore establishes its parent and returns the same instance as traversal.
+
 Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
 before using cached state. A matching span in a different tree cannot identify
 a symbol in this model.

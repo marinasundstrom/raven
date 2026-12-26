@@ -31,21 +31,21 @@ internal static class OperationFactory {
 
         return node match {
             BoundBlockStatement block =>
-                BlockOperationImplementation(semanticModel, block, OperationKind.Block, source, block.LocalsToDispose, null, isImplicit)
+                BlockOperationImplementation(semanticModel, OperationKind.Block, source, block.LocalsToDispose, null, isImplicit)
             BoundBlockExpression blockExpression =>
-                BlockOperationImplementation(semanticModel, blockExpression, OperationKind.BlockExpression, source, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit)
+                BlockOperationImplementation(semanticModel, OperationKind.BlockExpression, source, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit)
             BoundExpressionStatement statement when source is AssignmentStatementSyntax assignmentStatement =>
                 AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, statement.Expression.Type, isImplicit)
             BoundExpressionStatement statement =>
                 ExpressionStatementOperationImplementation(semanticModel, statement, source, isImplicit)
-            BoundFunctionStatement function =>
-                FunctionOperationImplementation(semanticModel, function, source, isImplicit)
+            BoundFunctionStatement =>
+                FunctionOperationImplementation(semanticModel, source, isImplicit)
             BoundLocalDeclarationStatement declaration =>
                 VariableDeclarationOperationImplementation(semanticModel, declaration, source, isImplicit)
             BoundVariableDeclarator declarator =>
                 VariableDeclaratorOperationImplementation(semanticModel, declarator, source, isImplicit)
-            BoundReturnStatement returnStatement =>
-                ReturnOperationImplementation(semanticModel, returnStatement, source, isImplicit)
+            BoundReturnStatement =>
+                ReturnOperationImplementation(semanticModel, source, isImplicit)
             BoundReturnExpression returnExpression =>
                 ReturnExpressionOperationImplementation(semanticModel, returnExpression, source, isImplicit)
             BoundBreakExpression breakExpression =>
@@ -56,8 +56,8 @@ internal static class OperationFactory {
                 YieldExpressionOperationImplementation(semanticModel, yieldExpression, source, isImplicit)
             BoundYieldStatement yieldStatement =>
                 YieldOperationImplementation(semanticModel, yieldStatement, source, isImplicit)
-            BoundThrowStatement throwStatement =>
-                ThrowOperationImplementation(semanticModel, throwStatement, source, isImplicit)
+            BoundThrowStatement =>
+                ThrowOperationImplementation(semanticModel, source, isImplicit)
             BoundThrowExpression throwExpression =>
                 ThrowExpressionOperationImplementation(semanticModel, throwExpression, source, isImplicit)
             BoundBreakStatement breakStatement =>

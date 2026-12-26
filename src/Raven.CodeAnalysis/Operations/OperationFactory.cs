@@ -26,21 +26,21 @@ internal static class OperationFactory
 
         return bound switch
         {
-            BoundBlockStatement block => new BlockOperationImplementation(semanticModel, block, OperationKind.Block, syntax, block.LocalsToDispose, null, isImplicit),
-            BoundBlockExpression blockExpression => new BlockOperationImplementation(semanticModel, blockExpression, OperationKind.BlockExpression, syntax, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit),
+            BoundBlockStatement block => new BlockOperationImplementation(semanticModel, OperationKind.Block, syntax, block.LocalsToDispose, null, isImplicit),
+            BoundBlockExpression blockExpression => new BlockOperationImplementation(semanticModel, OperationKind.BlockExpression, syntax, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit),
             BoundExpressionStatement statement when syntax is AssignmentStatementSyntax assignmentStatement =>
                 new AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, statement.Expression.Type, isImplicit),
             BoundExpressionStatement statement => new ExpressionStatementOperationImplementation(semanticModel, statement, syntax, isImplicit),
-            BoundFunctionStatement function => new FunctionOperationImplementation(semanticModel, function, syntax, isImplicit),
+            BoundFunctionStatement => new FunctionOperationImplementation(semanticModel, syntax, isImplicit),
             BoundLocalDeclarationStatement declaration => new VariableDeclarationOperationImplementation(semanticModel, declaration, syntax, isImplicit),
             BoundVariableDeclarator declarator => new VariableDeclaratorOperationImplementation(semanticModel, declarator, syntax, isImplicit),
-            BoundReturnStatement returnStatement => new ReturnOperationImplementation(semanticModel, returnStatement, syntax, isImplicit),
+            BoundReturnStatement => new ReturnOperationImplementation(semanticModel, syntax, isImplicit),
             BoundReturnExpression returnExpression => new ReturnExpressionOperationImplementation(semanticModel, returnExpression, syntax, isImplicit),
             BoundBreakExpression breakExpression => new BreakExpressionOperationImplementation(semanticModel, breakExpression, syntax, isImplicit),
             BoundContinueExpression continueExpression => new ContinueExpressionOperationImplementation(semanticModel, continueExpression, syntax, isImplicit),
             BoundYieldExpression yieldExpression => new YieldExpressionOperationImplementation(semanticModel, yieldExpression, syntax, isImplicit),
             BoundYieldStatement yieldStatement => new YieldOperationImplementation(semanticModel, yieldStatement, syntax, isImplicit),
-            BoundThrowStatement throwStatement => new ThrowOperationImplementation(semanticModel, throwStatement, syntax, isImplicit),
+            BoundThrowStatement => new ThrowOperationImplementation(semanticModel, syntax, isImplicit),
             BoundThrowExpression throwExpression => new ThrowExpressionOperationImplementation(semanticModel, throwExpression, syntax, isImplicit),
             BoundBreakStatement breakStatement => new BreakOperationImplementation(semanticModel, breakStatement, syntax, isImplicit),
             BoundContinueStatement continueStatement => new ContinueOperationImplementation(semanticModel, continueStatement, syntax, isImplicit),

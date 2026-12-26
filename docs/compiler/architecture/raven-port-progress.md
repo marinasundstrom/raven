@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port declaration and control-transfer operations (2026-12-26)
+
+Ported the operation utilities and twelve implementations covering blocks,
+functions, expression statements, local declarations, return, yield and throw.
+Both sources share the lazy child collection for typed access and traversal.
+Declaration lookup now indexes the original separated list on a mapping miss
+and avoids a second lookup and temporary syntax array. Enclosing syntax alone
+no longer causes an invalid cast or a fabricated initializer or value child.
+
+The original C# implementation failed the enclosing-declarator regression.
+On .NET 11 the C# and Raven hybrid runs passed the same 459 focused and
+7,524 parity cases by name. IL verification passed and the hybrid factory
+and declarator constructed all twelve Raven implementations. The C# host
+still supplies OperationBase, binding and the remaining operation nodes.
+These checks include neoCLR semantic queries without running a native VM.
+
 ## Reconcile Never across the compiler port (2026-12-26)
 
 Integrated main's uninhabited type through the port's shared predefined type

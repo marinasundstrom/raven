@@ -48,6 +48,75 @@ public class OperationTests : CompilationTestBase
         Assert.Same(syntax, operation.Syntax);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void ControlTransfersWithEnclosingSyntaxHaveNoValueChild()
+    {
+        var (compilation, tree) = CreateCompilation("let answer = 42");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot();
+        var type = compilation.GetSpecialType(SpecialType.System_Int32);
+        var value = new BoundDefaultValueExpression(type);
+
+        var returned = Assert.IsAssignableFrom<ReturnOperation>(
+            OperationFactory.Create(model, syntax, new BoundReturnStatement(value)));
+        var thrown = Assert.IsAssignableFrom<ThrowOperation>(
+            OperationFactory.Create(model, syntax, new BoundThrowStatement(value)));
+        var yielded = Assert.IsAssignableFrom<YieldOperation>(
+            OperationFactory.Create(model, syntax, new BoundYieldStatement(value, type, IteratorMethodKind.Enumerator)));
+
+        Assert.Null(returned.ReturnedValue);
+        Assert.Null(thrown.Exception);
+        Assert.Null(yielded.ReturnedValue);
+        Assert.Same(type, yielded.ElementType);
+        Assert.Empty(returned.ChildOperations);
+        Assert.Empty(thrown.ChildOperations);
+        Assert.Empty(yielded.ChildOperations);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DeclaratorWithEnclosingSyntaxDoesNotInventAnInitializer()
+    {
+        var (compilation, tree) = CreateCompilation("let answer = 42");
+        var model = compilation.GetSemanticModel(tree);
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var bound = new BoundVariableDeclarator(local, new BoundDefaultValueExpression(local.Type));
+
+        var operation = Assert.IsAssignableFrom<VariableDeclaratorOperation>(
+            OperationFactory.Create(model, tree.GetRoot(), bound));
+
+        Assert.Same(local, operation.Symbol);
+        Assert.Null(operation.Initializer);
+        Assert.Empty(operation.ChildOperations);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void UnmappedDeclaratorsKeepSourceOrderAndParentIdentity()
+    {
+        var (compilation, tree) = CreateCompilation("let first = 1, second = 2");
+        var model = compilation.GetSemanticModel(tree);
+        var statement = tree.GetRoot().DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single();
+        var bound = new BoundLocalDeclarationStatement(statement.Declaration.Declarators.Select(syntax =>
+        {
+            var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(syntax));
+            return new BoundVariableDeclarator(local, new BoundDefaultValueExpression(local.Type));
+        }));
+
+        var operation = Assert.IsAssignableFrom<VariableDeclarationOperation>(OperationFactory.Create(model, statement, bound));
+
+        Assert.Equal(2, operation.Declarators.Length);
+        for (var i = 0; i < operation.Declarators.Length; i++)
+        {
+            var child = operation.Declarators[i];
+            Assert.Equal(statement.Declaration.Declarators[i].Span, child.Syntax.Span);
+            Assert.Same(child, operation.ChildOperations[i]);
+            Assert.Same(operation, child.Parent);
+            Assert.Same(child.Initializer, Assert.Single(child.ChildOperations));
+            Assert.Same(child, child.Initializer!.Parent);
+            Assert.Same(child.Initializer.Value, Assert.Single(child.Initializer.ChildOperations));
+        }
+    }
+
     [Fact]
     public void GetOperation_VariableDeclaration_ReturnsDeclarators()
     {

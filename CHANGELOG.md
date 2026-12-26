@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid casts when declaration and control-transfer operations have
+  only enclosing syntax. Typed child access now establishes the same parent
+  links as operation tree traversal for these nodes.
+
 - Fixed an invalid cast when projecting a bound stack allocation with
   enclosing syntax. The operation retains its kind, type and source location.
 
