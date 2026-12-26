@@ -1,0 +1,259 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract class LoopOperationBase(
+    semanticModel: SemanticModel, kind: OperationKind, syntax: SyntaxNode, isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, null, isImplicit), LoopOperation {
+    private field _body: Operation? = null
+
+    val Body: Operation? {
+        get {
+            _ = ChildOperations
+            return _body
+        }
+    }
+
+    protected func BindBody(statement: StatementSyntax) -> Operation? {
+        _body = SemanticModel.GetOperation(statement)
+        return _body
+    }
+}
+
+internal class WhileLoopOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundWhileStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : LoopOperationBase(semanticModel, OperationKind.WhileLoop, syntax, isImplicit), WhileLoopOperation {
+    private field _condition: Operation? = null
+
+    val Condition: Operation? {
+        get {
+            _ = ChildOperations
+            return _condition
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let body: Operation? = Syntax match {
+            WhileStatementSyntax statement => {
+                _condition = SemanticModel.GetOperation(statement.Condition)
+                BindBody(statement.Statement)
+            }
+            WhilePatternStatementSyntax pattern => {
+                _condition = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Condition, pattern.Expression)
+                BindBody(pattern.Statement)
+            }
+            _ => null
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Operation>(2)
+        OperationUtilities.AddIfNotNull(builder, _condition)
+        OperationUtilities.AddIfNotNull(builder, body)
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class LoopStatementOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : LoopOperationBase(semanticModel, OperationKind.Loop, syntax, isImplicit) {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let statement: LoopStatementSyntax = Syntax {
+            OperationUtilities.OneOrNone(BindBody(statement.Statement))
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class ForLoopOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundForStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : LoopOperationBase(semanticModel, OperationKind.ForLoop, syntax, isImplicit), ForLoopOperation {
+    private field _collection: Operation? = null
+
+    val Collection: Operation? {
+        get {
+            _ = ChildOperations
+            return _collection
+        }
+    }
+
+    private field _pattern: Operation? = null
+
+    val Pattern: Operation? {
+        get {
+            _ = ChildOperations
+            return _pattern
+        }
+    }
+
+    val ElementType: TypeSymbol => bound.Iteration.ElementType
+
+    val Local: LocalSymbol? => (Syntax as ForStatementSyntax)?.Target match {
+        IdentifierNameSyntax => bound.Local
+        VariablePatternSyntax variable when variable.BindingKeyword.Kind == SyntaxKind.None &&
+            variable.Designation is TypedVariableDesignationSyntax typed &&
+            typed.Designation is SingleVariableDesignationSyntax => bound.Local
+        _ => null
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let statement: ForStatementSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        _collection = SemanticModel.GetOperation(statement.Expression)
+        if let pattern: PatternSyntax = statement.Target {
+            _pattern = SemanticModel.GetOperation(pattern)
+        }
+
+        let capacity = if _pattern is null {
+            2
+        } else {
+            3
+        }
+        let builder = ImmutableArray.CreateBuilder<Operation>(capacity)
+        OperationUtilities.AddIfNotNull(builder, _collection)
+        OperationUtilities.AddIfNotNull(builder, _pattern)
+        OperationUtilities.AddIfNotNull(builder, BindBody(statement.Body))
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class TupleOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundTupleExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Tuple, syntax, bound.Type, isImplicit), TupleOperation {
+    val Elements: ImmutableArray<Operation> => ChildOperations
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let tuple: TupleExpressionSyntax = Syntax {
+            OperationUtilities.CreateChildOperations(SemanticModel, tuple.Arguments)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class TryOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundTryStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Try, syntax, null, isImplicit), TryOperation {
+    private field _body: Operation? = null
+
+    val Body: Operation? {
+        get {
+            _ = ChildOperations
+            return _body
+        }
+    }
+
+    private field _catches: ImmutableArray<CatchClauseOperation> = ImmutableArray<CatchClauseOperation>.Empty
+
+    val Catches: ImmutableArray<CatchClauseOperation> {
+        get {
+            _ = ChildOperations
+            return _catches
+        }
+    }
+
+    private field _finally: Operation? = null
+
+    val Finally: Operation? {
+        get {
+            _ = ChildOperations
+            return _finally
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let statement: TryStatementSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        _body = SemanticModel.GetOperation(statement.Block)
+        let clauses = statement.CatchClauses
+        let count = Math.Min(bound.CatchClauses.Length, clauses.Count)
+        let catches = ImmutableArray.CreateBuilder<CatchClauseOperation>(count)
+        let children = ImmutableArray.CreateBuilder<Operation>(count + 2)
+        OperationUtilities.AddIfNotNull(children, _body)
+        for i in 0..count {
+            let handler = CatchClauseOperationImplementation(SemanticModel, bound.CatchClauses[i], clauses[i], isImplicit: false)
+            catches.Add(handler)
+            children.Add(handler)
+        }
+
+        _catches = catches.DrainToImmutable()
+        if let cleanup: FinallyClauseSyntax = statement.FinallyClause {
+            _finally = SemanticModel.GetOperation(cleanup.Block)
+            OperationUtilities.AddIfNotNull(children, _finally)
+        }
+
+        return children.DrainToImmutable()
+    }
+}
+
+internal class LockOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.Lock, syntax, null, isImplicit), LockOperation {
+    val LockedValue: Operation? => Left
+
+    val Body: Operation? => Right
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let statement: LockStatementSyntax = Syntax {
+            BindOperands(statement.Expression, statement.Statement)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class CatchClauseOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundCatchClause,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.CatchClause, syntax, bound.ExceptionType, isImplicit), CatchClauseOperation {
+    val ExceptionType: TypeSymbol => bound.ExceptionType
+
+    val Local: LocalSymbol? => bound.Local
+
+    val Body: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let clause: CatchClauseSyntax = Syntax {
+            OperationUtilities.OneOrNone(SemanticModel.GetOperation(clause.Block))
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class TryExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundTryExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.TryExpression, syntax, bound.Type, isImplicit), TryExpressionOperation {
+    val Operation: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    val ExceptionType: TypeSymbol => bound.ExceptionType
+
+    val OkConstructor: MethodSymbol => bound.OkConstructor
+
+    val ErrorConstructor: MethodSymbol => bound.ErrorConstructor
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as TryExpressionSyntax)?.Expression)
+}

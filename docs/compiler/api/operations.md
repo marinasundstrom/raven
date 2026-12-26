@@ -59,6 +59,14 @@ Typed access to initializer entries, assignments and `with` children also
 establishes their parent links. A `with` operation projected with only enclosing
 syntax still exposes its bound members, with no receiver or value children.
 
+For loops, tuples, locks, try statements, catch clauses and try expressions,
+typed child properties and traversal share the same parented operations.
+A `for` loop visits the collection, optional pattern and body in that order.
+A try statement visits the body, catch clauses in source order and optional
+finally block. When projected with only enclosing syntax, these operations
+omit syntax-dependent children. Bound metadata such as the iteration element
+type and try expression result constructors remains available.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes

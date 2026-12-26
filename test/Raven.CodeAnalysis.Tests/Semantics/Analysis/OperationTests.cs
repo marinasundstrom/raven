@@ -391,6 +391,51 @@ class C {
         operation.WhenFalse!.Kind.ShouldBe(OperationKind.Return);
     }
 
+    [Theory]
+    [InlineData("while flag { break }", OperationKind.WhileLoop)]
+    [InlineData("loop { break }", OperationKind.Loop)]
+    [InlineData("for x in values { break }", OperationKind.ForLoop)]
+    [InlineData("lock gate { () }", OperationKind.Lock)]
+    [InlineData("try { () } finally { () }", OperationKind.Try)]
+    public void ControlFlowProjectionWithEnclosingSyntaxDoesNotInventChildren(string statement, OperationKind kind)
+    {
+        var (compilation, tree) = CreateCompilation(
+            $"class C {{ func Test(flag: bool, gate: object, values: int[]) {{ {statement} }} }}");
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().Single(n => n is WhileStatementSyntax or LoopStatementSyntax
+            or ForStatementSyntax or LockStatementSyntax or TryStatementSyntax);
+        var bound = Assert.IsAssignableFrom<BoundNode>(model.GetBoundNode(syntax));
+        var projected = Assert.IsAssignableFrom<Operation>(OperationFactory.Create(model, root, bound));
+        Assert.Equal(kind, projected.Kind);
+        Assert.Empty(projected.ChildOperations);
+        if (projected is ForLoopOperation loop)
+        {
+            Assert.Null(loop.Local);
+            Assert.Equal(SpecialType.System_Int32, loop.ElementType.SpecialType);
+        }
+        if (projected is TryOperation attempt)
+            Assert.Empty(attempt.Catches);
+    }
+
+    [Fact]
+    public void GetOperation_TryExpressionPreservesBoundSymbolsWithEnclosingSyntax()
+    {
+        var (compilation, tree) = CreateCompilation("let value = try 42", references: GetReferencesWithRavenCore());
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().OfType<TryExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundTryExpression>(model.GetBoundNode(syntax));
+        var projected = Assert.IsAssignableFrom<TryExpressionOperation>(OperationFactory.Create(model, root, bound));
+        Assert.Empty(projected.ChildOperations);
+        Assert.Same(bound.ExceptionType, projected.ExceptionType);
+        Assert.Same(bound.OkConstructor, projected.OkConstructor);
+        Assert.Same(bound.ErrorConstructor, projected.ErrorConstructor);
+        var mapped = Assert.IsAssignableFrom<TryExpressionOperation>(model.GetOperation(syntax));
+        Assert.Same(mapped, mapped.Operation!.Parent);
+        Assert.Same(mapped.Operation, Assert.Single(mapped.ChildOperations));
+    }
+
     [Fact]
     public void GetOperation_WhileStatement_ReturnsLoopWithStatementBody()
     {
@@ -411,9 +456,11 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<WhileLoopOperation>(model.GetOperation(whileSyntax));
+        Assert.Same(operation, operation.Condition!.Parent);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Condition, operation.ChildOperations[0]);
+        Assert.Same(operation.Body, operation.ChildOperations[1]);
 
-        operation.Condition.ShouldNotBeNull();
-        operation.Body.ShouldNotBeNull();
         operation.Body!.Kind.ShouldBe(OperationKind.Return);
     }
 
@@ -439,11 +486,14 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<WhileLoopOperation>(model.GetOperation(whileSyntax));
+        Assert.Same(operation, operation.Condition!.Parent);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Condition, operation.ChildOperations[0]);
+        Assert.Same(operation.Body, operation.ChildOperations[1]);
         var condition = Assert.IsAssignableFrom<IsPatternOperation>(operation.Condition);
 
         condition.Value.ShouldBeAssignableTo<ParameterReferenceOperation>();
         condition.Pattern.ShouldBeAssignableTo<DeclarationPatternOperation>();
-        operation.Body.ShouldNotBeNull();
     }
 
     [Fact]
@@ -467,11 +517,32 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<LockOperation>(model.GetOperation(lockSyntax));
+        Assert.Same(operation, operation.LockedValue!.Parent);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.LockedValue, operation.ChildOperations[0]);
+        Assert.Same(operation.Body, operation.ChildOperations[1]);
 
         operation.Kind.ShouldBe(OperationKind.Lock);
         operation.LockedValue.ShouldBeAssignableTo<ParameterReferenceOperation>();
-        operation.Body.ShouldNotBeNull();
         operation.Body!.Kind.ShouldBe(OperationKind.Block);
+    }
+
+    [Fact]
+    public void GetOperation_ForTypedVariableExposesDeclaredLocal()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Test(values: int[]) {
+                for item: int in values {
+                    _ = item
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ForStatementSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<ForLoopOperation>(model.GetOperation(syntax));
+        Assert.Equal("item", operation.Local!.Name);
+        Assert.Equal(SpecialType.System_Int32, operation.Local.Type.SpecialType);
+        Assert.Same(operation, operation.Body!.Parent);
     }
 
     [Fact]
@@ -494,9 +565,12 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<ForLoopOperation>(model.GetOperation(forSyntax));
+        Assert.Same(operation, operation.Collection!.Parent);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Equal("x", operation.Local!.Name);
+        Assert.Same(operation.Collection, operation.ChildOperations[0]);
+        Assert.Same(operation.Body, operation.ChildOperations[1]);
 
-        operation.Collection.ShouldNotBeNull();
-        operation.Body.ShouldNotBeNull();
         operation.Body!.Kind.ShouldBe(OperationKind.Return);
     }
 
@@ -521,6 +595,12 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<ForLoopOperation>(model.GetOperation(forSyntax));
+        Assert.Same(operation, operation.Collection!.Parent);
+        Assert.Same(operation, operation.Pattern!.Parent);
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Collection, operation.ChildOperations[0]);
+        Assert.Same(operation.Pattern, operation.ChildOperations[1]);
+        Assert.Same(operation.Body, operation.ChildOperations[2]);
         var pattern = Assert.IsAssignableFrom<PositionalPatternOperation>(operation.Pattern);
 
         operation.Local.ShouldBeNull();
@@ -549,9 +629,10 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<LoopOperation>(model.GetOperation(loopSyntax));
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation.Body, operation.ChildOperations[0]);
 
         operation.Kind.ShouldBe(OperationKind.Loop);
-        operation.Body.ShouldNotBeNull();
         operation.Body!.Kind.ShouldBe(OperationKind.Return);
     }
 
@@ -1078,6 +1159,7 @@ var tuple = (1, 2)
             .Single();
 
         var operation = Assert.IsAssignableFrom<TupleOperation>(model.GetOperation(tupleSyntax));
+        Assert.All(operation.Elements, element => Assert.Same(operation, element.Parent));
 
         operation.Elements.Length.ShouldBe(2);
         operation.Elements[0].Kind.ShouldBe(OperationKind.Argument);
@@ -1112,6 +1194,19 @@ var result = Apply(1, v => v + 1)
     }
 
     [Fact]
+    public void GetOperation_TryFinallyWithoutCatchesKeepsBothBlocks()
+    {
+        var (compilation, tree) = CreateCompilation("func Test() { try { () } finally { () } }");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TryStatementSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<TryOperation>(model.GetOperation(syntax));
+        Assert.Empty(operation.Catches);
+        Assert.Same(operation, operation.Finally!.Parent);
+        Assert.Same(operation.Body, operation.ChildOperations[0]);
+        Assert.Same(operation.Finally, operation.ChildOperations[1]);
+    }
+
+    [Fact]
     public void GetOperation_TryStatement_ExposesBodyCatchesAndFinally()
     {
         const string source = """
@@ -1136,14 +1231,18 @@ class C {
             .Single();
 
         var operation = Assert.IsAssignableFrom<TryOperation>(model.GetOperation(tryStatementSyntax));
+        Assert.Same(operation, operation.Body!.Parent);
+        Assert.Same(operation, operation.Catches[0].Parent);
+        Assert.Same(operation, operation.Finally!.Parent);
+        Assert.Same(operation.Catches[0], operation.Catches[0].Body!.Parent);
+        Assert.Same(operation.Body, operation.ChildOperations[0]);
+        Assert.Same(operation.Catches[0], operation.ChildOperations[1]);
+        Assert.Same(operation.Finally, operation.ChildOperations[2]);
 
-        operation.Body.ShouldNotBeNull();
         operation.Body!.Kind.ShouldBe(OperationKind.Block);
         operation.Catches.Length.ShouldBe(1);
         operation.Catches[0].ExceptionType.Name.ShouldBe("Exception");
         operation.Catches[0].Local.ShouldNotBeNull();
-        operation.Catches[0].Body.ShouldNotBeNull();
-        operation.Finally.ShouldNotBeNull();
         operation.Finally!.Kind.ShouldBe(OperationKind.Block);
     }
 

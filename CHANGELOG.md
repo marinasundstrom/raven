@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing parent links when reading typed children of loops, tuples,
+  locks, try statements, catch clauses and try expressions. Projecting
+  control flow with only enclosing syntax no longer throws.
+
 - Fixed object initializer entries reporting the entire initializer as their
   source. Object creation, initializer, assignment and `with` operations now
   establish parents on typed child access. A `with` query with only enclosing

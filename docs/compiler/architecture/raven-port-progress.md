@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port loops, tuples, locks, try statements, catch clauses and try expressions (2026-12-26)
+
+Fourteen cases exposed missing parents or exceptions on enclosing syntax.
+Both implementations initialize children through the lazy operation tree.
+Loop bodies retain their source form, try statements share catch instances
+between typed and traversal APIs, and tuple elements reuse the child array.
+Additional cases exercise typed iteration locals and try/finally without catch.
+
+On .NET 11 the C# and hybrid builds passed the same 198 focused tests and
+7,525 parity cases by name. IL verification passed for the Raven assembly
+with 72 concrete implementations routed through its factory. The C# semantic
+model, operation base and remaining operations still host the port. These
+checks do not validate native neoCLR execution or catch support.
+
 ## Port object creation, initializer entries, with and assignment operations (2026-12-26)
 
 Six regressions reproduced incorrect entry spans, missing parent links and

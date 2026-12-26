@@ -120,10 +120,10 @@ internal static class OperationFactory {
                 AwaitOperationImplementation(semanticModel, awaitExpression, source, isImplicit)
             BoundWhileStatement whileStatement =>
                 WhileLoopOperationImplementation(semanticModel, whileStatement, source, isImplicit)
-            BoundLoopStatement loopStatement =>
-                LoopStatementOperationImplementation(semanticModel, loopStatement, source, isImplicit)
-            BoundLockStatement lockStatement =>
-                LockOperationImplementation(semanticModel, lockStatement, source, isImplicit)
+            BoundLoopStatement =>
+                LoopStatementOperationImplementation(semanticModel, source, isImplicit)
+            BoundLockStatement =>
+                LockOperationImplementation(semanticModel, source, isImplicit)
             BoundForStatement forStatement =>
                 ForLoopOperationImplementation(semanticModel, forStatement, source, isImplicit)
             BoundInvocationExpression invocation =>
