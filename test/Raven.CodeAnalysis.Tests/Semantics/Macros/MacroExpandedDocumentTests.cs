@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using System.Threading;
 
@@ -367,6 +368,55 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
         var second = model.GetExpandedRoot();
 
         Assert.Same(first, second);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetExpandedDeclaration_RefreshesNestedFileDependencies(bool rootFirst)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "a");
+            var (compilation, tree) = CreateCompilation("""
+                #[AddEquatable]
+                class Harness {
+                    func Size() -> int => size!()
+                }
+                """);
+            compilation = compilation.AddMacroReferences(
+                new MacroReference(new AttachedMacroCodeGenTests.IntroducedMethodMacro()),
+                new MacroReference(new FileSizeMacro(path)));
+            var model = compilation.GetSemanticModel(tree);
+            var attribute = tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>().Single();
+            string ExpandedClass() => model.GetExpandedDeclaration(attribute)
+                .OfType<ClassDeclarationSyntax>().Single().ToFullString();
+
+            Assert.Contains("=> 1", ExpandedClass());
+            File.WriteAllText(path, "abc");
+            if (rootFirst)
+                Assert.Contains("=> 3", model.GetExpandedRoot().ToFullString());
+
+            Assert.Contains("=> 3", ExpandedClass());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class FileSizeMacro(string path) : IMacroDefinition
+    {
+        public string Name => "size";
+
+        public FreestandingMacroExpansionResult Expand(FreestandingMacroContext context) => new()
+        {
+            Expression = SyntaxFactory.LiteralExpression(
+                SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(File.ReadAllText(path).Length)),
+            FileDependencies = [MacroFileDependency.Capture(path)]
+        };
     }
 
     [Fact]

@@ -1216,6 +1216,18 @@ The rule is shared by .NET and neoCLR binding; no runtime-specific encoding is
 involved.
 
 
+### Expanded macro documents
+
+`GetExpandedRoot()` returns the formatted expansion of a compilation unit.
+`GetExpandedDeclaration(attribute)` returns the sections produced for a
+declaration in source order. Introduced members precede the rewritten
+declaration and peers follow it. An explicit empty member expansion removes
+the invocation.
+
+Both queries check the files observed by freestanding macros before reusing
+cached syntax. A change to a dependency invalidates the expanded root and
+declaration sections on that semantic model. Either query can run first.
+
 ### Statement ranges and data flow
 
 `AnalyzeDataFlow(firstStatement, lastStatement)` accepts an inclusive range

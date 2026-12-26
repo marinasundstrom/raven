@@ -110,6 +110,7 @@ public open partial class SemanticModel : NamespaceMacroModel {
         _diagnostics = null
         _documentDiagnostics = null
         _expandedRoot = null
+        _expandedDeclarationCache.Clear()
         _macroReplacementSyntaxMap.Clear()
     }
 

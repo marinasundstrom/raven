@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetExpandedDeclaration` returning stale syntax when a file read by a
+  nested freestanding macro changed. Querying the expanded root first is optional.
+
 - Fixed unverifiable .NET field reads and writes through generic receivers
   constrained to a class. Writes update the original object.
 

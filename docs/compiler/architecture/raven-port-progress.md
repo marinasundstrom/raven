@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port expanded macro documents and refresh file-dependent declarations (2026-12-26)
+
+Ported expanded roots, declaration sections, member ordering, freestanding
+expression replacement and formatting. Both implementations now check
+observed files before returning cached declarations. Invalidating a
+freestanding expansion clears cached declaration sections as well as the
+root. Both versions avoid copying the complete member list to adjust the
+first and last tokens and avoid rescanning scopes for token trees.
+
+The original compiler failed both refresh tests, including the case where
+the root was refreshed first. On .NET 11 the C# and hybrid runs matched
+219 focused tests and 7,494 parity tests by name. The hybrid verified
+with ILVerify and routed both public expansion queries and both invalidation
+methods through Raven. The C# host supplied semantic model storage,
+diagnostic binding, macro execution and syntax services. No native neoCLR
+execution or self-hosted library build was performed.
+
 ## Clarify nullable storage after alternative type tests (2026-12-26)
 
 The data-flow helper's explicit parent capture follows Raven's existing

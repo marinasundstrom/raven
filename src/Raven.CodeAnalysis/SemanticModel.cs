@@ -9306,6 +9306,7 @@ public partial class SemanticModel : MacroLoweringServices
         _diagnostics = null;
         _documentDiagnostics = null;
         _expandedRoot = null;
+        _expandedDeclarationCache.Clear();
         _macroReplacementSyntaxMap.Clear();
     }
 

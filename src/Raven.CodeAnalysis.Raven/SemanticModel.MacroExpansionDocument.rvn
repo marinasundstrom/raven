@@ -1,0 +1,206 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _expandedRootGate = object()
+
+    private readonly field _expandedDeclarationCache =
+        ConcurrentDictionary<AttributeSyntax, ImmutableArray<SyntaxNode>>()
+
+    func GetExpandedRoot(cancellationToken: CancellationToken = default) -> CompilationUnitSyntax {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        cancellationToken.ThrowIfCancellationRequested()
+        InvalidateStaleFreestandingMacroExpansions()
+        EnsureDiagnosticBindingCompleted()
+
+        if let cached: CompilationUnitSyntax = _expandedRoot {
+            return cached
+        }
+
+        lock _expandedRootGate {
+            if let current: CompilationUnitSyntax = _expandedRoot {
+                return current
+            }
+
+            let root = SyntaxTree.GetRoot(cancellationToken)
+            let members = RewriteMemberList(root.Members, self, cancellationToken)
+            let expanded = (CompilationUnitSyntax)RewriteFreestandingMacros(root.WithMembers(members), self, cancellationToken)
+            let formatted = Formatter.Format(expanded)
+            _expandedRoot = formatted
+            return formatted
+        }
+    }
+
+    func GetExpandedDeclaration(attribute: AttributeSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<SyntaxNode> {
+        ValidateSyntaxNode(attribute, nameof(attribute))
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        cancellationToken.ThrowIfCancellationRequested()
+        InvalidateStaleFreestandingMacroExpansions()
+        EnsureDiagnosticBindingCompleted()
+
+        if _expandedDeclarationCache.TryGetValue(attribute, out let cached) {
+            return cached
+        }
+
+        let expanded = ComputeExpandedDeclaration(attribute, cancellationToken)
+        _expandedDeclarationCache.TryAdd(attribute, expanded)
+        return expanded
+    }
+
+    private func ComputeExpandedDeclaration(attribute: AttributeSyntax,
+        cancellationToken: CancellationToken) -> ImmutableArray<SyntaxNode> {
+        let target: SyntaxNode = TryGetMacroTarget(attribute) else {
+            return ImmutableArray<SyntaxNode>.Empty
+        }
+
+        if let member: MemberDeclarationSyntax = target {
+            return RewriteMember(member, self, cancellationToken).Cast<SyntaxNode>().ToImmutableArray()
+        }
+
+        let sections = List<SyntaxNode>()
+        for attributes in target.ChildNodes().OfType<AttributeListSyntax>() {
+            for macroAttribute in attributes.Attributes {
+                if !macroAttribute.IsMacroAttribute() {
+                    continue
+                }
+
+                let expansion: MacroExpansionResult = GetMacroExpansion(macroAttribute, cancellationToken) else {
+                    continue
+                }
+
+                sections.AddRange(expansion.IntroducedMembers)
+                sections.Add(expansion.ReplacementDeclaration ?? target)
+                sections.AddRange(expansion.PeerDeclarations)
+            }
+        }
+
+        return sections.ToImmutableArray()
+    }
+
+    private static func RewriteMemberList(members: SyntaxList<MemberDeclarationSyntax>, semanticModel: SemanticModel,
+        cancellationToken: CancellationToken) -> SyntaxList<MemberDeclarationSyntax> {
+        let rewritten = List<MemberDeclarationSyntax>()
+        for member in members {
+            rewritten.AddRange(RewriteMember(member, semanticModel, cancellationToken))
+        }
+
+        return SyntaxFactory.List(rewritten)
+    }
+
+    private static func RewriteMember(member: MemberDeclarationSyntax, semanticModel: SemanticModel,
+        cancellationToken: CancellationToken) -> IEnumerable<MemberDeclarationSyntax> {
+        cancellationToken.ThrowIfCancellationRequested()
+        if member is GlobalStatementSyntax global &&
+            global.Statement is ExpressionStatementSyntax statement &&
+            statement.Expression is FreestandingMacroExpressionSyntax invocation {
+            let result: FreestandingMacroExpansionResult = semanticModel.GetMacroExpansion(invocation, cancellationToken) else {
+                return [member]
+            }
+
+            if result.HasMemberExpansion || result.Node is MemberDeclarationSyntax {
+                return RewriteGeneratedMembers(member, result, semanticModel.Compilation, cancellationToken)
+            }
+
+            if let expanded: StatementSyntax = result.Statement {
+                return IntegrateExpandedMembers(member, [global.WithStatement(expanded)])
+            }
+
+            if result.Node is null {
+                return [member]
+            }
+        }
+
+        if member is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax {
+            let result: FreestandingMacroExpansionResult = semanticModel.GetFreestandingMacroExpansion(member, cancellationToken) else {
+                return [member]
+            }
+
+            if !result.HasMemberExpansion && result.Node is null {
+                return [member]
+            }
+
+            return RewriteGeneratedMembers(member, result, semanticModel.Compilation, cancellationToken)
+        }
+
+        var rewritten = RewriteMemberInternals(member, semanticModel, cancellationToken)
+        let introduced = List<MemberDeclarationSyntax>()
+        let peers = List<MemberDeclarationSyntax>()
+        for attributes in member.AttributeLists {
+            for attribute in attributes.Attributes {
+                if !attribute.IsMacroAttribute() {
+                    continue
+                }
+
+                let expansion: MacroExpansionResult = semanticModel.GetMacroExpansion(attribute, cancellationToken) else {
+                    continue
+                }
+
+                introduced.AddRange(RewriteExpandedMembers(expansion.IntroducedMembers, semanticModel.Compilation, cancellationToken))
+                if let replacement: MemberDeclarationSyntax = expansion.ReplacementDeclaration {
+                    let owner = if let tree: SyntaxTree = replacement.SyntaxTree {
+                        semanticModel.Compilation.GetSemanticModel(tree)
+                    } else {
+                        semanticModel
+                    }
+                    rewritten = RewriteMemberInternals(PrepareExpandedMember(replacement), owner, cancellationToken)
+                }
+
+                peers.AddRange(RewriteExpandedMembers(expansion.PeerDeclarations, semanticModel.Compilation, cancellationToken))
+            }
+        }
+
+        introduced.Add(rewritten)
+        introduced.AddRange(peers)
+        return IntegrateExpandedMembers(member, introduced)
+    }
+
+    private static func RewriteGeneratedMembers(member: MemberDeclarationSyntax, result: FreestandingMacroExpansionResult,
+        compilation: Compilation, cancellationToken: CancellationToken) -> IEnumerable<MemberDeclarationSyntax> {
+        let members = if result.HasMemberExpansion {
+            result.Members
+        } else if let single: MemberDeclarationSyntax = result.Node {
+            ImmutableArray.Create<MemberDeclarationSyntax>(single)
+        } else {
+            ImmutableArray<MemberDeclarationSyntax>.Empty
+        }
+
+        return IntegrateExpandedMembers(member, RewriteExpandedMembers(members, compilation, cancellationToken).ToArray())
+    }
+
+    private static func RewriteExpandedMembers(members: IEnumerable<MemberDeclarationSyntax>, compilation: Compilation,
+        cancellationToken: CancellationToken) -> IEnumerable<MemberDeclarationSyntax> {
+        for member in members {
+            let prepared = PrepareExpandedMember(member)
+            let owner = compilation.GetSemanticModel(prepared.SyntaxTree ?? compilation.SyntaxTrees[0])
+            for rewritten in RewriteMember(prepared, owner, cancellationToken) {
+                yield rewritten
+            }
+        }
+    }
+
+    private static func RewriteMemberInternals(member: MemberDeclarationSyntax, semanticModel: SemanticModel,
+        cancellationToken: CancellationToken) -> MemberDeclarationSyntax {
+        cancellationToken.ThrowIfCancellationRequested()
+        let rewritten = member match {
+            ClassDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            StructDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            RecordDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            InterfaceDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            UnionDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            NamespaceDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            FileScopedNamespaceDeclarationSyntax item => item.WithMembers(RewriteMemberList(item.Members, semanticModel, cancellationToken))
+            _ => member
+        }
+
+        return (MemberDeclarationSyntax)RewriteFreestandingMacros(rewritten, semanticModel, cancellationToken)
+    }
+}
