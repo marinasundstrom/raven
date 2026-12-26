@@ -71,6 +71,17 @@ incremental descriptors, binder-owned caches, targeted binding, or a complete
 bind. Consumers should not need cache-specific helper APIs to get correct
 answers.
 
+Constant queries validate the expression against the model's syntax tree
+before evaluation. A foreign literal and a foreign reference both report
+the invalid `expression` argument. When syntax evaluation cannot provide a
+value, the query binds under the same semantic access and non-reporting
+scope as a type query.
+
+When computing type information from a bound expression, resolve its
+contextual type once. Preserve the conversion already classified for a
+cast or an `as` expression. A successful type-syntax lookup can return its
+cached mapping directly.
+
 For an identifier used as an invocation argument, resolve a visible local or
 parameter before considering a contextual method group. Ordinary value queries
 must not search all imported functions or complete unrelated source declarations

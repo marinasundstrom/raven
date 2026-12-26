@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port expression, type syntax and constant queries (2026-12-26)
+
+Both sources preserve the bound conversion while resolving the contextual
+type once on the bound fallback path. Type syntax queries reuse successful
+mappings. Constant queries now validate ownership before evaluation and
+bind references under semantic query access. The two foreign-tree tests
+previously reported different invalid arguments for literals and references.
+
+On .NET 11 the C# and hybrid runs matched 464 focused tests and 7,508
+parity tests by name. The harness routed all ten query methods and the
+available type syntax helpers through verified Raven IL. The host still
+supplies access leases, symbol lookup, binder services and cache storage.
+Native neoCLR was not executed.
+
 ## Reconcile target-typed interpolation capture with main (2026-12-26)
 
 Main f8ed7a82a and port 63c676e21 contained the same changes after

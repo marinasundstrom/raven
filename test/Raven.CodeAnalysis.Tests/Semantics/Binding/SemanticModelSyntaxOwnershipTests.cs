@@ -48,6 +48,20 @@ public sealed class SemanticModelSyntaxOwnershipTests : CompilationTestBase
         Assert.NotSame(compilation.NullTypeSymbol, CreateCompilation(tree).NullTypeSymbol);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("41")]
+    [InlineData("answer")]
+    public void ConstantQueryRejectsForeignExpressionsBeforeEvaluation(string initializer)
+    {
+        var source = $"let value = {initializer}";
+        var tree = SyntaxTree.ParseText(source);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var foreign = SyntaxTree.ParseText(source).GetRoot()
+            .DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().Initializer!.Value;
+
+        Assert.Throws<ArgumentException>("expression", () => model.GetConstantValue(foreign));
+    }
+
     [Fact]
     public void AuthoritativeSemanticQueries_RejectNodesFromAnotherSyntaxTree()
     {

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Constant queries now reject expressions from another syntax tree before
+  evaluation and consistently identify the invalid `expression` argument.
+
 - 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging. Capture requires an explicit Object provider and a matching assembly.
 
 - Fixed delegate type queries for reordered named callbacks returning
