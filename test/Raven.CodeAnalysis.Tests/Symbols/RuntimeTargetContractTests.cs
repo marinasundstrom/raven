@@ -9,6 +9,36 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class RuntimeTargetContractTests
 {
     [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("Runtime", "Runtime", "System.Text.InterpolatedText", true)]
+    [InlineData("Runtime", "Other", "System.Text.InterpolatedText", false)]
+    [InlineData("Runtime", "Runtime", "Other.InterpolatedText", false)]
+    [InlineData("Runtime", null, "System.Text.InterpolatedText", false)]
+    [InlineData(null, null, "System.Text.InterpolatedText", false)]
+    public void NeoCLR_InterpolationCaptureRequiresSelectedObjectProvider(
+        string? provider, string? assemblyName, string fullName, bool expected)
+    {
+        var type = Named("Runtime", fullName);
+        Set(type, "get_ContainingAssembly", assemblyName is null ? null : Make<AssemblySymbol>(SymbolKind.Assembly, assemblyName));
+        var imports = new MetadataImportOptions("Core").WithObjectAssemblyName(provider);
+        var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(imports);
+        var contract = new NeoClrCliRuntimeContract(options);
+
+        Assert.Equal(expected, contract.IsInterpolationCapture(type));
+        Assert.False(contract.IsInterpolationCapture(null));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DoesNotCaptureNeoClrInterpolatedText()
+    {
+        var type = Named("Runtime", "System.Text.InterpolatedText");
+        Set(type, "get_ContainingAssembly", Make<AssemblySymbol>(SymbolKind.Assembly, "Runtime"));
+        var imports = new MetadataImportOptions("Core").WithObjectAssemblyName("Runtime");
+        var contract = new DotNetRuntimeContract(CompilationOptions.DotNet.WithMetadataImportOptions(imports));
+
+        Assert.False(contract.IsInterpolationCapture(type));
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
     [InlineData("Runtime", true)]
     [InlineData("Other", false)]
     [InlineData(null, false)]

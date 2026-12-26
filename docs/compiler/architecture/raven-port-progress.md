@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile target-typed interpolation capture with main (2026-12-26)
+
+Main f8ed7a82a and port 63c676e21 contained the same changes after
+accounting for symbol interface names. The Raven compilation and target
+contracts now expose the same capture decision as the C# bootstrap.
+A regression reproduced accidental capture when both the selected Object
+provider and the expected type's assembly were absent. Both implementations
+now reject that case. The .NET default continues to decline capture.
+
+The .NET 11 runs matched 90 focused tests and 7,508 parity tests by name.
+The hybrid harness routed all three capture methods through verified Raven
+IL. The C# host still supplies the interpolation binder and target setup.
+This run did not execute a native neoCLR program.
+
 ## Port semantic query binding and callable receiver recovery (2026-12-26)
 
 Both implementations bind the relevant region, refresh stale initializers

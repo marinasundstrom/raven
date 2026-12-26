@@ -6,6 +6,12 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class NeoClrCliRuntimeContract {
+    internal override func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
+        target is NamedTypeSymbol { Name: "InterpolatedText" } type &&
+        Options.MetadataImportOptions?.ObjectAssemblyName is string provider &&
+        type.ContainingAssembly?.Name == provider &&
+        type.ToFullyQualifiedMetadataName() == "System.Text.InterpolatedText"
+
     internal override func InterpolationWriter(compilation: RuntimeContractServices) -> NamedTypeSymbol? {
         let provider: string = Options.MetadataImportOptions?.ObjectAssemblyName else {
             return null

@@ -25530,3 +25530,9 @@ placeholder string, metadata marker or new VM instruction is needed. The
 library owns rendering and logging dispatch. The .NET target keeps its
 existing string behavior. The neoCLR structured logging sample exercises
 capture, deferred display and composition.
+
+`NeoClrCliRuntimeContract.IsInterpolationCapture` checks the expected type
+before the binder selects the builder. Both the selected Object provider
+and the type's owning assembly must be known and match. The contract tests
+cover absent ownership, wrong assemblies, lookalike names and the .NET
+default. These tests run on the .NET host.

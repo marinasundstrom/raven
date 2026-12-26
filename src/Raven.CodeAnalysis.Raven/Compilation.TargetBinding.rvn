@@ -16,6 +16,9 @@ public open partial class Compilation : BinderRuntime {
     func BinderRuntime.IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool =>
         AccessibilityUtilities.IsAccessible(symbol, within, filePath)
 
+    internal func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
+        _target.RuntimeContract.IsInterpolationCapture(target)
+
     internal val InterpolationWriter: NamedTypeSymbol? => _target.RuntimeContract.InterpolationWriter(self)
 
     internal func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? =>

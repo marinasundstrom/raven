@@ -7985,4 +7985,9 @@ type with the same name or a symbol without an assembly leaves the ordinary
 string conversion path in place. The .NET contract always uses the ordinary
 library path.
 
+For target-typed capture, the neoCLR binding contract requires both an
+explicitly selected Object provider and a matching containing assembly for
+`System.Text.InterpolatedText`. An unowned symbol never selects capture,
+even when the provider is unset. The .NET contract always declines capture.
+
 The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.
