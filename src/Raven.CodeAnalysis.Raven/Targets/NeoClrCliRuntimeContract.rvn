@@ -38,5 +38,7 @@ internal  partial class NeoClrCliRuntimeContract(options: CompilationOptions): C
 
     internal override val UsesSourceObjectRoot: bool => Options.MetadataImportOptions?.UseSourceObjectRoot == true
 
+    internal override val UsesSelectedObjectRoot: bool => UsesSourceObjectRoot || Options.MetadataImportOptions?.ObjectAssemblyName is not null
+
     protected override func GetPlatformConfigurationError() -> string? => NeoClrCliProfile.GetConfigurationError(Options)
 }

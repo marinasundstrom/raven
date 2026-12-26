@@ -13,8 +13,7 @@ public partial class Compilation : ReflectionTypeServices
 
     bool ReflectionTypeServices.UsesStructuralFunctions => UsesStructuralFunctions;
 
-    bool ReflectionTypeServices.UsesSelectedObjectRoot => UsesSourceObjectRoot ||
-        Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.ObjectAssemblyName is not null;
+    bool ReflectionTypeServices.UsesSelectedObjectRoot => _target.RuntimeContract.UsesSelectedObjectRoot;
 
     RuntimeIterationContract? ReflectionTypeServices.RuntimeIterationContract => Options.RuntimeIterationContract;
 
@@ -29,10 +28,10 @@ public partial class Compilation : ReflectionTypeServices
         var assemblyName = type.Assembly.GetName().Name;
         var metadataName = Targets.NeoClrCliCompatibility.GetSpecialTypeMetadataName(
             Options, assemblyName, type.IsValueType, type.FullName);
-        var asyncAssemblyName = Options.MetadataImportOptions?.AsyncAssemblyName
-            ?? Options.MetadataImportOptions?.CoreAssemblyName ?? Options.TargetCoreAssemblyName;
-        var specialType = PESpecialTypeFacts.Classify(metadataName,
-            metadataName == RuntimeAsyncStateMachineTypeName && assemblyName == asyncAssemblyName);
+        var isAsyncStateMachine = metadataName == RuntimeAsyncStateMachineTypeName &&
+            assemblyName == (Options.MetadataImportOptions?.AsyncAssemblyName
+                ?? Options.MetadataImportOptions?.CoreAssemblyName ?? Options.TargetCoreAssemblyName);
+        var specialType = PESpecialTypeFacts.Classify(metadataName, isAsyncStateMachine);
         return specialType != SpecialType.None ? specialType : type.IsArray ? SpecialType.System_Array : SpecialType.None;
     }
 

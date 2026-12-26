@@ -111,7 +111,7 @@ public open partial class Compilation : DeclarationPhaseServices, DefaultConstru
     }
 
     func DeclarationPhaseServices.SelectSourceObjectRoot() {
-        if _target.RuntimeContract.UsesSourceObjectRoot && !_sourceTypeDeclarationsDeclared {
+        if UsesSourceObjectRoot && !_sourceTypeDeclarationsDeclared {
             BindSourceObjectRoot(Assembly)
         }
     }

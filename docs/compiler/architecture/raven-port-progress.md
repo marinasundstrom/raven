@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port reflection type and source object root services (2026-12-26)
+
+Ported the compilation adapters for reflection lookup, runtime array shape
+recognition and source type declarations. Both sources now ask the target
+runtime contract whether to use a selected Object provider. They resolve the
+async provider name only for a matching marker name. .NET remains the default.
+
+The .NET 11 bootstrap and the hybrid compiler passed the same 452 focused
+tests, 108 target and metadata tests and 7,499 parity tests. The Raven
+assembly passed IL verification. The hybrid harness routed reflection and
+source type services through Raven while retaining C# target objects,
+loader storage and backend. Coverage includes neoCLR policy on .NET.
+Native execution and self-hosting remain unverified.
+
 ## Connect Raven source containers, declarations and attribute validation (2026-12-26)
 
 Ported the compilation adapters for source containers and declaration

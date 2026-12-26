@@ -320,6 +320,10 @@ Ordinary and preferred-assembly reference lookup cache results only after setup 
 
 The target requests setup from its owner before reading the selected .NET metadata, runtime or emission core. Native metadata mode rejects a reflection `CoreAssembly` request before requesting any setup. Use semantic assembly symbols for native references. The change leaves the selected identities and the metadata image format unchanged.
 
+The reflection adapter asks `CliRuntimeContract.UsesSelectedObjectRoot` whether to resolve `System.Object` through the selected provider. The default .NET target keeps its ordinary core identity. neoCLR can select either a source declaration or an explicit imported provider. Only source ownership requires binding and validating the source root.
+
+Reflection classifies the async state machine marker only when both the metadata name and provider assembly match. A runtime array shape must resolve to the configured top-level generic class with one type parameter in the configured assembly.
+
 ## First source container query (2026-12-15)
 
 The source module owns the assembly link and imported symbol list. Both compiler sources use `GetSourceModule` to complete setup before accessing this container. The .NET bootstrap compiler exposes the public property getters. Reentrant reference import cannot request an unfinished source module.

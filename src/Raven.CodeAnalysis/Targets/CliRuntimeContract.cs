@@ -28,6 +28,8 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
     internal virtual bool UsesNativeNamespaceMemberIdentity => false;
     internal virtual bool UsesSourceObjectRoot => false;
 
+    internal virtual bool UsesSelectedObjectRoot => UsesSourceObjectRoot;
+
     protected abstract string? GetPlatformConfigurationError();
 
     // Configuration-only checks must not open references or resolve symbols.

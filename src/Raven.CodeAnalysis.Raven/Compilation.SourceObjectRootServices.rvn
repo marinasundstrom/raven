@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : SourceTypeDeclarationServices {
+    func SourceTypeDeclarationServices.EnsureSourceDeclarationsComplete() => EnsureSourceDeclarationsComplete()
+
+    func SourceTypeDeclarationServices.GetSourceTypeSpecialType(type: NamedTypeSymbol) -> SpecialType =>
+        GetSourceTypeSpecialType(_target.RuntimeContract, type)
+
+    func SourceTypeDeclarationServices.GetArrayShape(sourceType: NamedTypeSymbol, array: ArrayTypeSymbol) -> NamedTypeSymbol? =>
+        GetArrayShape(self, sourceType, array)
+
+    internal val UsesSourceObjectRoot: bool => _target.RuntimeContract.UsesSourceObjectRoot
+
+    internal func GetSourceObjectRootError() -> string? {
+        if !UsesSourceObjectRoot {
+            return null
+        }
+
+        EnsureSourceDeclarationsComplete()
+        return ValidateSourceObjectRoot()
+    }
+}

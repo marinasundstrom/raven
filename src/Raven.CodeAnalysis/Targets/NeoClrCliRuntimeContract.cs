@@ -27,6 +27,8 @@ internal sealed partial class NeoClrCliRuntimeContract(CompilationOptions option
     internal override bool UsesNativeNamespaceMemberIdentity => true;
     internal override bool UsesSourceObjectRoot => Options.MetadataImportOptions?.UseSourceObjectRoot == true;
 
+    internal override bool UsesSelectedObjectRoot => UsesSourceObjectRoot || Options.MetadataImportOptions?.ObjectAssemblyName is not null;
+
     protected override string? GetPlatformConfigurationError()
         => NeoClrCliProfile.GetConfigurationError(Options);
 }

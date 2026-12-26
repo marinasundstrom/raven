@@ -49,6 +49,8 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
 
     internal virtual val UsesSourceObjectRoot: bool => false
 
+    internal virtual val UsesSelectedObjectRoot: bool => UsesSourceObjectRoot
+
     protected abstract func GetPlatformConfigurationError() -> string?
 
     // Configuration-only checks must not open references or resolve symbols.

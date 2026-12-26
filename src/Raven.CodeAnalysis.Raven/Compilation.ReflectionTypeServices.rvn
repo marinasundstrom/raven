@@ -1,0 +1,92 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation : ReflectionTypeServices {
+    /// Gets the reflection metadata core for the CLI target path.
+    /// Native-only metadata callers use GetAssemblyOrModuleSymbol instead.
+    val CoreAssembly: System.Reflection.Assembly => _target.CoreAssembly
+
+    val RuntimeCoreAssembly: System.Reflection.Assembly => _target.RuntimeCoreAssembly
+
+    internal val EmitCoreAssembly: System.Reflection.Assembly => _target.EmitCoreAssembly
+
+    internal val ReflectionTypeLoader: ReflectionTypeLoader => _target.ReflectionTypeLoader
+
+    // Host reflection lookup is separate from semantic reference loading.
+    internal val DotNetHostRuntime: DotNetHostRuntime {
+        get {
+            EnsureSetup()
+            return _target.HostRuntime
+        }
+    }
+
+    func GetType(type: Type) -> TypeSymbol? => ReflectionTypeLoader.ResolveType(type)
+
+    val ReflectionTypeServices.UsesModuleDeclarations: bool => _target.RuntimeContract.UsesModuleDeclarations
+
+    val ReflectionTypeServices.UsesStructuralFunctions: bool => UsesStructuralFunctions
+
+    val ReflectionTypeServices.UsesSelectedObjectRoot: bool => _target.RuntimeContract.UsesSelectedObjectRoot
+
+    val ReflectionTypeServices.RuntimeIterationContract: RuntimeIterationContract? => Options.RuntimeIterationContract
+
+    val ReflectionTypeServices.AreArrayInterfacesComplete: bool =>
+        Options.RuntimeIterationContract is null || SourceDeclarationsComplete
+
+    func ReflectionTypeServices.IsSelectedDeclaration(symbol: Symbol) -> bool {
+        let type: TypeSymbol = symbol else {
+            return true
+        }
+
+        let imports: MetadataImportOptions = Options.MetadataImportOptions else {
+            return true
+        }
+
+        return !imports.PrimitiveAssemblies.TryGetValue(type.SpecialType, out let provider) ||
+            type.ContainingAssembly?.Name == provider
+    }
+
+    func ReflectionTypeServices.GetMetadataSpecialType(type: Type) -> SpecialType {
+        let assemblyName = type.Assembly.GetName().Name
+        let metadataName = NeoClrCliCompatibility.GetSpecialTypeMetadataName(
+            Options, assemblyName, type.IsValueType, type.FullName)
+        let isAsyncStateMachine = metadataName == RuntimeAsyncStateMachineTypeName &&
+            assemblyName == (Options.MetadataImportOptions?.AsyncAssemblyName
+                ?? Options.MetadataImportOptions?.CoreAssemblyName ?? Options.TargetCoreAssemblyName)
+        let specialType = PESpecialTypeFacts.Classify(metadataName, isAsyncStateMachine)
+        if specialType != SpecialType.None {
+            return specialType
+        }
+
+        return if type.IsArray then SpecialType.System_Array else SpecialType.None
+    }
+
+    func ReflectionTypeServices.ResolveRuntimeType(type: System.Reflection.TypeInfo) -> Type? =>
+        DotNetHostRuntime.ResolveRuntimeType(type)
+
+    func ReflectionTypeServices.CreateStructuralFunctionType(parameters: ImmutableArray<TypeSymbol>,
+        refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> TypeSymbol =>
+        StructuralFunctionTypeSymbol(parameters, refKinds, result, GetSpecialType(SpecialType.System_Object), self)
+
+    func GenericTypeConstructionServices.IsRuntimeArrayShape(definition: NamedTypeSymbol) -> bool =>
+        IsRuntimeArrayShape(definition)
+
+    internal func IsRuntimeArrayShape(definition: NamedTypeSymbol) -> bool {
+        let contract: RuntimeIterationContract = Options.RuntimeIterationContract else {
+            return false
+        }
+
+        let name: string = contract.ArrayShapeTypeName else {
+            return false
+        }
+
+        return definition is { TypeKind: TypeKind.Class, Arity: 1, ContainingType: null } &&
+            definition.ContainingAssembly?.Name == contract.AssemblyName &&
+            SymbolEqualityComparer.Default.Equals(definition.OriginalDefinition, GetTypeByMetadataName(name))
+    }
+}
