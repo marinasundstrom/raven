@@ -8,17 +8,9 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class AttributeBinder : BlockBinder
+internal sealed class AttributeBinder(Symbol owner, Binder parent) : BlockBinder(owner, parent)
 {
-    private readonly Symbol _owner;
-
-    public AttributeBinder(Symbol owner, Binder parent)
-        : base(owner, parent)
-    {
-        _owner = owner;
-    }
-
-    public override Symbol ContainingSymbol => _owner;
+    public override Symbol ContainingSymbol { get; } = owner;
 
     public override BoundNode GetOrBind(SyntaxNode node)
     {
@@ -81,26 +73,26 @@ internal sealed class AttributeBinder : BlockBinder
         var argumentList = attribute.ArgumentList;
         var argumentSyntaxes = argumentList?.Arguments ?? SeparatedSyntaxList<ArgumentSyntax>.Empty;
 
-        var boundArguments = ImmutableArray.CreateBuilder<BoundArgument>(argumentSyntaxes.Count);
-        var namedAssignments = ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>();
-        bool hasErrors = false;
+        var buffer = argumentSyntaxes.Count == 0 ? Array.Empty<BoundArgument>() : new BoundArgument[argumentSyntaxes.Count];
+        var count = 0;
+        var position = 0;
+        ImmutableArray<BoundObjectInitializerEntry>.Builder? namedAssignments = null;
+        var hasErrors = false;
 
-        for (int i = 0; i < argumentSyntaxes.Count; i++)
+        foreach (var argumentSyntax in argumentSyntaxes)
         {
-            var argumentSyntax = argumentSyntaxes[i];
             var name = argumentSyntax.NameColon?.Name.Identifier.ValueText;
-
-            // In attribute argument lists, named entries can target assignable
-            // instance properties/fields on the attribute type.
             if (!string.IsNullOrEmpty(name) &&
-                TryBindAttributeNamedArgument(attributeType, name, argumentSyntax.Expression, out var assignmentEntry, ref hasErrors))
+                BindNamedArgument(attributeType, name, argumentSyntax.Expression, ref hasErrors) is { } assignment)
             {
-                namedAssignments.Add(assignmentEntry);
+                (namedAssignments ??= ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>()).Add(assignment);
                 continue;
             }
 
-            var targetType = TryGetAttributeConstructorParameterType(attributeType, argumentSyntaxes, i);
-            var enumTargetType = targetType ?? TryGetAttributeConstructorEnumParameterType(attributeType, argumentSyntaxes, i);
+            // Only positional arguments advance the target parameter index.
+            var index = argumentSyntax.NameColon is null ? position++ : -1;
+            var targetType = GetParameterType(attributeType, index, enumOnly: false);
+            var enumTargetType = targetType ?? GetParameterType(attributeType, index, enumOnly: true);
             BoundExpression boundArgumentExpression;
             if (enumTargetType is not null &&
                 TryBindAttributeEnumConstant(argumentSyntax.Expression, enumTargetType, out var enumConstant))
@@ -139,13 +131,13 @@ internal sealed class AttributeBinder : BlockBinder
                 name = null;
 
             var isSpread = argumentSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments.Add(new BoundArgument(boundArgumentExpression, RefKind.None, name, argumentSyntax, isSpread));
+            buffer[count++] = new BoundArgument(boundArgumentExpression, RefKind.None, name, argumentSyntax, isSpread);
         }
 
         if (hasErrors)
             return new BoundErrorExpression(attributeType, null, BoundExpressionReason.ArgumentBindingFailed);
 
-        var arguments = boundArguments.ToArray();
+        var arguments = count == buffer.Length ? buffer : buffer[..count];
         var resolution = OverloadResolver.ResolveOverload(attributeType.Constructors, arguments, Compilation, binder: this, callSyntax: attribute);
 
         if (resolution.Success)
@@ -156,7 +148,7 @@ internal sealed class AttributeBinder : BlockBinder
                 return new BoundErrorExpression(attributeType, constructor, BoundExpressionReason.Inaccessible);
 
             var converted = ConvertArguments(constructor.Parameters, arguments, attribute);
-            var initializer = namedAssignments.Count > 0
+            var initializer = namedAssignments is not null
                 ? new BoundObjectInitializer(namedAssignments.ToImmutable())
                 : null;
             return new BoundObjectCreationExpression(constructor, converted, initializer: initializer);
@@ -246,77 +238,33 @@ internal sealed class AttributeBinder : BlockBinder
         return true;
     }
 
-    private static TypeSymbol? TryGetAttributeConstructorParameterType(
-        NamedTypeSymbol attributeType,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        int argumentIndex)
+    private static TypeSymbol? GetParameterType(NamedTypeSymbol attributeType, int position, bool enumOnly)
     {
-        if (arguments[argumentIndex].NameColon is not null)
+        if (position < 0)
             return null;
 
-        var positionalIndex = 0;
-        for (var i = 0; i < argumentIndex; i++)
+        TypeSymbol? target = null;
+        foreach (var constructor in attributeType.Constructors)
         {
-            if (arguments[i].NameColon is null)
-                positionalIndex++;
-        }
-
-        TypeSymbol? targetType = null;
-        foreach (var constructor in attributeType.Constructors.Where(static constructor => !constructor.IsStatic))
-        {
-            if (constructor.Parameters.Length <= positionalIndex)
+            if (constructor.IsStatic || constructor.Parameters.Length <= position)
                 continue;
 
-            var parameterType = constructor.Parameters[positionalIndex].Type;
-            if (targetType is null)
+            var candidate = constructor.Parameters[position].Type;
+            if (enumOnly)
             {
-                targetType = parameterType;
-                continue;
+                candidate = candidate.UnwrapLiteralType() ?? candidate;
+                if (candidate is not NamedTypeSymbol { TypeKind: TypeKind.Enum })
+                    continue;
             }
 
-            if (!HaveSameTypeIdentity(targetType, parameterType))
+            if (target is not null && !HaveSameTypeIdentity(target, candidate))
                 return null;
+
+            if (target is null || enumOnly)
+                target = candidate;
         }
 
-        return targetType;
-    }
-
-    private static TypeSymbol? TryGetAttributeConstructorEnumParameterType(
-        NamedTypeSymbol attributeType,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        int argumentIndex)
-    {
-        if (arguments[argumentIndex].NameColon is not null)
-            return null;
-
-        var positionalIndex = 0;
-        for (var i = 0; i < argumentIndex; i++)
-        {
-            if (arguments[i].NameColon is null)
-                positionalIndex++;
-        }
-
-        TypeSymbol? enumType = null;
-        foreach (var constructor in attributeType.Constructors.Where(static constructor => !constructor.IsStatic))
-        {
-            if (constructor.Parameters.Length <= positionalIndex)
-                continue;
-
-            var parameterType = constructor.Parameters[positionalIndex].Type.UnwrapLiteralType()
-                ?? constructor.Parameters[positionalIndex].Type;
-            if (parameterType is not NamedTypeSymbol { TypeKind: TypeKind.Enum })
-                continue;
-
-            if (enumType is null || HaveSameTypeIdentity(enumType, parameterType))
-            {
-                enumType = parameterType;
-                continue;
-            }
-
-            return null;
-        }
-
-        return enumType;
+        return target;
     }
 
     private static bool HaveSameTypeIdentity(TypeSymbol left, TypeSymbol right)
@@ -338,7 +286,8 @@ internal sealed class AttributeBinder : BlockBinder
 
     private NamedTypeSymbol? BindAttributeType(TypeSyntax attributeName)
     {
-        if (!HasAttributeSuffix(attributeName))
+        var hasSuffix = HasAttributeSuffix(attributeName);
+        if (!hasSuffix)
         {
             var suffixed = TryAppendAttributeSuffix(attributeName);
             if (suffixed is not null && TryBindAttributeTypeCore(suffixed, out var resolved))
@@ -348,7 +297,7 @@ internal sealed class AttributeBinder : BlockBinder
         if (TryBindAttributeTypeCore(attributeName, out var unsuffixedResolved))
             return unsuffixedResolved;
 
-        return TryResolveAttributeTypeFallback(attributeName);
+        return TryResolveAttributeTypeFallback(attributeName, hasSuffix);
     }
 
     private bool TryBindAttributeTypeCore(
@@ -362,10 +311,8 @@ internal sealed class AttributeBinder : BlockBinder
         return false;
     }
 
-    private NamedTypeSymbol? TryResolveAttributeTypeFallback(TypeSyntax attributeName)
+    private NamedTypeSymbol? TryResolveAttributeTypeFallback(TypeSyntax attributeName, bool hasAttributeSuffix)
     {
-        var hasAttributeSuffix = HasAttributeSuffix(attributeName);
-
         if (!hasAttributeSuffix)
         {
             var withSuffix = TryLookupAttributeType(attributeName, appendAttributeSuffix: true);
@@ -379,31 +326,12 @@ internal sealed class AttributeBinder : BlockBinder
     private static bool HasIncompleteAttributeName(TypeSyntax attributeName)
         => attributeName.DescendantTokens().Any(static token => token.IsMissing);
 
-    private bool TryBindAttributeNamedArgument(
-        NamedTypeSymbol attributeType,
-        string name,
-        ExpressionSyntax expression,
-        out BoundObjectInitializerAssignmentEntry assignmentEntry,
-        ref bool hasErrors)
+    private BoundObjectInitializerAssignmentEntry? BindNamedArgument(
+        NamedTypeSymbol attributeType, string name, ExpressionSyntax expression, ref bool hasErrors)
     {
-        assignmentEntry = null!;
-
         var member = FindAttributeNamedMember(attributeType, name);
         if (member is null)
-            return false;
-
-        if (member.IsStatic)
-            return false;
-
-        var memberType = member switch
-        {
-            PropertySymbol property => property.Type,
-            FieldSymbol field => field.Type,
-            _ => null
-        };
-
-        if (memberType is null)
-            return false;
+            return null;
 
         var memberKind = member is PropertySymbol ? "property" : "field";
         if (!EnsureMemberAccessible(member, expression.GetLocation(), memberKind))
@@ -424,27 +352,28 @@ internal sealed class AttributeBinder : BlockBinder
             hasErrors = true;
         }
 
-        assignmentEntry = new BoundObjectInitializerAssignmentEntry(member, boundValue);
-        return true;
+        return new BoundObjectInitializerAssignmentEntry(member, boundValue);
     }
 
     private static Symbol? FindAttributeNamedMember(NamedTypeSymbol attributeType, string name)
     {
         for (NamedTypeSymbol? current = attributeType; current is not null; current = current.BaseType as NamedTypeSymbol)
         {
-            var members = current.GetMembers(name);
+            FieldSymbol? fallback = null;
+            foreach (var member in current.GetMembers(name))
+            {
+                if (member.IsStatic)
+                    continue;
 
-            var property = members
-                .OfType<PropertySymbol>()
-                .FirstOrDefault(p => !p.IsStatic && p.SetMethod is not null);
-            if (property is not null)
-                return property;
+                if (member is PropertySymbol { SetMethod: not null })
+                    return member;
 
-            var field = members
-                .OfType<FieldSymbol>()
-                .FirstOrDefault(f => !f.IsStatic);
-            if (field is not null)
-                return field;
+                if (member is FieldSymbol field)
+                    fallback ??= field;
+            }
+
+            if (fallback is not null)
+                return fallback;
         }
 
         return null;

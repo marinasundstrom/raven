@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the attribute binder and semantic attribute cache (2026-12-26)
+
+The Raven binder resolves attribute names, checks accessibility and constants,
+binds enum arguments, selects constructors and separates named assignments.
+Both sources track positional indices without rescanning earlier arguments,
+allocate assignment builders on demand and search each base type's named
+members once, preserving property precedence. The semantic model retries
+after signature completion and retains attribute results across queries.
+
+The baseline uncovered a stale test assumption about generic parameter
+metadata. Commit 412fdb371 checks the authored tag separately from the
+nullable annotation. Two new shared tests cover overloaded constructors,
+enum target inference and named properties in both query orders.
+
+The .NET 11 baseline and updated C# and hybrid runs matched 468 focused
+cases. Both implementations passed the same 7,494 parity cases. ILVerify
+passed. The hybrid forwarded the attribute binder constructor, property
+and binding methods to Raven, with C# block binding and semantic cache
+storage. No neoCLR runtime or source-core bootstrap was exercised.
+
 ## Port recursive diagnostic traversal (2026-12-26)
 
 The C# and Raven walkers handle functions, macros, member and accessor

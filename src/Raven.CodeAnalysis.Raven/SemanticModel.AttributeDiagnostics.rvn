@@ -10,6 +10,30 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private readonly field _attributeCache = Dictionary<AttributeSyntax, AttributeData?>()
+
+    internal func BindAttribute(attribute: AttributeSyntax) -> AttributeData? {
+        ArgumentNullException.ThrowIfNull(attribute)
+        if attribute.IsMacroAttribute() {
+            return null
+        }
+
+        if _attributeCache.TryGetValue(attribute, out let cached) {
+            return cached
+        }
+
+        EnsureDeclarations()
+        var data = AttributeDataFactory.Create(BindAttributeExpression(attribute), attribute)
+        if data?.AttributeConstructor is null && !MemberSignaturesDeclared {
+            RemoveCachedBoundNode(attribute)
+            EnsureMemberSignaturesDeclared()
+            data = AttributeDataFactory.Create(BindAttributeExpression(attribute), attribute)
+        }
+
+        _attributeCache[attribute] = data
+        return data
+    }
+
     private func GetAttributeBinder(binder: Binder) -> AttributeBinder =>
         (binder as AttributeBinder) ?? AttributeBinder(binder.ContainingSymbol ?? Compilation.Assembly, binder)
 

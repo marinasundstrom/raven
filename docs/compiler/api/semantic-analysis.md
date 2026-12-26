@@ -920,6 +920,18 @@ GetTypeInfo and tuple member lookup expose those names on cold and warm queries;
 explicitly annotated target tuples keep their declared names. The same binding
 path creates .NET tuple projections and neoCLR structural tuple elements.
 
+### Attribute constructors and named assignments
+
+The attribute binder tracks positional arguments separately from named
+entries. A writable instance property or instance field matched by name
+contributes to `AttributeData.NamedArguments` and stays out of constructor
+overload resolution. Other named entries can still name constructor parameters.
+
+When constructor overloads disagree about a positional parameter type, the
+binder can still resolve an enum member such as `.Friday` if the enum
+candidates agree on one enum type. The semantic model exposes the selected
+constructor through `GetSymbolInfo` regardless of whether diagnostics ran first.
+
 ### Array-valued attribute constants
 
 Source attributes expose array arguments as `TypedConstantKind.Array`, preserving

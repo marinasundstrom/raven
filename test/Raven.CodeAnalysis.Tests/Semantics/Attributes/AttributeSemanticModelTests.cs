@@ -120,6 +120,41 @@ class Widget {}
         Assert.Equal("demo", named.Value.Value);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AttributeOverloads_KeepEnumTargetAndSeparateNamedProperty(bool diagnosticsFirst)
+    {
+        const string source = """
+            class ChoiceAttribute : System.Attribute {
+                init(id: int, day: System.DayOfWeek) {}
+                init(id: int, text: string) {}
+                var Label: string { get; set; }
+            }
+
+            [Choice(42, .Friday, Label: "demo")]
+            class Widget {}
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var syntax = tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>().Single();
+        var constructor = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(syntax).Symbol);
+        Assert.Equal("DayOfWeek", constructor.Parameters[1].Type.Name);
+        var data = Assert.IsType<AttributeData>(model.BindAttribute(syntax));
+        Assert.Same(data, model.BindAttribute(syntax));
+        Assert.Same(constructor, data.AttributeConstructor);
+        Assert.Equal(2, data.ConstructorArguments.Length);
+        Assert.Equal(42, data.ConstructorArguments[0].Value);
+        Assert.Equal(TypedConstantKind.Enum, data.ConstructorArguments[1].Kind);
+        var named = Assert.Single(data.NamedArguments);
+        Assert.Equal("Label", named.Key);
+        Assert.Equal("demo", named.Value.Value);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void IncompleteQualifiedAttributeName_DoesNotReportConstructorAccessibility()
     {
