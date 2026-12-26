@@ -143,13 +143,26 @@ internal static class MacroParameterBinder {
     private static func ValidateConversion(macroName: string, parameter: MacroParameterDescriptor, argument: MacroArgument, diagnostics: DiagnosticBag) -> bool {
         if MacroExpressionTypeFacts.TryGetConstraint(parameter.ParameterType, out let runtimeConstraint) {
             let actualType = argument.SemanticType
+            var hasErrors = false
+            for diagnostic in argument.BindingDiagnostics {
+                diagnostics.Report(diagnostic)
+                if diagnostic.Severity == DiagnosticSeverity.Error {
+                    hasErrors = true
+                }
+            }
+
+            if hasErrors {
+                return false
+            }
+
             let constraint: Type = runtimeConstraint else {
                 return false
             }
-            let expectedType = argument.Services.ResolveConstraint(constraint)
+            let services = argument.Services
+            let expectedType = services.ResolveConstraint(constraint)
             let conversion = if let actual: TypeSymbol = actualType {
                 if let expected: TypeSymbol = expectedType {
-                    argument.Services.ClassifyConversion(actual, expected)
+                    services.ClassifyConversion(actual, expected)
                 } else {
                     default(Conversion)
                 }

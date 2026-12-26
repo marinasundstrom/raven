@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis.Macros
 
 import System.*
+import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal class SemanticModelMacroServices(val Compilation: Compilation, val SemanticModel: SemanticModel)
@@ -14,6 +15,18 @@ internal class SemanticModelMacroServices(val Compilation: Compilation, val Sema
         ArgumentNullException.ThrowIfNull(semanticModel, nameof(semanticModel))
         return SemanticModelMacroServices(compilation, semanticModel)
     }
+
+    func ForExpression(expression: ExpressionSyntax) -> MacroArgumentServices {
+        if expression.Parent?.Parent is not MacroClauseSyntax || Compilation.IsMethodHeaderCompilation {
+            return self
+        }
+
+        let headers = Compilation.GetMethodHeaderCompilation()
+        return SemanticModelMacroServices(headers, headers.GetSemanticModel(SemanticModel.SyntaxTree))
+    }
+
+    func BindArgument(expression: ExpressionSyntax) -> (Type: TypeSymbol?, Diagnostics: ImmutableArray<Diagnostic>) =>
+        SemanticModel.BindMacroArgument(expression)
 
     func GetSpecialType(specialType: SpecialType) -> TypeSymbol => SemanticModel.Compilation.GetSpecialType(specialType)
 

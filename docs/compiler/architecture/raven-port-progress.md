@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port typed method clause binding (2026-12-26)
+
+The port includes the method header compilation and lazy macro argument
+binding from main. Both implementations use the containing assembly if
+the scope has no owner, report all binding diagnostics in one pass and
+skip conversion checking after a binding error.
+
+On .NET 11 the C# and hybrid runs matched 197 focused tests, including
+14 method clause cases, and 7,508 parity tests by name. Both compact
+and expanded macros reported errors at the authored condition. The
+harness routed 79 methods through verified Raven IL, including header
+creation, argument binding and conversion checks. The host still supplied
+the macro argument object, compilation storage and expansion guard.
+The Raven argument class and service interface compiled separately in
+the probe. Native neoCLR execution remains untested.
+
 ## Port member and pattern symbol queries (2026-12-26)
 
 The C# and Raven implementations recognize the terminal identifier of

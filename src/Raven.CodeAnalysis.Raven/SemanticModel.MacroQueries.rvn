@@ -1,9 +1,26 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Immutable.*
+import System.Linq.*
 import System.Threading.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    internal func BindMacroArgument(expression: ExpressionSyntax) -> (Type: TypeSymbol?, Diagnostics: ImmutableArray<Diagnostic>) {
+        ValidateSyntaxNode(expression, nameof(expression))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if expression.Parent?.Parent is MacroClauseSyntax { Parent: MethodDeclarationSyntax method } {
+            // Validate against the authored signatures before clause replacements contribute effective members.
+            EnsureDeclarations()
+            let scope = GetBinder(method)
+            let header = BlockBinder(scope.ContainingSymbol ?? scope.Compilation.Assembly, scope)
+            let bound = header.BindExpression(expression)
+            return (bound.Type, header.Diagnostics.AsEnumerable().ToImmutableArray<Diagnostic>())
+        }
+
+        return (GetBinder(expression).BindExpression(expression).Type, ImmutableArray<Diagnostic>.Empty)
+    }
+
     internal func GetMacroArgumentType(expression: ExpressionSyntax) -> TypeSymbol? {
         ValidateSyntaxNode(expression, nameof(expression))
         use semanticAccess = EnterSemanticAccess(CancellationToken.None)

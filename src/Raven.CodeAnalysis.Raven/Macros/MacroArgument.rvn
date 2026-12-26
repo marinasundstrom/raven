@@ -1,12 +1,15 @@
 namespace Raven.CodeAnalysis.Macros
 
 import System.*
+import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
 public partial class MacroArgument {
     private val _constant: Lazy<TypedConstant>
 
-    private val _semanticType: Lazy<TypeSymbol?>
+    private val _binding: Lazy<(Type: TypeSymbol?, Diagnostics: ImmutableArray<Diagnostic>)>
+
+    private val _services: MacroArgumentServices
 
     internal init(syntax: ArgumentSyntax, services: MacroArgumentServices) : self(syntax, syntax?.Expression, services) {
     }
@@ -19,13 +22,13 @@ public partial class MacroArgument {
         ArgumentNullException.ThrowIfNull(services)
         Name = (syntax as ArgumentSyntax)?.NameColon?.Name.Identifier.ValueText
         Expression = expression ?? throw ArgumentNullException(nameof(expression))
-        Services = services
+        _services = services
         _constant = Lazy<TypedConstant>(func() => if TryCreateConstant(Expression, services, out let constant) {
             constant
         } else {
             TypedConstant.CreateError(type: null)
         })
-        _semanticType = Lazy<TypeSymbol?>(func() => services.GetArgumentType(Expression))
+        _binding = Lazy<(Type: TypeSymbol?, Diagnostics: ImmutableArray<Diagnostic>)>(func() => Services.BindArgument(Expression))
     }
 
     val Syntax: SyntaxNode { get; }
@@ -43,9 +46,11 @@ public partial class MacroArgument {
     val Type: TypeSymbol? => Constant.Type
 
     /// <summary>Gets the ordinary bound type of the authored expression.</summary>
-    val SemanticType: TypeSymbol? => _semanticType.Value
+    val SemanticType: TypeSymbol? => _binding.Value.Type
 
-    internal val Services: MacroArgumentServices { get; }
+    internal val BindingDiagnostics: ImmutableArray<Diagnostic> => _binding.Value.Diagnostics
+
+    internal val Services: MacroArgumentServices => _services.ForExpression(Expression)
 
     val ValueKind: TypedConstantKind => Constant.Kind
 

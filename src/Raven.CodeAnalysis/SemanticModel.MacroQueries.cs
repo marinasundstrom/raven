@@ -18,7 +18,7 @@ public partial class SemanticModel
             // contribute effective members to the emitting compilation.
             EnsureDeclarations();
             var scope = GetBinder(method);
-            var header = new BlockBinder(scope.ContainingSymbol, scope);
+            var header = new BlockBinder(scope.ContainingSymbol ?? scope.Compilation.Assembly, scope);
             var bound = header.BindExpression(expression);
             return (bound.Type, [.. header.Diagnostics.AsEnumerable()]);
         }

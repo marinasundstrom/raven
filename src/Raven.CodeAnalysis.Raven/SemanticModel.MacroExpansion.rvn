@@ -31,7 +31,7 @@ public open partial class SemanticModel : NamespaceMacroModel {
         cancellationToken: CancellationToken = default) -> MacroExpansionResult? {
         use semanticAccess = EnterSemanticAccess(cancellationToken)
         ArgumentNullException.ThrowIfNull(attribute, nameof(attribute))
-        if attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute() {
+        if Compilation.IsMethodHeaderCompilation || (attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute()) {
             return null
         }
         let target: SyntaxNode = TryGetMacroTarget(attribute) else {
