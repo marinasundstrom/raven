@@ -277,7 +277,7 @@ interpolation directly or give the local an explicit capture type to retain
 the arguments.
 
 On neoCLR, an interpolation with holes can also bind to the core library's
-`System.Text.InterpolatedText` parameter. When applicable overloads are
+`System.Text.FormattableText` parameter. When applicable overloads are
 otherwise equally good, this expression prefers the capture parameter over a
 `string` parameter. A plain literal and a stored string select the string
 overload. An inferred local initialized by interpolation still holds a string.
@@ -313,7 +313,7 @@ mixing scripts in the same interpolated string.
 
 | Operation | .NET | neoCLR |
 | --- | --- | --- |
-| Capture type | `System.FormattableString` | `System.Text.InterpolatedText` |
+| Capture type | `System.FormattableString` | `System.Text.FormattableText` |
 | Inspect captured data | `Format` and `GetArguments()` | `Parts` and the `InterpolationPart.Field` pattern |
 | Render with invariant culture | `message.ToString(CultureInfo.InvariantCulture)` | `message.Render(Culture.Invariant)` |
 | Render in Swedish | `message.ToString(CultureInfo.GetCultureInfo("sv-SE"))` | `message.Render(Culture.SwedishSweden)` |
