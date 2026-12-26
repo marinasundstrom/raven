@@ -3769,7 +3769,7 @@ public partial class SemanticModel : MacroLoweringServices
 
         ArgumentNullException.ThrowIfNull(attribute);
 
-        if (attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute())
+        if (Compilation.IsMethodHeaderCompilation || attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute())
             return null;
 
         if (TryGetMacroTarget(attribute) is not { } targetDeclaration)

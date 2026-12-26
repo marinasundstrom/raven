@@ -102,6 +102,16 @@ public partial class Compilation
         return reference;
     }
 
+    private Compilation? _methodHeaderCompilation;
+
+    internal bool IsMethodHeaderCompilation { get; private init; }
+
+    internal Compilation GetMethodHeaderCompilation()
+        => System.Threading.LazyInitializer.EnsureInitialized(ref _methodHeaderCompilation, () =>
+            new Compilation(AssemblyName, _syntaxTrees, [], _references, MacroReferences.ToArray(),
+                Options, _generatorDiagnostics, ScriptCompilationInfo)
+            { IsMethodHeaderCompilation = true });
+
     private void EnsureMacroSignatureCompilation(MetadataReference[]? references = null)
     {
         if (_macroSignatureCompilation is not null || _macroSyntaxTrees.Length == 0)

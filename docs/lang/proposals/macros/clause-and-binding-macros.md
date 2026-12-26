@@ -59,11 +59,11 @@ For the first implementation, admit an attached expression-header macro on a blo
 [MacroAlias("requires")]
 [MacroCarrier(MacroCarrierKinds.ExpressionHeader, MacroBodyRequirement.None)]
 public macro Requires(
-    condition: ExpressionSyntax,
+    condition: ExpressionSyntax<bool>,
     on method: MethodDeclarationSyntax,
     context: AttachedMacroContext
 ) {
-    replace PrependGuard(context.CurrentDeclaration, condition)
+    replace PrependGuard(context.CurrentDeclaration, condition.Syntax)
 }
 ```
 
@@ -76,12 +76,12 @@ public class RequiresMacro : IMacroDefinition {
     val BodyRequirement: MacroBodyRequirement => MacroBodyRequirement.None
 
     func Expand(
-        condition: ExpressionSyntax,
+        condition: ExpressionSyntax<bool>,
         method: MethodDeclarationSyntax,
         context: AttachedMacroContext
     ) -> MacroExpansionResult {
         return MacroExpansionResult.FromReplacement(
-            PrependGuard(context.CurrentDeclaration, condition))
+            PrependGuard(context.CurrentDeclaration, condition.Syntax))
     }
 }
 ```
