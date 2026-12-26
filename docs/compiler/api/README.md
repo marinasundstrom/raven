@@ -424,6 +424,26 @@ project system when producing a runnable application.
 See [Runtime Contracts](../runtime-contracts.md) for target selection, unit representation,
 validation layers and the compiler/integration documentation workflow.
 
+## Runtime expression compilation (.NET only)
+
+`RavenCompiler.Compile<TDelegate>` compiles an expression into a delegate of
+the requested type. The `compile<TDelegate>!` macro uses this API at runtime. For example,
+a C# host can compile a Raven lambda from trusted source.
+
+```csharp
+var expression = SyntaxFactory.ParseExpression("values => values[0]");
+var first = RavenCompiler.Compile<Func<int[], int>>(expression);
+```
+
+The generated signature preserves array rank and places generic arguments on
+the type that declares them. For example, `List<int>.Enumerator` retains both
+the constructed list and the nested enumerator name.
+
+Optional metadata references supplement the runtime references. Failed emission
+throws `RavenCompilationException` with the full diagnostic collection in
+`Diagnostics`. Successful compilation loads the assembly into the default
+.NET load context.
+
 ## Nominal tuple display
 
 `SymbolDisplayMiscellaneousOptions.ExpandedValueTuple` requests the underlying

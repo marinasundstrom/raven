@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RavenCompiler.Compile<TDelegate>` and `compile<TDelegate>!` dropping
+  nested type names such as `List<int>.Enumerator` in .NET delegate signatures.
+
 - Fixed overload lookup dropping methods whose parameter types differ by
   pointer depth. Calls such as `builder.Append(',', 2)` now select the
   character overload on .NET.

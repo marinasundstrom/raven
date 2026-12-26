@@ -33,7 +33,8 @@ public static class RavenCompiler
     {
         ArgumentNullException.ThrowIfNull(expression);
 
-        var delegateType = FormatType(typeof(TDelegate));
+        var delegateType = new StringBuilder();
+        AppendType(delegateType, typeof(TDelegate));
         var source = $$"""
             class __RavenCompiledExpression {
                 public static func Create() -> {{delegateType}} {
@@ -68,31 +69,55 @@ public static class RavenCompiler
                 $"The compiled Raven expression produced '{compiled?.GetType()}', not '{typeof(TDelegate)}'.");
     }
 
-    private static string FormatType(Type type)
+    private static void AppendType(StringBuilder builder, Type type)
     {
-        if (type.IsArray)
-            return $"{FormatType(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]";
-
-        if (type.IsByRef)
-            return FormatType(type.GetElementType()!);
-
-        if (type.IsPointer)
-            return $"{FormatType(type.GetElementType()!)}*";
-
-        if (type.IsGenericParameter)
-            return type.Name;
+        if (type.GetElementType() is { } element)
+        {
+            AppendType(builder, element);
+            if (type.IsArray)
+                builder.Append('[').Append(',', type.GetArrayRank() - 1).Append(']');
+            else if (type.IsPointer)
+                builder.Append('*');
+            return;
+        }
 
         if (!type.IsGenericType)
-            return (type.FullName ?? type.Name).Replace('+', '.');
+        {
+            builder.Append((type.FullName ?? type.Name).Replace('+', '.'));
+            return;
+        }
 
-        var definitionName = type.GetGenericTypeDefinition().FullName
-            ?? type.GetGenericTypeDefinition().Name;
-        var arityMarker = definitionName.IndexOf('`');
-        if (arityMarker >= 0)
-            definitionName = definitionName[..arityMarker];
+        var arguments = type.GetGenericArguments();
+        AppendNamedType(builder, type, arguments, arguments.Length);
+    }
 
-        var arguments = string.Join(", ", type.GetGenericArguments().Select(FormatType));
-        return $"{definitionName.Replace('+', '.')}<{arguments}>";
+    // Reflection puts the declaring type's arguments before the nested type's own arguments.
+    private static void AppendNamedType(StringBuilder builder, Type type, Type[] arguments, int count)
+    {
+        var start = 0;
+        if (type.DeclaringType is { } owner)
+        {
+            start = owner.TotalRuntimeArity();
+            AppendNamedType(builder, owner, arguments, start);
+            builder.Append('.');
+        }
+        else if (type.Namespace is { } ns)
+        {
+            builder.Append(ns).Append('.');
+        }
+
+        builder.Append(type.SimpleName());
+        if (start == count)
+            return;
+
+        builder.Append('<');
+        for (var i = start; i < count; i++)
+        {
+            if (i != start)
+                builder.Append(", ");
+            AppendType(builder, arguments[i]);
+        }
+        builder.Append('>');
     }
 }
 
@@ -115,9 +140,11 @@ public sealed class RavenCompilationException : Exception
     private static string CreateMessage(ImmutableArray<Diagnostic> diagnostics)
     {
         var builder = new StringBuilder("The Raven code could not be compiled.");
-        foreach (var diagnostic in diagnostics.Where(static diagnostic =>
-                     diagnostic.Severity == DiagnosticSeverity.Error))
+        foreach (var diagnostic in diagnostics)
         {
+            if (diagnostic.Severity != DiagnosticSeverity.Error)
+                continue;
+
             builder.AppendLine();
             builder.Append(diagnostic.GetDescription());
         }

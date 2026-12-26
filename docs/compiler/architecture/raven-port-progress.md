@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port runtime expression compilation (2026-12-26)
+
+Ported `RavenCompiler` and `RavenCompilationException` for .NET. The seed
+omitted the nested name in `List<int>.Enumerator`, causing an invalid cast
+in the new delegate test. Both sources now render the signature into one
+builder and assign generic arguments to each declaring type. Four shared
+C# tests cover null input, array input with explicit references, nested
+types and diagnostic details.
+
+The same 13 focused tests passed on the seed and Raven implementation.
+The combined IL-verified Raven probe also used the Raven reference resolver,
+reflection helpers and lookup keys. It passed 28 integration cases and
+matched all 7,538 shared cases by name against the C# seed. A temporary C#
+facade delegates to Raven. Parsing, binding and emission still rely on the
+C# host. This validates .NET components, with no native neoCLR execution.
+
 ## Keep pointer depth in overload lookup (2026-12-26)
 
 The runtime compiler port exposed RAV1501 on `StringBuilder.Append(',', 2)`.
