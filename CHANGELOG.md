@@ -22,13 +22,13 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   member name. `TryGetSymbolInfo` now rejects foreign syntax nodes before
   lookup and identifies the invalid `node` argument.
 
-- 2026-12-26: Native neoCLR tagged interpolations share one decoded template shape per source site and capture new values in evaluation order.
+- 2026-12-26: Native neoCLR tagged interpolations share one decoded template shape per source site and capture new values in evaluation order. The bootstrap instruction deconstruction test covers the optional template-site field.
 - 2026-12-26: On .NET, direct interpolation with holes can select a custom interpolated string handler overload. A trailing constructor `out bool` can skip every append and hole while still calling the receiving method. A FormattableString or IFormattable destination captures the composite format and evaluated arguments for later culture-specific rendering. Paired .NET and neoCLR samples inspect positional arguments and named fields before rendering one capture in invariant and Swedish cultures.
 
 - Constant queries now reject expressions from another syntax tree before
   evaluation and consistently identify the invalid `expression` argument.
 
-- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.InterpolatedText for deferred rendering and structured logging. Capture requires an explicit Object provider and a matching assembly. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
+- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.FormattableText (previously InterpolatedText) for deferred rendering and structured logging. Capture requires an explicit Object provider and a matching assembly. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
 
 - Fixed delegate type queries for reordered named callbacks returning
   another parameter's signature before and after invocation binding.

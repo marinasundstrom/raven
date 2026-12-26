@@ -9,11 +9,13 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class RuntimeTargetContractTests
 {
     [Theory, Trait("Target", "NeoCLR")]
-    [InlineData("Runtime", "Runtime", "System.Text.InterpolatedText", true)]
-    [InlineData("Runtime", "Other", "System.Text.InterpolatedText", false)]
-    [InlineData("Runtime", "Runtime", "Other.InterpolatedText", false)]
-    [InlineData("Runtime", null, "System.Text.InterpolatedText", false)]
-    [InlineData(null, null, "System.Text.InterpolatedText", false)]
+    [InlineData("Runtime", "Runtime", "System.Text.FormattableText", true)]
+    [InlineData("Runtime", "Runtime", "System.Text.InterpolatedText", false)]
+    [InlineData("Runtime", "Runtime", "System.Text.TaggedTemplate", true)]
+    [InlineData("Runtime", "Other", "System.Text.FormattableText", false)]
+    [InlineData("Runtime", "Runtime", "Other.FormattableText", false)]
+    [InlineData("Runtime", null, "System.Text.FormattableText", false)]
+    [InlineData(null, null, "System.Text.FormattableText", false)]
     public void NeoCLR_InterpolationCaptureRequiresSelectedObjectProvider(
         string? provider, string? assemblyName, string fullName, bool expected)
     {
@@ -28,9 +30,9 @@ public sealed class RuntimeTargetContractTests
     }
 
     [Fact, Trait("Target", "DotNet")]
-    public void DotNet_DoesNotCaptureNeoClrInterpolatedText()
+    public void DotNet_DoesNotCaptureNeoClrFormattableText()
     {
-        var type = Named("Runtime", "System.Text.InterpolatedText");
+        var type = Named("Runtime", "System.Text.FormattableText");
         Set(type, "get_ContainingAssembly", Make<AssemblySymbol>(SymbolKind.Assembly, "Runtime"));
         var imports = new MetadataImportOptions("Core").WithObjectAssemblyName("Runtime");
         var contract = new DotNetRuntimeContract(CompilationOptions.DotNet.WithMetadataImportOptions(imports));

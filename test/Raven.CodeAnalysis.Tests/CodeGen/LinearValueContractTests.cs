@@ -61,7 +61,7 @@ public sealed class LinearValueContractTests
         var syntax = SyntaxTree.ParseText("let value = 42").GetRoot();
         var original = new LinearInstruction(LinearInstructionKind.Constant64, syntax, Integer: 17, Text: "payload", Long: long.MaxValue);
         var copy = original with { Long = long.MinValue };
-        var (kind, node, integer, method, text, number, field, type) = copy;
+        var (kind, node, integer, method, text, number, field, type, templateSite) = copy;
         Assert.Equal(LinearInstructionKind.Constant64, kind);
         Assert.Same(syntax, node);
         Assert.Equal(17, integer);
@@ -71,6 +71,7 @@ public sealed class LinearValueContractTests
         Assert.Null(method);
         Assert.Null(field);
         Assert.Null(type);
+        Assert.Null(templateSite);
         Assert.Equal(original, copy with { Long = long.MaxValue });
         Assert.Equal(original.GetHashCode(), (copy with { Long = long.MaxValue }).GetHashCode());
         Assert.True(original != copy);
