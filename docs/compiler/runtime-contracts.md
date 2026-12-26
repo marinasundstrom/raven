@@ -3920,12 +3920,18 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
-`ConstructedMethodCodeGenResolver` handles generic method reflection lookup,
-signature matching, runtime argument projection and async/closure parameter mapping.
-ConstructedMethodSymbol retains semantic substitution and exposes an internal lookup
-for a parameter's existing substitution. The backend does not rebuild that map or
-store reflection handles on the symbol; runtime caches stay on CodeGenerator.
-ConstructedMethodSymbol no longer contains reflection or codegen dependencies.
+`ConstructedMethodCodeGenResolver` handles generic method reflection lookup
+and signature matching. The .NET backend uses `ConstructedMethodProjection`
+to map symbols to runtime arguments and resolve async state machine slots.
+Bound arguments use the caller's scope. A parameter in the callee signature
+uses the substitution recorded on `ConstructedMethodSymbol` once, then
+projects the replacement in caller scope. The current emission owns runtime
+mappings. No reflection handles are stored on semantic symbols.
+
+Projection shares a reference-identity recursion guard across sibling arguments
+and removes each symbol on exit. This permits repeated slots in a tuple or
+generic argument list. State machine normalization reuses the newly allocated
+argument array and copies nested reflection arguments only on substitution.
 
 Ordinary and constructed method lookup share `RuntimeMethodSignature` in the
 .NET backend. It compares CLI signatures across reference and runtime

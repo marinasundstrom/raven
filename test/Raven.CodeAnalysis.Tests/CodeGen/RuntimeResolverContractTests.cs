@@ -7,6 +7,57 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Fact]
+    public void ConstructedMethodProjectsRepeatedSlotsAndArrayShapes()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = Assert.Single(compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>());
+        var parameter = Assert.Single(definition.TypeParameters);
+        var ranked = compilation.GetType(typeof(int).MakeArrayType(1))!;
+        var construction = new ConstructedMethodSymbol(definition, [ranked]);
+        var tuple = compilation.CreateTupleTypeSymbol([(null, parameter), (null, compilation.CreateArrayTypeSymbol(parameter))]);
+
+        var runtime = ConstructedMethodProjection.Project(construction, tuple, generator);
+
+        var argument = typeof(int).MakeArrayType(1);
+        Assert.Equal(typeof(ValueTuple<,>).MakeGenericType(argument, argument.MakeArrayType()), runtime);
+        Assert.Equal(argument, Assert.Single(ConstructedMethodProjection.Arguments(construction, generator)));
+    }
+
+    [Fact]
+    public void ConstructedMethodProjectsNullableValuesAndAnnotatedReferences()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var number = new NullableTypeSymbol(compilation.GetSpecialType(SpecialType.System_Int32), null, null, null, [],
+            NullableAbiProjection.NullableValueType);
+        var text = new NullableTypeSymbol(compilation.GetSpecialType(SpecialType.System_String), null, null, null, [],
+            NullableAbiProjection.AnnotatedUnderlyingType);
+        var pair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2")!.Construct(number, text);
+
+        Assert.Equal(typeof(KeyValuePair<int?, string>), ConstructedMethodProjection.Project(null, pair, generator));
+    }
+
+    [Fact]
+    public void ConstructedMethodArgumentsResolveCallerSlotsPerEmission()
+    {
+        var first = CreateGenerator();
+        var compilation = first.Compilation;
+        var second = new CodeGenerator(compilation);
+        var method = Assert.Single(compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>());
+        var slot = Assert.Single(compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!.TypeParameters);
+        var construction = new ConstructedMethodSymbol(method, [compilation.CreateArrayTypeSymbol(slot)]);
+        first.CacheRuntimeTypeParameter(slot, typeof(string));
+        second.CacheRuntimeTypeParameter(slot, typeof(int));
+
+        Assert.Equal(typeof(string[]), Assert.Single(ConstructedMethodProjection.Arguments(construction, first)));
+        Assert.Equal(typeof(int[]), Assert.Single(ConstructedMethodProjection.Arguments(construction, second)));
+        Assert.Equal(typeof(string[]), Assert.Single(ConstructedMethodProjection.Arguments(construction, first)));
+    }
+
+    [Fact]
     public void ImportedFieldResolvesToItsDeclaredRuntimeType()
     {
         var generator = CreateGenerator();

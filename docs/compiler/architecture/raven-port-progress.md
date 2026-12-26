@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructed method argument projection (2026-12-27)
+
+Extracted ConstructedMethodProjection from the .NET method resolver and
+ported caller-scoped substitutions, source method slots and async state
+machine normalization. Both sources reuse the argument buffer and recursion
+guard and preserve unchanged element shapes. Removed an unused reverse
+state machine mapping and unreachable top-level void projection options.
+Candidate lookup and parameter matching remain in the C# resolver.
+
+The .NET 11 baseline passed 177 focused tests. New C# contracts cover
+repeated generic slots with non-vector arrays, nullable values alongside
+annotated references and per-emission caller mappings. The C# and hybrid
+hosts passed identical sets of 180 focused and 7,583 shared tests. The
+Raven projection, signature and substitution components passed IL verification.
+This reflection path is specific to .NET. Native neoCLR was not run.
+
 ## Preserve imported rank-one array fields through CLI emission (2026-12-27)
 
 A compiled consumer previously threw MissingFieldException because the .NET
