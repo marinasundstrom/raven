@@ -558,12 +558,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     internal ReflectionTypeLoader ReflectionTypeLoader => _target.ReflectionTypeLoader;
 
-    internal TopLevelProgramMembers GetOrCreateTopLevelProgram(
-        CompilationUnitSyntax compilationUnit,
-        SourceNamespaceSymbol targetNamespace,
-        IReadOnlyList<GlobalStatementSyntax> bindableGlobals)
-        => GetOrCreateTopLevelProgram(this, compilationUnit, targetNamespace, bindableGlobals);
-
     internal SynthesizedNamespaceMembersClassSymbol GetOrCreateNamespaceMembersContainer(
         SourceNamespaceSymbol targetNamespace, SyntaxNode declaration)
         => GetOrCreateNamespaceMembersContainer(this, targetNamespace, declaration,

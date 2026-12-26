@@ -4,6 +4,7 @@ import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
+import System.Threading.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
@@ -13,11 +14,16 @@ public open partial class Compilation {
             EntryPointSignature.Matches(method, services)
 
     internal static func ResolveEntryPoint(services: EntryPointServices, members: IEnumerable<Symbol>,
-        out diagnostics: ImmutableArray<Diagnostic>) -> MethodSymbol? {
+        out diagnostics: ImmutableArray<Diagnostic>) -> MethodSymbol? =>
+        ResolveEntryPointCore(services, members, out diagnostics, CancellationToken.None)
+
+    private static func ResolveEntryPointCore(services: EntryPointServices, members: IEnumerable<Symbol>,
+        out diagnostics: ImmutableArray<Diagnostic>, cancellationToken: CancellationToken) -> MethodSymbol? {
         // An explicit top-level Main can occur after the synthesized program.
         let mains = List<MethodSymbol>()
         var hasTopLevelMain = false
         for member in members {
+            cancellationToken.ThrowIfCancellationRequested()
             let method: MethodSymbol = member else {
                 continue
             }
@@ -31,6 +37,7 @@ public open partial class Compilation {
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested()
         if mains.Count == 0 {
             diagnostics = ImmutableArray<Diagnostic>.Empty
             return null
@@ -39,6 +46,7 @@ public open partial class Compilation {
         let candidates = Dictionary<string, MethodSymbol>(StringComparer.Ordinal)
         let errors = ImmutableArray.CreateBuilder<Diagnostic>()
         for method in mains {
+            cancellationToken.ThrowIfCancellationRequested()
             if let main: SynthesizedMainMethodSymbol = method {
                 if hasTopLevelMain || !main.ContainsExecutableCode {
                     continue
@@ -55,6 +63,7 @@ public open partial class Compilation {
 
         var entryPoint: MethodSymbol? = null
         for candidate in candidates.Values {
+            cancellationToken.ThrowIfCancellationRequested()
             if candidates.Count == 1 {
                 entryPoint = TrySynthesizeEntryPointBridge(services, candidate)
             } else {

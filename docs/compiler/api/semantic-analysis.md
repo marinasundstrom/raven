@@ -395,6 +395,20 @@ At the tree level, `SyntaxTree.GetDiagnostics` provides parser diagnostics. A
 compilation's `Emit` and `GetEntryPoint` flows also surface aggregated
 information when generating IL or determining the program entry point.【F:src/Raven.CodeAnalysis/Syntax/SyntaxTree.cs†L46-L67】【F:src/Raven.CodeAnalysis/Compilation.cs†L124-L206】
 
+### Entry-point discovery
+
+`Compilation.GetEntryPoint(cancellationToken)` and the internal entry-point
+diagnostics query check cancellation before returning a cached result. During
+discovery they check again after acquiring the lock, between source models and
+while scanning members and candidates. Cancellation is cooperative. It does
+not interrupt setup or a wait for the lock.
+
+Both queries share the selected method and diagnostics. The compilation
+publishes them together after resolution completes. A later query can retry
+if cancellation interrupted discovery. Top-level program synthesis requires
+a compilation unit attached to a syntax tree, which identifies the program
+in the per-compilation cache.
+
 ## Symbol and type queries
 
 For a promoted constructor parameter such as `class User(val Name: string)`,

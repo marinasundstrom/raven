@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -13,6 +14,53 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class EntryPointDiagnosticsTests
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void TopLevelSynthesisRejectsDetachedCompilationUnit()
+    {
+        var tree = SyntaxTree.ParseText("let value = 42");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        compilation.EnsureSetup();
+        var root = tree.GetRoot();
+        var detached = SyntaxFactory.CompilationUnit(root.Imports, root.Aliases, root.AttributeLists, root.Members);
+
+        Assert.Null(detached.SyntaxTree);
+        Assert.Throws<ArgumentException>("compilationUnit", () =>
+            compilation.GetOrCreateTopLevelProgram(detached, compilation.SourceGlobalNamespace, []));
+        Assert.NotNull(compilation.GetEntryPoint());
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EntryPointQueriesHonorCancellationAndPreserveResults(bool diagnostics, bool cached)
+    {
+        var tree = SyntaxTree.ParseText("let value = 42");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var original = cached ? compilation.GetEntryPoint() : null;
+        var token = new CancellationToken(canceled: true);
+
+        var error = Assert.Throws<OperationCanceledException>(() =>
+        {
+            if (diagnostics)
+                compilation.GetEntryPointDiagnostics(token);
+            else
+                compilation.GetEntryPoint(token);
+        });
+
+        Assert.Equal(token, error.CancellationToken);
+        var entryPoint = compilation.GetEntryPoint();
+        Assert.NotNull(entryPoint);
+        if (cached)
+            Assert.Same(original, entryPoint);
+        Assert.Empty(compilation.GetEntryPointDiagnostics());
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void MultidimensionalStringArrayIsNotACommandLineParameter()

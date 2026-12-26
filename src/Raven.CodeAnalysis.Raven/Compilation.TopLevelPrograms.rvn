@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Generic.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -13,24 +14,37 @@ public open partial class Compilation {
         Main: SynthesizedMainMethodSymbol,
         Async: SynthesizedMainAsyncMethodSymbol?)
 
+    internal func GetOrCreateTopLevelProgram(compilationUnit: CompilationUnitSyntax, targetNamespace: SourceNamespaceSymbol,
+        bindableGlobals: IReadOnlyList<GlobalStatementSyntax>) -> TopLevelProgramMembers =>
+        GetOrCreateTopLevelProgram(self, compilationUnit, targetNamespace, bindableGlobals)
+
     internal func GetOrCreateTopLevelProgram(
         services: EntryPointServices,
         compilationUnit: CompilationUnitSyntax,
         targetNamespace: NamespaceSymbol,
         bindableGlobals: IReadOnlyList<GlobalStatementSyntax>) -> TopLevelProgramMembers {
-        let tree = compilationUnit.SyntaxTree!
+        let tree: SyntaxTree = compilationUnit.SyntaxTree else {
+            throw ArgumentException("A top-level program requires a syntax tree.", nameof(compilationUnit))
+        }
+
         if _topLevelProgramMembers.TryGetValue(tree, out var existing) {
             return existing
         }
 
         var returnsInt = false
         var requiresAsync = false
+        var hasExecutableStatement = false
+        var hasMain = false
         for global in bindableGlobals {
-            returnsInt = returnsInt || ContainsNonUnitReturnOutsideNestedFunctions(global.Statement)
-            requiresAsync = requiresAsync || ContainsAwaitExpressionOutsideNestedFunctions(global.Statement)
-            if returnsInt && requiresAsync {
-                break
+            let statement = global.Statement
+            if let function: FunctionStatementSyntax = statement {
+                hasMain = hasMain || function.Identifier.ValueText == EntryPointSignature.EntryPointName
+                continue
             }
+
+            hasExecutableStatement = true
+            returnsInt = returnsInt || ContainsNonUnitReturnOutsideNestedFunctions(statement)
+            requiresAsync = requiresAsync || ContainsAwaitExpressionOutsideNestedFunctions(statement)
         }
 
         let locations: Location[] = [compilationUnit.GetLocation()]
@@ -42,26 +56,11 @@ public open partial class Compilation {
             null
         }
         let main = SynthesizedMainMethodSymbol(program, locations, references,
-            HasRunnableFileScopeCode(bindableGlobals), returnsInt, implementation)
+            hasExecutableStatement && !hasMain, returnsInt, implementation)
 
         let members = TopLevelProgramMembers(program, main, implementation)
         // Resolving an async return type can re-enter synthesis for this tree.
         _topLevelProgramMembers[tree] = members
         return members
-    }
-
-    private static func HasRunnableFileScopeCode(bindableGlobals: IReadOnlyList<GlobalStatementSyntax>) -> bool {
-        var hasExecutableStatement = false
-        for global in bindableGlobals {
-            if global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" } {
-                return false
-            }
-
-            if global.Statement is not FunctionStatementSyntax {
-                hasExecutableStatement = true
-            }
-        }
-
-        return hasExecutableStatement
     }
 }

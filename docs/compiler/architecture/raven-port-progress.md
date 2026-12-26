@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port entry-point discovery and honor cancellation (2026-12-26)
+
+Ported compilation entry-point lookup, diagnostics and the top-level program
+synthesis overload. Both implementations scan global statements once, skip
+nested functions when detecting returns and awaits, and reject detached
+compilation units before using the syntax tree as a cache key. Entry-point
+queries now check cancellation even for cached results and publish the
+method and diagnostics together. Heap-async startup remains target-owned.
+
+On .NET 11, all four cancellation cases failed before the fix. Afterward,
+286 focused tests (including detached synthesis) and 7,495 parity tests
+passed by matching name on C# and the IL-verified Raven hybrid harness.
+The harness routes discovery, resolution and synthesis through Raven while
+C# still supplies compilation storage, declarations, type lookup and array
+construction. This did not run native neoCLR or a self-hosted compiler.
+
 ## Connect compilation and semantic model submission services in Raven (2026-12-26)
 
 Ported submission state access, previous assembly and variable lookup,

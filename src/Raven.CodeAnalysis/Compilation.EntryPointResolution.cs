@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -18,12 +19,20 @@ public partial class Compilation
         EntryPointServices services,
         IEnumerable<Symbol> members,
         out ImmutableArray<Diagnostic> diagnostics)
+        => ResolveEntryPointCore(services, members, out diagnostics, CancellationToken.None);
+
+    private static MethodSymbol? ResolveEntryPointCore(
+        EntryPointServices services,
+        IEnumerable<Symbol> members,
+        out ImmutableArray<Diagnostic> diagnostics,
+        CancellationToken cancellationToken)
     {
         // An explicit top-level Main can occur after the synthesized program.
         var mains = new List<MethodSymbol>();
         var hasTopLevelMain = false;
         foreach (var member in members)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (member is not MethodSymbol method || method.Name != EntryPointSignature.EntryPointName)
                 continue;
 
@@ -32,6 +41,7 @@ public partial class Compilation
                 hasTopLevelMain = IsTopLevelMain(method);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (mains.Count == 0)
         {
             diagnostics = [];
@@ -42,6 +52,7 @@ public partial class Compilation
         var errors = ImmutableArray.CreateBuilder<Diagnostic>();
         foreach (var method in mains)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (method is SynthesizedMainMethodSymbol main && (hasTopLevelMain || !main.ContainsExecutableCode))
                 continue;
 
@@ -57,6 +68,7 @@ public partial class Compilation
         MethodSymbol? entryPoint = null;
         foreach (var candidate in candidates.Values)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (candidates.Count == 1)
                 entryPoint = TrySynthesizeEntryPointBridge(services, candidate);
             else

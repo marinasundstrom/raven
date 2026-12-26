@@ -1,56 +1,58 @@
 using System.Collections.Immutable;
-using System.Linq;
 using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
     private readonly object _entryPointGate = new();
-    private volatile bool _entryPointComputed;
+    private bool _entryPointComputed;
     private MethodSymbol? _entryPoint;
     private ImmutableArray<Diagnostic> _entryPointDiagnostics = ImmutableArray<Diagnostic>.Empty;
 
     public MethodSymbol? GetEntryPoint(CancellationToken cancellationToken = default)
     {
-        EnsureEntryPointComputed();
+        EnsureEntryPointComputed(cancellationToken);
         return _entryPoint;
     }
 
     internal ImmutableArray<Diagnostic> GetEntryPointDiagnostics(CancellationToken cancellationToken = default)
     {
-        EnsureEntryPointComputed();
+        EnsureEntryPointComputed(cancellationToken);
         return _entryPointDiagnostics;
     }
 
     internal bool IsEntryPointCandidate(MethodSymbol method)
         => IsEntryPointCandidate(this, method);
 
-    private void EnsureEntryPointComputed()
+    private void EnsureEntryPointComputed(CancellationToken cancellationToken)
     {
-        EnsureSetup();
-        EnsureSourceDeclarationsComplete();
-
-        if (_entryPointComputed)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref _entryPointComputed))
             return;
 
+        EnsureSetup();
+        EnsureSourceDeclarationsComplete();
         lock (_entryPointGate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_entryPointComputed)
                 return;
 
             EnsureSemanticModelsCreated();
             foreach (var model in _semanticModels.SourceModels)
             {
-                if (model.SyntaxTree.GetRoot() is CompilationUnitSyntax compilationUnit)
-                    model.EnsureTopLevelFunctionDeclarations(compilationUnit);
+                cancellationToken.ThrowIfCancellationRequested();
+                model.EnsureTopLevelFunctionDeclarations(model.SyntaxTree.GetRoot(cancellationToken));
             }
 
-            _entryPoint = ResolveEntryPoint(this, SourceGlobalNamespace.GetAllMembersRecursive(), out _entryPointDiagnostics);
-            _entryPointComputed = true;
+            var entryPoint = ResolveEntryPointCore(this, SourceGlobalNamespace.GetAllMembersRecursive(),
+                out var diagnostics, cancellationToken);
+            _entryPoint = entryPoint;
+            _entryPointDiagnostics = diagnostics;
+            Volatile.Write(ref _entryPointComputed, true);
         }
     }
 }

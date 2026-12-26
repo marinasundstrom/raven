@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `Compilation.GetEntryPoint` and entry-point diagnostics ignoring
+  cancellation, including when a result was already cached. Top-level program
+  synthesis now identifies a detached compilation unit in its argument error.
+
 - Fixed ordinary and incremental binder lookup reporting a null dictionary key
   when a detached expression lacked a parent scope. The exception now identifies
   the syntax node. Explicit parent scopes remain supported internally.
