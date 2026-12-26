@@ -1297,6 +1297,7 @@ internal static class Int32Emitter
             body.InvokeFunction(input); body.LoadDefault(unit); body.Return();
             return unitAdapters[arity] = (constructor, invoke);
         }
+        var templateSites = new Dictionary<(SyntaxTree, int), FieldBuilder>();
         foreach (var current in methods)
         {
             if (current.Body is null) continue;
@@ -1310,7 +1311,32 @@ internal static class Int32Emitter
             current.Body.Emit(new NeoClrLinearMethodBuilder(current.Method.GetILGenerator(), (instruction, output) =>
             {
                 diagnosticSyntax = instruction.Syntax;
-                if (instruction.Kind is LinearInstructionKind.BaseConstructorCall or LinearInstructionKind.DirectInstanceCall)
+                if (instruction.TemplateSite is { } site)
+                {
+                    var key = (site.Syntax.SyntaxTree, site.Syntax.Span.Start);
+                    if (!templateSites.TryGetValue(key, out var field))
+                    {
+                        var holder = assembly.AddClass("Raven.Generated", "$template$" + templateSites.Count, TypeVisibility.Internal);
+                        var shapeType = NeoClrTypeMapper.Map(site.Factory.ReturnType, type => nativeTypes[type], ImportExternalType);
+                        field = holder.AddField("Shape", shapeType, FieldVisibility.Internal, isReadOnly: true, isStatic: true);
+                        var initializer = holder.AddTypeInitializer().GetILGenerator();
+                        initializer.Emit(OpCode.Ldc_I4, site.Segments.Length);
+                        initializer.NewArray(PrimitiveType.String);
+                        for (var index = 0; index < site.Segments.Length; index++)
+                        {
+                            initializer.Duplicate();
+                            initializer.Emit(OpCode.Ldc_I4, index);
+                            initializer.Emit(OpCode.Ldstr, site.Segments[index]);
+                            initializer.StoreArrayElement(PrimitiveType.String);
+                        }
+                        references.Resolve(site.Factory).EmitCall(initializer);
+                        initializer.StoreField(field);
+                        initializer.Return();
+                        templateSites.Add(key, field);
+                    }
+                    output.LoadField(field);
+                }
+                else if (instruction.Kind is LinearInstructionKind.BaseConstructorCall or LinearInstructionKind.DirectInstanceCall)
                 {
                     if (definedMethods.TryGetValue(instruction.Method!.OriginalDefinition, out var directTarget))
                     {

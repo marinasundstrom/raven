@@ -294,6 +294,17 @@ The invariant render produces `Readings 1.00 / 2.00 kPa` and the Swedish render 
 
 [.NET sample](../../../samples/strings/string-interpolation-capture.rav) · [neoCLR sample and expected output](https://github.com/marinasundstrom/neoCLR/tree/main/samples/interpolation-capture)
 
+### Tagged-template parameters on neoCLR
+
+A parameter or explicit destination of type `System.Text.TaggedTemplate`
+captures a direct interpolation with holes. Each source site shares one
+`TemplateShape` across evaluations in the same execution. It contains the
+decoded literal segments, including empty segments at either end or between
+adjacent holes. Each evaluation creates a new set of positional values in
+left-to-right order. A format clause leaves the original value available
+to the tag. A function accepting this parameter can return any type.
+[Runnable neoCLR sample](https://github.com/marinasundstrom/neoCLR/tree/main/samples/interpolation-capture)
+
 ## Encoded string literals
 
 An encoded string literal applies an encoding suffix directly to a string or

@@ -10,6 +10,27 @@ public class StringInterpolationTests
 {
     [Fact]
     [Trait("Target", "DotNet")]
+    public void TaggedTemplateNameDoesNotEnableNativeCaptureOnDotNet()
+    {
+        var tag = SyntaxTree.ParseText("module System.Text\npublic class TaggedTemplate {}");
+        var caller = SyntaxTree.ParseText("""
+            public class Example {
+                static func Pick(value: System.Text.TaggedTemplate) -> int => 1
+                static func Pick(value: string) -> int => 2
+                static func Run() -> int => Pick("value=${42}")
+            }
+            """);
+        var compilation = Compilation.Create("OrdinaryInterpolation", [tag, caller], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var emitted = compilation.Emit(output);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        Assert.Equal(2, loaded.Assembly.GetType("Example")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void FormattedArrayIsASingleValue()
     {
         var tree = SyntaxTree.ParseText("public class Example { static func Render(items: object[]) -> string => \"${items:}\" }");

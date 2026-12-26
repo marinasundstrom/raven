@@ -14,9 +14,9 @@ internal sealed partial class NeoClrCliRuntimeContract
     }
 
     internal override bool IsInterpolationCapture(ITypeSymbol? target) =>
-        target is INamedTypeSymbol { Name: "InterpolatedText" } type &&
+        target is INamedTypeSymbol { Name: "InterpolatedText" or "TaggedTemplate" } type &&
         type.ContainingAssembly?.Name == Options.MetadataImportOptions?.ObjectAssemblyName &&
-        type.ToFullyQualifiedMetadataName() == "System.Text.InterpolatedText";
+        type.ToFullyQualifiedMetadataName() is "System.Text.InterpolatedText" or "System.Text.TaggedTemplate";
 
     internal override bool SupportsFunctionTypeMethods => true;
     internal override bool SupportsFunctionReturnTypeProjection => true;
