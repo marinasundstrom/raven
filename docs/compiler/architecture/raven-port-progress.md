@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Check runtime nulls in exact reference patterns (2026-12-27)
+
+The Raven metadata normalizer encountered a null DeclaringType on a
+top-level reference. The CLI emitter had folded the typed capture to true
+based on the static type. It now tests the value before binding and keeps
+nullable captures and value types on the direct path. Array comparisons
+also check vector status. Portable reference captures already narrow through
+a runtime type test.
+
+Passing null from reflection reproduced the old NullReferenceException.
+After the fix the Raven normalizer walked all 8,846 expected type references
+in the probe. Both .NET 11 hosts passed the same 283 focused tests, including
+the two new capture cases. The native neoCLR runtime was not exercised.
+
 ## Restrict vector operations to CLI vectors (2026-12-27)
 
 Binding and portable lowering now distinguish vectors from other rank-one

@@ -8,6 +8,24 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class CompilerPortPatternRegressionTests
 {
     [Theory]
+    [InlineData(null, -1)]
+    [InlineData("abc", 3)]
+    public void TypedCaptureChecksRuntimeNullEvenWhenParameterIsNonNullable(string? input, int expected)
+    {
+        const string source = """
+            class Probe {
+                static func Run(value: string) -> int {
+                    if let text: string = value {
+                        return text.Length
+                    }
+                    return -1
+                }
+            }
+            """;
+        Assert.Equal(expected, Run<int>(source, input!));
+    }
+
+    [Theory]
     [InlineData("match choice", true, "1,2")]
     [InlineData("match choice", false, "3")]
     [InlineData("choice match", true, "1,2")]

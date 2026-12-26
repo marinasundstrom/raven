@@ -359,34 +359,30 @@ internal partial class ExpressionGenerator
                 inputClr = Generator.InstantiateType(inputClr);
                 var declaredClr = Generator.InstantiateType(clrType);
 
-                if (ClrTypesMatch(inputClr, declaredClr) &&
-                    (!inputType.IsNullable || typeSymbol.IsNullable))
+                if (ClrTypesMatch(inputClr, declaredClr))
                 {
-                    EmitDesignationFromStack(declarationPattern.Designator, scope);
+                    if (typeSymbol.IsNullable || inputClr.IsValueType)
+                    {
+                        EmitDesignationFromStack(declarationPattern.Designator, scope);
+                        ILGenerator.Emit(OpCodes.Ldc_I4_1);
+                        return;
+                    }
 
-                    ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                    return;
-                }
-
-                if (ClrTypesMatch(inputClr, declaredClr) &&
-                    inputType.IsNullable &&
-                    !typeSymbol.IsNullable &&
-                    inputType.GetNonNullableType() is TypeParameterSymbol &&
-                    typeSymbol is TypeParameterSymbol)
-                {
-                    var valueLocal = SpillScrutineeToLocal(inputType);
+                    // Reference annotations cannot prevent null from crossing a CLI
+                    // boundary. Test the value before assigning the capture.
                     var labelNull = ILGenerator.DefineLabel();
                     var labelDone = ILGenerator.DefineLabel();
 
-                    ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-                    ILGenerator.Emit(OpCodes.Box, inputClr);
+                    ILGenerator.Emit(OpCodes.Dup);
+                    if (inputClr.IsGenericParameter)
+                        ILGenerator.Emit(OpCodes.Box, inputClr);
                     ILGenerator.Emit(OpCodes.Brfalse, labelNull);
-                    ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
                     EmitDesignationFromStack(declarationPattern.Designator, scope);
                     ILGenerator.Emit(OpCodes.Ldc_I4_1);
                     ILGenerator.Emit(OpCodes.Br, labelDone);
 
                     ILGenerator.MarkLabel(labelNull);
+                    ILGenerator.Emit(OpCodes.Pop);
                     ILGenerator.Emit(OpCodes.Ldc_I4_0);
                     ILGenerator.MarkLabel(labelDone);
                     return;
@@ -1171,7 +1167,7 @@ internal partial class ExpressionGenerator
             return;
         }
 
-        // `T x` where T exactly matches the input type is always true: just bind x
+        // Exact non-nullable reference tests must still reject a runtime null.
         if (pattern is BoundDeclarationPattern dp)
         {
             var declared = dp.Type;
@@ -1188,7 +1184,7 @@ internal partial class ExpressionGenerator
                 var inputClr = Generator.InstantiateType(ResolveClrType(inputType));
                 var declaredClr = Generator.InstantiateType(ResolveClrType(declared));
 
-                if (ClrTypesMatch(inputClr, declaredClr))
+                if ((declared.IsNullable || inputClr.IsValueType) && ClrTypesMatch(inputClr, declaredClr))
                 {
                     EmitDesignationFromStack(dp.Designator, scope);
 
@@ -2686,9 +2682,7 @@ internal partial class ExpressionGenerator
 
         if (left.IsArray || right.IsArray)
         {
-            if (!left.IsArray || !right.IsArray)
-                return false;
-            if (left.GetArrayRank() != right.GetArrayRank())
+            if (!RuntimeMethodSignature.SameArrayShape(left, right))
                 return false;
             return ClrTypesMatch(left.GetElementType(), right.GetElementType());
         }

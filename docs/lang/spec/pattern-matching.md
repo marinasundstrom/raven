@@ -130,6 +130,10 @@ if let x: int = input {
 }
 ```
 
+A non-nullable reference pattern rejects a runtime null even if the input
+has the same static type. For example, `if let text: string = value` skips
+its body when a .NET caller supplies null for a `string` parameter.
+
 In a binding-oriented construct, the leading keyword supplies the mode for bare
 captures and for an optional whole-pattern designation. Use `== name` to compare
 with an existing runtime value instead of capturing a new one.

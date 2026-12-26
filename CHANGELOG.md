@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed typed reference patterns on .NET accepting null when the input and
+  pattern had the same non-nullable static type.
+
 - Restricted vector operations, including from-end indexing and slicing, to
   actual vectors. Invalid indexing in a return expression no longer reports
   an additional conversion error for the receiver.
