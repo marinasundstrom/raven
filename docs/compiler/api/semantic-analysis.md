@@ -321,12 +321,17 @@ compilation caches models so repeated calls return the same instance. Models are
 created lazily when diagnostics, symbol queries, type queries, operations, or
 language-service features require them.【F:src/Raven.CodeAnalysis/Compilation.cs†L82-L123】
 
-Each semantic model wires up the binder chain for the tree's root during
-construction. Binders are the execution units that own derived semantic state for
-their syntax and scope: parameters, locals, labels, pattern variables, bound
-expressions, and binder-produced diagnostics. Public semantic queries may create
-or reuse the responsible binder state for the requested node; diagnostic
-collection uses the same binders but remains a separate reporting pipeline.
+The semantic model builds the binder chain on demand. Binders own parameters,
+locals, labels, pattern variables, bound expressions and diagnostics for their
+scope. Semantic queries and diagnostic collection share this state.
+
+Ordinary queries can complete source declarations. Incremental binder lookup
+suppresses declaration completion during namespace lookup, including while
+recovering parent scopes. Both paths use the compilation unit as the root.
+Internal callers binding a detached expression must supply its scope when
+creating the binder. If no parent can be resolved, binder lookup reports an
+`ArgumentException` for `node`. Public semantic queries still require nodes from
+the model's own tree.
 
 ## Diagnostics
 

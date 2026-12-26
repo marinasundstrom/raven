@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed ordinary and incremental binder lookup reporting a null dictionary key
+  when a detached expression lacked a parent scope. The exception now identifies
+  the syntax node. Explicit parent scopes remain supported internally.
+
 - Fixed cached semantic diagnostic queries ignoring cancellation during
   nested access. Recursive requests during diagnostic collection now return
   an empty list when no completed result is available, preserving the

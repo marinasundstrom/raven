@@ -10998,7 +10998,7 @@ public partial class SemanticModel : MacroLoweringServices
         if (TryGetBinderParentAnchor(node, out var anchor))
             return GetBinderCore(anchor, null, ensureSourceDeclarations);
 
-        var parent = node.Parent!;
+        var parent = node.Parent ?? throw new ArgumentException("Detached syntax requires a parent binder.", nameof(node));
         return GetCachedBinder(parent, requireCompatible: true) ?? GetBinderCore(parent, null, ensureSourceDeclarations);
     }
 

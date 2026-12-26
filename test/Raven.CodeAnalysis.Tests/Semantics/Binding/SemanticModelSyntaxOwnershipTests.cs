@@ -66,6 +66,25 @@ public sealed class SemanticModelSyntaxOwnershipTests : CompilationTestBase
         Assert.Throws<ArgumentException>(() => model.GetOperation(expression));
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BinderLookup_RequiresScopeForDetachedExpression(bool incremental)
+    {
+        var tree = SyntaxTree.ParseText("let value = 1");
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var detached = SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("value"));
+
+        Assert.Throws<ArgumentException>("node", () => incremental
+            ? model.GetIncrementalSemanticQueryBinderForTesting(detached)
+            : model.GetBinder(detached));
+
+        var scope = model.GetBinder(tree.GetRoot());
+        Assert.Same(scope, model.GetBinder(detached, scope));
+    }
+
     [Fact]
     public void AuthoritativeSemanticQueries_RejectDetachedNodes()
     {

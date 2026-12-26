@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Guard detached binder parent resolution (2026-12-26)
+
+Raven's nullable parent warning exposed a shared defect. Ordinary and incremental
+binder construction passed a missing parent to the cache, which threw for a null
+dictionary key. Both implementations now identify the invalid node when no
+scope can be resolved. Callers supplying an explicit scope can still bind the
+detached expression.
+
+The two shared regression cases failed on both implementations before the fix.
+On .NET 11, C# and hybrid runs then matched all 120 focused cases and 7,494
+parity cases by name. ILVerify passed for the Raven probe. This covers the
+shared semantic model on .NET without exercising a native neoCLR host.
+
 ## Port semantic model binder construction and recovery (2026-12-26)
 
 Ported ordinary and incremental lookup, parent resolution, declaration and

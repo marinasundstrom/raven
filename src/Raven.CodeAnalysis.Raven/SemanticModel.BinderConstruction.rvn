@@ -70,7 +70,10 @@ public open partial class SemanticModel {
             return GetBinderCore(target, null, ensureSourceDeclarations)
         }
 
-        let parent = node.Parent!
+        let parent: SyntaxNode = node.Parent else {
+            throw ArgumentException("Detached syntax requires a parent binder.", nameof(node))
+        }
+
         return GetCachedBinder(parent, requireCompatible: true) ?? GetBinderCore(parent, null, ensureSourceDeclarations)
     }
 
