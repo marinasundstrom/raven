@@ -5,6 +5,11 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ConditionalOutTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("_ = Set(out value); return true", true)]
+    [InlineData("_ = flag && Set(out value); return false", false)]
+    [InlineData("var ok = false; ok = Set(out value); return ok", true)]
+    [InlineData("var ok = false; ok = flag || Set(out value); return ok", false)]
+    [InlineData("if flag && Set(out value) || !flag && Set(out value) { return true }; value = 0; return false", true)]
     [InlineData("if flag && Set(out value) && value > 0 { return true }; value = 0; return false", true)]
     [InlineData("if flag || Set(out value) { value = 0 }; return false", true)]
     [InlineData("if !(flag && Set(out value)) { value = 0 }; return true", true)]

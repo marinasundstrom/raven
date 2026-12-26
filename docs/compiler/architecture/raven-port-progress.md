@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Track forwarded out arguments in assignments (2026-12-26)
+
+The contextual symbol port exposed a false RAV0269 for a discarded call.
+Both analyzers now visit the assignment target and value in evaluation order
+after handling parameter writes. Calls on a skipped logical operand still
+cannot establish definite assignment.
+
+Two of five new cases failed before the fix. On .NET 11, C# and the verified
+hybrid running the Raven analyzer passed the same 109 conditional, match and
+by-reference tests. This is shared flow analysis. Native neoCLR was not run.
+
 ## Port top-level statement and function binding (2026-12-26)
 
 Ported the semantic model's top-level binder discovery, program declarations,

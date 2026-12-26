@@ -252,6 +252,11 @@ assignment state. A branch that throws, or a callable that cannot complete
 because it remains in a non-terminating loop, has no normal exit and therefore
 does not need to assign the parameter.
 
+Forwarding the parameter to another callable as `out` assigns it when the
+call returns normally, even in `_ = Set(out value)` or `ok = Set(out value)`.
+In `_ = flag && Set(out value)`, the call can be skipped, so that statement
+alone does not guarantee assignment.
+
 ```raven
 func TryParse(text: string, out result: int) -> bool { /* ... */ }
 

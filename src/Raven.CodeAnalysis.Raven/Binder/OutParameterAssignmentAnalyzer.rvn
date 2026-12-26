@@ -253,6 +253,8 @@ internal class OutParameterAssignmentAnalyzer(flow: OutParameterFlow, outParamet
                 return MarkAssignedParameter(access.Parameter, MarkAssignedExpression(byRef.Right, assigned))
             BoundParameterAssignmentExpression assignment =>
                 return MarkAssignedParameter(assignment.Parameter, MarkAssignedExpression(assignment.Right, assigned))
+            BoundAssignmentExpression store =>
+                return MarkAssignedExpression(store.Right, MarkAssignedExpression(store.Left, assigned))
             BoundInvocationExpression call => {
                 // Only out arguments guarantee assignment on normal return.
                 let parameters = call.Method.Parameters

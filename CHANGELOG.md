@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a false RAV0269 when a call forwards an `out` parameter and its
+  result is assigned to a local or discarded. Short-circuited calls still
+  require assignment on paths that skip the call.
+
 - Fixed block namespace functions leaking into executable file scope.
   Qualified calls and file-local functions with the same signature now
   resolve independently.

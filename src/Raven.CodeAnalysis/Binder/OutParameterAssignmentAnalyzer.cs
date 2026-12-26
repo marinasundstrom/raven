@@ -280,6 +280,9 @@ internal sealed class OutParameterAssignmentAnalyzer(OutParameterFlow flow,
         if (expression is BoundParameterAssignmentExpression parameterAssignment)
             return MarkAssignedParameter(parameterAssignment.Parameter, MarkAssignedExpression(parameterAssignment.Right, assigned));
 
+        if (expression is BoundAssignmentExpression assignment)
+            return MarkAssignedExpression(assignment.Right, MarkAssignedExpression(assignment.Left, assigned));
+
         // A direct call evaluates to completion before the following statement.
         // An out argument assigns the forwarded storage on every normal return;
         // ref/in arguments provide no such guarantee. Do not infer this for calls
