@@ -41,18 +41,26 @@ public class CustomAttributeEmissionTests
         var emitted = compilation.Emit(output);
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
         var holder = Assembly.Load(output.ToArray()).GetType("Holder`1", true)!;
-        Assert.Equal("TagAttribute", Assert.Single(holder.GetGenericArguments().Single().GetCustomAttributesData()).AttributeType.Name);
+        AssertEmittedAttributes(holder.GetGenericArguments().Single());
         var method = holder.GetMethod("Read")!;
-        Assert.Equal("TagAttribute", Assert.Single(method.GetGenericArguments().Single().GetCustomAttributesData()).AttributeType.Name);
+        AssertEmittedAttributes(method.GetGenericArguments().Single());
         Assert.DoesNotContain(holder.GetCustomAttributesData(), a => a.AttributeType.Name == "TagAttribute");
         Assert.DoesNotContain(method.GetCustomAttributesData(), a => a.AttributeType.Name == "TagAttribute");
         var consumer = Compilation.Create("GenericAttributeConsumer", [],
             TestMetadataReferences.Default.Append(MetadataReference.CreateFromImage(output.ToArray())).ToArray(),
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var imported = consumer.GetTypeByMetadataName("Holder`1")!;
-        Assert.Equal("TagAttribute", Assert.Single(imported.TypeParameters.Single().GetAttributes()).AttributeClass.Name);
+        Assert.Single(imported.TypeParameters.Single().GetAttributes(), a => a.AttributeClass.Name == "TagAttribute");
         var importedMethod = Assert.IsAssignableFrom<MethodSymbol>(Assert.Single(imported.GetMembers("Read")));
-        Assert.Equal("TagAttribute", Assert.Single(importedMethod.TypeParameters.Single().GetAttributes()).AttributeClass.Name);
+        Assert.Single(importedMethod.TypeParameters.Single().GetAttributes(), a => a.AttributeClass.Name == "TagAttribute");
+
+        static void AssertEmittedAttributes(Type parameter)
+        {
+            var attributes = parameter.GetCustomAttributesData();
+            Assert.Single(attributes, a => a.AttributeType.Name == "TagAttribute");
+            var nullable = Assert.Single(attributes, a => a.AttributeType.FullName == "System.Runtime.CompilerServices.NullableAttribute");
+            Assert.Equal((byte)2, Assert.Single(nullable.ConstructorArguments).Value);
+        }
     }
 
     [Fact]
