@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recognize iterator tails before contextual expression binding (2026-12-26)
+
+The prefix match statement already checked for iterator bodies. Both
+expression statement binders now perform the same check before passing
+an implicit return target to a trailing expression. The first yield can
+occur inside a postfix match arm. Removed the explicit completion returns
+from both data-flow iterators that exposed the issue.
+
+Both postfix runtime cases failed with RAV1503 before the fix while both
+prefix cases passed. On .NET 11, 179 focused tests and 7,494 parity tests
+matched by name between C# and a hybrid running the Raven tail checks
+and data-flow implementations. The hybrid used the C# enclosing-body scan.
+IL verification passed. This is a shared binder change. No neoCLR runtime
+was tested. The nullable parent narrowing case remains open.
+
 ## Port data-flow queries and track initialized locals in statement ranges (2026-12-26)
 
 Both implementations use the control-flow range rules for statement

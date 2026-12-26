@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV1503` on a trailing postfix `match` in an iterator. Its arms
+  can yield elements just like those of a prefix `match`.
+
 - Fixed `AnalyzeDataFlow` rejecting statement ranges in block expressions
   and omitting initialized locals from assignment sets. Range queries now
   include reads in local initializers and preserve assignments on entry.

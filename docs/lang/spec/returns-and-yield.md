@@ -72,6 +72,10 @@ The compiler checks each explicit return against the callable's result type.
 A callable containing `yield` produces a lazily evaluated sequence. A
 `yield` inside a nested function belongs to that function alone.
 
+A final `match` can contain the first `yield` in the iterator. Both
+`match choice { … }` and `choice match { … }` publish elements from the
+selected arm. The arm does not have to return the sequence itself.
+
 Declaring a sequence return type alone does not make a callable an iterator.
 For example, a function returning `IEnumerable<int>` without a `yield` must
 return a sequence. A bare `return` in `input ?? return` follows the same

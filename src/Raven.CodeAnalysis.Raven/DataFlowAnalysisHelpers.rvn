@@ -48,8 +48,6 @@ internal static class DataFlowAnalysisHelpers {
                 }
             }
         }
-
-        return
     }
 
     static func GetAssignedLocals(semanticModel: SemanticModel, left: ExpressionOrPatternSyntax) -> IEnumerable<LocalSymbol> {
@@ -153,7 +151,5 @@ internal static class DataFlowAnalysisHelpers {
             }
             _ => {}
         }
-
-        return
     }
 }

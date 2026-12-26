@@ -19,6 +19,20 @@ internal abstract partial class BlockDeclarationBinder {
         }
     }
 
+    private func GetImplicitReturnType(statement: ExpressionStatementSyntax) -> TypeSymbol? {
+        let method: MethodSymbol = _containingSymbol else {
+            return null
+        }
+
+        if !IsImplicitReturnTarget(statement) {
+            return null
+        }
+
+        // A trailing expression can contain the first yield, before its arms have bound.
+        MarkIteratorFromEnclosingSyntax(statement)
+        return if method.IsIterator then null else GetReturnTargetType(method)
+    }
+
     protected func BindExpressionStatement(statement: ExpressionStatementSyntax,
         contextualTargetType: TypeSymbol? = null, preserveValue: bool = false) -> BoundStatement {
         let syntax = statement.Expression
@@ -26,11 +40,7 @@ internal abstract partial class BlockDeclarationBinder {
             return BindMacroStatement(expansion)
         }
 
-        let returnType: TypeSymbol? = if _containingSymbol is MethodSymbol method && IsImplicitReturnTarget(statement) {
-            GetReturnTargetType(method)
-        } else {
-            null
-        }
+        let returnType = GetImplicitReturnType(statement)
 
         // A trailing conditional in a discarded block only contributes side effects.
         if !preserveValue && returnType is null && syntax is (IfExpressionSyntax or IfPatternExpressionSyntax) {

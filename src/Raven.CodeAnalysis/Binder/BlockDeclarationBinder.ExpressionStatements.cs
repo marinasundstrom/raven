@@ -21,6 +21,16 @@ internal abstract partial class BlockDeclarationBinder
         };
     }
 
+    private TypeSymbol? GetImplicitReturnType(ExpressionStatementSyntax statement)
+    {
+        if (_containingSymbol is not MethodSymbol method || !IsImplicitReturnTarget(statement))
+            return null;
+
+        // A trailing expression can contain the first yield, before its arms have bound.
+        MarkIteratorFromEnclosingSyntax(statement);
+        return method.IsIterator ? null : GetReturnTargetType(method);
+    }
+
     protected BoundStatement BindExpressionStatement(ExpressionStatementSyntax statement,
         TypeSymbol? contextualTargetType = null, bool preserveValue = false)
     {
@@ -28,9 +38,7 @@ internal abstract partial class BlockDeclarationBinder
         if (syntax is FreestandingMacroExpressionSyntax { TokenTree: not null } macro)
             return BindMacroStatement(macro);
 
-        var returnType = _containingSymbol is MethodSymbol method && IsImplicitReturnTarget(statement)
-            ? GetReturnTargetType(method)
-            : null;
+        var returnType = GetImplicitReturnType(statement);
 
         // A trailing conditional in a discarded block only contributes side effects.
         if (!preserveValue && returnType is null && syntax is IfExpressionSyntax or IfPatternExpressionSyntax)

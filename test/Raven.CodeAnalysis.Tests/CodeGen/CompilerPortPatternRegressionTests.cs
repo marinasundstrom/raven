@@ -8,15 +8,17 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class CompilerPortPatternRegressionTests
 {
     [Theory]
-    [InlineData(true, "1,2")]
-    [InlineData(false, "3")]
-    public void IteratorTailMatchYieldsValuesInsteadOfReturningEnumerable(bool choice, string expected)
+    [InlineData("match choice", true, "1,2")]
+    [InlineData("match choice", false, "3")]
+    [InlineData("choice match", true, "1,2")]
+    [InlineData("choice match", false, "3")]
+    public void IteratorTailMatchYieldsValuesInsteadOfReturningEnumerable(string match, bool choice, string expected)
     {
-        var source = """
+        var source = $$"""
             import System.Collections.Generic.*
             class Probe {
                 static func Run(choice: bool) -> IEnumerable<int> {
-                    match choice {
+                    {{match}} {
                         true => { yield 1; yield 2 }
                         _ => { yield 3 }
                     }
