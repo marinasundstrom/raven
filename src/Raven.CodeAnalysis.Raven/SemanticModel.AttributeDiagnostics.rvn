@@ -10,6 +10,18 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private func GetAttributeBinder(binder: Binder) -> AttributeBinder =>
+        (binder as AttributeBinder) ?? AttributeBinder(binder.ContainingSymbol ?? Compilation.Assembly, binder)
+
+    private func BindAttributeExpression(attribute: AttributeSyntax) -> BoundExpression? {
+        if let cached: BoundExpression = TryGetCachedBoundNode(attribute) {
+            return cached
+        }
+
+        let binder = GetBinderForIncrementalSemanticQuery(attribute.Parent ?? attribute)
+        return GetAttributeBinder(binder).GetOrBindForSemanticQuery(attribute) as BoundExpression
+    }
+
     private func BindDeclarationAttributeDiagnostics(declaration: SyntaxNode, currentBinder: Binder,
         requireCompleteDeclarations: bool, cancellationToken: CancellationToken,
         diagnosticSink: ImmutableArray<Diagnostic>.Builder?) {

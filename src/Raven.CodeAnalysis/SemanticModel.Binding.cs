@@ -79,25 +79,6 @@ public partial class SemanticModel
         return data;
     }
 
-    private BoundExpression? BindAttributeExpression(AttributeSyntax attribute)
-    {
-        BoundExpression? boundExpression = TryGetCachedBoundNode(attribute) as BoundExpression;
-        var binderNode = (SyntaxNode?)attribute.Parent ?? attribute;
-        var binder = GetBinderForIncrementalSemanticQuery(binderNode);
-
-        if (boundExpression is null)
-        {
-            var attributeBinder = binder as AttributeBinder
-                ?? new AttributeBinder(binder.ContainingSymbol, binder);
-            boundExpression = attributeBinder.GetOrBindForSemanticQuery(attribute) as BoundExpression;
-        }
-
-        if (boundExpression is null)
-            return null;
-
-        return boundExpression;
-    }
-
     internal void RegisterGoto(GotoStatementSyntax syntax, LabeledStatementSyntax target)
     {
         if (SyntaxReferenceKey.TryCreate(syntax, out var key))

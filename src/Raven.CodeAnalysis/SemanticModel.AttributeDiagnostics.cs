@@ -12,6 +12,18 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    private AttributeBinder GetAttributeBinder(Binder binder)
+        => binder as AttributeBinder ?? new AttributeBinder(binder.ContainingSymbol ?? Compilation.Assembly, binder);
+
+    private BoundExpression? BindAttributeExpression(AttributeSyntax attribute)
+    {
+        if (TryGetCachedBoundNode(attribute) is BoundExpression cached)
+            return cached;
+
+        var binder = GetBinderForIncrementalSemanticQuery(attribute.Parent ?? attribute);
+        return GetAttributeBinder(binder).GetOrBindForSemanticQuery(attribute) as BoundExpression;
+    }
+
     private void BindDeclarationAttributeDiagnostics(SyntaxNode declaration, Binder currentBinder,
         bool requireCompleteDeclarations, CancellationToken cancellationToken, ImmutableArray<Diagnostic>.Builder? diagnosticSink)
     {

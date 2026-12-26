@@ -332,7 +332,14 @@ collection uses the same binders but remains a separate reporting pipeline.
 
 `SemanticModel.GetDiagnostics` consolidates binder diagnostics, deduplicates
 entries, and caches the resulting immutable array. It triggers binding for the
-current tree if diagnostics have not yet been collected.【F:src/Raven.CodeAnalysis/SemanticModel.cs†L23-L45】
+current tree if diagnostics have not yet been collected.
+
+The [diagnostic body pass](../../../src/Raven.CodeAnalysis/SemanticModel.DiagnosticBodies.cs)
+coordinates full and incremental traversal. Both paths check parameter
+attributes after binding the bodies, when the owning symbols are available.
+They validate documentation comments using the syntax tree's parse options.
+Incremental collection includes file-level diagnostics outside the spans of
+executable declarations alongside diagnostics collected for individual bodies.
 
 When document diagnostics are reused, locations move with the executable
 declaration that produced them. A file with runnable top-level code is

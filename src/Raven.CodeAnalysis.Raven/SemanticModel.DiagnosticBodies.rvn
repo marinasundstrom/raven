@@ -1,0 +1,205 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private func BindDiagnosticBodies(root: CompilationUnitSyntax, requireCompleteDeclarations: bool,
+        instrumentation: DiagnosticBindingInstrumentation, cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic> {
+        var phaseStart = Stopwatch.GetTimestamp()
+        let binder = if requireCompleteDeclarations {
+            GetRootBinderForCompleteDiagnostics(root)
+        } else {
+            GetBinderForIncrementalSemanticQuery(root)
+        }
+
+        instrumentation.RecordBinderSelectionTicks(Stopwatch.GetTimestamp() - phaseStart)
+        EnsureConstructorInitializersBound()
+
+        let diagnostics = ImmutableArray.CreateBuilder<Diagnostic>()
+        if !requireCompleteDeclarations &&
+            TryCollectIncrementalDiagnostics(root, binder, diagnostics, instrumentation, cancellationToken) {
+            instrumentation.RecordIncrementalPass()
+        } else {
+            instrumentation.RecordFullPass()
+            cancellationToken.ThrowIfCancellationRequested()
+            if !requireCompleteDeclarations {
+                phaseStart = Stopwatch.GetTimestamp()
+                Compilation.EnsureSourceDeclarationsDeclared()
+                EnsureDeclarations()
+                instrumentation.RecordDeclarationTicks(Stopwatch.GetTimestamp() - phaseStart)
+            }
+
+            phaseStart = Stopwatch.GetTimestamp()
+            ClearExecutableDiagnostics(root.Span, cancellationToken)
+            instrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+            phaseStart = Stopwatch.GetTimestamp()
+            if Compilation.HasRunnableFileScopeCode(root) {
+                EnsureTopLevelCompilationUnitBound(root, requireCompleteDeclarations, inferReturnTypeOnly: true)
+            }
+
+            TraverseDiagnosticBody(root, binder, requireCompleteDeclarations, cancellationToken)
+            instrumentation.RecordTraverseTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+            cancellationToken.ThrowIfCancellationRequested()
+            phaseStart = Stopwatch.GetTimestamp()
+            DocumentationCommentValidator.Analyze(self, root, binder.Diagnostics)
+            instrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+            phaseStart = Stopwatch.GetTimestamp()
+            let rootDiagnostics = EnumerateBinderDiagnostics(cancellationToken).ToImmutableArray()
+            StoreBoundDiagnostics(root, rootDiagnostics)
+            diagnostics.AddRange(rootDiagnostics)
+            instrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart)
+        }
+
+        cancellationToken.ThrowIfCancellationRequested()
+        phaseStart = Stopwatch.GetTimestamp()
+        // Executable traversal skips signatures. Revalidate parameter attributes
+        // after their owners, including local functions and primary constructors, exist.
+        for parameter in root.DescendantNodes().OfType<ParameterSyntax>() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if parameter.AttributeLists.Count == 0 {
+                continue
+            }
+
+            let parameterBinder = GetBinderForIncrementalSemanticQuery(parameter)
+            BindDeclarationAttributeDiagnostics(parameter, parameterBinder, requireCompleteDeclarations, cancellationToken, diagnostics)
+        }
+
+        AnalyzeDeclarationDiagnostics(root, diagnostics, requireCompleteDeclarations, cancellationToken)
+        diagnostics.AddRange(_declarationDiagnostics.AsEnumerable())
+        let result = diagnostics.Distinct().ToImmutableArray()
+        instrumentation.RecordMaterializeTicks(Stopwatch.GetTimestamp() - phaseStart)
+        return result
+    }
+
+    private func GetRootBinderForCompleteDiagnostics(root: SyntaxNode) -> Binder {
+        EnsureRootBinderCreated()
+        return GetBinder(root)
+    }
+
+    private func TryCollectIncrementalDiagnostics(root: CompilationUnitSyntax, rootBinder: Binder,
+        diagnostics: ImmutableArray<Diagnostic>.Builder, instrumentation: DiagnosticBindingInstrumentation,
+        cancellationToken: CancellationToken) -> bool {
+        if Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree) {
+            return false
+        }
+
+        let allOwners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root))
+        if allOwners.Length == 0 || !TrySelectDiagnosticOwners(root, allOwners, cancellationToken, out let ownersToBind) {
+            return false
+        }
+
+        if !TryAppendTransferredDiagnostics(allOwners, ownersToBind, diagnostics, cancellationToken) {
+            if ownersToBind.Length > 0 {
+                return false
+            }
+
+            CollectUncachedOwnerDiagnostics(root, rootBinder, allOwners, diagnostics, instrumentation, cancellationToken)
+        } else {
+            for owner in ownersToBind {
+                cancellationToken.ThrowIfCancellationRequested()
+                ClearExecutableDiagnostics(owner.Span, cancellationToken)
+                TraverseIncrementalOwner(root, rootBinder, owner, cancellationToken)
+
+                let ownerDiagnostics = CollectBinderDiagnosticsForOwner(owner, cancellationToken)
+                StoreBoundDiagnostics(owner, ownerDiagnostics)
+                diagnostics.AddRange(ownerDiagnostics)
+                StoreSemanticDiagnosticDescriptors(owner, ownerDiagnostics)
+            }
+
+            DocumentationCommentValidator.Analyze(self, root, rootBinder.Diagnostics)
+        }
+
+        // Include file-level diagnostics once, outside executable owners.
+        for diagnostic in rootBinder.Diagnostics.AsEnumerable() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if !object.ReferenceEquals(diagnostic.Location.SourceTree, SyntaxTree) {
+                continue
+            }
+
+            let span = diagnostic.Location.SourceSpan
+            var covered = false
+            for owner in allOwners {
+                if owner.Span.IntersectsWith(span) {
+                    covered = true
+                    break
+                }
+            }
+
+            if !covered {
+                diagnostics.Add(diagnostic)
+            }
+        }
+
+        return true
+    }
+
+    private func TraverseIncrementalOwner(root: CompilationUnitSyntax, rootBinder: Binder, owner: SyntaxNode,
+        cancellationToken: CancellationToken) {
+        let isRoot = object.ReferenceEquals(owner, root)
+        let binder = if isRoot then rootBinder else GetBinderForIncrementalSemanticQuery(owner)
+        if let statement: GlobalStatementSyntax = owner {
+            BindPrecedingGlobalStatementsForScope(root, statement, binder, requireCompleteDeclarations: false)
+        } else if isRoot && Compilation.HasRunnableFileScopeCode(root) {
+            EnsureTopLevelCompilationUnitBound(root, ensureSourceDeclarations: false)
+            BindGlobalStatementDeclarationsForScope(root, binder, requireCompleteDeclarations: false)
+        }
+
+        TraverseDiagnosticBody(owner, binder, false, cancellationToken)
+    }
+
+    private func CollectUncachedOwnerDiagnostics(root: CompilationUnitSyntax, rootBinder: Binder, allOwners: SyntaxNode[],
+        diagnostics: ImmutableArray<Diagnostic>.Builder, instrumentation: DiagnosticBindingInstrumentation,
+        cancellationToken: CancellationToken) {
+        let outerOwners = allOwners
+            .Where(static func(owner) => !owner.Ancestors().Any(IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode))
+            .ToArray()
+        let ownersToBind = outerOwners.Where(func(owner) => !TryGetCachedBoundDiagnostics(owner, out _)).ToArray()
+
+        var phaseStart = Stopwatch.GetTimestamp()
+        for owner in ownersToBind {
+            cancellationToken.ThrowIfCancellationRequested()
+            ClearExecutableDiagnostics(owner.Span, cancellationToken)
+        }
+
+        instrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+        phaseStart = Stopwatch.GetTimestamp()
+        for owner in ownersToBind {
+            cancellationToken.ThrowIfCancellationRequested()
+            TraverseIncrementalOwner(root, rootBinder, owner, cancellationToken)
+        }
+
+        instrumentation.RecordTraverseTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+        phaseStart = Stopwatch.GetTimestamp()
+        DocumentationCommentValidator.Analyze(self, root, rootBinder.Diagnostics)
+        instrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+        phaseStart = Stopwatch.GetTimestamp()
+        AppendOwnerDiagnostics(outerOwners, ownersToBind, diagnostics, cancellationToken)
+        instrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart)
+    }
+
+    private func BindStatementAttributeSyntaxes(statementNode: SyntaxNode, parentBinder: Binder) {
+        for attribute in statementNode.DescendantNodes().OfType<AttributeSyntax>() {
+            if attribute.IsMacroAttribute() {
+                GetMacroExpansion(attribute)
+                continue
+            }
+
+            let binder = GetBinder(attribute.Parent ?? statementNode, parentBinder)
+            GetAttributeBinder(binder).BindAttribute(attribute)
+        }
+    }
+}

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port full and incremental diagnostic body passes (2026-12-26)
+
+Both sources share incremental owner scope setup and one pass over file-level
+diagnostics. The Raven coordinator selects the root binder, runs full or
+incremental binding, checks parameter attributes and selects documentation
+options from the semantic model. Attribute queries now reuse cached expressions
+before looking up a binder. When a binder has no containing symbol, the
+attribute binder uses the assembly as its fallback owner, as in BinderFactory.
+
+On .NET 11 the baseline, updated C# compiler and hybrid passed the same 350
+focused cases, including top-level statements and documentation comments.
+Both implementations passed the same 7,494 parity cases. ILVerify passed.
+The hybrid ran Raven body coordination and statement attribute binding.
+C# still provided the recursive syntax walk, declaration checks, documentation
+content validation and binder storage. No neoCLR runtime was exercised.
+
 ## Port incremental diagnostic owner selection (2026-12-26)
 
 Both sources select changed executable bodies, retain eligible enclosing

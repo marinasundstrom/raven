@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class DocumentationCommentValidator {
+    static func Analyze(semanticModel: SemanticModel, root: SyntaxNode, diagnostics: DiagnosticBag) =>
+        Analyze(semanticModel.SyntaxTree.Options ?? ParseOptions(), root, diagnostics)
+}
