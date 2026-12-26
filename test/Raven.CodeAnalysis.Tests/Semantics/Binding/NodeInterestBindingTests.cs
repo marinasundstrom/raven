@@ -316,6 +316,14 @@ class C {
         Assert.False(model.GetFunctionExpressionParameterSymbol(parameters[0])!.HasExplicitDefaultValue);
         Assert.False(model.HasCachedBoundNodeForTesting(lambda));
 
+        Assert.True(model.TryGetFunctionExpressionSymbol(lambda, out var function));
+        var signature = Assert.IsAssignableFrom<MethodSymbol>(function);
+        Assert.Equal(2, signature.Parameters.Length);
+        Assert.False(signature.Parameters[0].HasExplicitDefaultValue);
+        Assert.True(signature.Parameters[1].HasExplicitDefaultValue);
+        Assert.Equal(21, signature.Parameters[1].ExplicitDefaultValue);
+        Assert.False(model.HasCachedBoundNodeForTesting(lambda));
+
         var bound = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambda));
         var boundParameter = bound.Parameters.ElementAt(1);
         Assert.True(boundParameter.HasExplicitDefaultValue);

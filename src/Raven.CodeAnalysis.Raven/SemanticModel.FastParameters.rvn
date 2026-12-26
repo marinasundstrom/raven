@@ -73,12 +73,7 @@ public open partial class SemanticModel {
         }
 
         if let clause: EqualsValueClauseSyntax = parameterSyntax.DefaultValue {
-            let context: Binder? = if clause.Value is LiteralExpressionSyntax {
-                null
-            } else {
-                GetBinderForIncrementalSemanticQuery(functionExpression)
-            }
-            let evaluated = ParameterDefaults.Evaluate(clause, parameterType, context)
+            let evaluated = EvaluateFunctionParameterDefault(functionExpression, clause, parameterType)
             hasExplicitDefaultValue = evaluated.HasExplicitDefaultValue
             explicitDefaultValue = evaluated.ExplicitDefaultValue
         }

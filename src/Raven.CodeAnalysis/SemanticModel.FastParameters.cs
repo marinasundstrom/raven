@@ -77,8 +77,7 @@ public partial class SemanticModel
 
         if (parameterSyntax.DefaultValue is { } clause)
         {
-            var context = clause.Value is LiteralExpressionSyntax ? null : GetBinderForIncrementalSemanticQuery(functionExpression);
-            var evaluated = ParameterDefaults.Evaluate(clause, parameterType, context);
+            var evaluated = EvaluateFunctionParameterDefault(functionExpression, clause, parameterType);
             hasExplicitDefaultValue = evaluated.HasExplicitDefaultValue;
             explicitDefaultValue = evaluated.ExplicitDefaultValue;
         }

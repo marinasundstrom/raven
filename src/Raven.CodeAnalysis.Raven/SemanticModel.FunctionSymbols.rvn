@@ -1,0 +1,202 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func ContainsErrorTypeShallow(candidate: TypeSymbol?) -> bool {
+        let type: TypeSymbol = candidate else {
+            return false
+        }
+
+        if type.TypeKind == TypeKind.Error || type is ErrorTypeSymbol {
+            return true
+        }
+
+        match type {
+            LiteralTypeSymbol literal => return ContainsErrorTypeShallow(literal.UnderlyingType)
+            NullableTypeSymbol nullable => return ContainsErrorTypeShallow(nullable.UnderlyingType)
+            ArrayTypeSymbol array => return ContainsErrorTypeShallow(array.ElementType)
+            RefTypeSymbol reference => return ContainsErrorTypeShallow(reference.ElementType)
+            NamedTypeSymbol named => {
+                let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+                if !arguments.IsDefaultOrEmpty {
+                    for argument in arguments {
+                        if ContainsErrorTypeShallow(argument) {
+                            return true
+                        }
+                    }
+                }
+            }
+            _ => return false
+        }
+
+        return false
+    }
+
+    internal func TryGetFunctionExpressionSymbol(functionExpression: FunctionExpressionSyntax,
+        out functionSymbol: MethodSymbol?) -> bool {
+        if _functionExpressionSymbolCache.TryGetValue(functionExpression, out let cached) {
+            if FunctionExpressionSymbolContainsError(cached) &&
+                TryGetUpgradedFunctionExpressionSymbol(functionExpression, out functionSymbol) {
+                return true
+            }
+
+            functionSymbol = cached
+            return true
+        }
+
+        if _functionExpressionSymbolCreationInProgress.TryAdd(functionExpression, 0) {
+            try {
+                let shallow = CreateShallowFunctionExpressionSymbol(functionExpression)
+                functionSymbol = _functionExpressionSymbolCache.GetOrAdd(functionExpression, shallow)
+                return true
+            } finally {
+                _functionExpressionSymbolCreationInProgress.TryRemove(functionExpression, out _)
+            }
+        }
+
+        return TryGetUpgradedFunctionExpressionSymbol(functionExpression, out functionSymbol)
+    }
+
+    private func TryGetUpgradedFunctionExpressionSymbol(functionExpression: FunctionExpressionSyntax,
+        out functionSymbol: MethodSymbol?) -> bool {
+        if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cached &&
+            !IsLikelyStaleFunctionBodyNode(cached) &&
+            TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, cached, out functionSymbol) {
+            return true
+        }
+
+        functionSymbol = null
+        return TryGetContextualBoundFunctionExpression(functionExpression, out let contextual) &&
+            contextual is BoundFunctionExpression bound &&
+            TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, bound, out functionSymbol)
+    }
+
+    private static func FunctionExpressionSymbolContainsErrorShallow(method: MethodSymbol) -> bool {
+        if ContainsErrorTypeShallow(method.ReturnType) {
+            return true
+        }
+
+        for parameter in method.Parameters {
+            if ContainsErrorTypeShallow(parameter.Type) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func CreateShallowFunctionExpressionSymbol(functionExpression: FunctionExpressionSyntax) -> SourceLambdaSymbol {
+        let owner = TryGetAvailableContainingSymbol(functionExpression) ?? Compilation.GlobalNamespace
+        let invoke: MethodSymbol? = if TryGetAvailableOrCachedFunctionExpressionDelegateType(functionExpression, out let delegateType) &&
+            delegateType is NamedTypeSymbol named {
+            named.GetDelegateInvokeMethod()
+        } else {
+            null
+        }
+
+        let isAsync = functionExpression match {
+            SimpleFunctionExpressionSyntax simple => simple.AsyncKeyword.Kind == SyntaxKind.AsyncKeyword
+            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.AsyncKeyword.Kind == SyntaxKind.AsyncKeyword
+        }
+        let annotation: TypeSyntax? = functionExpression match {
+            SimpleFunctionExpressionSyntax simple => simple.ReturnType?.Type
+            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ReturnType?.Type
+        }
+
+        let returnType = if TryResolveShallowFunctionExpressionType(annotation, out let resolved) {
+            resolved
+        } else if invoke?.ReturnType is TypeSymbol { TypeKind: not TypeKind.Error } inferred {
+            inferred
+        } else {
+            Compilation.GetSpecialType(if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
+        }
+
+        let lambda = SourceLambdaSymbol([], returnType, owner, owner.ContainingType as NamedTypeSymbol,
+            owner.ContainingNamespace, [functionExpression.GetLocation()], [functionExpression.GetReference()], isAsync)
+        match functionExpression {
+            SimpleFunctionExpressionSyntax simple => {
+                if let parameter: ParameterSyntax = simple.Parameter {
+                    lambda.SetParameters([CreateShallowFunctionExpressionParameter(functionExpression, lambda, parameter, 0, invoke)])
+                }
+            }
+            ParenthesizedFunctionExpressionSyntax parenthesized => {
+                if let list: ParameterListSyntax = parenthesized.ParameterList {
+                    let parameters = list.Parameters
+                    let builder = ImmutableArray.CreateBuilder<ParameterSymbol>(parameters.Count)
+                    for index in 0..parameters.Count {
+                        builder.Add(CreateShallowFunctionExpressionParameter(functionExpression, lambda, parameters[index], index, invoke))
+                    }
+                    lambda.SetParameters(builder.MoveToImmutable())
+                }
+            }
+        }
+
+        return lambda
+    }
+
+    private func EvaluateFunctionParameterDefault(functionExpression: FunctionExpressionSyntax,
+        clause: EqualsValueClauseSyntax, parameterType: TypeSymbol) -> ParameterDefaults.Evaluation {
+        let context: Binder? = if clause.Value is LiteralExpressionSyntax {
+            null
+        } else {
+            GetBinderForIncrementalSemanticQuery(functionExpression)
+        }
+        return ParameterDefaults.Evaluate(clause, parameterType, context)
+    }
+
+    private func CreateShallowFunctionExpressionParameter(functionExpression: FunctionExpressionSyntax,
+        lambda: SourceLambdaSymbol, syntax: ParameterSyntax, index: int, invoke: MethodSymbol?) -> SourceParameterSymbol {
+        var refKind = ParameterSyntaxUtilities.GetRefKind(syntax)
+        var hasExplicitDefaultValue = false
+        var explicitDefaultValue: object? = null
+        var isVarParams = false
+        if !TryResolveShallowFunctionExpressionType(syntax.TypeAnnotation?.Type, out var parameterType) &&
+            invoke is MethodSymbol method && index < method.Parameters.Length &&
+            method.Parameters[index] is ParameterSymbol { Type: TypeSymbol { TypeKind: not TypeKind.Error } } parameter {
+            parameterType = parameter.Type
+            refKind = parameter.RefKind
+            hasExplicitDefaultValue = parameter.HasExplicitDefaultValue
+            explicitDefaultValue = parameter.ExplicitDefaultValue
+            isVarParams = parameter.IsVarParams
+        }
+
+        if let clause: EqualsValueClauseSyntax = syntax.DefaultValue {
+            let evaluated = EvaluateFunctionParameterDefault(functionExpression, clause, parameterType)
+            hasExplicitDefaultValue = evaluated.HasExplicitDefaultValue
+            explicitDefaultValue = evaluated.ExplicitDefaultValue
+        }
+
+        return SourceParameterSymbol(syntax.Identifier.ValueText, parameterType, lambda,
+            lambda.ContainingType as NamedTypeSymbol, lambda.ContainingNamespace,
+            [syntax.GetLocation()], [syntax.GetReference()], refKind, hasExplicitDefaultValue,
+            explicitDefaultValue, syntax.BindingKeyword.Kind == SyntaxKind.VarKeyword, isVarParams)
+    }
+
+    private func TryResolveShallowFunctionExpressionType(annotation: TypeSyntax?, out resolvedType: TypeSymbol) -> bool {
+        resolvedType = Compilation.ErrorTypeSymbol
+        let syntax: TypeSyntax = annotation else {
+            return false
+        }
+
+        let info = GetTypeInfo(syntax)
+        if (info.Type ?? info.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error } known {
+            resolvedType = known
+            return true
+        }
+
+        let type: TypeSymbol? = GetBinder(syntax).BindReferencedSymbol(syntax).Symbol match {
+            TypeSymbol direct => direct
+            AliasSymbol { UnderlyingSymbol: TypeSymbol aliased } => aliased
+            _ => null
+        }
+        if type is not TypeSymbol { TypeKind: not TypeKind.Error } valid {
+            return false
+        }
+
+        resolvedType = valid
+        return true
+    }
+}

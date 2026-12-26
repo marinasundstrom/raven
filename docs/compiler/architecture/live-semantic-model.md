@@ -99,6 +99,13 @@ the invocation on the right of the pipe. When callback recovery is needed,
 walk each argument once and refresh every callback before rebinding the call.
 Stopping at the first successful refresh can leave later callbacks stale.
 
+A lambda signature and a direct query for one of its parameters must
+report the same explicit default before the body is bound. Both paths use
+the parameter's type to evaluate the authored default. Literals need no
+binder. Other constant expressions use the incremental binder for the
+lambda. A default written on the parameter takes precedence over one
+inferred from a delegate.
+
 If available lookup cannot finish generic inference for an overload, it
 defers the whole call to authoritative binding. Once arguments are known,
 constraint filtering preserves declaration order. If every candidate fails

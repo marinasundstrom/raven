@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda symbol creation and preserve explicit defaults (2026-12-26)
+
+The shallow lambda signature now uses the same default evaluator as a
+direct parameter query. Both the .NET and neoCLR host-reference tests
+previously lost the default on the signature for `age: int = 20 + 1`.
+They now report 21 before binding and after binding. Both sources reuse
+the symbol upgrade's cache write and build parenthesized parameters
+without an intermediate LINQ array.
+
+On .NET 11 the C# and hybrid runs matched 280 focused tests and 7,508
+parity tests by name. The harness routed the eight new methods and both
+existing bound symbol upgrade helpers through verified Raven IL. The host
+still supplies the fast parameter dispatcher, contextual binder and cache
+storage. Native neoCLR was not executed.
+
 ## Port invocation binding and callback refresh (2026-12-26)
 
 Both implementations resolve pipeline queries through the same invocation
