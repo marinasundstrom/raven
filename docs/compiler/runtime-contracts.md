@@ -3896,6 +3896,12 @@ The .NET backend's `ConstructedTypeCodeGenResolver` constructs reflection types 
 those facts, obtains source type builders, and maps generic method/async parameters
 through the current CodeGenerator. It stores no reflection handles on the semantic
 type and adds no reflection methods to the semantic interfaces.
+Both the C# and Raven implementations resolve arguments in emitted order
+into a single array. They consult the method body mapping before falling back
+to a signature or an async state machine mapping. Two emissions of the same
+constructed symbol may therefore produce different runtime types. The shared
+`RuntimeResolverContractTests` exercise this with reversed tuple parameters
+and independent mappings in two generators.
 
 `SubstitutedMemberCodeGenResolver` resolves constructors, methods and fields from
 substituted semantic members. Reflection lookup, TypeBuilder mapping, fallback

@@ -1,0 +1,190 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Reflection construction belongs to the .NET backend. Semantic symbols supply
+// definitions and substitutions. Runtime parameter caches belong to this emit.
+internal static class ConstructedTypeCodeGenResolver {
+    internal static func GetTypeInfo(symbol: ConstructedNamedTypeSymbol, codeGen: CodeGenerator) -> System.Reflection.TypeInfo {
+        if let imported: PENamedTypeSymbol = symbol.ConstructedFrom {
+            let definition = TypeSymbolExtensionsForCodeGen.GetClrType(imported, codeGen)
+            let arguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, definition)
+            if arguments.IsDefaultOrEmpty {
+                return definition.GetTypeInfo()
+            }
+
+            return definition.MakeGenericType(ResolveArguments(symbol, arguments, codeGen)).GetTypeInfo()
+        }
+
+        let source: SourceNamedTypeSymbol = symbol.ConstructedFrom else {
+            throw InvalidOperationException("ConstructedNamedTypeSymbol is not based on a supported symbol type.")
+        }
+
+        let builder = codeGen.GetTypeBuilder(source) ??
+            throw InvalidOperationException("Missing type builder for generic definition.")
+        if source.IsExtensionDeclaration {
+            return builder.GetTypeInfo()
+        }
+
+        // Hoisted cases may have fewer parameters than their lexical owner.
+        let runtimeArguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, builder)
+        if runtimeArguments.IsDefaultOrEmpty {
+            return builder.GetTypeInfo()
+        }
+
+        let resolved = ResolveArguments(symbol, runtimeArguments, codeGen)
+        try {
+            return builder.MakeGenericType(resolved).GetTypeInfo()
+        } catch (InvalidOperationException exception) {
+            throw InvalidOperationException(
+                "Unable to construct runtime type '${source.ToFullyQualifiedMetadataName()}' " +
+                "from builder '${builder}' with ${resolved.Length} type argument(s).",
+                exception)
+        }
+    }
+
+    private static func ResolveArguments(symbol: ConstructedNamedTypeSymbol, arguments: ImmutableArray<TypeSymbol>, codeGen: CodeGenerator) -> Type[] {
+        let resolved = Type[](arguments.Length)
+        for index in 0..arguments.Length {
+            resolved[index] = ResolveRuntimeTypeArgument(symbol, arguments[index], codeGen)
+        }
+
+        return resolved
+    }
+
+    private static func ResolveRuntimeTypeArgument(symbol: ConstructedNamedTypeSymbol, typeArgument: TypeSymbol, codeGen: CodeGenerator) -> Type {
+        let parameter: TypeParameterSymbol = typeArgument else {
+            return TypeSymbolExtensionsForCodeGen.GetClrType(typeArgument, codeGen)
+        }
+
+        if codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out let body) && body is Type bodyType {
+            return bodyType
+        }
+
+        if parameter.OwnerKind == TypeParameterOwnerKind.Method &&
+            parameter.DeclaringMethodParameterOwner is MethodSymbol method {
+            let ordinal = parameter.Ordinal
+            if let direct: Type = GetMethodParameter(method, ordinal, codeGen) {
+                return direct
+            }
+
+            codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out let candidate)
+            if let signature: Type = candidate {
+                if IsMethodGenericParameter(signature) {
+                    return signature
+                }
+
+                if let refreshed: Type = GetMethodParameter(method, ordinal, codeGen) {
+                    return codeGen.CacheRuntimeTypeParameter(parameter, refreshed)
+                }
+            }
+
+            if symbol.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol machine &&
+                GetMethodParameter(machine.AsyncMethod, ordinal, codeGen) is Type mapped {
+                return codeGen.CacheRuntimeTypeParameter(parameter, mapped)
+            }
+
+            if let signature: Type = candidate {
+                return signature
+            }
+        } else if codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out let runtime) && runtime is Type runtimeType {
+            return runtimeType
+        }
+
+        let owner = parameter.ContainingType
+        if owner is SynthesizedAsyncStateMachineTypeSymbol directOwner &&
+            directOwner.TryMapToAsyncMethodTypeParameter(parameter, out let asyncParameter) {
+            return ResolveAsyncParameter(directOwner, asyncParameter, codeGen)
+        }
+
+        if owner is ConstructedNamedTypeSymbol constructed &&
+            constructed.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol constructedOwner &&
+            parameter.OriginalDefinition is TypeParameterSymbol original &&
+            constructedOwner.TryMapToAsyncMethodTypeParameter(original, out let mappedParameter) {
+            return ResolveAsyncParameter(constructedOwner, mappedParameter, codeGen)
+        }
+
+        throw InvalidOperationException("Unable to map state machine type parameter to async method generic parameter.")
+    }
+
+    private static func ResolveAsyncParameter(machine: SynthesizedAsyncStateMachineTypeSymbol, parameter: TypeParameterSymbol, codeGen: CodeGenerator) -> Type {
+        let method = machine.AsyncMethod
+        let ordinal = parameter.Ordinal
+        if let direct: Type = GetMethodParameter(method, ordinal, codeGen) {
+            return codeGen.CacheRuntimeTypeParameter(parameter, direct)
+        }
+
+        codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out let candidate)
+        if candidate is Type signature && IsMethodGenericParameter(signature) {
+            return signature
+        }
+
+        if let refreshed: Type = GetMethodParameter(method, ordinal, codeGen) {
+            return codeGen.CacheRuntimeTypeParameter(parameter, refreshed)
+        }
+
+        if candidate is not null {
+            throw InvalidOperationException("Unable to map async method type parameter to runtime generic parameter.")
+        }
+
+        throw InvalidOperationException("Unable to resolve async method generic parameter for state machine mapping.")
+    }
+
+    private static func GetMethodParameter(method: MethodSymbol, ordinal: int, codeGen: CodeGenerator) -> Type? {
+        ArgumentNullException.ThrowIfNull(method, nameof(method))
+        if GetSourceMethod(method) is SourceMethodSymbol source &&
+            codeGen.TryGetMemberBuilder(source, out let member) &&
+            member is MethodInfo info {
+            let definition = if info.IsGenericMethodDefinition {
+                info
+            } else {
+                info.GetGenericMethodDefinition()
+            }
+            let arguments = definition.GetGenericArguments()
+            if ordinal >= 0 && ordinal < arguments.Length {
+                return arguments[ordinal]
+            }
+        }
+
+        return null
+    }
+
+    private static func IsMethodGenericParameter(runtimeType: Type) -> bool {
+        try {
+            return runtimeType.IsGenericParameter && runtimeType.IsGenericMethodParameter
+        } catch (NotSupportedException) {
+            return false
+        }
+    }
+
+    private static func GetSourceMethod(method: MethodSymbol) -> SourceMethodSymbol? {
+        if let source: SourceMethodSymbol = method {
+            return source
+        }
+
+        if method is AliasSymbol alias && alias.UnderlyingSymbol is MethodSymbol aliasMethod &&
+            GetSourceMethod(aliasMethod) is SourceMethodSymbol aliasSource {
+            return aliasSource
+        }
+
+        if method.UnderlyingSymbol is MethodSymbol underlying && !object.ReferenceEquals(underlying, method) &&
+            GetSourceMethod(underlying) is SourceMethodSymbol underlyingSource {
+            return underlyingSource
+        }
+
+        if method.OriginalDefinition is MethodSymbol original && !object.ReferenceEquals(original, method) &&
+            GetSourceMethod(original) is SourceMethodSymbol originalSource {
+            return originalSource
+        }
+
+        if method.ConstructedFrom is MethodSymbol definition && !object.ReferenceEquals(definition, method) {
+            return GetSourceMethod(definition)
+        }
+
+        return null
+    }
+}

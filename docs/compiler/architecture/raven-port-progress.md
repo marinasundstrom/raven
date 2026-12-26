@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructed generic type resolution (2026-12-26)
+
+Both implementations project imported and source generic arguments into a
+single array without a LINQ closure. Method body lookup takes precedence over
+signature fallback. Async state machine parameters use the original method's
+runtime slots. A new C# test reverses tuple arguments and reuses the symbol
+across two emissions with independent caches.
+
+The .NET 11 hybrid host replaced this resolver and the previous four
+runtime resolution and IL factory files with IL-verified Raven code. Both
+hosts passed the same 82 focused tests and 7,561 shared parity tests. The
+substituted member resolver still runs in C#. Native neoCLR was not run.
+
 ## Port runtime symbol resolution and IL builder selection (2026-12-26)
 
 The Raven port now selects the reflection IL builder and resolves runtime

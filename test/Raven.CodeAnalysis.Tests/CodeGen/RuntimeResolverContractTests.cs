@@ -40,6 +40,24 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void ConstructedTypeUsesArgumentOrderAndTheCurrentEmission()
+    {
+        var first = CreateGenerator();
+        var second = new CodeGenerator(first.Compilation);
+        var pair = first.Compilation.GetTypeByMetadataName("System.ValueTuple`2")!;
+        var parameters = pair.TypeParameters;
+        var reversed = Assert.IsType<ConstructedNamedTypeSymbol>(pair.Construct(parameters[1], parameters[0]));
+        first.CacheRuntimeTypeParameter(parameters[0], typeof(int));
+        first.CacheRuntimeTypeParameter(parameters[1], typeof(string));
+        second.CacheRuntimeTypeParameter(parameters[0], typeof(bool));
+        second.CacheRuntimeTypeParameter(parameters[1], typeof(byte));
+
+        Assert.Equal(typeof((string, int)), ConstructedTypeCodeGenResolver.GetTypeInfo(reversed, first).AsType());
+        Assert.Equal(typeof((byte, bool)), ConstructedTypeCodeGenResolver.GetTypeInfo(reversed, second).AsType());
+        Assert.Equal(typeof((string, int)), ConstructedTypeCodeGenResolver.GetTypeInfo(reversed, first).AsType());
+    }
+
+    [Fact]
     public void ResolverGuardsIdentifyInvalidInputs()
     {
         Assert.Throws<ArgumentNullException>("codeGen", () => new RuntimeTypeMap(null!));
