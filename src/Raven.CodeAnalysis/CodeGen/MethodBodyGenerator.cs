@@ -2342,8 +2342,10 @@ internal partial class MethodBodyGenerator
         }
 
         var baseType = recordType.BaseType;
-        var baseCopyCtorSymbol = baseType is SourceNamedTypeSymbol { IsRecord: true } sourceBase
-            ? sourceBase.Constructors.FirstOrDefault(c => SynthesizedMemberSignatures.HasRecordSelfSignature(c, sourceBase))
+        var baseCopyCtorSymbol = baseType is not null &&
+            (baseType.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
+             SynthesizedMemberSignatures.FindRecordClone(baseType, Compilation.RuntimeRecordCloneMethodName) is not null)
+            ? baseType.InstanceConstructors.FirstOrDefault(c => SynthesizedMemberSignatures.HasRecordSelfSignature(c, baseType) && AccessibilityUtilities.IsAccessible(c, MethodSymbol))
             : null;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);

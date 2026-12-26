@@ -169,17 +169,15 @@ public open partial class SemanticModel {
 
         let cloneName = Compilation.RuntimeRecordCloneMethodName
         if !SynthesizedMemberSignatures.HasMethod(owner, cloneName, MethodKind.Ordinary) {
-            let baseClone: MethodSymbol? = if let parent: NamedTypeSymbol = owner.BaseType {
-                parent.GetMembers(cloneName).OfType<MethodSymbol>().FirstOrDefault(
-                    static func(method) => !method.IsStatic && method.Parameters.IsEmpty)
-            } else {
-                null
-            }
+            let baseClone = SynthesizedMemberSignatures.FindRecordClone(owner.BaseType, cloneName)
             // One return type keeps the same virtual slot throughout a record hierarchy.
             var result: NamedTypeSymbol = owner
             while result.BaseType is NamedTypeSymbol parent &&
                 parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } {
                 result = parent
+            }
+            if SynthesizedMemberSignatures.FindRecordClone(result.BaseType, cloneName)?.ReturnType is NamedTypeSymbol slotType {
+                result = slotType
             }
             let derived = !ReferenceEquals(result, owner)
             let clone = SourceMethodSymbol(cloneName, result, ImmutableArray<SourceParameterSymbol>.Empty,

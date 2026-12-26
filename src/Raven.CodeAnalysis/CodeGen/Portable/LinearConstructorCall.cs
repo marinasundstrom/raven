@@ -52,9 +52,12 @@ internal readonly record struct LinearConstructorCall(
         else if (source.DeclaringSyntaxReferences.IsEmpty &&
             owner is SourceNamedTypeSymbol { IsRecord: true } &&
             source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, owner) &&
-            parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true })
+            (parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
+             source.ContainingAssembly is SourceAssemblySymbol assembly &&
+             SynthesizedMemberSignatures.FindRecordClone(parent, assembly.Services.RecordCloneMethodName) is not null))
         {
             target = FindBaseConstructor(parent, true);
+            if (target is not null && !AccessibilityUtilities.IsAccessible(target, source)) target = null;
             arguments = [new BoundParameterAccess(source.Parameters[0])];
         }
         else

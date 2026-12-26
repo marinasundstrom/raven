@@ -4,6 +4,12 @@ namespace Raven.CodeAnalysis;
 
 internal static class SynthesizedMemberSignatures
 {
+    internal static MethodSymbol? FindRecordClone(NamedTypeSymbol? owner, string name)
+        => owner?.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(method =>
+            !method.IsStatic && !method.IsGenericMethod && method.Parameters.IsEmpty &&
+            method.DeclaredAccessibility == Accessibility.Public &&
+            (method.IsVirtual || method.IsOverride || method.IsAbstract) && method.ReturnType.IsReferenceType);
+
     internal static bool HasRecordSelfSignature(MethodSymbol method, NamedTypeSymbol owner)
         => !method.IsStatic && !method.IsGenericMethod &&
            method.Parameters is [{ RefKind: RefKind.None } parameter] &&

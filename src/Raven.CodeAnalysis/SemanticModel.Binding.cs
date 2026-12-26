@@ -4652,8 +4652,7 @@ public partial class SemanticModel
         var cloneName = Compilation.RuntimeRecordCloneMethodName;
         if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, cloneName, MethodKind.Ordinary))
         {
-            var baseClone = recordSymbol.BaseType?.GetMembers(cloneName)
-                .OfType<MethodSymbol>().FirstOrDefault(method => !method.IsStatic && method.Parameters.IsEmpty);
+            var baseClone = SynthesizedMemberSignatures.FindRecordClone(recordSymbol.BaseType, Compilation.RuntimeRecordCloneMethodName);
             // Keep one virtual slot across the hierarchy without requiring runtime
             // support for covariant return metadata. Callers cast back to their
             // static receiver type after virtual cloning.
@@ -4661,6 +4660,8 @@ public partial class SemanticModel
             while (cloneReturnType.BaseType is { } baseRecord &&
                 baseRecord.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true })
                 cloneReturnType = baseRecord;
+            if (SynthesizedMemberSignatures.FindRecordClone(cloneReturnType.BaseType, Compilation.RuntimeRecordCloneMethodName)?.ReturnType is NamedTypeSymbol importedSlotType)
+                cloneReturnType = importedSlotType;
             var hasRecordBase = !ReferenceEquals(cloneReturnType, recordSymbol);
             var clone = new SourceMethodSymbol(
                 cloneName,
