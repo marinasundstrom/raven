@@ -39,6 +39,8 @@ public partial class Compilation : SpecialTypeLookupServices
 
     internal NamedTypeSymbol LookupSpecialType(SpecialTypeLookupServices services, SpecialType specialType)
     {
+        if (specialType == SpecialType.Never)
+            return NeverType;
         if (specialType == SpecialType.System_Unit)
             return services.UnitTypeSymbol;
 

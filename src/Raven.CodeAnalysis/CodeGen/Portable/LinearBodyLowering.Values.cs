@@ -157,6 +157,11 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
             case BoundParenthesizedExpression parenthesized:
                 return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary);
+            case BoundConversionExpression conversion when conversion.Expression.Type.IsNever() &&
+                conversion.Expression.Type.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } absurd:
+                if (!LowerValue(conversion.Expression)) return false;
+                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(conversion.Type)));
+                return true;
             case BoundConversionExpression conversion:
                 return operands.Convert(ref this, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary);
             case BoundBinaryExpression binary:

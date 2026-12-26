@@ -7304,6 +7304,14 @@ internal partial class ExpressionGenerator : Generator
     {
         EmitInvocationExpressionBase(invocationExpression, receiverAlreadyLoaded);
 
+        if (invocationExpression.Type.IsNever())
+        {
+            // The CLR does not enforce DoesNotReturn. A foreign implementation
+            // that returns must never resume Raven code expecting a value.
+            EmitUnexpectedNeverReturn();
+            return;
+        }
+
         if (InvocationReturnsGenericUnitValue(invocationExpression))
         {
             if (!_preserveResult)

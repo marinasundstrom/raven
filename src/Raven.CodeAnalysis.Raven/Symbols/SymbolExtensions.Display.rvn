@@ -452,6 +452,9 @@ public static partial class SymbolExtensions {
     }
 
     private static func FormatType(typeSymbol: TypeSymbol, format: SymbolDisplayFormat) -> string {
+        if typeSymbol.IsNever() {
+            return "!"
+        }
         var current_typeSymbol = typeSymbol
         if (current_typeSymbol is FunctionReturnTypeSymbol projection) {
             return "ReturnType<" + FormatType(projection.FunctionType, format) + ">"

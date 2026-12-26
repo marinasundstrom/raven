@@ -119,6 +119,7 @@ public partial class SemanticModel
                 SyntaxKind.NUIntKeyword => SpecialType.System_UIntPtr,
                 SyntaxKind.StringKeyword => SpecialType.System_String,
                 SyntaxKind.UIntKeyword => SpecialType.System_UInt32,
+                SyntaxKind.ExclamationToken => SpecialType.Never,
                 SyntaxKind.UnitKeyword => SpecialType.System_Unit,
                 _ => SpecialType.None
             },

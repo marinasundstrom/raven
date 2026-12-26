@@ -43,7 +43,7 @@ internal static class BoundNodeFacts {
     }
 
     internal static func IsTerminalRuntimeFault(method: MethodSymbol) -> bool =>
-        method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } || Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method)
+        method.ReturnType.IsNever() || method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } || Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method)
 
     internal static func IsAbruptStatement(statement: BoundStatement) -> bool {
         return statement match {

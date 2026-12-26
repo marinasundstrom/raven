@@ -573,6 +573,7 @@ internal open class NameSyntaxParser : SyntaxParser {
             or SyntaxKind.NIntKeyword
             or SyntaxKind.NUIntKeyword
             or SyntaxKind.ObjectKeyword
+            or SyntaxKind.ExclamationToken
             or SyntaxKind.UnitKeyword
     }
 }

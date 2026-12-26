@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile Never across the compiler port (2026-12-26)
+
+Integrated main's uninhabited type through the port's shared predefined type
+lookup, conversion classifier and portable lowering. A new pair of .NET tests
+checks the direct and nested type syntax before and after diagnostics. Both
+semantic queries identify the same Raven.Core marker.
+
+Rebuilt Raven.Core with the updated .NET 11 compiler. The C# and verified
+hybrid runs matched 294 focused tests and 7,523 parity tests, followed by
+all nine Never cases including the two new queries. The hybrid runs the
+Raven available-type lookup, symbol and operation queries. All 12 changed
+Raven files parsed, but the hybrid does not replace every modified subsystem.
+The .NET 10 neoCLR backend built. Native execution and the known native core
+string range-indexing failures were not rechecked in this slice.
+
 ## Port public operation queries and operation creation (2026-12-26)
 
 The public GetOperation entry point now validates the tree and cancellation

@@ -975,6 +975,8 @@ public static partial class SymbolExtensions
 
     private static string FormatType(TypeSymbol typeSymbol, SymbolDisplayFormat format)
     {
+        if (typeSymbol.IsNever())
+            return "!";
         if (typeSymbol is FunctionReturnTypeSymbol projection)
             return "ReturnType<" + FormatType(projection.FunctionType, format) + ">";
         if (typeSymbol is AliasSymbol { Kind: SymbolKind.Type } alias &&

@@ -25562,3 +25562,18 @@ The native metadata and runtime use existing type initialization, array,
 boxing and call instructions. This feature requires matching System.Runtime
 and the native emitter. It adds no conversion on the .NET target. Raw segments exclude the delimiters and hole source. Multiline raw segments
 retain indentation and original line endings, including whitespace trimmed from decoded text.
+
+### Never in method and generic signatures
+
+The native image carries `System.Never` from System.Runtime in both positions.
+The marker has a private constructor. A native conversion from an impossible
+value to a required type can call `Never.Absurd<T>`, which terminates if reached.
+The .NET projection emits a direct method return as `[DoesNotReturn] void` and
+uses `Raven.Never` in generic arguments. Both targets retain their existing
+terminal mechanisms.
+
+The published bootstrap compiler compiled the Never sample for .NET and native
+execution against the main-built class library. A full System.Runtime source
+rebuild still reports six RAV0021 errors for string range indexing in Guid,
+FileSystemWatcher, StreamReader and SyncStreamReader. The preceding bootstrap
+revision e52fca300 reports the same six diagnostics.

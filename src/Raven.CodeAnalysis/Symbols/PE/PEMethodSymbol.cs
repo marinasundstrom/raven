@@ -91,7 +91,11 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(methodInfo.ReturnParameter)
                         ?? _reflectionTypeLoader.ErrorTypeSymbol;
-                    if (_returnType.SpecialType == SpecialType.System_Void)
+                    if (methodInfo.ReturnType.FullName == "System.Void" &&
+                        methodInfo.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute") &&
+                        _reflectionTypeLoader.GetSpecialType(SpecialType.Never) is { Name: "Never", ContainingAssembly.Name: "Raven.Core" } never)
+                        _returnType = never;
+                    else if (_returnType.SpecialType == SpecialType.System_Void)
                         _returnType = _reflectionTypeLoader.GetSpecialType(SpecialType.System_Unit);
                 }
                 else if (MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)

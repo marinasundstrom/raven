@@ -913,6 +913,7 @@ BuiltinType              ::= 'bool'
                            | 'string'
                            | 'object'
                            | 'unit'
+                           | '!'
                            | '(' ')' ;
 
 GenericType              ::= QualifiedName '<' TypeList '>' ;
