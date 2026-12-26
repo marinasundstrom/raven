@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restricted vector operations, including from-end indexing and slicing, to
+  actual vectors. Invalid indexing in a return expression no longer reports
+  an additional conversion error for the receiver.
+
 - Added `ArrayTypeSymbol.IsSZArray`. .NET reflection import now distinguishes
   vectors from other rank-one arrays and preserves array rank when applying
   nullable element annotations.

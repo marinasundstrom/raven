@@ -99,8 +99,8 @@ internal readonly struct LinearConversions(private val types: LinearBodyTypes, p
         }
 
         if conversion.IsIdentity || conversion.Exists &&
-            source is ArrayTypeSymbol { Rank: 1, FixedLength: not null } sized &&
-            destination is ArrayTypeSymbol { Rank: 1, FixedLength: null } vector &&
+            source is ArrayTypeSymbol { IsSZArray: true, FixedLength: not null } sized &&
+            destination is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } vector &&
             SymbolEqualityComparer.Default.Equals(sized.ElementType, vector.ElementType) {
             return Kind.Identity
         }

@@ -18,7 +18,7 @@ internal interface PortableLoopLoweringServices
 internal readonly struct PortableLoopLowering(PortableLoopLoweringServices services, BinaryOperatorServices operators)
 {
     internal static bool SupportsArray(BoundForStatement node) =>
-        node.Iteration is { Kind: ForIterationKind.Array, ArrayType: { Rank: 1 } array } &&
+        node.Iteration is { Kind: ForIterationKind.Array, ArrayType: { IsSZArray: true } array } &&
         node.Local is { } local && SymbolEqualityComparer.Default.Equals(local.Type, array.ElementType);
 
     internal static bool SupportsRange(BoundForStatement node) =>

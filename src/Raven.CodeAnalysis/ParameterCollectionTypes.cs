@@ -8,7 +8,7 @@ internal static class ParameterCollectionTypes
     {
         var paramsType = paramsTypeInput.GetNonNullableType();
 
-        if (paramsType is ArrayTypeSymbol { Rank: 1 } arrayType)
+        if (paramsType is ArrayTypeSymbol { IsSZArray: true } arrayType)
         {
             elementType = arrayType.ElementType;
             return true;

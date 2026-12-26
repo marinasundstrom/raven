@@ -87,8 +87,8 @@ internal readonly struct LinearConversions(LinearBodyTypes types, LinearBodyMemb
             return Kind.PointerCast;
 
         if (conversion.IsIdentity || conversion.Exists &&
-            source is ArrayTypeSymbol { Rank: 1, FixedLength: not null } sized &&
-            destination is ArrayTypeSymbol { Rank: 1, FixedLength: null } vector &&
+            source is ArrayTypeSymbol { IsSZArray: true, FixedLength: not null } sized &&
+            destination is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } vector &&
             SymbolEqualityComparer.Default.Equals(sized.ElementType, vector.ElementType))
             return Kind.Identity;
         if (conversion.IsNumeric && LinearNumeric.IsNumeric(source.SpecialType) && LinearNumeric.IsNumeric(destination.SpecialType))

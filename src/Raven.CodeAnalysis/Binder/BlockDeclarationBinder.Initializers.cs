@@ -113,7 +113,8 @@ internal abstract partial class BlockDeclarationBinder
     };
 
     protected static bool ShouldAttemptConversion(BoundExpression expression) =>
-        expression is BoundMethodGroupExpression || expression.Type is { } type && !type.ContainsErrorType();
+        expression is BoundMethodGroupExpression ||
+        expression is not BoundErrorExpression && expression.Type is { } type && !type.ContainsErrorType();
 
     private static BoundAddressOfExpression? GetAddressOperand(BoundExpression expression)
     {

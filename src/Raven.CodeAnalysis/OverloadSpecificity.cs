@@ -398,7 +398,7 @@ internal static class OverloadSpecificity
             return false;
 
         var isSupportedSource =
-            source is ArrayTypeSymbol { Rank: 1 } ||
+            source is ArrayTypeSymbol { IsSZArray: true } ||
             TypeInferenceMatcher.TryGetSpanTypeInfo(source, out _, out _) ||
             destinationIsReadOnly && source.SpecialType == SpecialType.System_String;
 

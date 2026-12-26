@@ -103,7 +103,7 @@ internal static class TypeInferenceMatcher {
         }
         return true
         func TryGetSpanInferenceElementType(type: TypeSymbol, allowReadOnlySpan: bool, [NotNullWhen(true)] out elementType: TypeSymbol?) -> bool {
-            if type is ArrayTypeSymbol { Rank: 1 } array {
+            if type is ArrayTypeSymbol { IsSZArray: true } array {
                 elementType = array.ElementType
                 return true
             }

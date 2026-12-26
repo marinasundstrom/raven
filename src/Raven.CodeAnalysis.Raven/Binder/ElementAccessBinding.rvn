@@ -57,7 +57,7 @@ internal static class ElementAccessBinding {
         if let array: ArrayTypeSymbol = type {
             if values.Length == 1 && IndexMetadataName(values[0].Type) == "System.Range" {
                 let rangeSyntax = arguments[0].Expression
-                if array.Rank != 1 {
+                if !array.IsSZArray {
                     return Invalid(diagnostics, array, rangeSyntax)
                 }
                 let expected = services.RangeType
@@ -101,7 +101,7 @@ internal static class ElementAccessBinding {
         }
 
         // A single range read has already been dispatched to the target's slice implementation.
-        if rank == 1 && !write {
+        if array.IsSZArray && !write {
             return null
         }
         for value in values {
@@ -113,7 +113,7 @@ internal static class ElementAccessBinding {
                 DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, syntax.GetLocation())
                 return BoundErrorExpression(array, null, BoundExpressionReason.NotFound)
             }
-            if rank != 1 && (value is BoundIndexExpression || metadataName == "System.Index") {
+            if !array.IsSZArray && (value is BoundIndexExpression || metadataName == "System.Index") {
                 return Invalid(diagnostics, array, syntax)
             }
         }

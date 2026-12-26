@@ -77,7 +77,7 @@ internal static class CollectionExpressionBinding
         if (dictionary)
             return type is NamedTypeSymbol keyed && DictionaryExpressionBinding.IsCandidate(keyed);
         if (type is ArrayTypeSymbol array)
-            return array.Rank == 1;
+            return array.IsSZArray;
         return type is NamedTypeSymbol named && (services.HasBuilder(named) ||
             FindItem(named) is not null && HasConstructor(named) || services.AcceptsArray(named));
     }
@@ -159,7 +159,7 @@ internal static class CollectionExpressionBinding
 
         if (target is ArrayTypeSymbol arrayType)
         {
-            if (arrayType.Rank != 1)
+            if (!arrayType.IsSZArray)
                 return services.InvalidCollection(syntax, arrayType);
 
             var length = hasSpread ? services.KnownLength(expressions, syntax) : expressions.Count;

@@ -28,7 +28,7 @@ internal static class PEParameterConversions {
 
     static func TryGetSpecialTypeMetadataName(type: TypeSymbol, out metadataName: string) -> bool {
         if let array: ArrayTypeSymbol = type {
-            if array.Rank == 1 && TryGetSpecialTypeMetadataName(array.ElementType.GetNonNullableType(), out let elementMetadataName) {
+            if array.IsSZArray && TryGetSpecialTypeMetadataName(array.ElementType.GetNonNullableType(), out let elementMetadataName) {
                 metadataName = elementMetadataName + "[]"
                 return true
             }

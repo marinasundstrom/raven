@@ -141,11 +141,11 @@ Array element types retain their generic arguments and nullability. Raven also
 uses CLR multidimensional array shapes such as `T[,]` where that syntax is
 accepted. Reading an element, assigning to it, and updating it with a compound
 assignment all require one index per dimension. For example, use `row[i]`
-for `int[]` and `matrix[i, j]` for `int[,]`. Only one-dimensional arrays
-accept from-end indices such as `^1` or stored `System.Index` values.
-A single range on a
-one-dimensional array selects a [slice](operators.md) and cannot be an
-assignment target.
+for `int[]` and `matrix[i, j]` for `int[,]`. Only vectors (`T[]`) accept
+from-end indices such as `^1` or stored `System.Index` values. A single range
+on a vector selects a [slice](operators.md) and cannot be an assignment target.
+On .NET, imported rank-one arrays displayed as `T[*]` can have a nonzero
+lower bound and require an ordinary integer index.
 
 A fixed-length `T[N]` implicitly converts to `T[]`. The reverse conversion is
 not implicit. `T[N]` converts to another fixed-length `T[M]` only when `N` and

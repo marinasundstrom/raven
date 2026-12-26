@@ -56,7 +56,7 @@ internal static class ElementAccessBinding
             if (values.Length == 1 && IndexMetadataName(values[0].Type) == "System.Range")
             {
                 var rangeSyntax = arguments[0].Expression;
-                if (array.Rank != 1)
+                if (!array.IsSZArray)
                     return Invalid(diagnostics, array, rangeSyntax);
                 var expected = services.RangeType;
                 var range = services.ConvertRange(values[0], expected, rangeSyntax);
@@ -92,7 +92,7 @@ internal static class ElementAccessBinding
             return Invalid(diagnostics, array, syntax);
 
         // A single range read has already been dispatched to the target's slice implementation.
-        if (rank == 1 && !write)
+        if (array.IsSZArray && !write)
             return null;
         foreach (var value in values)
         {
@@ -104,7 +104,7 @@ internal static class ElementAccessBinding
                 diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(syntax.GetLocation());
                 return new BoundErrorExpression(array, null, BoundExpressionReason.NotFound);
             }
-            if (rank != 1 && (value is BoundIndexExpression || metadataName == "System.Index"))
+            if (!array.IsSZArray && (value is BoundIndexExpression || metadataName == "System.Index"))
                 return Invalid(diagnostics, array, syntax);
         }
         return null;

@@ -150,7 +150,7 @@ internal static partial class EntryPointSignature
         if (parameter.RefKind != RefKind.None)
             return false;
 
-        if (parameter.Type is not ArrayTypeSymbol { Rank: 1 } arrayType)
+        if (parameter.Type is not ArrayTypeSymbol { IsSZArray: true } arrayType)
             return false;
 
         var stringType = services.GetSpecialType(SpecialType.System_String);

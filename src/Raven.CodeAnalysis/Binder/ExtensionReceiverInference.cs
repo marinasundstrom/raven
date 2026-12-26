@@ -30,7 +30,7 @@ internal readonly struct ExtensionReceiverInference(TypeInferenceServices compil
 
             if (argument is ArrayTypeSymbol array)
             {
-                if (array.Rank == 1 && IsArrayCollection(named))
+                if (array.IsSZArray && IsArrayCollection(named))
                 {
                     var arguments = Arguments(named);
                     if (arguments.Length == 1 && TryUnify(arguments[0], array.ElementType, substitutions))
@@ -45,7 +45,8 @@ internal readonly struct ExtensionReceiverInference(TypeInferenceServices compil
         }
 
         if (parameter is ArrayTypeSymbol expected && argument is ArrayTypeSymbol supplied)
-            return expected.Rank == supplied.Rank && TryUnify(expected.ElementType, supplied.ElementType, substitutions);
+            return expected.Rank == supplied.Rank && expected.IsSZArray == supplied.IsSZArray &&
+                TryUnify(expected.ElementType, supplied.ElementType, substitutions);
 
         if (parameter.TryGetNullableUnderlyingType(out var element) && !ReferenceEquals(element, parameter))
         {

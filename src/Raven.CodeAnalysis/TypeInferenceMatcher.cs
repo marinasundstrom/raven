@@ -156,7 +156,7 @@ internal static class TypeInferenceMatcher
             bool allowReadOnlySpan,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? elementType)
         {
-            if (type is ArrayTypeSymbol { Rank: 1 } array)
+            if (type is ArrayTypeSymbol { IsSZArray: true } array)
             {
                 elementType = array.ElementType;
                 return true;

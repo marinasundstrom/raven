@@ -5,7 +5,7 @@ import System.Diagnostics.CodeAnalysis.*
 internal static class ParameterCollectionTypes {
     internal static func TryGetElementType(paramsTypeInput: TypeSymbol, [NotNullWhen(true)] out elementType: TypeSymbol?) -> bool {
         let paramsType = paramsTypeInput.GetNonNullableType()
-        if let ArrayTypeSymbol { Rank: 1 } arrayType = paramsType {
+        if let ArrayTypeSymbol { IsSZArray: true } arrayType = paramsType {
             elementType = arrayType.ElementType
             return true
         }

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Restrict vector operations to CLI vectors (2026-12-27)
+
+Binding and portable lowering now distinguish vectors from other rank-one
+arrays for index and range shortcuts, collection targets, span conversions,
+parameter arrays and inference. Both sources skip conversion of a bound
+error. Four shared cases check a single RAV0021 for imported int[*] fields.
+
+The initial focused .NET 11 baseline passed 209 tests. The C# host and the
+hybrid host with eight IL-verified Raven components matched all 213 focused
+cases and all 7,579 shared cases by name. Native neoCLR was not executed.
+A valid integer access also exposed a separate CLI writer issue.
+
 ## Preserve CLI array shape through reflection import (2026-12-27)
 
 The public Compilation.GetType reproduction collapsed int[*] to int[] and

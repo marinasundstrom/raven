@@ -118,7 +118,7 @@ Ordinary boundaries use `Index.FromStart`; `^` boundaries use
 `Index.FromEnd`. Omitting a boundary produces the corresponding
 `Range.StartAt`, `Range.EndAt`, or `Range.All` shape.
 
-A one-dimensional array accepts one range argument:
+A vector (`T[]`) accepts one range argument:
 
 ```raven
 let middle = values[2..5]

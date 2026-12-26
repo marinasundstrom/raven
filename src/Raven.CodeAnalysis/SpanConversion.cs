@@ -27,7 +27,7 @@ internal static class SpanConversion
 
     private static TypeSymbol? SourceElement(TypeSymbol type) => type switch
     {
-        ArrayTypeSymbol { Rank: 1 } array => array.ElementType,
+        ArrayTypeSymbol { IsSZArray: true } array => array.ElementType,
         NamedTypeSymbol span => Element(span),
         _ => null
     };

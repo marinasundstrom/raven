@@ -105,7 +105,7 @@ internal record CallableSignature(
             value = EmissionType(Nominal: named)
             return true
         }
-        if mappedType is ArrayTypeSymbol { Rank: 1, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1) {
+        if mappedType is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1) {
             value = EmissionType(Array: array)
             return true
         }
@@ -148,7 +148,7 @@ internal record CallableSignature(
 
     internal static func IsExternalReference(type: NamedTypeSymbol, allowNested: bool = false, allowInternal: bool = false) -> bool => type.OriginalDefinition?.DeclaringSyntaxReferences.IsEmpty == true && type.TypeKind is TypeKind.Class or TypeKind.Interface && type.IsReferenceType && !type.IsStatic && (type.ContainingType is null || allowNested) && (type.DeclaredAccessibility == Accessibility.Public || allowInternal && type.DeclaredAccessibility == Accessibility.Internal)
 
-    internal static func AllowsParameterArray(method: MethodSymbol, parameter: ParameterSymbol, capabilities: EmissionCapabilities?) -> bool => !parameter.IsVarParams || capabilities?.AllowsParameterArrays == true && parameter.RefKind == RefKind.None && parameter.Type is ArrayTypeSymbol { Rank: 1, FixedLength: null } && SymbolEqualityComparer.Default.Equals(parameter, method.Parameters.LastOrDefault())
+    internal static func AllowsParameterArray(method: MethodSymbol, parameter: ParameterSymbol, capabilities: EmissionCapabilities?) -> bool => !parameter.IsVarParams || capabilities?.AllowsParameterArrays == true && parameter.RefKind == RefKind.None && parameter.Type is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } && SymbolEqualityComparer.Default.Equals(parameter, method.Parameters.LastOrDefault())
 
     internal static func TryCreate(method: MethodSymbol, [NotNullWhen(true)] out signature: CallableSignature?, capabilities: EmissionCapabilities? = null) -> bool {
         signature = null

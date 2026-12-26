@@ -100,7 +100,7 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             var indexer: MethodSymbol? = null
             let intType = emitter.PatternType(SpecialType.System_Int32)
             builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
-            let elementType: TypeSymbol = if input.GetNonNullableType() is ArrayTypeSymbol { Rank: 1 } vector {
+            let elementType: TypeSymbol = if input.GetNonNullableType() is ArrayTypeSymbol { IsSZArray: true } vector {
                 builder.Emit(LinearInstructionKind.ArrayLength, syntax)
                 vector.ElementType
             } else if contract is {} sequenceContract {
@@ -232,7 +232,7 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             return Lower<T>(ref emitter, narrowing.DeclaredType, narrowed.Right, fail, syntax)
         }
         if pattern is BoundPositionalPattern { IsSequence: true } &&
-            input.GetNonNullableType() is ArrayTypeSymbol { Rank: 1 } && types.Capabilities?.AllowsArrays == true {
+            input.GetNonNullableType() is ArrayTypeSymbol { IsSZArray: true } && types.Capabilities?.AllowsArrays == true {
             return CollectionPattern<T>(ref emitter, input, pattern, null, fail, syntax)
         }
         if input.GetNonNullableType() is NamedTypeSymbol collectionType &&

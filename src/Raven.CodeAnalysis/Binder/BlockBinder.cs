@@ -5204,7 +5204,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
     private static bool IsByteArrayType(TypeSymbol? type)
     {
-        return type is ArrayTypeSymbol { Rank: 1 } arrayType &&
+        return type is ArrayTypeSymbol { IsSZArray: true } arrayType &&
                arrayType.ElementType.UnwrapLiteralType().SpecialType == SpecialType.System_Byte;
     }
 
@@ -8250,7 +8250,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     {
         parameterType = parameterType.GetNonNullableType();
 
-        if (parameterType is ArrayTypeSymbol { Rank: 1 } arrayType)
+        if (parameterType is ArrayTypeSymbol { IsSZArray: true } arrayType)
         {
             elementType = arrayType.ElementType;
             return true;

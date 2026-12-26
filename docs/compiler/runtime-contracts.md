@@ -4626,7 +4626,11 @@ This is metadata display syntax and does not add a Raven source form.
 
 Vector status participates in equality, hashing, metadata identity and
 array conversions. Only vectors carry a fixed length or receive vector
-collection interfaces. Element substitution, including nullable element
+collection interfaces. Binding and portable lowering use `IsSZArray` for
+index and range shortcuts, span conversions, parameter arrays and collection
+literal targets. An invalid index produces RAV0021. Conversion checks skip
+bound errors so the receiver type does not cause a second diagnostic.
+Element substitution, including nullable element
 projection, preserves the original array shape. Native neoCLR vector metadata
 continues to describe vectors.
 

@@ -24,7 +24,7 @@ internal abstract partial class CliRuntimeContract
             if (!candidate.IsStatic || !candidate.IsGenericMethod || candidate.TypeParameters.Length != 1 || candidate.Parameters.Length != 2)
                 continue;
 
-            if (candidate.Parameters[0].Type is not ArrayTypeSymbol parameterArray || parameterArray.Rank != 1)
+            if (candidate.Parameters[0].Type is not ArrayTypeSymbol parameterArray || !parameterArray.IsSZArray)
                 continue;
 
             if (!SymbolEqualityComparer.Default.Equals(candidate.Parameters[1].Type, rangeType))

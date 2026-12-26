@@ -80,7 +80,7 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             TypeSymbol elementType;
             var intType = emitter.PatternType(SpecialType.System_Int32);
             builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver);
-            if (input.GetNonNullableType() is ArrayTypeSymbol { Rank: 1 } vector)
+            if (input.GetNonNullableType() is ArrayTypeSymbol { IsSZArray: true } vector)
             {
                 elementType = vector.ElementType;
                 builder.Emit(LinearInstructionKind.ArrayLength, syntax);
@@ -213,7 +213,7 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             return Lower(ref emitter, narrowing.DeclaredType, shape, fail, syntax);
         }
         if (pattern is BoundPositionalPattern { IsSequence: true } &&
-            input.GetNonNullableType() is ArrayTypeSymbol { Rank: 1 } && types.Capabilities?.AllowsArrays == true)
+            input.GetNonNullableType() is ArrayTypeSymbol { IsSZArray: true } && types.Capabilities?.AllowsArrays == true)
             return CollectionPattern(ref emitter, input, pattern, null, fail, syntax);
         if (input.GetNonNullableType() is NamedTypeSymbol collectionType &&
             pattern is BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true } &&

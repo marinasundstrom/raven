@@ -26,7 +26,7 @@ internal static class PEParameterConversions
 
     public static bool TryGetSpecialTypeMetadataName(TypeSymbol type, out string metadataName)
     {
-        if (type is ArrayTypeSymbol { Rank: 1, ElementType: { } elementType } &&
+        if (type is ArrayTypeSymbol { IsSZArray: true, ElementType: { } elementType } &&
             TryGetSpecialTypeMetadataName(elementType.GetNonNullableType(), out var elementMetadataName))
         {
             metadataName = elementMetadataName + "[]";

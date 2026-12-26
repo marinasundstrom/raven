@@ -309,7 +309,7 @@ internal static class OverloadSpecificity {
         if !TypeInferenceMatcher.TryGetSpanTypeInfo(destination, out _, out let destinationIsReadOnly) {
             return false
         }
-        let isSupportedSource = source is ArrayTypeSymbol { Rank: 1 } || TypeInferenceMatcher.TryGetSpanTypeInfo(source, out _, out _) || destinationIsReadOnly && source.SpecialType == SpecialType.System_String
+        let isSupportedSource = source is ArrayTypeSymbol { IsSZArray: true } || TypeInferenceMatcher.TryGetSpanTypeInfo(source, out _, out _) || destinationIsReadOnly && source.SpecialType == SpecialType.System_String
         return isSupportedSource && IsImplicitConversion(compilation, source, destination)
     }
 

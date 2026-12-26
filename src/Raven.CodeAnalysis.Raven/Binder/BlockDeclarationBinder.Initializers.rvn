@@ -123,7 +123,8 @@ internal abstract partial class BlockDeclarationBinder {
     }
 
     protected static func ShouldAttemptConversion(expression: BoundExpression) -> bool =>
-        expression is BoundMethodGroupExpression || (expression.Type is TypeSymbol type && !type.ContainsErrorType())
+        expression is BoundMethodGroupExpression ||
+        expression is not BoundErrorExpression && (expression.Type is TypeSymbol type && !type.ContainsErrorType())
 
     private static func GetAddressOperand(expression: BoundExpression) -> BoundAddressOfExpression? {
         var current = expression

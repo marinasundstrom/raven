@@ -91,7 +91,7 @@ internal static class CollectionExpressionBinding {
             return type is NamedTypeSymbol keyed && DictionaryExpressionBinding.IsCandidate(keyed)
         }
         if let array: ArrayTypeSymbol = type {
-            return array.Rank == 1
+            return array.IsSZArray
         }
         let named: NamedTypeSymbol = type else {
             return false
@@ -184,7 +184,7 @@ internal static class CollectionExpressionBinding {
         }
 
         if let arrayType: ArrayTypeSymbol = target {
-            if arrayType.Rank != 1 {
+            if !arrayType.IsSZArray {
                 return services.InvalidCollection(syntax, arrayType)
             }
 

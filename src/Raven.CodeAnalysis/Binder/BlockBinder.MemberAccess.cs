@@ -826,7 +826,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         {
             parameterType = parameterType.GetNonNullableType();
 
-            if (parameterType is ArrayTypeSymbol { Rank: 1 } arrayType)
+            if (parameterType is ArrayTypeSymbol { IsSZArray: true } arrayType)
             {
                 elementType = arrayType.ElementType;
                 return true;
@@ -1607,7 +1607,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, receiver, pipeReceiverType);
             var plainType = type.GetNonNullableType();
 
-            if (plainType is ArrayTypeSymbol { Rank: 1 })
+            if (plainType is ArrayTypeSymbol { IsSZArray: true })
                 return plainType;
 
             if (plainType is NamedTypeSymbol namedType &&

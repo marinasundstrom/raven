@@ -38,7 +38,7 @@ internal static class SpanConversion {
 
     private static func SourceElement(type: TypeSymbol) -> TypeSymbol? {
         return match type {
-            ArrayTypeSymbol { Rank: 1 } array => array.ElementType
+            ArrayTypeSymbol { IsSZArray: true } array => array.ElementType
             NamedTypeSymbol span => Element(span)
             _ => null
         }

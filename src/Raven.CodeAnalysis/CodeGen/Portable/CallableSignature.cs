@@ -62,7 +62,7 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
         { value = new(Nominal: contract); return true; }
         if (mappedType is NamedTypeSymbol named && SourceTypePlan.TryCreate(named, out var plan, capabilities) && !plan!.IsStatic)
         { value = new(Nominal: named); return true; }
-        if (mappedType is ArrayTypeSymbol { Rank: 1, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1))
+        if (mappedType is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1))
         { value = new(Array: array); return true; }
         return false;
     }
@@ -115,7 +115,7 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
 
     internal static bool AllowsParameterArray(MethodSymbol method, ParameterSymbol parameter, EmissionCapabilities? capabilities) =>
         !parameter.IsVarParams || capabilities?.AllowsParameterArrays == true && parameter.RefKind == RefKind.None &&
-        parameter.Type is ArrayTypeSymbol { Rank: 1, FixedLength: null } &&
+        parameter.Type is ArrayTypeSymbol { IsSZArray: true, FixedLength: null } &&
         SymbolEqualityComparer.Default.Equals(parameter, method.Parameters.LastOrDefault());
 
     internal static bool TryCreate(MethodSymbol method, [NotNullWhen(true)] out CallableSignature? signature, EmissionCapabilities? capabilities = null)
