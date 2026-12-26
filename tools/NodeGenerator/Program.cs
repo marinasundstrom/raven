@@ -199,6 +199,7 @@ static async Task<string> GetHashAsync(
                         "Default",
                         new XAttribute("Slot", @default.Slot),
                         @default.Token is null ? null : new XAttribute("Token", @default.Token),
+                        @default.EmptyList ? new XAttribute("EmptyList", true) : null,
                         @default.Null ? new XAttribute("Null", @default.Null) : null));
             }
 
