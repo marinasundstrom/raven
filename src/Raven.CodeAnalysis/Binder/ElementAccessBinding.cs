@@ -76,8 +76,6 @@ internal static class ElementAccessBinding
             var members = services.RuntimeSlice(type, rangeType);
             if (members is not null)
                 return Slice(services, receiver, type, values[0], rangeType, syntax, members);
-            if (type.SpecialType == SpecialType.System_String)
-                return Invalid(diagnostics, type, syntax);
         }
 
         var result = services.ReadIndexer(receiver, values, arguments, syntax);

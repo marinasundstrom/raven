@@ -25572,8 +25572,20 @@ The .NET projection emits a direct method return as `[DoesNotReturn] void` and
 uses `Raven.Never` in generic arguments. Both targets retain their existing
 terminal mechanisms.
 
-The published bootstrap compiler compiled the Never sample for .NET and native
-execution against the main-built class library. A full System.Runtime source
-rebuild still reports six RAV0021 errors for string range indexing in Guid,
-FileSystemWatcher, StreamReader and SyncStreamReader. The preceding bootstrap
-revision e52fca300 reports the same six diagnostics.
+The bootstrap binder resolves a declared string
+range indexer when the runtime contract supplies no string slicing helper.
+The .NET projection continues to use its slicing helper. This clears the six
+RAV0021 errors in Guid, FileSystemWatcher, StreamReader and SyncStreamReader.
+
+The bootstrap compiler rebuilt all 312 System.Runtime sources at neoCLR
+`13f2c3bf8`. Native emission accepts the clone override on nested cases of
+closed record families. For ordinary reference collection literals, it calls
+the parameterless constructor once and the bound addition method once per
+element in source order. The Hebrew calendar formatter exercises the latter
+path for both integers and strings.
+
+Against this rebuilt image, the unchanged Never sample printed `42` on the
+interpreter and JIT. A grapheme-range consumer also checked bounded, open-start
+and open-end slicing of `"a😀z"` on both engines. An independent record-copy
+fixture preserved the case and payload on the interpreter. JIT execution of
+that fixture still encounters the reference-constructor base-initializer check.

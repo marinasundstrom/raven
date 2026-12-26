@@ -73,6 +73,36 @@ public sealed class ElementAccessBindingTests
         Assert.Equal("RAV0131", Assert.Single(diagnostics.AsEnumerable()).Id);
     }
 
+    [Fact]
+    public void StringRangeUsesDeclaredIndexerWhenTargetSuppliesNoSliceHelper()
+    {
+        var host = new StringIndexerServices();
+        var compilation = Compilation.Create("StringIndexer", [], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var receiver = new BoundTypeExpression(text);
+        var syntax = Parse("range");
+        var diagnostics = new DiagnosticBag();
+
+        var result = ElementAccessBinding.Read(host, diagnostics, receiver, syntax.ArgumentList, syntax);
+
+        Assert.Same(receiver, result);
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Equal("range", Assert.Single(host.Names));
+    }
+
+    private sealed class StringIndexerServices : Services
+    {
+        public override RuntimeRangeSliceMembers? RuntimeSlice(TypeSymbol receiver, TypeSymbol range) => null;
+
+        public override BoundExpression ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+            SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node)
+        {
+            Assert.Same(Assert.Single(Values), Assert.Single(arguments));
+            return receiver;
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -149,7 +179,7 @@ public sealed class ElementAccessBindingTests
             return value;
         }
 
-        public BoundExpression ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+        public virtual BoundExpression ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
             SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node) => throw new InvalidOperationException();
 
         public BoundExpression ConvertRange(BoundExpression range, TypeSymbol type, ExpressionSyntax syntax)
@@ -160,7 +190,7 @@ public sealed class ElementAccessBindingTests
 
         public MethodSymbol? ArraySlice(ArrayTypeSymbol array, TypeSymbol rangeType) => SliceMethod;
 
-        public RuntimeRangeSliceMembers? RuntimeSlice(TypeSymbol receiver, TypeSymbol range)
+        public virtual RuntimeRangeSliceMembers? RuntimeSlice(TypeSymbol receiver, TypeSymbol range)
             => new(Method("Length", Item), Method("GetOffsetAndLength", Offsets), Field("Offset"), Field("Length"), SliceMethod);
 
         private FieldSymbol Field(string name)

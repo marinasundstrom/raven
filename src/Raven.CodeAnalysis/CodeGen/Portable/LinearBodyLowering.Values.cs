@@ -85,6 +85,20 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                     return Reject("span literal requires an implicit array conversion", Syntax(expression));
                 var backing = new BoundCollectionExpression(backingType, literal.Elements);
                 return LowerValue(new BoundConversionExpression(backing, view, toView));
+            case BoundCollectionExpression { Type: NamedTypeSymbol { IsReferenceType: true } collectionType, CollectionSymbol: MethodSymbol add } items
+                when collectionType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty) is { } constructor &&
+                    LinearArrays.LiteralElements(items.Elements, out _) is { } elements:
+                var saved = new SourceLocalSymbol("<collection>", collectionType, false, source, source.ContainingType,
+                    source.ContainingNamespace, [Location.None], []);
+                var collectionReceiver = new BoundLocalAccess(saved);
+                var statements = new List<BoundStatement>
+                {
+                    new BoundLocalDeclarationStatement([new BoundVariableDeclarator(saved, new BoundObjectCreationExpression(constructor, []))])
+                };
+                foreach (var element in elements)
+                    statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(add, [element], collectionReceiver)));
+                statements.Add(new BoundExpressionStatement(collectionReceiver));
+                return LowerValue(new BoundBlockExpression(statements, collectionType), atStatementBoundary: atStatementBoundary);
             case BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType } empty
                 when capabilities?.AllowsSpanLiteral(emptyType) == true:
                 return LowerValue(new BoundDefaultValueExpression(empty.Type));
