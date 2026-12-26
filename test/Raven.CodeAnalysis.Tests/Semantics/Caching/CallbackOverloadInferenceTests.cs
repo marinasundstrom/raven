@@ -5,6 +5,60 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class CallbackOverloadInferenceTests
 {
+    [Fact, Trait("Target", "Shared")]
+    public void AvailablePipe_PrefersExactArityWithoutCompletingColdDeclarations()
+    {
+        var tree = SyntaxTree.ParseText("""
+            extension IntExtras for int {
+                func Pick(amount: int, suffix: string = "") -> string => suffix
+                func Pick(amount: int) -> int => self + amount
+            }
+            func Main() -> unit { let result = 5 |> Pick(2) }
+            """);
+        var compilation = Compilation.Create("PipeArity", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        model.TryGetAvailablePipeInvocationCandidates(call, out _);
+        Assert.False(compilation.SourceDeclarationsDeclared);
+
+        compilation.EnsureSourceDeclarationsDeclared();
+        Assert.True(model.TryGetAvailablePipeInvocationCandidates(call, out var candidates));
+        Assert.Equal(2, candidates.Length);
+        Assert.Equal(SpecialType.System_Int32, candidates[0].ReturnType.SpecialType);
+        Assert.True(model.TryChooseAvailableInvocationMethodCandidate(candidates, call, out var selected));
+        Assert.Equal(candidates[0], selected);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("", SpecialType.System_Int32)]
+    [InlineData("2", SpecialType.System_Int32)]
+    [InlineData("\"text\"", SpecialType.System_String)]
+    public void AvailablePipe_ResolvesExtensionWithOptionalArgument(string argument, SpecialType expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            extension IntExtras for int {
+                func Pick(amount: int = 1) -> int => self + amount
+                func Pick(text: string) -> string => text
+            }
+            func Main() -> unit { let result = 5 |> Pick({{argument}}) }
+            """);
+        var compilation = Compilation.Create("PipeOverloads", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        // Available lookup must not trigger source declaration completion itself.
+        compilation.EnsureSourceDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var pipe = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>()
+            .Single(node => node.OperatorToken.Kind == SyntaxKind.PipeToken);
+        var call = Assert.IsType<InvocationExpressionSyntax>(pipe.Right);
+        Assert.True(model.TryGetAvailablePipeInvocationCandidates(call, out var candidates));
+        Assert.True(model.TryChooseAvailableInvocationMethodCandidate(candidates, call, out var selected));
+        Assert.Equal(expected, selected.ReturnType.SpecialType);
+        Assert.True(model.TryGetAvailableTypeInfo(pipe, out var info));
+        Assert.Equal(expected, info.Type?.SpecialType);
+        Assert.Equal(expected, model.GetTypeInfo(pipe).Type?.SpecialType);
+    }
+
     [Theory, Trait("Target", "Shared")]
     [InlineData("1", "NumberBox")]
     [InlineData("\"text\"", "TextBox")]

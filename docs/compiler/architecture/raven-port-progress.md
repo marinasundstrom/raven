@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pipe invocation candidate discovery and scoring (2026-12-26)
+
+Pipe queries now consider extension methods with omitted trailing
+optional arguments. Candidate ordering and selection share one scoring
+function and skip sorting a single candidate. Four shared cases cover
+omitted and explicit arguments, competing arities and the boundary
+between available lookup and source declaration completion.
+
+On .NET 11 the C# and hybrid runs matched by name across 568 focused
+tests and 7,499 parity tests. The Raven assembly passed IL verification.
+The host still supplies extension member lookup and generic candidate
+construction. Seven focused neoCLR cases ran on .NET. Native neoCLR
+execution remains unverified.
+
 ## Port argument and receiver type queries (2026-12-26)
 
 Both implementations recover argument types without contextual conversion

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic model lookup for piped extension calls that omit trailing
+  optional arguments. An otherwise equivalent overload that needs no
+  defaults takes precedence.
+
 - Fixed a semantic model query that reported a common return type for an
   ambiguous call when the overloads returned unrelated types with the same
   name in different namespaces.

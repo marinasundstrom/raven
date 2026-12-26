@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Optional arguments in pipe queries
+
+For a call such as `5 |> Pick()`, the piped value fills the receiver
+parameter. Available candidate lookup previously required exactly one
+parameter in this example, so it missed `Pick(amount: int = 1)` on an
+extension for `int`. Both implementations now check the remaining
+parameters for defaults. They leave expanded variadic arguments to full
+binding.
+
+Candidate ordering and selection share a score. If the argument and
+receiver matches are otherwise equivalent, a method accepting the
+supplied arguments without defaults ranks first. Lookup still avoids
+forcing compilation-wide source declaration completion. A source
+extension may therefore be unavailable until declarations are ready.
+The `AvailablePipe` cases in `CallbackOverloadInferenceTests` cover this
+boundary, explicit and omitted arguments, and competing arities.
+
 ## Return types before full overload resolution
 
 When overloads tie, the semantic model can still report a return type if

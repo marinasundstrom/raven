@@ -1,0 +1,195 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryGetAvailablePipeInvocationCandidates(invocation: InvocationExpressionSyntax,
+        out methods: ImmutableArray<MethodSymbol>) -> bool {
+        methods = ImmutableArray<MethodSymbol>.Empty
+        let pipe: InfixOperatorExpressionSyntax = invocation.Parent else {
+            return false
+        }
+        if pipe.OperatorToken.Kind != SyntaxKind.PipeToken || !IsSameSyntaxNode(pipe.Right, invocation) {
+            return false
+        }
+
+        let name: string? = invocation.Expression match {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax member } => member.Identifier.ValueText
+            _ => null
+        }
+        if string.IsNullOrWhiteSpace(name) || !TryGetAvailableTypeInfo(pipe.Left, out let info) {
+            return false
+        }
+
+        let receiver: TypeSymbol = info.Type ?? info.ConvertedType else {
+            return false
+        }
+        if receiver.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+        let extensions = LookupApplicableExtensionMembers(receiver, invocation, name,
+            kinds: ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.StaticMethods)
+        let supplied = invocation.ArgumentList.Arguments.Count + 1
+        let candidates = List<(Method: MethodSymbol, Score: int)>()
+        for method in extensions.InstanceMethods.Concat(extensions.StaticMethods) {
+            if !string.Equals(method.Name, name, StringComparison.Ordinal) || !AcceptsPipeArgumentCount(method, supplied) {
+                continue
+            }
+
+            let candidate = ConstructAvailableExtensionCandidate(method, receiver, invocation)
+            let score = ScoreAvailablePipeCandidate(candidate, invocation, receiver)
+            if score >= 0 {
+                candidates.Add((candidate, score))
+            }
+        }
+
+        if candidates.Count == 0 {
+            return false
+        }
+
+        if candidates.Count == 1 {
+            methods = ImmutableArray.Create<MethodSymbol>(candidates[0].Method)
+        } else {
+            methods = candidates.OrderByDescending(func(candidate) => candidate.Score)
+                .Select(func(candidate) => candidate.Method)
+                .ToImmutableArray()
+        }
+        return true
+    }
+
+    private static func AcceptsPipeArgumentCount(method: MethodSymbol, supplied: int) -> bool {
+        if !TryGetFastParameterCount(method, out let count) || count < supplied {
+            return false
+        }
+
+        // Only the unsupplied suffix can use defaults. Leave expanded params to binding.
+        return count == supplied ||
+            TryGetFastRequiredParameterCount(method, supplied, out let required, out let hasParams) &&
+            required == 0 && !hasParams
+    }
+
+    private func TryChooseAvailablePipeInvocationMethodCandidate(methods: IEnumerable<MethodSymbol>,
+        invocation: InvocationExpressionSyntax) -> MethodSymbol? {
+        let pipe: InfixOperatorExpressionSyntax = invocation.Parent else {
+            return null
+        }
+        if pipe.OperatorToken.Kind != SyntaxKind.PipeToken || !IsSameSyntaxNode(pipe.Right, invocation) ||
+            !TryGetAvailableTypeInfo(pipe.Left, out let info) {
+            return null
+        }
+
+        let receiver: TypeSymbol = info.Type ?? info.ConvertedType else {
+            return null
+        }
+        if receiver.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        var selected: MethodSymbol? = null
+        var selectedScore = int.MinValue
+        var ambiguous = false
+        for method in methods {
+            let score = ScoreAvailablePipeCandidate(method, invocation, receiver)
+            if score < 0 {
+                continue
+            }
+
+            if score > selectedScore {
+                selected = method
+                selectedScore = score
+                ambiguous = false
+            } else if score == selectedScore {
+                ambiguous = true
+            }
+        }
+
+        return if ambiguous then null else selected
+    }
+
+    private func ScoreAvailablePipeCandidate(method: MethodSymbol, invocation: InvocationExpressionSyntax,
+        receiver: TypeSymbol) -> int {
+        let compatibility = GetPipeInvocationArgumentCompatibility(method, invocation)
+        if compatibility < 0 {
+            return -1
+        }
+
+        var score = compatibility * 100
+        let parameters = method.Parameters
+        if parameters.Length == 0 {
+            return score
+        }
+
+        let target = parameters[0].Type
+        if target is TypeSymbol { TypeKind: not TypeKind.Error } {
+            if SymbolEqualityComparer.Default.Equals(target, receiver) {
+                score += 20
+            } else if Compilation.ClassifyConversion(receiver, target, includeUserDefined: false).Exists {
+                score += 10
+            }
+        }
+
+        if parameters.Length > 1 && IsExpressionTreeDelegateParameter(parameters[1].Type) {
+            score += 2
+        }
+
+        // Prefer an otherwise equivalent overload that needs no defaults.
+        if parameters.Length == invocation.ArgumentList.Arguments.Count + 1 {
+            score++
+        }
+
+        return score
+    }
+
+    private func GetPipeInvocationArgumentCompatibility(method: MethodSymbol, invocation: InvocationExpressionSyntax) -> int {
+        var score = 0
+        let arguments = invocation.ArgumentList.Arguments
+        let parameters = method.Parameters
+        var index = 0
+        while index < arguments.Count {
+            let parameterIndex = index + 1
+            if parameterIndex >= parameters.Length {
+                return -1
+            }
+
+            let parameterType = parameters[parameterIndex].Type
+            let expression = arguments[index].Expression
+            index++
+            if parameterType is null || parameterType.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            if expression is FunctionExpressionSyntax function &&
+                TryUnwrapCallableDelegateType(parameterType, out let delegateType) &&
+                delegateType?.GetDelegateInvokeMethod() is MethodSymbol invokeMethod {
+                let explicitCount = function match {
+                    SimpleFunctionExpressionSyntax simple when !simple.Parameter.Identifier.IsMissing => 1
+                    ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ParameterList.Parameters.Count
+                    _ => 0
+                }
+                if invokeMethod.Parameters.Length != explicitCount {
+                    return -1
+                }
+
+                score += if IsExpressionTreeDelegateParameter(parameterType) then 2 else 1
+            } else if TryGetNonContextualAvailableArgumentType(expression) is TypeSymbol { TypeKind: not TypeKind.Error } argumentType {
+                if SymbolEqualityComparer.Default.Equals(argumentType, parameterType) {
+                    score += 4
+                } else if Compilation.ClassifyConversion(argumentType, parameterType, includeUserDefined: false).Exists {
+                    score += 3
+                } else {
+                    return -1
+                }
+            }
+        }
+
+        return score
+    }
+}
