@@ -1,6 +1,5 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
-import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 import System.Linq.*
@@ -56,17 +55,14 @@ internal readonly record struct LinearConstructorCall(
             arguments = initializer.Arguments.ToImmutableArray()
         } else if source.DeclaringSyntaxReferences.IsEmpty &&
             owner is SourceNamedTypeSymbol { IsRecord: true } &&
-            source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, owner) &&
+            SynthesizedMemberSignatures.HasRecordSelfSignature(source, owner) &&
             (parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
              source.ContainingAssembly is SourceAssemblySymbol assembly &&
              SynthesizedMemberSignatures.FindRecordClone(parent, assembly.Services.RecordCloneMethodName) is not null) {
-            target = FindBaseConstructor(parent, true)
-            if target is MethodSymbol selectedBase && !AccessibilityUtilities.IsAccessible(selectedBase, source) {
-                target = null
-            }
+            target = SynthesizedMemberSignatures.FindAccessibleRecordCopyConstructor(parent, source)
             arguments = [BoundParameterAccess(source.Parameters[0])]
         } else {
-            target = FindBaseConstructor(parent, false)
+            target = FindParameterlessConstructor(parent)
         }
 
         if target is not MethodSymbol selected || !SymbolEqualityComparer.Default.Equals(selected.ContainingType, parent) {
@@ -81,30 +77,22 @@ internal readonly record struct LinearConstructorCall(
         return true
     }
 
-    private static func FindBaseConstructor(parent: NamedTypeSymbol, copy: bool) -> MethodSymbol? {
-        let candidates: IEnumerable<MethodSymbol> = if copy {
-            parent.Constructors
-        } else {
-            parent.GetMembers().OfType<MethodSymbol>()
-        }
+    private static func FindParameterlessConstructor(parent: NamedTypeSymbol) -> MethodSymbol? {
         var found: MethodSymbol? = null
-        for candidate in candidates {
-            if candidate.IsStatic || candidate.MethodKind != MethodKind.Constructor {
+        for member in parent.GetMembers() {
+            let candidate: MethodSymbol = member else {
                 continue
             }
-            let parameters = candidate.Parameters
-            if copy {
-                if parameters.Length != 1 || !SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), parent) {
-                    continue
-                }
-            } else if !parameters.IsEmpty {
+            if candidate.IsStatic || candidate.MethodKind != MethodKind.Constructor || !candidate.Parameters.IsEmpty {
                 continue
             }
             if found is not null {
                 return null
             }
+
             found = candidate
         }
+
         return found
     }
 }

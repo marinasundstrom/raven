@@ -25616,6 +25616,11 @@ A consumer-defined record overrides the virtual clone slot exported by its base
 library, retaining the slot's declared return type. Its copy constructor passes
 the original object to the accessible base copy constructor before copying its
 own fields. The runtime contract supplies the clone name on each target.
+The .NET emitter and the portable constructor planner both select the
+accessible instance constructor taking one ordinary parameter of the base
+record type. A by-reference overload does not compete with this constructor.
+The shared planner regression exercises the choice with and without that
+overload. The imported-record execution test runs on .NET.
 Rebuild older libraries that emitted an internal copy constructor before deriving
 records in another assembly. The synthesized constructor on an inheritable
 record class is protected and the one on a sealed record class is private,

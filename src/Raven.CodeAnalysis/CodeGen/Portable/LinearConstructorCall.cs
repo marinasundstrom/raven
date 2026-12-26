@@ -51,18 +51,17 @@ internal readonly record struct LinearConstructorCall(
         }
         else if (source.DeclaringSyntaxReferences.IsEmpty &&
             owner is SourceNamedTypeSymbol { IsRecord: true } &&
-            source.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(source.Parameters[0].Type, owner) &&
+            SynthesizedMemberSignatures.HasRecordSelfSignature(source, owner) &&
             (parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
              source.ContainingAssembly is SourceAssemblySymbol assembly &&
              SynthesizedMemberSignatures.FindRecordClone(parent, assembly.Services.RecordCloneMethodName) is not null))
         {
-            target = FindBaseConstructor(parent, true);
-            if (target is not null && !AccessibilityUtilities.IsAccessible(target, source)) target = null;
+            target = SynthesizedMemberSignatures.FindAccessibleRecordCopyConstructor(parent, source);
             arguments = [new BoundParameterAccess(source.Parameters[0])];
         }
         else
         {
-            target = FindBaseConstructor(parent, false);
+            target = FindParameterlessConstructor(parent);
         }
 
         if (target is null || !SymbolEqualityComparer.Default.Equals(target.ContainingType, parent))
@@ -79,26 +78,19 @@ internal readonly record struct LinearConstructorCall(
         return true;
     }
 
-    private static MethodSymbol? FindBaseConstructor(NamedTypeSymbol parent, bool copy)
+    private static MethodSymbol? FindParameterlessConstructor(NamedTypeSymbol parent)
     {
-        IEnumerable<MethodSymbol> candidates = copy ? parent.Constructors : parent.GetMembers().OfType<MethodSymbol>();
         MethodSymbol? found = null;
-        foreach (var candidate in candidates)
+        foreach (var member in parent.GetMembers())
         {
-            if (candidate.IsStatic || candidate.MethodKind != MethodKind.Constructor)
-                continue;
-            var parameters = candidate.Parameters;
-            if (copy)
-            {
-                if (parameters.Length != 1 || !SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), parent))
-                    continue;
-            }
-            else if (!parameters.IsEmpty)
+            if (member is not MethodSymbol { IsStatic: false, MethodKind: MethodKind.Constructor, Parameters.IsEmpty: true } candidate)
                 continue;
             if (found is not null)
                 return null;
+
             found = candidate;
         }
+
         return found;
     }
 }

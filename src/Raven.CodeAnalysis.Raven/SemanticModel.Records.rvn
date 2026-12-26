@@ -176,7 +176,12 @@ public open partial class SemanticModel {
                 parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } {
                 result = parent
             }
-            if SynthesizedMemberSignatures.FindRecordClone(result.BaseType, cloneName)?.ReturnType is NamedTypeSymbol slotType {
+            let importedClone = if ReferenceEquals(result, owner) {
+                baseClone
+            } else {
+                SynthesizedMemberSignatures.FindRecordClone(result.BaseType, cloneName)
+            }
+            if importedClone?.ReturnType is NamedTypeSymbol slotType {
                 result = slotType
             }
             let derived = !ReferenceEquals(result, owner)

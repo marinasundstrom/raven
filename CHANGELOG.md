@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed portable record copying when the base type also declares a constructor
+  taking the same type by reference. Only an accessible by-value copy
+  constructor participates in base initialization.
+
 - Fixed missing parent links when analyzers read conditional jump conditions
   or interpolated string parts before traversing the operation tree.
 

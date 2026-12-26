@@ -144,14 +144,22 @@ public sealed class FieldInitializationPlanContractTests
             Assert.Null(call.Target);
     }
 
-    [Fact]
-    public void RecordCopyConstructorForwardsTheSourceToTheParentCopyConstructor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecordCopyConstructorForwardsTheSourceToTheParentCopyConstructor(bool includeByRefOverload)
     {
         var root = Make<Symbol>(SymbolKind.Namespace, "Root");
         var parent = new SourceNamedTypeSymbol("Parent", null, TypeKind.Class, root, null, null, [], []);
         var owner = new SourceNamedTypeSymbol("Child", parent, TypeKind.Class, root, null, null, [], []);
         parent.RegisterRecordModifier(true);
         owner.RegisterRecordModifier(true);
+        if (includeByRefOverload)
+        {
+            var byRef = Method(parent);
+            byRef.SetParameters([new SourceParameterSymbol("other", parent, byRef, parent, null, [], [], RefKind.Ref)]);
+        }
+
         var target = Method(parent);
         target.SetParameters([new SourceParameterSymbol("other", parent, target, parent, null, [], [])]);
         var source = Method(owner);

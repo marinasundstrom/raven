@@ -4,7 +4,10 @@ import Raven.CodeAnalysis.Symbols.*
 
 internal static class SynthesizedMemberSignatures {
     internal static func FindRecordClone(owner: NamedTypeSymbol?, name: string) -> MethodSymbol? {
-        let type: NamedTypeSymbol = owner else { return null }
+        let type: NamedTypeSymbol = owner else {
+            return null
+        }
+
         for member in type.GetMembers(name) {
             if member is MethodSymbol method && !method.IsStatic && !method.IsGenericMethod &&
                 method.Parameters.IsEmpty && method.DeclaredAccessibility == Accessibility.Public &&
@@ -13,6 +16,22 @@ internal static class SynthesizedMemberSignatures {
             }
         }
         return null
+    }
+
+    internal static func FindAccessibleRecordCopyConstructor(owner: NamedTypeSymbol, source: MethodSymbol) -> MethodSymbol? {
+        var found: MethodSymbol? = null
+        for candidate in owner.InstanceConstructors {
+            if !HasRecordSelfSignature(candidate, owner) || !AccessibilityUtilities.IsAccessible(candidate, source) {
+                continue
+            }
+            if found is not null {
+                return null
+            }
+
+            found = candidate
+        }
+
+        return found
     }
 
     internal static func HasRecordSelfSignature(method: MethodSymbol, owner: NamedTypeSymbol) -> bool {

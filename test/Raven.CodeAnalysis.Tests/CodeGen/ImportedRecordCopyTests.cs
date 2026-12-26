@@ -7,8 +7,8 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class ImportedRecordCopyTests
 {
-    [Fact]
-    public void DerivedRecordOverridesImportedCloneAndCopiesBaseStorage()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DerivedRecordOverridesImportedCloneAndCopiesBaseStorage()
     {
         var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
         var library = Compilation.Create("ReadingLibrary",

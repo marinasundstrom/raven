@@ -5,10 +5,36 @@ namespace Raven.CodeAnalysis;
 internal static class SynthesizedMemberSignatures
 {
     internal static MethodSymbol? FindRecordClone(NamedTypeSymbol? owner, string name)
-        => owner?.GetMembers(name).OfType<MethodSymbol>().FirstOrDefault(method =>
-            !method.IsStatic && !method.IsGenericMethod && method.Parameters.IsEmpty &&
-            method.DeclaredAccessibility == Accessibility.Public &&
-            (method.IsVirtual || method.IsOverride || method.IsAbstract) && method.ReturnType.IsReferenceType);
+    {
+        if (owner is null)
+            return null;
+
+        foreach (var member in owner.GetMembers(name))
+        {
+            if (member is MethodSymbol method && !method.IsStatic && !method.IsGenericMethod &&
+                method.Parameters.IsEmpty && method.DeclaredAccessibility == Accessibility.Public &&
+                (method.IsVirtual || method.IsOverride || method.IsAbstract) && method.ReturnType.IsReferenceType)
+                return method;
+        }
+
+        return null;
+    }
+
+    internal static MethodSymbol? FindAccessibleRecordCopyConstructor(NamedTypeSymbol owner, MethodSymbol source)
+    {
+        MethodSymbol? found = null;
+        foreach (var candidate in owner.InstanceConstructors)
+        {
+            if (!HasRecordSelfSignature(candidate, owner) || !AccessibilityUtilities.IsAccessible(candidate, source))
+                continue;
+            if (found is not null)
+                return null;
+
+            found = candidate;
+        }
+
+        return found;
+    }
 
     internal static bool HasRecordSelfSignature(MethodSymbol method, NamedTypeSymbol owner)
         => !method.IsStatic && !method.IsGenericMethod &&

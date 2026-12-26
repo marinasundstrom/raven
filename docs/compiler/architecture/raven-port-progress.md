@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile imported record copy constructors (2026-12-26)
+
+Integrated main `9a8d9fa13` and port `6085a77d2`. Both source trees reuse
+the direct imported base clone lookup. The .NET emitter and the portable
+planner share accessible copy constructor selection. A focused test reproduced
+the portable planner rejecting a valid copy when the parent also had a
+by-reference overload. The same test now passes with and without that overload.
+
+The .NET 11 C# and IL-verified Raven hybrid runs matched 146 focused and
+7,525 parity cases by name, including cross-assembly dispatch, constructor
+visibility and preservation of original and copied state. The hybrid routed
+13 methods through Raven, including record member synthesis, portable
+constructor resolution, record storage and copy lowering. The host supplied
+metadata loading, the result struct for constructor calls and .NET emission.
+No native neoCLR execution was performed.
+
 ## Port branch and literal operations (2026-12-26)
 
 Ported twelve operations covering branch targets, labels, literals, default
