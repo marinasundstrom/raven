@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port recursive diagnostic traversal (2026-12-26)
+
+The C# and Raven walkers handle functions, macros, member and accessor
+bodies, parameter validation and struct union default returns. Function
+binding reuses the method symbol and body binder obtained during signature
+validation. Accessor lists take precedence over general expression binding.
+
+On .NET 11 the baseline, updated C# compiler and hybrid passed the same 646
+focused cases, including 228 union cases. Both implementations passed the
+same 7,494 parity cases. ILVerify passed and the hybrid's recursive calls
+stayed in Raven. C# still supplied the binders, cache storage, union expansion
+and declaration checks in this run. No neoCLR runtime was exercised.
+
 ## Port full and incremental diagnostic body passes (2026-12-26)
 
 Both sources share incremental owner scope setup and one pass over file-level

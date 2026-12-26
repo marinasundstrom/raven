@@ -341,6 +341,12 @@ They validate documentation comments using the syntax tree's parse options.
 Incremental collection includes file-level diagnostics outside the spans of
 executable declarations alongside diagnostics collected for individual bodies.
 
+The [recursive walk](../../../src/Raven.CodeAnalysis/SemanticModel.DiagnosticTraversal.cs)
+uses the same function binder for signature validation and body traversal.
+Even when the method symbol is reused, the walk checks type annotations
+against the current source. It visits accessor lists before the general
+expression case so each accessor body uses its own binder.
+
 When document diagnostics are reused, locations move with the executable
 declaration that produced them. A file with runnable top-level code is
 one unit, including its nested functions. Elsewhere, individual methods,

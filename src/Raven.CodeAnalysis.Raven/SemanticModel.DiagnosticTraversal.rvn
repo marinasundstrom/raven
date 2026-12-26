@@ -1,0 +1,413 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TraverseDiagnosticBody(node: SyntaxNode, currentBinder: Binder, requireCompleteDeclarations: bool,
+        cancellationToken: CancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested()
+        if node is TypeSyntax {
+            return
+        }
+
+        BindDeclarationAttributeDiagnostics(node, currentBinder, requireCompleteDeclarations, cancellationToken, null)
+        if node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax &&
+            currentBinder is TypeDeclarationBinder typeBinder {
+            typeBinder.EnsureTypeParameterConstraintTypesResolved(typeBinder.ContainingSymbol.TypeParameters)
+        }
+
+        if let declaration: TypeDeclarationSyntax = node {
+            ValidatePrimaryConstructorParameters(declaration, currentBinder, cancellationToken)
+        }
+
+        if node is GlobalStatementSyntax { Statement: FunctionStatementSyntax globalFunction } &&
+            TryBindDiagnosticFunction(globalFunction, currentBinder, requireCompleteDeclarations, cancellationToken, true) {
+            return
+        }
+
+        if node is FunctionStatementSyntax function &&
+            TryBindDiagnosticFunction(function, currentBinder, requireCompleteDeclarations, cancellationToken, false) {
+            return
+        }
+
+        if let macroDeclaration: MacroDeclarationSyntax = node {
+            let scope = (currentBinder as MacroBinder) ??
+                (SelectDiagnosticBinder(macroDeclaration, currentBinder, requireCompleteDeclarations) as MacroBinder)
+            if let macroBinder: MacroBinder = scope {
+                macroBinder.GetMacroSymbol()
+                let body: SyntaxNode? = (macroDeclaration.Body as SyntaxNode) ?? macroDeclaration.ExpressionBody
+                if let macroBody: SyntaxNode = body {
+                    TraverseDiagnosticChild(macroBody, macroBinder, requireCompleteDeclarations, cancellationToken)
+                }
+            }
+
+            return
+        }
+
+        if TryTraverseTypeMemberDeclaration(node, currentBinder, requireCompleteDeclarations, cancellationToken) {
+            return
+        }
+
+        if node is AccessorListSyntax {
+            for child in node.ChildNodes() {
+                cancellationToken.ThrowIfCancellationRequested()
+                TraverseDiagnosticChild(child, currentBinder, requireCompleteDeclarations, cancellationToken)
+            }
+
+            return
+        }
+
+        if node is ArrowExpressionClauseSyntax && currentBinder is MethodBodyBinder {
+            currentBinder.GetOrBind(node)
+            return
+        }
+
+        if node is ExpressionSyntax or StatementSyntax {
+            currentBinder.GetOrBind(node)
+            BindStatementAttributeSyntaxes(node, currentBinder)
+            return
+        }
+
+        let children = if node is UnionDeclarationSyntax unionDeclaration && unionDeclaration.AttributeLists.Count > 0 {
+            GetUnionDiagnosticChildren(unionDeclaration)
+        } else {
+            node.ChildNodes()
+        }
+
+        for child in children {
+            cancellationToken.ThrowIfCancellationRequested()
+            // Registration diagnosed these nested declarations without creating symbols.
+            if node is UnionDeclarationSyntax && child is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax {
+                continue
+            }
+
+            let childBinder = SelectDiagnosticBinder(child, currentBinder, requireCompleteDeclarations)
+            if let attribute: AttributeSyntax = child {
+                if attribute.IsMacroAttribute() {
+                    GetMacroExpansion(attribute)
+                } else {
+                    // Attribute names and arguments have their own lookup rules.
+                    GetAttributeBinder(childBinder).BindAttribute(attribute)
+                }
+
+                continue
+            }
+
+            if let global: GlobalStatementSyntax = child {
+                if global.Statement is FunctionStatementSyntax topLevel &&
+                    TryBindDiagnosticFunction(topLevel, childBinder, requireCompleteDeclarations, cancellationToken, true) {
+                    continue
+                }
+
+                // Bind the contained statement so locals are registered.
+                childBinder.GetOrBind(global.Statement)
+                BindStatementAttributeSyntaxes(global, childBinder)
+                continue
+            }
+
+            if child is FunctionStatementSyntax localFunction &&
+                TryBindDiagnosticFunction(localFunction, childBinder, requireCompleteDeclarations, cancellationToken, true) {
+                continue
+            }
+
+            if TryTraverseTypeMemberDeclaration(child, childBinder, requireCompleteDeclarations, cancellationToken) {
+                continue
+            }
+
+            // Accessor lists are expressions, but their accessors need individual binders.
+            if child is AccessorListSyntax {
+                TraverseDiagnosticBody(child, childBinder, requireCompleteDeclarations, cancellationToken)
+                continue
+            }
+
+            if child is TypeSyntax {
+                continue
+            }
+
+            if child is ExpressionSyntax or StatementSyntax {
+                childBinder.GetOrBind(child)
+                BindStatementAttributeSyntaxes(child, childBinder)
+                continue
+            }
+
+            TraverseDiagnosticBody(child, childBinder, requireCompleteDeclarations, cancellationToken)
+        }
+
+        if node is TypeDeclarationSyntax && currentBinder is ClassDeclarationBinder classBinder {
+            classBinder.ValidateImplicitBaseConstructors()
+        }
+    }
+
+    private func TraverseDiagnosticChild(child: SyntaxNode, parent: Binder, complete: bool, token: CancellationToken) {
+        TraverseDiagnosticBody(child, SelectDiagnosticBinder(child, parent, complete), complete, token)
+    }
+
+    private func TryBindDiagnosticFunction(function: FunctionStatementSyntax, parent: Binder, complete: bool,
+        token: CancellationToken, bindAttributes: bool) -> bool {
+        let scope = (parent as FunctionBinder) ?? (SelectDiagnosticBinder(function, parent, complete) as FunctionBinder)
+        let binder: FunctionBinder = scope else {
+            return false
+        }
+
+        if bindAttributes {
+            BindDeclarationAttributeDiagnostics(function, binder, complete, token, null)
+        }
+
+        ValidateRegularParameters(function.ParameterList.Parameters, binder.Diagnostics, token)
+        let method = binder.GetMethodSymbol()
+        let methodBinder = binder.GetMethodBodyBinder()
+        methodBinder.EnsureTypeParameterConstraintTypesResolved(method.TypeParameters)
+        // Reused method symbols can outlive the binder that resolved the signature.
+        if let annotation: ArrowTypeClauseSyntax = function.ReturnType {
+            methodBinder.BindTypeSyntaxAndReport(annotation.Type, additionalDiagnostics: binder.Diagnostics)
+        }
+
+        for parameter in function.ParameterList.Parameters {
+            token.ThrowIfCancellationRequested()
+            let typeSyntax: TypeSyntax = ParameterSyntaxUtilities.GetDeclaredTypeSyntax(parameter) else {
+                continue
+            }
+
+            let bound = if RefKindFacts.IsByRef(ParameterSyntaxUtilities.GetRefKind(parameter)) && typeSyntax is ByRefTypeSyntax byRef {
+                byRef.ElementType
+            } else {
+                typeSyntax
+            }
+
+            let parameterType = methodBinder.BindTypeSyntaxAndReport(bound)
+            methodBinder.EnsureTypeValidForStorageLocation(parameterType, bound.GetLocation())
+        }
+
+        let completeBody = complete || (function.Parent is GlobalStatementSyntax global &&
+            Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global))
+        if let body: SyntaxNode = function.Body {
+            TraverseDiagnosticBody(body, SelectDiagnosticBinder(body, methodBinder, completeBody), complete, token)
+        } else if let expression: ArrowExpressionClauseSyntax = function.ExpressionBody {
+            let expressionBinder = SelectDiagnosticBinder(expression, methodBinder, completeBody)
+            TraverseDiagnosticBody(expression, expressionBinder, complete, token)
+            ReportStructUnionDefaultExpressionBodyReturn(method, expression, expressionBinder)
+        }
+
+        return true
+    }
+
+    private func ReportStructUnionDefaultExpressionBodyReturn(method: MethodSymbol,
+        expressionBody: ArrowExpressionClauseSyntax, binder: Binder) {
+        let defaultExpression: DefaultExpressionSyntax = expressionBody.Expression else {
+            return
+        }
+
+        let returnType = if method.IsAsync {
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, method.ReturnType) ?? method.ReturnType
+        } else {
+            method.ReturnType
+        }
+
+        if returnType.TryGetUnion() is not { TypeKind: TypeKind.Struct } {
+            return
+        }
+
+        let display = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        DiagnosticBagExtensions.ReportStructUnionReturnMayBeDefault(binder.Diagnostics, display, defaultExpression.GetLocation())
+    }
+
+    private func TryTraverseTypeMemberDeclaration(node: SyntaxNode, parent: Binder, complete: bool,
+        token: CancellationToken) -> bool {
+        if parent is not TypeMemberBinder and not TypeDeclarationBinder {
+            return false
+        }
+
+        let original: MemberDeclarationSyntax = node else {
+            return false
+        }
+
+        let member = if TryGetMacroReplacementSyntax(original, out let replacement) &&
+            replacement is MemberDeclarationSyntax substituted {
+            substituted
+        } else {
+            original
+        }
+
+        if member is not (MethodDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or
+            ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax or
+            FinallyDeclarationSyntax or FieldDeclarationSyntax or ConstDeclarationSyntax or PropertyDeclarationSyntax or
+            IndexerDeclarationSyntax or EventDeclarationSyntax) {
+            return false
+        }
+
+        for list in member.AttributeLists {
+            token.ThrowIfCancellationRequested()
+            let listBinder = SelectDiagnosticBinder(list, parent, complete)
+            for attribute in list.Attributes {
+                token.ThrowIfCancellationRequested()
+                TraverseDiagnosticChild(attribute, listBinder, complete, token)
+            }
+        }
+
+        if let eventDeclaration: EventDeclarationSyntax = member {
+            if let accessors: AccessorListSyntax = eventDeclaration.AccessorList {
+                TraverseDiagnosticChild(accessors, parent, complete, token)
+            }
+
+            return true
+        }
+
+        let memberBinder: TypeMemberBinder? = parent match {
+            MethodBinder { ParentBinder: TypeMemberBinder enclosing } => enclosing
+            TypeMemberBinder scope => scope
+            TypeDeclarationBinder declaration => TypeMemberBinder(parent, declaration.ContainingSymbol)
+            _ => null
+        }
+
+        if let property: BasePropertyDeclarationSyntax = member {
+            let binder: Binder = (memberBinder as Binder) ?? SelectDiagnosticBinder(property, parent, complete)
+            TraverseDiagnosticProperty(property, binder, complete, token)
+            return true
+        }
+
+        let scope: TypeMemberBinder = memberBinder else {
+            return true
+        }
+
+        match member {
+            MethodDeclarationSyntax method => {
+                let binder = scope.BindMethodDeclaration(method)
+                CacheBinderForNode(method, binder)
+                if let symbol: MethodSymbol = binder.ContainingSymbol {
+                    RegisterMethodSymbol(method, symbol)
+                }
+
+                BindDeclarationAttributeDiagnostics(method, binder, complete, token, null)
+                TraverseDiagnosticMethod(method, binder, complete, token)
+            }
+            OperatorDeclarationSyntax operatorDeclaration => {
+                let binder = scope.BindOperatorDeclaration(operatorDeclaration)
+                CacheBinderForNode(operatorDeclaration, binder)
+                TraverseDiagnosticMethod(operatorDeclaration, binder, complete, token)
+            }
+            ConversionOperatorDeclarationSyntax conversion => {
+                let binder = scope.BindConversionOperatorDeclaration(conversion)
+                CacheBinderForNode(conversion, binder)
+                TraverseDiagnosticMethod(conversion, binder, complete, token)
+            }
+            ConstructorDeclarationSyntax constructor => {
+                let binder = scope.BindConstructorDeclaration(constructor)
+                CacheBinderForNode(constructor, binder)
+                TraverseDiagnosticMethod(constructor, binder, complete, token)
+            }
+            ParameterlessConstructorDeclarationSyntax parameterless => {
+                let binder = scope.BindInitDeclaration(parameterless)
+                CacheBinderForNode(parameterless, binder)
+                if let body: SyntaxNode = parameterless.Body {
+                    TraverseDiagnosticChild(body, binder, complete, token)
+                } else if let expression: SyntaxNode = parameterless.ExpressionBody {
+                    TraverseDiagnosticChild(expression, binder, complete, token)
+                }
+            }
+            InitializerBlockDeclarationSyntax initializer => {
+                let binder = scope.BindInitBlockDeclaration(initializer)
+                CacheBinderForNode(initializer, binder)
+                TraverseDiagnosticChild(initializer.Body, binder, complete, token)
+            }
+            FinallyDeclarationSyntax finalizer => {
+                let binder = scope.BindFinallyDeclaration(finalizer)
+                CacheBinderForNode(finalizer, binder)
+                TraverseDiagnosticChild(finalizer.Body, binder, complete, token)
+            }
+            FieldDeclarationSyntax fieldDeclaration => {
+                scope.BindFieldDeclaration(fieldDeclaration)
+                CacheBinderForNode(fieldDeclaration, scope)
+            }
+            ConstDeclarationSyntax constant => {
+                scope.BindConstDeclaration(constant)
+                CacheBinderForNode(constant, scope)
+            }
+            _ => return false
+        }
+
+        return true
+    }
+
+    private func TraverseDiagnosticMethod(method: BaseMethodDeclarationSyntax, binder: MethodBinder,
+        complete: bool, token: CancellationToken) {
+        if let body: SyntaxNode = method.Body {
+            TraverseDiagnosticChild(body, binder, complete, token)
+        } else if let expression: SyntaxNode = method.ExpressionBody {
+            TraverseDiagnosticChild(expression, binder, complete, token)
+        }
+    }
+
+    private func TraverseDiagnosticProperty(property: BasePropertyDeclarationSyntax, binder: Binder,
+        complete: bool, token: CancellationToken) {
+        if let scope: TypeMemberBinder = binder {
+            if let indexer: IndexerDeclarationSyntax = property {
+                ValidateRegularParameters(indexer.ParameterList.Parameters, scope.Diagnostics, token)
+            }
+
+            let accessors = property match {
+                PropertyDeclarationSyntax declaration => scope.BindPropertyDeclaration(declaration)
+                IndexerDeclarationSyntax indexed => scope.BindIndexerDeclaration(indexed)
+            }
+
+            CacheBinderForNode(property, scope)
+            for pair in accessors {
+                CacheBinderForNode(pair.Key, pair.Value)
+            }
+        }
+
+        if let list: AccessorListSyntax = property.AccessorList {
+            TraverseDiagnosticChild(list, binder, complete, token)
+        }
+
+        let expression: ArrowExpressionClauseSyntax? = property match {
+            PropertyDeclarationSyntax declaration => declaration.ExpressionBody
+            IndexerDeclarationSyntax indexed => indexed.ExpressionBody
+        }
+
+        if let body: ArrowExpressionClauseSyntax = expression {
+            TraverseDiagnosticChild(body, binder, complete, token)
+        }
+    }
+
+    private static func ValidatePrimaryConstructorParameters(declaration: TypeDeclarationSyntax, binder: Binder,
+        token: CancellationToken) {
+        let list: ParameterListSyntax = declaration.ParameterList else {
+            return
+        }
+
+        for parameter in list.Parameters {
+            token.ThrowIfCancellationRequested()
+            if parameter.TypeAnnotation is null {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(binder.Diagnostics,
+                    parameter.Identifier.ValueText, parameter.Identifier.GetLocation())
+            }
+        }
+    }
+
+    private static func ValidateRegularParameters(parameters: IEnumerable<ParameterSyntax>,
+        diagnostics: DiagnosticBag, token: CancellationToken) {
+        for parameter in parameters {
+            token.ThrowIfCancellationRequested()
+            if ParameterSyntaxUtilities.GetDeclaredTypeSyntax(parameter) is null {
+                DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(diagnostics,
+                    parameter.Identifier.ValueText, parameter.Identifier.GetLocation())
+            }
+
+            if parameter.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(diagnostics, parameter.BindingKeyword.Text,
+                    parameter.Identifier.ValueText, parameter.BindingKeyword.GetLocation())
+            }
+
+            if parameter.ParamsKeyword.Kind == SyntaxKind.ParamsKeyword &&
+                parameter.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken {
+                DiagnosticBagExtensions.ReportVarParamsMarkersAreMutuallyExclusive(diagnostics,
+                    parameter.Identifier.ValueText, parameter.GetLocation())
+            }
+        }
+    }
+}
