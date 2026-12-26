@@ -61,6 +61,8 @@ internal sealed class NeoClrCallableDefinitionBuilder(AssemblyBuilder assembly, 
                     method.AddExperimentalStructuralConstraint(parameter.Ordinal, ReferenceCompositionKind.Intersection, intersection.ConstituentTypes.Select(MapIntersectionConstraint).ToArray());
                 else if (constraint is NamedTypeSymbol { TypeKind: TypeKind.Class })
                     method.AddBaseTypeConstraint(parameter.Ordinal, MapConstraint(constraint));
+                else if (constraint is NamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: > 0 })
+                    method.AddConstructedInterfaceConstraint(parameter.Ordinal, MapConstraint(constraint));
                 else if (constraint.DeclaringSyntaxReferences.IsEmpty)
                     method.AddInterfaceConstraint(parameter.Ordinal, resolveExternal!(constraint).ImportedType!);
                 else method.AddInterfaceConstraint(parameter.Ordinal, resolveClass!((NamedTypeSymbol)constraint));

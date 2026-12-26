@@ -25638,3 +25638,14 @@ Its [validation report](https://github.com/marinasundstrom/neoCLR/blob/02865ab55
 records interpreter and macOS ARM64 JIT passes with Raven main `d051acbc2`
 and bootstrap `d86cce7c2`. Each copy preserved the leaf type and storage from
 all three levels. The original and the first copy retained their earlier values.
+
+## Method inference from a dependent interface bound
+
+Both targets infer a missing method argument from a unique invariant interface
+view. The native backend supports emission of an imported unary interface
+bound whose argument is a method type parameter. Use the existing native
+Runtime Contract and the neoCLR metadata SDK with
+`AddConstructedInterfaceConstraint`. The bound survives an assembly boundary
+in the native image. The .NET backend uses ordinary CLI method constraints.
+Tests cover the exact non-generic overload, the inferable generic overload
+and fallback selection when zero or multiple constructed views are available.
