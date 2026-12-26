@@ -1,0 +1,278 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func ConstructAvailableGenericInvocationCandidate(method: MethodSymbol,
+        invocation: InvocationExpressionSyntax) -> MethodSymbol {
+        if method.TypeParameters.IsDefaultOrEmpty {
+            return method
+        }
+
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        let offset = if IsAvailableExtensionReceiverInvocation(method, invocation) then 1 else 0
+        TryInferAvailableInvocationArgumentSubstitutions(method, invocation, offset, substitutions)
+        TryInferFunctionArgumentSubstitutions(method, invocation, offset, substitutions)
+
+        let constructed = ApplyAvailableTypeArguments(method, substitutions)
+        if object.ReferenceEquals(constructed, method) {
+            return method
+        }
+
+        let arguments = invocation.ArgumentList.Arguments
+        let parameters = constructed.Parameters
+        for index in 0..arguments.Count {
+            let argument = arguments[index]
+            if argument.Expression is FunctionExpressionSyntax {
+                continue
+            }
+
+            let parameterIndex = index + offset
+            let argumentType: TypeSymbol = TryGetNonContextualAvailableArgumentType(argument.Expression) else {
+                return method
+            }
+            if argument.NameColon is not null || parameterIndex >= parameters.Length ||
+                argumentType.TypeKind == TypeKind.Error ||
+                !Compilation.ClassifyConversion(argumentType, parameters[parameterIndex].Type).IsImplicit {
+                // Leave partial inference to the binder so it can collect all bounds.
+                return method
+            }
+        }
+
+        return constructed
+    }
+
+    private func TryInferAvailableInvocationArgumentSubstitutions(method: MethodSymbol,
+        invocation: InvocationExpressionSyntax, parameterOffset: int,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> unit {
+        let arguments = invocation.ArgumentList.Arguments
+        if arguments.Any(func(argument) => argument.NameColon is not null) {
+            return
+        }
+
+        let parameters = method.Parameters
+        for index in 0..arguments.Count {
+            let parameterIndex = index + parameterOffset
+            if parameterIndex >= parameters.Length {
+                continue
+            }
+
+            let expression = arguments[index].Expression
+            if expression is FunctionExpressionSyntax {
+                continue
+            }
+
+            let argumentType: TypeSymbol = TryGetNonContextualAvailableArgumentType(expression) else {
+                continue
+            }
+            if argumentType.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            let parameterType = SubstituteTypeParameters(parameters[parameterIndex].Type, substitutions)
+            _ = TryUnifyExtensionReceiver(parameterType, argumentType, substitutions)
+        }
+    }
+
+    private func IsAvailableExtensionReceiverCandidate(method: MethodSymbol, receiverType: TypeSymbol) -> bool {
+        if receiverType.TypeKind == TypeKind.Error || !TryGetFastParameterType(method, 0, out let raw) ||
+            raw is not TypeSymbol { TypeKind: not TypeKind.Error } parameterType {
+            return false
+        }
+
+        return SymbolEqualityComparer.Default.Equals(parameterType, receiverType) ||
+            Compilation.ClassifyConversion(receiverType, parameterType, includeUserDefined: false).Exists
+    }
+
+    private func ConstructAvailableExtensionCandidate(method: MethodSymbol, receiverType: TypeSymbol,
+        invocation: InvocationExpressionSyntax? = null) -> MethodSymbol {
+        if receiverType.TypeKind == TypeKind.Error || !TryGetFastParameterCount(method, out let count) ||
+            count == 0 || method.TypeParameters.IsDefaultOrEmpty {
+            return method
+        }
+
+        if !TryGetFastParameterType(method, 0, out let raw) ||
+            raw is not TypeSymbol { TypeKind: not TypeKind.Error } parameter ||
+            !TryInferExtensionReceiverSubstitutions(parameter, receiverType, out let substitutions) {
+            return method
+        }
+
+        if let call: InvocationExpressionSyntax = invocation {
+            TryInferAvailableInvocationArgumentSubstitutions(method, call, 1, substitutions)
+            TryInferFunctionArgumentSubstitutions(method, call, 1, substitutions)
+        }
+
+        return ApplyAvailableTypeArguments(method, substitutions)
+    }
+
+    private static func ApplyAvailableTypeArguments(method: MethodSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> MethodSymbol {
+        if substitutions.Count == 0 {
+            return method
+        }
+
+        let parameters = method.TypeParameters
+        var existing = method.TypeArguments
+        if existing.Length != parameters.Length {
+            existing = ImmutableArray<TypeSymbol>.CastUp<TypeParameterSymbol>(parameters)
+        }
+
+        var updated: TypeSymbol[]? = null
+        for index in 0..parameters.Length {
+            if !TryGetInferredTypeArgument(parameters[index], substitutions, out let value) ||
+                value is not TypeSymbol { TypeKind: not TypeKind.Error } inferred ||
+                SymbolEqualityComparer.Default.Equals(existing[index], inferred) {
+                continue
+            }
+
+            let buffer = updated ?? existing.ToArray()
+            buffer[index] = inferred
+            updated = buffer
+        }
+
+        return if let arguments: TypeSymbol[] = updated then method.Construct(arguments) else method
+    }
+
+    private static func TryGetInferredTypeArgument(parameter: TypeParameterSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>, [NotNullWhen(true)] out inferred: TypeSymbol?) -> bool {
+        if substitutions.TryGetValue(parameter, out inferred) {
+            return true
+        }
+
+        return TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out inferred)
+    }
+
+    private func TryInferFunctionArgumentSubstitutions(method: MethodSymbol,
+        invocation: InvocationExpressionSyntax, parameterOffset: int,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> unit {
+        if !TryGetFastParameterCount(method, out let count) {
+            return
+        }
+
+        let arguments = invocation.ArgumentList.Arguments
+        for index in 0..arguments.Count {
+            let parameterIndex = index + parameterOffset
+            if parameterIndex < 0 || parameterIndex >= count ||
+                !TryGetFastParameterType(method, parameterIndex, out let value) || value is not TypeSymbol raw {
+                continue
+            }
+
+            let argument = arguments[index]
+            let parameterType = SubstituteTypeParameters(raw, substitutions)
+            if !TryUnwrapCallableDelegateType(parameterType, out let delegateType) ||
+                delegateType?.GetDelegateInvokeMethod() is not MethodSymbol invokeMethod {
+                continue
+            }
+
+            let function: FunctionExpressionSyntax = argument.Expression else {
+                if TryGetAvailableMethodGroupReturnType(argument.Expression, invokeMethod, out let groupResult) &&
+                    groupResult is TypeSymbol { TypeKind: not TypeKind.Error } resultType {
+                    _ = TryUnifyExtensionReceiver(invokeMethod.ReturnType, resultType, substitutions)
+                }
+                continue
+            }
+
+            if TryGetAvailableFunctionExpressionReturnType(function, invokeMethod, out let result) &&
+                result is TypeSymbol { TypeKind: not TypeKind.Error } returnType {
+                _ = TryUnifyExtensionReceiver(invokeMethod.ReturnType, returnType, substitutions)
+            }
+        }
+    }
+
+    private static func TryInferExtensionReceiverSubstitutions(parameterType: TypeSymbol, receiverType: TypeSymbol,
+        out substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let inferred = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        substitutions = inferred
+        return TryUnifyExtensionReceiver(parameterType, receiverType, inferred)
+    }
+
+    private static func TryUnifyExtensionReceiver(parameterType: TypeSymbol, receiverType: TypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        if let parameter: TypeParameterSymbol = parameterType {
+            substitutions[parameter] = receiverType
+            return true
+        }
+
+        if parameterType is ArrayTypeSymbol parameterArray && receiverType is ArrayTypeSymbol receiverArray {
+            return TryUnifyExtensionReceiver(parameterArray.ElementType, receiverArray.ElementType, substitutions)
+        }
+
+        if OverloadInferenceTypes.TryGetTupleInferenceElementTypes(parameterType, out let parameterElements) &&
+            OverloadInferenceTypes.TryGetTupleInferenceElementTypes(receiverType, out let receiverElements) {
+            if parameterElements.Length != receiverElements.Length {
+                return false
+            }
+
+            for index in 0..parameterElements.Length {
+                if !TryUnifyExtensionReceiver(parameterElements[index], receiverElements[index], substitutions) {
+                    return false
+                }
+            }
+
+            return true
+        }
+
+        let parameterNamed: NamedTypeSymbol = parameterType else {
+            return SymbolEqualityComparer.Default.Equals(parameterType, receiverType)
+        }
+        let receiverNamed: NamedTypeSymbol = receiverType else {
+            return SymbolEqualityComparer.Default.Equals(parameterType, receiverType)
+        }
+
+        if TryUnifyNamedTypes(parameterNamed, receiverNamed, substitutions) {
+            return true
+        }
+
+        for receiverInterface in receiverNamed.AllInterfaces {
+            if TryUnifyNamedTypes(parameterNamed, receiverInterface, substitutions) {
+                return true
+            }
+        }
+
+        var parent = receiverNamed.BaseType
+        while let current: NamedTypeSymbol = parent {
+            if TryUnifyNamedTypes(parameterNamed, current, substitutions) {
+                return true
+            }
+            parent = current.BaseType
+        }
+
+        return false
+    }
+
+    private static func TryUnifyNamedTypes(parameterType: NamedTypeSymbol, receiverType: NamedTypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let parameterDefinition = TypeSubstitution.GetDefinitionForSubstitution(parameterType)
+        let receiverDefinition = TypeSubstitution.GetDefinitionForSubstitution(receiverType)
+        if !SymbolEqualityComparer.Default.Equals(parameterDefinition, receiverDefinition) {
+            return false
+        }
+
+        var parameterArguments = TypeSubstitution.GetShallowTypeArguments(parameterType)
+        var receiverArguments = TypeSubstitution.GetShallowTypeArguments(receiverType)
+        if parameterArguments.IsDefault {
+            parameterArguments = ImmutableArray<TypeSymbol>.Empty
+        }
+        if receiverArguments.IsDefault {
+            receiverArguments = ImmutableArray<TypeSymbol>.Empty
+        }
+
+        if parameterArguments.Length != receiverArguments.Length {
+            return false
+        }
+
+        for index in 0..parameterArguments.Length {
+            if !TryUnifyExtensionReceiver(parameterArguments[index], receiverArguments[index], substitutions) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

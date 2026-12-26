@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic candidate construction and receiver inference (2026-12-26)
+
+Available extension lookup now infers type arguments from ordinary
+positional arguments after the receiver. Ordinary calls and extensions
+share method construction and allocate a replacement array only when
+an argument changes. Receiver unification reuses the overload inference
+tuple helper. Three shared cases cover generic member and pipe calls.
+
+On .NET 11 the C# and hybrid runs matched by name across 605 focused
+tests and 7,499 parity tests. The verified Raven assembly included
+candidate construction, receiver unification and type substitution.
+The host still supplies method group and function result queries.
+Seven focused neoCLR cases ran on .NET. Native neoCLR was not exercised.
+
 ## Port pipe invocation candidate discovery and scoring (2026-12-26)
 
 Pipe queries now consider extension methods with omitted trailing

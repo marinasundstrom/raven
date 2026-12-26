@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Inferring extension type arguments from positional arguments
+
+For an extension on `int` declaring `func Echo<T>(value: T) -> T`, the
+receiver supplies no information about `T`. Early lookup considered the
+receiver and callback results but skipped ordinary arguments. It could
+therefore return an open method for `input.Echo("hello")` or discard the
+candidate entirely for `5 |> Echo("hello")`. Full binding inferred `string`
+in both cases.
+
+Both implementations now match the first written argument to the
+parameter after the receiver. They apply the resulting substitutions
+before inferring callback results. This positional pass skips named
+arguments and leaves full overload resolution to the binder. The
+`AvailableExtension_InfersGenericResultFromWrittenArgument` cases check
+parameter and result types for member and pipe calls.
+
 ## Optional arguments in pipe queries
 
 For a call such as `5 |> Pick()`, the piped value fills the receiver

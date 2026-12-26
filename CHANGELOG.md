@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed early semantic queries for generic extension calls such as
+  `5 |> Echo("hello")`. When `Echo<T>(value: T)` returns `T`, the query now
+  infers `string` from the written argument in both pipe and member syntax.
+
 - Fixed semantic model lookup for piped extension calls that omit trailing
   optional arguments. An otherwise equivalent overload that needs no
   defaults takes precedence.

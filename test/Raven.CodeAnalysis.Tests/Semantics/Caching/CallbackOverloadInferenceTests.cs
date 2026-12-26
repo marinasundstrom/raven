@@ -5,6 +5,34 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class CallbackOverloadInferenceTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("5 |> Echo(\"hello\")", SpecialType.System_String)]
+    [InlineData("5 |> Echo(true)", SpecialType.System_Boolean)]
+    [InlineData("input.Echo(\"hello\")", SpecialType.System_String)]
+    public void AvailableExtension_InfersGenericResultFromWrittenArgument(string expression, SpecialType expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            extension IntExtras for int {
+                func Echo<T>(value: T) -> T => value
+            }
+            func Test(input: int) -> unit { let result = {{expression}} }
+            """);
+        var compilation = Compilation.Create("GenericExtension", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var initializer = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().Initializer!.Value;
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        var candidate = Assert.Single(candidates);
+        Assert.Equal(expected, candidate.ReturnType.SpecialType);
+        Assert.Equal(expected, candidate.Parameters[1].Type.SpecialType);
+        Assert.True(model.TryGetAvailableTypeInfo(initializer, out var info));
+        Assert.Equal(expected, info.Type?.SpecialType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(expected, model.GetTypeInfo(initializer).Type?.SpecialType);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void AvailablePipe_PrefersExactArityWithoutCompletingColdDeclarations()
     {
