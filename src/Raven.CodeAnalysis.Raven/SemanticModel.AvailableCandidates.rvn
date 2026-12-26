@@ -1,0 +1,320 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    /// Retrieves available invocation candidates without binding cold bodies or running diagnostics.
+    internal func TryGetAvailableInvocationCandidates(invocation: InvocationExpressionSyntax,
+        out methods: ImmutableArray<MethodSymbol>) -> bool =>
+        TryGetAvailableInvocationCandidates(invocation, true, out methods)
+
+    private func TryGetAvailableInvocationCandidates(invocation: InvocationExpressionSyntax,
+        allowSourceDeclarationBinding: bool, out methods: ImmutableArray<MethodSymbol>) -> bool {
+        if TryGetAvailablePipeInvocationCandidates(invocation, out methods) {
+            return true
+        }
+
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+        let seenMethods = HashSet<string>(StringComparer.Ordinal)
+        let explicitGenericName = TryGetInvocationGenericName(invocation.Expression)
+        var explicitArguments: TypeSymbol[]? = null
+
+        func AddIfNotPresent(candidate: MethodSymbol?) -> unit {
+            let original: MethodSymbol = candidate else {
+                return
+            }
+            var method = original
+            if let generic: GenericNameSyntax = explicitGenericName {
+                let arguments = explicitArguments ?? GetExplicitCandidateArguments(generic)
+                explicitArguments = arguments
+                let normalized: MethodSymbol = NormalizeAvailableInvocationCandidate(original, arguments) else {
+                    return
+                }
+                method = normalized
+            }
+
+            if seenMethods.Add(method.GetShallowLookupIdentityKey()) {
+                builder.Add(method)
+            }
+        }
+
+        func AddSymbolInfoCandidates(info: SymbolInfo) -> unit {
+            match info.Symbol {
+                MethodSymbol method => AddIfNotPresent(method)
+                NamedTypeSymbol type => AddAvailableConstructors(type, AddIfNotPresent)
+                _ => ()
+            }
+
+            if !info.CandidateSymbols.IsDefaultOrEmpty {
+                for candidate in info.CandidateSymbols.OfType<MethodSymbol>() {
+                    AddIfNotPresent(candidate)
+                }
+                for owner in info.CandidateSymbols.OfType<NamedTypeSymbol>() {
+                    AddAvailableConstructors(owner, AddIfNotPresent)
+                }
+            }
+        }
+
+        if TryGetCachedSymbolInfo(invocation, out let cached) {
+            // Different lexical declarations can share an emitted signature.
+            if cached.CandidateReason == CandidateReason.Ambiguous && !cached.CandidateSymbols.IsDefaultOrEmpty {
+                methods = cached.CandidateSymbols.OfType<MethodSymbol>().ToImmutableArray()
+                if methods.Length == cached.CandidateSymbols.Length {
+                    return true
+                }
+            }
+
+            AddSymbolInfoCandidates(cached)
+            methods = builder.ToImmutable()
+            if methods.Length > 0 {
+                return true
+            }
+        }
+
+        if invocation.Expression is MemberAccessExpressionSyntax { Name: SimpleNameSyntax memberName } access {
+            let name = memberName.Identifier.ValueText
+            if TryResolveAvailableTypeExpression(access.Expression, out let type) && type is NamedTypeSymbol typeReceiver {
+                for method in GetAvailableMethodMembers(typeReceiver, name) {
+                    AddIfNotPresent(method)
+                }
+            }
+
+            if TryGetAvailableSymbolInfo(access.Expression, out let receiverInfo) &&
+                GetAvailableNamedReceiver(receiverInfo) is NamedTypeSymbol symbolReceiver {
+                for method in GetAvailableMethodMembers(symbolReceiver, name) {
+                    AddIfNotPresent(method)
+                }
+            }
+
+            if TryGetAvailableTypeInfo(access.Expression, out let receiverType) &&
+                (receiverType.Type ?? receiverType.ConvertedType)?.GetNonNullableType() is NamedTypeSymbol receiver {
+                for method in GetAvailableMethodMembers(receiver, name) {
+                    AddIfNotPresent(method)
+                }
+            }
+
+            if builder.Count > 0 {
+                methods = builder.ToImmutable()
+                return true
+            }
+        }
+
+        let simpleName = invocation.Expression as SimpleNameSyntax
+        let hasValue = simpleName is SimpleNameSyntax valueName && TryLookupVisibleValueSymbol(valueName) is not null
+        if let simple: SimpleNameSyntax = simpleName {
+            // Imported factories and lexical functions precede constructor shorthand.
+            let name = simple.Identifier.ValueText
+            use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+            if !hasValue && TryLookupAvailableFunctionDeclarations(simple, name, false, out let functions) {
+                methods = GetAvailableFunctionCandidates(simple, functions)
+                if methods.Length > 0 {
+                    return true
+                }
+            }
+
+            if GetBinderForIncrementalSemanticQuery(invocation).LookupSymbol(name) is MethodSymbol {
+                methods = ImmutableArray<MethodSymbol>.Empty
+                return false
+            }
+        }
+
+        if !hasValue && simpleName is SimpleNameSyntax constructorName {
+            let name = constructorName.Identifier.ValueText
+            if TryResolveAvailableTypeExpression(constructorName, out let type) && type is NamedTypeSymbol constructorType {
+                AddAvailableConstructors(constructorType, AddIfNotPresent)
+            }
+
+            if builder.Count == 0 && TryGetAvailableTargetTypeForUnionCaseInvocation(invocation, out let target) &&
+                target is TypeSymbol targetType && TryGetTargetTypedUnionCaseType(targetType, name, out let candidate) &&
+                candidate is NamedTypeSymbol caseType {
+                AddIfNotPresent(ChooseUnionCaseConstructor(caseType, invocation.ArgumentList.Arguments.Count))
+            }
+
+            if builder.Count > 0 {
+                methods = builder.ToImmutable()
+                return true
+            }
+
+            if TryLookupAvailableFunctionDeclarations(constructorName, name, allowSourceDeclarationBinding, out let fallback) {
+                methods = GetAvailableFunctionCandidates(constructorName, fallback)
+                if methods.Length > 0 {
+                    return true
+                }
+            }
+        }
+
+        if TryGetAvailableExtensionInvocationCandidates(invocation, out let extensions) {
+            for extensionMethod in extensions {
+                AddIfNotPresent(extensionMethod)
+            }
+
+            methods = builder.ToImmutable()
+            return methods.Length > 0
+        }
+
+        if TryGetAvailableSymbolInfo(invocation, out let invocationInfo) {
+            AddSymbolInfoCandidates(invocationInfo)
+        }
+
+        if TryGetAvailableSymbolInfo(invocation.Expression, out let expressionInfo) {
+            AddSymbolInfoCandidates(expressionInfo)
+        }
+
+        if invocation.Expression is GenericNameSyntax genericName &&
+            !string.IsNullOrWhiteSpace(genericName.Identifier.ValueText) {
+            let name = genericName.Identifier.ValueText
+            let containingType = GetBinderForIncrementalSemanticQuery(invocation).ContainingSymbol match {
+                NamedTypeSymbol type => type
+                MethodSymbol method => method.ContainingType
+                _ => null
+            }
+
+            if let owner: NamedTypeSymbol = containingType {
+                for method in owner.GetMembers(name).OfType<MethodSymbol>() {
+                    AddIfNotPresent(method)
+                }
+            }
+        }
+
+        if TryResolveAvailableCallableExpression(invocation.Expression, out let callable) {
+            match callable {
+                MethodSymbol method => AddIfNotPresent(method)
+                NamedTypeSymbol type => AddAvailableConstructors(type, AddIfNotPresent)
+                _ => ()
+            }
+        }
+
+        if builder.Count == 0 && TryResolveAvailableTypeExpression(invocation.Expression, out let constructor) &&
+            constructor?.GetNonNullableType() is NamedTypeSymbol constructorExpressionType {
+            AddAvailableConstructors(constructorExpressionType, AddIfNotPresent)
+        }
+
+        if builder.Count == 0 && TryGetAvailableTypeInfo(invocation.Expression, out let typeInfo) &&
+            (typeInfo.Type ?? typeInfo.ConvertedType)?.GetNonNullableType() is NamedTypeSymbol expressionType {
+            if let invoke: MethodSymbol = expressionType.GetDelegateInvokeMethod() {
+                AddIfNotPresent(invoke)
+            }
+
+            AddInvokeCandidatesFromType(expressionType, AddIfNotPresent)
+        }
+
+        methods = builder.ToImmutable()
+        return methods.Length > 0
+    }
+
+    private func GetAvailableFunctionCandidates(name: SimpleNameSyntax,
+        functions: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol> {
+        // Lookup already deduplicates by declaration identity.
+        let generic: GenericNameSyntax = name else {
+            return functions
+        }
+        let arguments = GetExplicitCandidateArguments(generic)
+        if arguments.Length == 0 {
+            return ImmutableArray<MethodSymbol>.Empty
+        }
+
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+        for method in functions {
+            if method.TypeParameters.Length == arguments.Length {
+                builder.Add(method.Construct(arguments))
+            }
+        }
+
+        return builder.ToImmutable()
+    }
+
+    private func GetExplicitCandidateArguments(generic: GenericNameSyntax) -> TypeSymbol[] {
+        let types = ResolveAvailableTypeArguments(generic.TypeArgumentList)
+        return if !types.IsDefaultOrEmpty && types.Length == generic.TypeArgumentList.Arguments.Count {
+            types.ToArray()
+        } else {
+            Array.Empty<TypeSymbol>()
+        }
+    }
+
+    private static func NormalizeAvailableInvocationCandidate(method: MethodSymbol, arguments: TypeSymbol[]) -> MethodSymbol? {
+        if method.MethodKind != MethodKind.Constructor {
+            return if arguments.Length > 0 && method.TypeParameters.Length == arguments.Length then method.Construct(arguments) else null
+        }
+
+        if method is SubstitutedMethodSymbol or ConstructedMethodSymbol || method.ContainingType is ConstructedNamedTypeSymbol {
+            return method
+        }
+
+        if arguments.Length == 0 || method.ContainingType is not NamedTypeSymbol owner ||
+            owner.TypeParameters.Length != arguments.Length ||
+            owner.Construct(arguments) is not ConstructedNamedTypeSymbol constructed {
+            return null
+        }
+
+        return SubstitutedMethodSymbol(method.OriginalDefinition ?? method, constructed)
+    }
+
+    private static func GetAvailableNamedReceiver(info: SymbolInfo) -> NamedTypeSymbol? {
+        if let receiver: NamedTypeSymbol = GetNamedTypeFromAvailableSymbol(info.Symbol) {
+            return receiver
+        }
+
+        if !info.CandidateSymbols.IsDefaultOrEmpty {
+            for candidate in info.CandidateSymbols {
+                if let type: NamedTypeSymbol = GetNamedTypeFromAvailableSymbol(candidate) {
+                    return type
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func TryGetInvocationGenericName(expression: ExpressionSyntax) -> GenericNameSyntax? =>
+        expression match {
+            GenericNameSyntax generic => generic
+            MemberAccessExpressionSyntax { Name: GenericNameSyntax member } => member
+            _ => null
+        }
+
+    private static func GetNamedTypeFromAvailableSymbol(symbol: Symbol?) -> NamedTypeSymbol? =>
+        symbol match {
+            NamedTypeSymbol type => type
+            AliasSymbol { UnderlyingSymbol: NamedTypeSymbol aliased } => aliased
+            _ => null
+        }
+
+    private func AddAvailableConstructors(type: NamedTypeSymbol, addIfNotPresent: (MethodSymbol?) -> unit) -> unit {
+        if let unionType: UnionSymbol = type.TryGetUnion() {
+            for memberType in unionType.MemberTypes {
+                if type.TryGetUnionCarrierConstructor(memberType, out let constructor) {
+                    addIfNotPresent(constructor)
+                }
+            }
+
+            for caseType in unionType.DeclaredCaseTypes {
+                if type.TryGetUnionCarrierConstructor(caseType, out let constructor) {
+                    addIfNotPresent(constructor)
+                }
+            }
+
+            if type.InstanceConstructors.IsDefaultOrEmpty {
+                AddAvailableStandardUnionConstructors(type, addIfNotPresent)
+            }
+        }
+
+        AddAvailableImplicitDefaultConstructor(type)
+        for constructor in type.InstanceConstructors {
+            addIfNotPresent(constructor)
+        }
+    }
+
+    private static func AddInvokeCandidatesFromType(type: NamedTypeSymbol, addIfNotPresent: (MethodSymbol?) -> unit) -> unit {
+        for method in type.GetMembers("Invoke").OfType<MethodSymbol>() {
+            if !method.IsStatic {
+                addIfNotPresent(method)
+            }
+        }
+    }
+}

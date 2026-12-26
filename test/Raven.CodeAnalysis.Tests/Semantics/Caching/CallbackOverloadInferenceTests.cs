@@ -6,6 +6,40 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class CallbackOverloadInferenceTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void AvailableFunction_ConstructsExplicitGenericCalls(bool local, bool declareFirst)
+    {
+        const string generic = "func Pick<T>(x: T) -> T => x";
+        var tree = SyntaxTree.ParseText($$"""
+            {{(local ? "" : generic)}}
+            func Pick(x: int) -> bool => true
+            func Test() -> unit {
+                {{(local ? generic : "")}}
+                let result = Pick<int>(1)
+            }
+            """);
+        var compilation = Compilation.Create("GenericFunctions", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        if (declareFirst)
+            compilation.EnsureSourceDeclarationsDeclared();
+
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        var method = Assert.Single(candidates);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(method.TypeArguments).SpecialType);
+        Assert.Equal(SpecialType.System_Int32, method.ReturnType.SpecialType);
+        Assert.False(compilation.SourceDeclarationsComplete);
+        Assert.True(model.TryGetAvailableTypeInfo(call, out var info));
+        Assert.Equal(SpecialType.System_Int32, info.Type?.SpecialType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(call).Type?.SpecialType);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
     public void AvailableFunction_PreservesDistinctScopedDeclarations(bool declareFirst)

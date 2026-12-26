@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Explicit type arguments on unqualified calls
+
+Early lookup searched for functions before trying constructor shorthand
+only when the callee was a plain identifier. With a generic name such as
+`Pick<int>`, the query could find a lexical method group and stop without
+returning any candidates. Full binding could already resolve the call.
+
+Available lookup now searches the same scopes for both forms. An explicit
+type argument list selects functions of matching generic arity. Lookup
+constructs each matching method using the resolved arguments and keeps
+distinct scoped declarations. A plain identifier still uses the original
+candidate list. These queries leave full overload resolution and constraint
+diagnostics to the binder.
+
+The `AvailableFunction_ConstructsExplicitGenericCalls` cases in
+`CallbackOverloadInferenceTests` check local and top-level functions
+alongside a non-generic overload, before and after declaration setup.
+
 ## Function identity in invocation queries
 
 A local function and a top-level function can have the same containing

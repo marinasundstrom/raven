@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port available invocation candidate lookup (2026-12-26)
+
+Both sources assemble candidates from cached symbols, member lookup,
+functions, constructors, extensions and callable values. They preserve
+ambiguous declarations and reuse explicit type arguments across overloads.
+Four shared cases check explicit generic calls to local and top-level
+functions with and without prior declaration setup.
+
+The C# and hybrid runs matched by name on .NET 11 across 682 focused
+cases and 7,499 parity cases. The Raven assembly passed IL verification.
+The host still supplies type expression resolution, extension lookup and
+implicit constructor synthesis. Seven focused neoCLR cases ran on .NET.
+Native neoCLR execution remains unverified.
+
 ## Port function and local reference lookup (2026-12-26)
 
 Both sources resolve callable expressions and collect lexical, namespace

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed early semantic lookup of local and top-level functions called
+  with explicit type arguments. For example, `Pick<int>(1)` now exposes
+  the constructed generic method even alongside a non-generic overload.
+
 - Fixed semantic queries that could report a definite return type for an
   ambiguous call when a local function and a top-level function shared
   a signature. Candidate lookup now preserves both declarations before
