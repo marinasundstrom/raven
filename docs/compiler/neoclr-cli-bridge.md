@@ -25631,3 +25631,10 @@ files, the binder declares the base primary constructor before deciding which
 positional members the derived record owns. A repeated parameter such as
 `Station` uses the inherited property and contributes no derived field.
 Both targets use this declaration information.
+
+The neoCLR project's [three-level fixture](https://github.com/marinasundstrom/neoCLR/tree/02865ab55/docs/validation/record-copies-20261226/ThreeLevels)
+exercises an empty copy and a property update through a root-typed parameter.
+Its [validation report](https://github.com/marinasundstrom/neoCLR/blob/02865ab55/docs/validation/record-copies-20261226/README.md)
+records interpreter and macOS ARM64 JIT passes with Raven main `d051acbc2`
+and bootstrap `d86cce7c2`. Each copy preserved the leaf type and storage from
+all three levels. The original and the first copy retained their earlier values.
