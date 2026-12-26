@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect the Raven compilation to type construction services (2026-12-26)
+
+Ported the array, function and tuple factory overloads and the compilation
+implementation of `TypeConstructionServices`. Target contracts still supply
+structural type policies, delegate result policy and runtime type and member
+names. Imported no-result functions bypass source result normalization.
+Tuple definitions use metadata-only lookup before general lookup.
+
+On .NET 11, 302 focused tests, 80 function, tuple and runtime contract tests,
+and 7,495 parity tests passed by matching name on C# and the IL-verified
+Raven hybrid harness. The harness routes the public factories, construction
+helpers and explicit service members through Raven. It passes the host
+compilation as the service object to preserve source declaration identity.
+C# still provides symbol lookup, special types, error symbols and synthesized
+delegate caching in this harness. The target checks cover .NET and neoCLR
+semantics without native neoCLR execution.
+
 ## Port entry-point discovery and honor cancellation (2026-12-26)
 
 Ported compilation entry-point lookup, diagnostics and the top-level program

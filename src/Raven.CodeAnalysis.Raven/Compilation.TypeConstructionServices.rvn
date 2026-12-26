@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : TypeConstructionServices {
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int = 1, fixedLength: int? = null) -> TypeSymbol =>
+        CreateArrayTypeSymbol(self, elementType, rank, fixedLength)
+
+    func CreateFunctionTypeSymbol(parameterTypes: TypeSymbol[], returnType: TypeSymbol) -> TypeSymbol =>
+        CreateFunctionTypeSymbol(self, parameterTypes, returnType, applyRuntimeResultPolicy: true)
+
+    // Imported no-result signatures must retain their ABI even for inhabited source results.
+    internal func CreateNoResultFunctionTypeSymbol(parameterTypes: TypeSymbol[]) -> TypeSymbol =>
+        CreateFunctionTypeSymbol(self, parameterTypes, GetSpecialType(SpecialType.System_Void), applyRuntimeResultPolicy: false)
+
+    func CreateTupleTypeSymbol(elements: IEnumerable<(name: string?, type: TypeSymbol)>) -> TypeSymbol =>
+        CreateTupleTypeSymbol(self, elements)
+
+    internal val UsesInhabitedDelegateResults: bool => _target.RuntimeContract.UsesInhabitedDelegateResults
+
+    internal val UsesStructuralFunctions: bool => _target.RuntimeContract.UsesStructuralFunctions
+
+    internal val UsesStructuralTuples: bool => _target.RuntimeContract.UsesStructuralTuples
+
+    internal val UsesStructuralCompositions: bool => _target.RuntimeContract.UsesStructuralCompositions
+
+    internal val RuntimeUnionInterfaceTypeName: string => _target.RuntimeContract.UnionInterfaceTypeName
+
+    internal val RuntimeAsyncStateMachineTypeName: string => _target.RuntimeContract.AsyncStateMachineTypeName
+
+    internal val RuntimeRecordCloneMethodName: string => _target.RuntimeContract.RecordCloneMethodName
+
+    internal val RuntimeRecordEquatableTypeName: string => _target.RuntimeContract.RecordEquatableTypeName
+
+    internal val RuntimeTupleTypeName: string => _target.RuntimeContract.TupleTypeName
+
+    val TypeConstructionServices.SystemNamespace: NamespaceSymbol? => SymbolLookup.GetNamespace("System")
+
+    val TypeConstructionServices.SourceGlobalNamespace: SourceNamespaceSymbol => SourceGlobalNamespace
+
+    val TypeConstructionServices.UsesStructuralFunctions: bool => UsesStructuralFunctions
+
+    val TypeConstructionServices.UsesStructuralTuples: bool => UsesStructuralTuples
+
+    val TypeConstructionServices.UsesInhabitedDelegateResults: bool => UsesInhabitedDelegateResults
+
+    func TypeConstructionServices.ResolveTupleDefinition(arity: int) -> NamedTypeSymbol? {
+        let metadataName = "${RuntimeTupleTypeName}`${arity}"
+        return SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName) ?? GetTypeByMetadataName(metadataName)
+    }
+}
