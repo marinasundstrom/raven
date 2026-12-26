@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.Syntax
+
+public partial class InterpolationSyntax {
+    init(dollarToken: SyntaxToken, openBraceToken: SyntaxToken, expression: ExpressionSyntax,
+        closeBraceToken: SyntaxToken)
+        : self(dollarToken, openBraceToken, expression, SyntaxFactory.Token(SyntaxKind.None), null,
+            SyntaxFactory.Token(SyntaxKind.None), closeBraceToken) { }
+
+    func Update(dollarToken: SyntaxToken, openBraceToken: SyntaxToken, expression: ExpressionSyntax,
+        closeBraceToken: SyntaxToken) -> InterpolationSyntax =>
+        Update(dollarToken, openBraceToken, expression, CommaToken, AlignmentExpression, FormatClauseToken, closeBraceToken)
+}
+
+public static partial class SyntaxFactory {
+    static func Interpolation(dollarToken: SyntaxToken, openBraceToken: SyntaxToken, expression: ExpressionSyntax,
+        closeBraceToken: SyntaxToken) -> InterpolationSyntax =>
+        InterpolationSyntax(dollarToken, openBraceToken, expression, closeBraceToken)
+}

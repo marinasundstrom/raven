@@ -8,6 +8,32 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 
 public sealed class RuntimeTargetContractTests
 {
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("Runtime", true)]
+    [InlineData("Other", false)]
+    [InlineData(null, false)]
+    public void NeoCLR_InterpolationWriterRequiresSelectedObjectProvider(string? assemblyName, bool selected)
+    {
+        const string name = "System.Runtime.CompilerServices.InterpolationWriter";
+        var writer = Named("Runtime", name);
+        Set(writer, "get_ContainingAssembly", assemblyName is null ? null : Make<AssemblySymbol>(SymbolKind.Assembly, assemblyName));
+        var services = new Services();
+        services.Types.Add(name, writer);
+        var imports = new MetadataImportOptions("Core").WithObjectAssemblyName("Runtime");
+        var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR.WithMetadataImportOptions(imports));
+
+        Assert.Same(selected ? writer : null, contract.InterpolationWriter(services));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DoesNotUseNeoClrInterpolationWriter()
+    {
+        const string name = "System.Runtime.CompilerServices.InterpolationWriter";
+        var services = new Services();
+        services.Types.Add(name, Named("Runtime", name));
+        Assert.Null(new DotNetRuntimeContract(CompilationOptions.DotNet).InterpolationWriter(services));
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNetDefaultsKeepClrRepresentationsAndCapabilities()

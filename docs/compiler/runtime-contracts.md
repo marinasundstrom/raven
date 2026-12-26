@@ -2497,6 +2497,13 @@ Native support must define its own string slicing contract before claiming parit
 
 ## Span range-access contracts
 
+On .NET the compiler uses the span indexer for element access and
+iteration. The indexer returns a managed reference and performs the
+bounds check. Iteration loads the element through that reference. This
+avoids arithmetic on managed references, which failed IL verification
+in the Raven interpolation scanner. The span tests cover reference
+and value elements, mutation and invalid indices.
+
 `Compilation.ResolveSpanSliceMembers` delegates recognition of `Span<T>` and
 `ReadOnlySpan<T>` and their runtime APIs to the .NET target contract. It resolves
 `Length`, `Range.GetOffsetAndLength(int)` and `Slice(int, int)` from the selected
@@ -7971,5 +7978,11 @@ evaluation and emits the selected conversion only after the operand succeeds.
 A typed null produces the target default directly. Missing source or destination
 types reject the portable plan at the conversion site. These are internal
 target policies with no new project settings.
+
+The neoCLR contract looks up the interpolation writer only when an Object
+provider is configured. A writer must belong to that assembly. An unrelated
+type with the same name or a symbol without an assembly leaves the ordinary
+string conversion path in place. The .NET contract always uses the ordinary
+library path.
 
 The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.

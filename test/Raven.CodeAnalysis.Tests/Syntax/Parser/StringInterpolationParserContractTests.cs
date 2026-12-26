@@ -51,6 +51,29 @@ public sealed class StringInterpolationParserContractTests
     }
 
     [Theory]
+    [InlineData("\"${F(1, 2),-8:X2}\"", "-8", ":X2")]
+    [InlineData("\"${value,4:}\"", "4", ":")]
+    [InlineData("\"${value:X2}\"", null, ":X2")]
+    public void InterpolationPreservesClausesWhenUpdatingExpression(string source, string? alignment, string format)
+    {
+        var green = StringInterpolationParser.ParseInterpolatedStringExpression(
+            new Green.SyntaxToken(SyntaxKind.StringLiteralToken, source));
+        var result = (InterpolatedStringExpressionSyntax)green.CreateRed();
+        Assert.Equal(source, result.ToFullString());
+        var hole = Assert.Single(result.Contents.OfType<InterpolationSyntax>());
+        Assert.Equal(alignment, hole.AlignmentExpression?.ToFullString());
+        Assert.Equal(format, hole.FormatClauseToken.Text);
+
+        var replacement = SyntaxFactory.IdentifierName("other");
+        var updated = hole.Update(hole.DollarToken, hole.OpenBraceToken, replacement, hole.CloseBraceToken);
+        var suffix = alignment is null ? format : "," + alignment + format;
+        Assert.Equal("${other" + suffix + "}", updated.ToFullString());
+
+        var plain = SyntaxFactory.Interpolation(hole.DollarToken, hole.OpenBraceToken, replacement, hole.CloseBraceToken);
+        Assert.Equal("${other}", plain.ToFullString());
+    }
+
+    [Theory]
     [InlineData("\"$name")]
     [InlineData("\"text ${value")]
     public void UnterminatedStringRetainsMissingEnd(string source)
