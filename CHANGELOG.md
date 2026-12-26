@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagated unit writes need no discard. The native project driver now runs this analyzer before emitting.
+
 - Fixed .NET script continuations loading earlier submissions into the default
   assembly context. Concurrent runtime compilations no longer inherit script
   metadata files that can disappear when a session closes.
