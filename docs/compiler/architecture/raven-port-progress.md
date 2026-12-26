@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pattern symbol queries and generic projection (2026-12-26)
+
+Both implementations use the nearest pattern owner for binding and
+contextual union lookup. Previously an invalid inner case could resolve
+to an unrelated outer match case, before and after diagnostics. Both new
+regression cases failed before the fix. Dotted property queries now scan
+the syntax directly. Case projection reuses the shared union mapping.
+Generic projection and extension inference copy arguments into an explicit
+`TypeSymbol[]` so substitutions can safely replace type parameters.
+
+The C# and hybrid runs on .NET 11 matched 394 focused tests and 7,508
+parity tests by name. The harness routed all 20 pattern symbol methods,
+the pattern owner lookup and the mutable argument copy through verified
+Raven IL. The host still supplies the public semantic query dispatcher,
+binding infrastructure and union facts. Native neoCLR was not executed.
+
 ## Port typed method clause binding (2026-12-26)
 
 The port includes the method header compilation and lazy macro argument

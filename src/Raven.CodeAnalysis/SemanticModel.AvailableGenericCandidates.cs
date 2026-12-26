@@ -10,6 +10,14 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    private static TypeSymbol[] CopyMutableTypeArguments(ImmutableArray<TypeSymbol> arguments)
+    {
+        // CastUp can retain a TypeParameterSymbol[] that cannot store a concrete type.
+        var buffer = new TypeSymbol[arguments.Length];
+        arguments.CopyTo(buffer);
+        return buffer;
+    }
+
     private MethodSymbol ConstructAvailableGenericInvocationCandidate(
         MethodSymbol method,
         InvocationExpressionSyntax invocation)
@@ -149,7 +157,7 @@ public partial class SemanticModel
                 SymbolEqualityComparer.Default.Equals(existing[i], inferred))
                 continue;
 
-            updated ??= existing.ToArray();
+            updated ??= CopyMutableTypeArguments(existing);
             updated[i] = inferred;
         }
 

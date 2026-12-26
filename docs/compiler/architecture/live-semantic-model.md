@@ -189,6 +189,16 @@ including imported CLI member unions whose variants are ordinary nested structs.
 A first query must initialize the source declaration/import context before binding
 the enclosing pattern; it must agree with a query made after diagnostics.
 
+For nested patterns, binding and contextual case lookup use the nearest
+pattern owner. Inside an arm of `match outer`, the expression
+`inner is .Ready(_)` uses the type of `inner`. If that union has no
+`Ready` case, the invalid reference has no case symbol even when the
+outer union declares one.
+
+When substituting concrete types into a copy of generic arguments, allocate
+a `TypeSymbol[]` and copy into it. An immutable array upcast from type
+parameters can retain a narrower runtime array type, even after `ToArray()`.
+
 For a qualified constant in a pattern, the terminal name can belong to
 either a qualified type name or a member access expression. For example,
 in `value is JsonValueKind.Array`, a symbol query on `Array` should return

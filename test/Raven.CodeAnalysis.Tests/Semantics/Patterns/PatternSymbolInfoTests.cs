@@ -46,6 +46,44 @@ class C {
         }
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetSymbolInfo_InvalidNestedCaseDoesNotBorrowOuterMatchCase(bool diagnosticsFirst)
+    {
+        const string source = """
+            union Status {
+                case Ready(value: int)
+                case Missing
+            }
+
+            union Other {
+                case Busy(value: int)
+                case Waiting
+            }
+
+            func IsReady(outer: Status, inner: Other) -> bool {
+                return match outer {
+                    .Ready(_) => inner is .Ready(_)
+                    _ => false
+                }
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var paths = tree.GetRoot().DescendantNodes().OfType<MemberPatternPathSyntax>().ToArray();
+        Assert.Equal(2, paths.Length);
+        Assert.Null(model.GetSymbolInfo(paths[1]).Symbol);
+        var outer = Assert.IsAssignableFrom<UnionCaseTypeSymbol>(model.GetSymbolInfo(paths[0]).Symbol);
+        Assert.Equal("Status", outer.Union.Name);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == CompilerDiagnostics.CasePatternCaseNotFound.Id);
+        Assert.Null(model.GetSymbolInfo(paths[1]).Symbol);
+    }
+
     [Fact]
     public void GetSymbolInfo_MemberPatternPathInMatchExpression_ResolvesUnionCase()
     {

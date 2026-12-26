@@ -9,6 +9,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private static func CopyMutableTypeArguments(arguments: ImmutableArray<TypeSymbol>) -> TypeSymbol[] {
+        // CastUp can retain a TypeParameterSymbol[] that cannot store a concrete type.
+        let buffer = TypeSymbol[](arguments.Length)
+        arguments.CopyTo(buffer)
+        return buffer
+    }
+
     private func ConstructAvailableGenericInvocationCandidate(method: MethodSymbol,
         invocation: InvocationExpressionSyntax) -> MethodSymbol {
         if method.TypeParameters.IsDefaultOrEmpty {
@@ -131,7 +138,7 @@ public open partial class SemanticModel {
                 continue
             }
 
-            let buffer = updated ?? existing.ToArray()
+            let buffer = updated ?? CopyMutableTypeArguments(existing)
             buffer[index] = inferred
             updated = buffer
         }

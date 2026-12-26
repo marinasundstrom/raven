@@ -1,0 +1,409 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetPropertySubpatternMemberSymbol(identifier: IdentifierNameSyntax,
+        [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        let subpattern: PropertySubpatternSyntax = (identifier.Parent match {
+            PropertySubpatternSyntax segment => segment
+            NameColonSyntax { Parent: PropertySubpatternSyntax terminal } => terminal
+            _ => null
+        }) else {
+            return false
+        }
+
+        let propertyPattern: PropertyPatternSyntax = subpattern.Parent?.Parent else {
+            return false
+        }
+
+        var segmentIndex = 0
+        let path = subpattern.MemberPath
+        if IsSameSyntaxNode(subpattern.NameColon.Name, identifier) {
+            segmentIndex = path.Count
+        } else {
+            while segmentIndex < path.Count && !IsSameSyntaxNode(path[segmentIndex], identifier) {
+                segmentIndex += 1
+            }
+
+            if segmentIndex == path.Count {
+                return false
+            }
+        }
+
+        BindPatternContextForSemanticQuery(propertyPattern)
+        let boundPattern: BoundPropertyPattern = TryGetCachedBoundNode(propertyPattern) else {
+            return false
+        }
+
+        let properties = propertyPattern.PropertyPatternClause.Properties
+        var propertyIndex = -1
+        for i in 0..properties.Count {
+            if IsSameSyntaxNode(properties[i], subpattern) {
+                propertyIndex = i
+                break
+            }
+        }
+
+        if propertyIndex < 0 || propertyIndex >= boundPattern.Properties.Length {
+            return false
+        }
+
+        var boundProperty = boundPattern.Properties[propertyIndex]
+        for i in 0..segmentIndex {
+            if boundProperty.Pattern is not BoundPropertyPattern nested || nested.Properties.Length != 1 {
+                return false
+            }
+
+            boundProperty = nested.Properties[0]
+        }
+
+        if boundProperty.Member.Kind is SymbolKind.Error or SymbolKind.ErrorType {
+            return false
+        }
+
+        symbol = boundProperty.Member
+        return true
+    }
+
+    private func TryGetCasePatternPathSymbol(pathSyntax: MemberPatternPathSyntax,
+        [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        if pathSyntax.Parent is not MemberPatternSyntax pattern || !IsSameSyntaxNode(pattern.Path, pathSyntax) {
+            return false
+        }
+
+        return TryGetCasePatternSymbol(pattern, out symbol) ||
+            TryResolveCasePatternSymbolFromContext(pattern, pathSyntax.Identifier.ValueText, out symbol)
+    }
+
+    private func TryGetCasePatternHeadSymbol(name: SimpleNameSyntax, [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        let pattern: PatternSyntax = (name.Parent match {
+            NominalDeconstructionPatternSyntax nominal when IsSameSyntaxNode(nominal.Type, name) => nominal
+            DeclarationPatternSyntax declaration when IsSameSyntaxNode(declaration.Type, name) => declaration
+            ConstantPatternSyntax constant when IsSameSyntaxNode(constant.Expression, name) => constant
+            _ => null
+        }) else {
+            return false
+        }
+
+        return TryGetCasePatternSymbol(pattern, out symbol) ||
+            TryResolveCasePatternSymbolFromContext(pattern, name.Identifier.ValueText, out symbol)
+    }
+
+    private func TryGetCasePatternSymbol(patternNode: PatternSyntax, [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        var bound = TryGetCachedBoundNode(patternNode)
+        if bound is not BoundCasePattern {
+            BindPatternContextForSemanticQuery(patternNode)
+            bound = TryGetCachedBoundNode(patternNode)
+        }
+
+        if let pattern: BoundCasePattern = bound {
+            symbol = pattern.CaseSymbol
+            return true
+        }
+
+        symbol = null
+        return false
+    }
+
+    private func BindPatternContextForSemanticQuery(patternNode: PatternSyntax) -> unit {
+        Compilation.EnsureSourceDeclarationsDeclared()
+        BindPatternOwner(patternNode)
+    }
+
+    private func TryResolveCasePatternSymbolFromContext(patternNode: PatternSyntax, caseName: string,
+        [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        if string.IsNullOrWhiteSpace(caseName) || !TryGetPatternScrutineeType(patternNode, out let input) ||
+            input is not TypeSymbol inputType {
+            return false
+        }
+
+        let unionType: UnionSymbol = inputType.TryGetUnion() ?? inputType.TryGetUnionCase()?.Union else {
+            return false
+        }
+
+        for caseSymbol in unionType.DeclaredCaseTypes {
+            if !string.Equals(caseSymbol.Name, caseName, StringComparison.Ordinal) {
+                continue
+            }
+
+            symbol = if TryProjectCasePatternSymbol(inputType, caseSymbol, out let projected) then projected else caseSymbol
+            return true
+        }
+
+        return false
+    }
+
+    private func TryGetProjectedPatternTypeSymbol(typeSyntax: TypeSyntax, [NotNullWhen(true)] out symbol: Symbol?) -> bool {
+        symbol = null
+        if !TryGetPatternNodeForType(typeSyntax, out let node) || node is not PatternSyntax pattern {
+            return false
+        }
+
+        BindPatternContextForSemanticQuery(pattern)
+        match TryGetCachedBoundNode(pattern) {
+            BoundUnionMemberPattern { MemberType: NamedTypeSymbol memberType } when memberType.TypeKind != TypeKind.Error => {
+                symbol = memberType
+                return true
+            }
+            BoundDeclarationPattern { DeclaredType: NamedTypeSymbol declaredType } when declaredType.TypeKind != TypeKind.Error => {
+                symbol = declaredType
+                return true
+            }
+            _ => ()
+        }
+
+        if !TryGetPatternScrutineeType(pattern, out let input) || input is not TypeSymbol scrutineeType ||
+            !TryBindPatternTypeSyntax(typeSyntax, out let result) || result is not NamedTypeSymbol patternType ||
+            !IsOpenGenericPatternType(patternType) ||
+            !TryProjectOpenGenericPatternType(patternType, scrutineeType, out let projected) {
+            return false
+        }
+
+        symbol = projected
+        return true
+    }
+
+    private static func TryGetPatternNodeForType(typeSyntax: TypeSyntax,
+        [NotNullWhen(true)] out patternNode: PatternSyntax?) -> bool {
+        patternNode = typeSyntax.Parent match {
+            DeclarationPatternSyntax declaration when IsSameSyntaxNode(declaration.Type, typeSyntax) => declaration
+            NominalDeconstructionPatternSyntax nominal when IsSameSyntaxNode(nominal.Type, typeSyntax) => nominal
+            _ => null
+        }
+        return patternNode is not null
+    }
+
+    private func TryGetPatternScrutineeType(patternNode: PatternSyntax,
+        [NotNullWhen(true)] out scrutineeType: TypeSymbol?) -> bool {
+        // The nearest owner determines the input even inside another match.
+        let expression: ExpressionSyntax? = FindPatternOwner(patternNode) match {
+            MatchExpressionSyntax selection => selection.Expression
+            PostfixMatchExpressionSyntax postfix => postfix.Expression
+            MatchStatementSyntax statement => statement.Expression
+            IsPatternExpressionSyntax test => test.Expression
+            IfPatternStatementSyntax conditional => conditional.Expression
+            IfPatternExpressionSyntax branch => branch.Value
+            WhilePatternStatementSyntax iteration => iteration.Expression
+            _ => null
+        }
+
+        scrutineeType = if let input: ExpressionSyntax = expression then GetPatternScrutineeType(input) else null
+        return scrutineeType is TypeSymbol { TypeKind: not TypeKind.Error }
+    }
+
+    private func TryBindPatternTypeSyntax(typeSyntax: TypeSyntax,
+        [NotNullWhen(true)] out patternType: NamedTypeSymbol?) -> bool {
+        patternType = null
+        Compilation.EnsureSourceDeclarationsDeclared()
+        let binder = GetBinder(typeSyntax)
+        try {
+            let result = binder.BindTypeSyntax(typeSyntax)
+            if !result.Success || result.ResolvedType is not NamedTypeSymbol named {
+                return false
+            }
+
+            patternType = named
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func IsOpenGenericPatternType(patternType: NamedTypeSymbol) -> bool {
+        let definition = TypeSubstitution.GetDefinitionForSubstitution(patternType)
+        if definition.TypeParameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        let arguments = TypeSubstitution.GetShallowTypeArguments(patternType)
+        return arguments.IsDefaultOrEmpty || arguments.All(static func(argument) => argument is TypeParameterSymbol)
+    }
+
+    private static func TryProjectOpenGenericPatternType(patternType: NamedTypeSymbol, scrutineeType: TypeSymbol,
+        [NotNullWhen(true)] out projectedPatternType: NamedTypeSymbol?) -> bool {
+        projectedPatternType = null
+        if scrutineeType is not NamedTypeSymbol named || named.TypeArguments.IsDefaultOrEmpty ||
+            named.TypeArguments.Any(static func(argument) => argument is TypeParameterSymbol) {
+            return false
+        }
+
+        let definition = TypeSubstitution.GetDefinitionForSubstitution(patternType)
+        let parameters = definition.TypeParameters
+        if parameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        for view in EnumeratePatternTypeViews(patternType) {
+            if TryProjectOpenGenericPatternTypeFromView(definition, parameters, view, named, out projectedPatternType) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func EnumeratePatternTypeViews(patternType: NamedTypeSymbol) -> IEnumerable<NamedTypeSymbol> {
+        yield patternType
+        var current = patternType.BaseType
+        while let parent: NamedTypeSymbol = current {
+            yield parent
+            current = parent.BaseType
+        }
+
+        for contract in patternType.AllInterfaces {
+            yield contract
+        }
+    }
+
+    private static func TryProjectOpenGenericPatternTypeFromView(patternDefinition: NamedTypeSymbol,
+        patternParameters: ImmutableArray<TypeParameterSymbol>, patternView: NamedTypeSymbol,
+        scrutineeType: NamedTypeSymbol, [NotNullWhen(true)] out projectedPatternType: NamedTypeSymbol?) -> bool {
+        projectedPatternType = null
+        let definition = TypeSubstitution.GetDefinitionForSubstitution(patternView)
+        let scrutineeDefinition = TypeSubstitution.GetDefinitionForSubstitution(scrutineeType)
+        if !SymbolEqualityComparer.Default.Equals(definition, scrutineeDefinition) {
+            return false
+        }
+
+        let viewArguments = TypeSubstitution.GetShallowTypeArguments(patternView)
+        let scrutineeArguments = TypeSubstitution.GetShallowTypeArguments(scrutineeType)
+        if viewArguments.IsDefaultOrEmpty || scrutineeArguments.IsDefaultOrEmpty ||
+            viewArguments.Length != scrutineeArguments.Length {
+            return false
+        }
+
+        let inferred = CopyMutableTypeArguments(ImmutableArray<TypeSymbol>.CastUp<TypeParameterSymbol>(patternParameters))
+        var inferredAny = false
+        for i in 0..viewArguments.Length {
+            let parameter: TypeParameterSymbol = viewArguments[i] else {
+                continue
+            }
+
+            let index = IndexOfEquivalentTypeParameter(patternParameters, parameter)
+            if index < 0 {
+                continue
+            }
+
+            inferred[index] = scrutineeArguments[i]
+            inferredAny = true
+        }
+
+        if !inferredAny || inferred.Any(static func(argument) => argument is TypeParameterSymbol) {
+            return false
+        }
+
+        projectedPatternType = (NamedTypeSymbol)patternDefinition.Construct(inferred)
+        return true
+    }
+
+    private static func IndexOfEquivalentTypeParameter(parameters: ImmutableArray<TypeParameterSymbol>,
+        parameter: TypeParameterSymbol) -> int {
+        for i in 0..parameters.Length {
+            if TypeSubstitution.AreEquivalentTypeParameters(parameters[i], parameter) {
+                return i
+            }
+        }
+
+        return -1
+    }
+
+    private func GetPatternScrutineeType(expression: ExpressionSyntax) -> TypeSymbol? {
+        let info = GetTypeInfo(expression)
+        let expressionType = info.ConvertedType ?? info.Type
+        if GetSymbolInfo(expression).Symbol is Symbol symbol && TryGetValueSymbolType(symbol) is TypeSymbol symbolType &&
+            ShouldPreferValueSymbolTypeForPattern(expressionType, symbolType) {
+            return symbolType
+        }
+
+        return expressionType
+    }
+
+    private static func ShouldPreferValueSymbolTypeForPattern(expressionType: TypeSymbol?, symbolType: TypeSymbol) -> bool {
+        let type: TypeSymbol = expressionType else {
+            return true
+        }
+
+        if type.TypeKind == TypeKind.Error || (ContainsUnboundTypeParameter(type) && !ContainsUnboundTypeParameter(symbolType)) {
+            return true
+        }
+
+        return type.TryGetUnionCase() is not null &&
+            (symbolType.TryGetUnion() is not null || symbolType.TryGetUnionCase() is not null)
+    }
+
+    private static func ContainsUnboundTypeParameter(type: TypeSymbol) -> bool =>
+        type match {
+            TypeParameterSymbol => true
+            NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty =>
+                named.TypeArguments.Any(ContainsUnboundTypeParameter)
+            ArrayTypeSymbol array => ContainsUnboundTypeParameter(array.ElementType)
+            PointerTypeSymbol pointer => ContainsUnboundTypeParameter(pointer.PointedAtType)
+            AddressTypeSymbol address => ContainsUnboundTypeParameter(address.ReferencedType)
+            _ => false
+        }
+
+    private static func TryGetValueSymbolType(symbol: Symbol) -> TypeSymbol? =>
+        symbol match {
+            LocalSymbol local => local.Type
+            ParameterSymbol parameter => parameter.Type
+            FieldSymbol fieldSymbol => fieldSymbol.Type
+            PropertySymbol property => property.Type
+            _ => null
+        }
+
+    private static func TryProjectCasePatternSymbol(inputType: TypeSymbol, caseSymbol: UnionCaseTypeSymbol,
+        [NotNullWhen(true)] out projectedCase: UnionCaseTypeSymbol?) -> bool {
+        projectedCase = null
+        var carrier = inputType.TryGetUnion() as NamedTypeSymbol
+        if carrier is null && inputType is NamedTypeSymbol inputCase &&
+            inputCase.TryGetUnionCase() is UnionCaseTypeSymbol variant {
+            carrier = UnionCarrierInference.Project(inputCase, variant)
+        }
+
+        if carrier is not NamedTypeSymbol unionType || unionType.TypeArguments.IsDefaultOrEmpty {
+            return false
+        }
+
+        let caseDefinition = caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol
+        if caseDefinition is not NamedTypeSymbol named || named.TypeParameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        let unionDefinition = unionType.OriginalDefinition as NamedTypeSymbol ?? unionType
+        let parameters = named.TypeParameters
+        let arguments = unionType.TypeArguments
+        let slots = unionDefinition.TypeParameters
+        if slots.IsDefaultOrEmpty || slots.Length != arguments.Length {
+            return false
+        }
+
+        var projected: TypeSymbol[]? = null
+        for i in 0..parameters.Length {
+            if !UnionFacts.TryProjectCaseTypeParameterFromUnionArguments(caseDefinition, parameters[i], slots, arguments, out let mapped) {
+                continue
+            }
+
+            let buffer = projected ?? CopyMutableTypeArguments(ImmutableArray<TypeSymbol>.CastUp<TypeParameterSymbol>(parameters))
+            buffer[i] = mapped
+            projected = buffer
+        }
+
+        let result: TypeSymbol[] = projected else {
+            return false
+        }
+
+        projectedCase = (UnionCaseTypeSymbol)named.Construct(result)
+        return true
+    }
+}

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed nested pattern symbol queries that resolved a missing union case
+  against an enclosing match instead of the value being tested.
+
 - Fixed `GetSymbolInfo` returning a same-named type for an enum constant
   in a pattern before diagnostics ran.
 
