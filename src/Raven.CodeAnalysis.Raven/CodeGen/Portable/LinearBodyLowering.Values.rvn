@@ -55,6 +55,20 @@ internal partial struct LinearBodyLowering {
                 let backing = BoundCollectionExpression(backingType, literal.Elements)
                 return LowerValue(BoundConversionExpression(backing, view, toView))
             }
+            BoundCollectionExpression { Type: NamedTypeSymbol { IsReferenceType: true } collectionType, CollectionSymbol: MethodSymbol add } items
+                when collectionType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty) is {} constructor &&
+                    LinearArrays.LiteralElements(items.Elements, out _) is {} elements => {
+                let saved = SourceLocalSymbol("<collection>", collectionType, false, source, source.ContainingType,
+                    source.ContainingNamespace, [Location.None], [])
+                let receiver = BoundLocalAccess(saved)
+                let statements = System.Collections.Generic.List<BoundStatement>()
+                statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(saved, BoundObjectCreationExpression(constructor, []))]))
+                for element in elements {
+                    statements.Add(BoundExpressionStatement(BoundInvocationExpression(add, [element], receiver)))
+                }
+                statements.Add(BoundExpressionStatement(receiver))
+                return LowerValue(BoundBlockExpression(statements, collectionType), atStatementBoundary: atStatementBoundary)
+            }
             BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType }
                 when capabilities?.AllowsSpanLiteral(emptyType) == true =>
                 return LowerValue(BoundDefaultValueExpression(emptyType))
