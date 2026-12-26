@@ -89,11 +89,21 @@ internal static partial class SynthesizedMethodBodyFactory
             return true;
         }
 
+        if (method.Name == compilation.RuntimeRecordCloneMethodName &&
+            method.Parameters.IsEmpty &&
+            TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } &&
+            !method.ContainingType!.IsValueType)
+        {
+            var copy = method.ContainingType.InstanceConstructors.Single(c => c.IsRecordCopyConstructor(method.ContainingType));
+            body = new BoundBlockStatement([new BoundReturnStatement(new BoundObjectCreationExpression(
+                copy, [new BoundSelfExpression(method.ContainingType)]))]);
+            return true;
+        }
+
         if (method.MethodKind == MethodKind.Constructor &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } recordNominalType &&
-            method.Parameters.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType))
+            method.IsRecordCopyConstructor(method.ContainingType!))
         {
             body = CreateRecordCopyConstructorBody(compilation, method, recordNominalType);
             return true;

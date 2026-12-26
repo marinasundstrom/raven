@@ -14,6 +14,12 @@ namespace Raven.CodeAnalysis;
 
 public static partial class SymbolExtensions
 {
+    internal static bool IsRecordCopyConstructor(this IMethodSymbol method, INamedTypeSymbol owner)
+        => method.MethodKind == MethodKind.Constructor && !method.IsStatic &&
+           method.Parameters is [{ RefKind: RefKind.None } parameter] &&
+           SymbolEqualityComparer.Default.Equals(
+               owner.IsReferenceType ? parameter.Type.GetNonNullableType() : parameter.Type, owner);
+
     private static readonly Dictionary<string, string> s_specialTypeNames = new()
     {
         ["System.Object"] = "object",

@@ -1019,8 +1019,7 @@ internal partial class MethodBodyGenerator
 
             if (MethodSymbol.MethodKind == MethodKind.Constructor &&
                 TryGetSourceTypeDefinition(MethodSymbol.ContainingType) is { IsRecord: true } recordType &&
-                MethodSymbol.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(MethodSymbol.Parameters[0].Type, MethodSymbol.ContainingType))
+                MethodSymbol.IsRecordCopyConstructor(MethodSymbol.ContainingType!))
             {
                 EmitRecordCopyConstructorPrelude(recordType);
             }
@@ -2237,10 +2236,7 @@ internal partial class MethodBodyGenerator
     {
         var baseType = recordType.BaseType;
         var baseCopyCtorSymbol = baseType is SourceNamedTypeSymbol { IsRecord: true } sourceBase
-            ? sourceBase.Constructors.FirstOrDefault(c =>
-                !c.IsStatic &&
-                c.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, sourceBase))
+            ? sourceBase.InstanceConstructors.FirstOrDefault(c => c.IsRecordCopyConstructor(sourceBase))
             : null;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);

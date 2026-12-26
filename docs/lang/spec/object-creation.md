@@ -174,7 +174,9 @@ Assignments must target writable instance fields or properties. An `init`
 accessor is allowed because a `with` body is an initialization context. Required
 members may likewise be assigned there.
 
-For records, Raven clones the record and applies the assignments. Synthesized
+For records, Raven clones the record and applies the assignments. A record-class
+copy has the same runtime type as its receiver, including when the receiver is
+viewed through a base record. Updates apply to that new instance. Synthesized
 record copying follows the record's value shape, which contains only public
 promoted properties. Non-public promoted properties are not included in
 synthesized copy semantics.

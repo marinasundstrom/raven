@@ -55,8 +55,11 @@ internal sealed record SourceCallablePlan(
         method is
         {
             IsStatic: false, MethodKind: MethodKind.Ordinary, Arity: 0, DeclaredAccessibility: Accessibility.Public,
-            ContainingType: { IsReferenceType: true, ContainingType: null } owner
+            ContainingType: { IsReferenceType: true } owner
         } &&
+        (owner.ContainingType is null || capabilities.AllowsClosedClassFamilies &&
+            owner.ContainingType is { IsSealedHierarchy: true } family &&
+            SymbolEqualityComparer.Default.Equals(owner.BaseType, family)) &&
         (owner.Arity == 0 || capabilities.AllowsGenericClassVirtualSlots && (!method.IsAbstract || capabilities.AllowsAbstractGenericClasses) && ClassifyOverride(method) == EmissionOverrideKind.None) &&
         (owner.OriginalDefinition is SourceNamedTypeSymbol || capabilities.AllowsExternalClassInheritance && owner.TypeKind == TypeKind.Class && CallableSignature.IsExternalReference(owner, allowInternal: capabilities.AllowsInternalExternalSymbols)) && (method.IsAbstract || method.IsVirtual || method.IsOverride);
 
@@ -120,7 +123,9 @@ internal sealed record SourceCallablePlan(
             plan = null; return false;
         }
         if (synthesizedAnchor is RecordDeclarationSyntax recordAnchor &&
-            (symbol.MethodKind == MethodKind.Constructor || symbol.Name == "Deconstruct") &&
+            (symbol.MethodKind == MethodKind.Constructor || symbol.Name == "Deconstruct" ||
+                symbol.ContainingAssembly is SourceAssemblySymbol assembly &&
+                symbol.Name == assembly.Compilation.RuntimeRecordCloneMethodName) &&
             symbol.ContainingType is SourceNamedTypeSymbol { IsRecord: true } recordOwner &&
             capabilities?.Allows(recordOwner.IsValueType ? EmissionDeclarationKind.PositionalRecordStorage : EmissionDeclarationKind.PositionalReferenceRecordStorage) == true &&
             recordOwner.DeclaringSyntaxReferences.Any(reference => reference.SyntaxTree == recordAnchor.SyntaxTree && reference.Span == recordAnchor.Span) &&

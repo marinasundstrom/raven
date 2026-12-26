@@ -23653,3 +23653,20 @@ value to a required type can call `Never.Absurd<T>`, which terminates if reached
 The .NET projection emits a direct method return as `[DoesNotReturn] void` and
 uses `Raven.Never` in generic arguments. Both targets retain their existing
 terminal mechanisms.
+
+### Virtual dispatch for record copies
+
+Raven emits a public parameterless `<Clone>$` method for record classes.
+An inheritable root declares the virtual slot, and derived records override it.
+Each implementation invokes its own copy constructor. The slot returns the root
+record type throughout the hierarchy. Lowering converts the result back to the
+static receiver type before applying the `with` assignments. Record structs keep
+their existing copy semantics.
+
+Both .NET and native neoCLR use ordinary method dispatch. The native metadata
+writer admits the synthesized member and its override on direct nested cases of
+closed record families. The runtime contract supplies the clone method name.
+Recompile existing record declarations and consumers to pick up the slot and
+its call sites. The [inherited record fixture](https://github.com/marinasundstrom/neoCLR/tree/b33e93883/docs/validation/record-copies-20261226)
+checks a base-property update followed by a derived-property update, fresh
+identity for each copy and unchanged earlier instances on both native engines.

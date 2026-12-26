@@ -79,6 +79,37 @@ public class RecordInheritanceExecutionTests
     }
 
     [Fact]
+    public void WithOnBaseTypedRecordCopiesDerivedStateBeforeUpdating()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open record Reading(Station: int)
+            record Measured(Station: int, Value: int) : Reading(Station)
+            public class Probe {
+                static func Run() -> bool {
+                    let original: Reading = Measured(3, 17)
+                    let moved = original with { Station = 8 }
+                    if moved is Measured copy && original is Measured source {
+                        let adjusted = copy with { Value = 29 }
+                        return !System.Object.ReferenceEquals(original, moved)
+                            && !System.Object.ReferenceEquals(copy, adjusted)
+                            && source.Station == 3 && source.Value == 17
+                            && copy.Station == 8 && copy.Value == 17
+                            && adjusted.Station == 8 && adjusted.Value == 29
+                    }
+                    return false
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RecordClone", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void BaseTypedEqualityObservesRuntimeTypeAndDerivedState()
     {
         var tree = SyntaxTree.ParseText("""
