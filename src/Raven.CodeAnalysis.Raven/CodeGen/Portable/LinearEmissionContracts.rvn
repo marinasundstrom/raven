@@ -103,7 +103,8 @@ internal enum LinearInstructionKind {
     CheckedConvert,
     ConvertNativeInt,
     ConvertNativeUInt,
-    PointerCast
+    PointerCast,
+    TaggedTemplateShape
 }
 
 internal readonly record struct LinearInstruction(
@@ -114,7 +115,8 @@ internal readonly record struct LinearInstruction(
     val Text: string? = null,
     val Long: long = 0,
     val Field: FieldSymbol? = null,
-    val Type: TypeSymbol? = null)
+    val Type: TypeSymbol? = null,
+    val TemplateSite: TaggedTemplateSite? = null)
 
 internal interface ILinearMethodBuilder {
     func DeclareLocal(type: EmissionType) -> unit

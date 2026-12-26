@@ -4117,6 +4117,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (Compilation.IsFormattableInterpolationTarget(target))
             return BindFormattableInterpolation(syntax);
         var capture = Compilation.IsInterpolationCapture(target);
+        if (capture && target is NamedTypeSymbol { Name: "TaggedTemplate" } tag)
+            return BindTaggedTemplate(syntax, tag);
         var writer = capture ? (NamedTypeSymbol)target! : Compilation.InterpolationWriter;
         var stringType = Compilation.GetSpecialType(SpecialType.System_String);
         BoundExpression? result = null;
@@ -8096,7 +8098,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 !Compilation.IsFormattableInterpolationTarget(expression.Type))
                 expression = BindFormattableInterpolation(deferred);
             if (Compilation.IsInterpolationCapture(parameter.Type) &&
-                !Compilation.IsInterpolationCapture(expression.Type) &&
+                !SymbolEqualityComparer.IgnoringNullability.Equals(parameter.Type, expression.Type) &&
                 boundArgument.DirectInterpolation is { } interpolation)
                 expression = BindExpressionWithTargetType(interpolation, parameter.Type);
             var syntaxNode = boundArgument.Syntax switch

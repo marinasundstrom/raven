@@ -11,10 +11,10 @@ internal sealed partial class NeoClrCliRuntimeContract
         => ("System.Collections.Map`2", "System.Collections.HashMap`2");
 
     internal override bool IsInterpolationCapture(TypeSymbol? target) =>
-        target is NamedTypeSymbol { Name: "InterpolatedText" } type &&
+        target is NamedTypeSymbol { Name: "InterpolatedText" or "TaggedTemplate" } type &&
         Options.MetadataImportOptions?.ObjectAssemblyName is { } provider &&
         type.ContainingAssembly?.Name == provider &&
-        type.ToFullyQualifiedMetadataName() == "System.Text.InterpolatedText";
+        type.ToFullyQualifiedMetadataName() is "System.Text.InterpolatedText" or "System.Text.TaggedTemplate";
 
     internal override NamedTypeSymbol? InterpolationWriter(RuntimeContractServices compilation)
     {

@@ -93,6 +93,11 @@ internal partial struct LinearBodyLowering {
                 return typeTests.RuntimeType(ref self, typeOf, model.Compilation, Syntax(expression))
             BoundLiteralExpression literal => {
                 let value = literal.Value
+                if value is TaggedTemplateSite site {
+                    instructions.Add(LinearInstruction(LinearInstructionKind.TaggedTemplateShape, site.Syntax,
+                        Method: site.Factory, TemplateSite: site))
+                    return true
+                }
                 if (model.Compilation.Options.UseGraphemeChar || value is GraphemeLiteralValue) &&
                     LinearGrapheme.Text(value) is {} characterText {
                     return LowerGrapheme(characterText, Syntax(expression))

@@ -23,4 +23,5 @@ internal enum BoundLiteralExpressionKind {
     TrueLiteral,
     FalseLiteral,
     NullLiteral,
+    TaggedTemplateShape,
 }
