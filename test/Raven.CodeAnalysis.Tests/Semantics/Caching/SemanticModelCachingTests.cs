@@ -10,6 +10,26 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("1")]
+    [InlineData("1 + 2")]
+    public void AvailableExpressionType_PreservesNumericConversionAcrossRepeatedQueries(string expression)
+    {
+        var tree = SyntaxTree.ParseText($"let value: double = {expression}");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var initializer = tree.GetRoot().DescendantNodes().OfType<EqualsValueClauseSyntax>().Single().Value;
+
+        Assert.True(model.TryGetAvailableTypeInfo(initializer, out var initial));
+        Assert.Equal(SpecialType.System_Int32, initial.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_Double, initial.ConvertedType?.SpecialType);
+        Assert.True(initial.Conversion.IsImplicit);
+        Assert.True(initial.Conversion.IsNumeric);
+        Assert.True(model.TryGetAvailableTypeInfo(initializer, out var cached));
+        Assert.Same(initial.Type, cached.Type);
+        Assert.Same(initial.ConvertedType, cached.ConvertedType);
+        Assert.Equal(initial.Conversion, cached.Conversion);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("class Box<T> {}", "Box<int>", "Box")]
     [InlineData("union class Choice<T> { case Some(value: T); case None }", "Choice<int>", "Choice")]
     [InlineData("import System.Collections.Generic.*", "List<int>", "List")]

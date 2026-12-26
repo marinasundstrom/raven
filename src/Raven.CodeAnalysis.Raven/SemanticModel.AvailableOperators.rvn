@@ -1,0 +1,127 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func GetAvailableInfixExpressionType(expression: InfixOperatorExpressionSyntax) -> TypeInfo? {
+        if expression.OperatorToken.Kind == SyntaxKind.PipeToken {
+            return null
+        }
+
+        if !TryGetAvailableTypeInfo(expression.Left, out let leftInfo) ||
+            !TryGetAvailableTypeInfo(expression.Right, out let rightInfo) {
+            return null
+        }
+
+        let left: TypeSymbol = leftInfo.ConvertedType ?? leftInfo.Type else {
+            return null
+        }
+        let right: TypeSymbol = rightInfo.ConvertedType ?? rightInfo.Type else {
+            return null
+        }
+        if left.TypeKind == TypeKind.Error || right.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        if !BoundBinaryOperator.TryLookup(Compilation, expression.OperatorToken.Kind, left, right, out let op) ||
+            op.ResultType.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        return AvailableTargetConversion(expression, op.ResultType)
+    }
+
+    private func TryGetAvailableAwaitExpressionType(awaitExpression: PrefixOperatorExpressionSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        if !TryGetAvailableTypeInfo(awaitExpression.Expression, out let operandInfo) {
+            return false
+        }
+
+        let operand: TypeSymbol = operandInfo.Type ?? operandInfo.ConvertedType else {
+            return false
+        }
+        if operand.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        type = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, operand)
+        if type is TypeSymbol { TypeKind: not TypeKind.Error } {
+            return true
+        }
+
+        if AwaitablePattern.TryFind(operand, null, out let awaitable, out _, out _) {
+            let result = awaitable.GetResultMethod.ReturnType
+            type = if result.SpecialType == SpecialType.System_Void then Compilation.GetSpecialType(SpecialType.System_Unit) else result
+            return type is TypeSymbol { TypeKind: not TypeKind.Error }
+        }
+
+        type = null
+        return false
+    }
+
+    private func TryGetAvailableTryExpressionType(tryExpression: TryExpressionSyntax,
+        [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        if !TryGetAvailableTypeInfo(tryExpression.Expression, out let info) {
+            return false
+        }
+
+        let operand: TypeSymbol = info.Type ?? info.ConvertedType else {
+            return false
+        }
+        if operand.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        let exceptionType = Compilation.GetTypeByMetadataName("System.Exception") ?? Compilation.ErrorTypeSymbol
+        if exceptionType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        var definition = Compilation.GetTypeByMetadataName("System.Result`2")
+        if definition is null && !TryLookupAvailableNamedType("Result", 2, out definition) {
+            return false
+        }
+        let result: NamedTypeSymbol = definition else {
+            return false
+        }
+
+        type = result.Construct(operand, exceptionType)
+        return true
+    }
+
+    private func TryGetAvailableLiteralType(expression: ExpressionSyntax, out type: TypeSymbol?) -> bool {
+        type = null
+        if expression is InterpolatedStringExpressionSyntax {
+            type = Compilation.GetSpecialType(SpecialType.System_String)
+            return true
+        }
+
+        let literal: LiteralExpressionSyntax = expression else {
+            return false
+        }
+        if literal.Kind == SyntaxKind.NullLiteralExpression {
+            type = Compilation.NullTypeSymbol
+            return true
+        }
+
+        type = literal.Token.Value match {
+            byte => Compilation.GetSpecialType(SpecialType.System_Byte)
+            int => Compilation.GetSpecialType(SpecialType.System_Int32)
+            long => Compilation.GetSpecialType(SpecialType.System_Int64)
+            float => Compilation.GetSpecialType(SpecialType.System_Single)
+            double => Compilation.GetSpecialType(SpecialType.System_Double)
+            decimal => Compilation.GetSpecialType(SpecialType.System_Decimal)
+            bool => Compilation.GetSpecialType(SpecialType.System_Boolean)
+            char => Compilation.GetSpecialType(SpecialType.System_Char)
+            string => Compilation.GetSpecialType(SpecialType.System_String)
+            _ => null
+        }
+
+        return type is not null
+    }
+}

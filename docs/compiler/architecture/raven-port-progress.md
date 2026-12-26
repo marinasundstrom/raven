@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port available expression type queries and operator resolution (2026-12-26)
+
+Both sources check cached type information before syntax, cached bound
+expressions and reference lookup. Successful uncached queries share a
+single mapping write. Invocation candidates share contextual conversion
+logic and pipe lookup stops at the first usable result without allocating
+a LINQ projection. Repeated literal and infix queries preserve the natural
+integer type and its implicit conversion to double.
+
+On .NET 11, 469 focused tests and 7,499 parity cases matched by name in
+the C# and hybrid runs. The verified Raven assembly supplied expression
+dispatch, literal, infix, await, try and carrier queries. The host retained
+cache storage, target typing, candidate discovery, member and symbol
+lookup. Native neoCLR was not exercised.
+
 ## Port propagation and failure queries for Result and Optional (2026-12-26)
 
 Both sources resolve the operand union once and check case arity before
