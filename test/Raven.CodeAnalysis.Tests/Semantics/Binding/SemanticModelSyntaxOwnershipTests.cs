@@ -62,6 +62,18 @@ public sealed class SemanticModelSyntaxOwnershipTests : CompilationTestBase
         Assert.Throws<ArgumentException>("expression", () => model.GetConstantValue(foreign));
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void TryGetSymbolInfoRejectsForeignNodesBeforeLookingUpCachedSymbols()
+    {
+        const string source = "let value = 42\nlet copy = value";
+        var tree = SyntaxTree.ParseText(source);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var local = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Single();
+        Assert.True(model.TryGetSymbolInfo(local, out _));
+        var foreign = SyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Single();
+        Assert.Throws<ArgumentException>("node", () => model.TryGetSymbolInfo(foreign, out _));
+    }
+
     [Fact]
     public void AuthoritativeSemanticQueries_RejectNodesFromAnotherSyntaxTree()
     {

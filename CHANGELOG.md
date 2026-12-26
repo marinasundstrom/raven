@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed symbol queries that returned a same-named lambda parameter for a
+  member name. `TryGetSymbolInfo` now rejects foreign syntax nodes before
+  lookup and identifies the invalid `node` argument.
+
 - Constant queries now reject expressions from another syntax tree before
   evaluation and consistently identify the invalid `expression` argument.
 

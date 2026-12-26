@@ -1,0 +1,307 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func TryGetSymbolInfo(node: SyntaxNode, out info: SymbolInfo, cancellationToken: CancellationToken = default) -> bool {
+        ValidateSyntaxNode(node, nameof(node))
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+
+        // Pattern heads need their contextual type, not an open or unrelated definition.
+        if node is TypeSyntax patternType && TryGetPatternNodeForType(patternType, out _) {
+            info = GetSymbolInfo(node, cancellationToken)
+            return HasSymbolInfo(info)
+        }
+
+        if TryGetAvailableSymbolInfoCore(node, true, out info) {
+            return true
+        }
+
+        info = GetSymbolInfo(node, cancellationToken)
+        return HasSymbolInfo(info)
+    }
+
+    internal func TryGetCachedSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        if TryGetSymbolMapping(node, out info) && HasSymbolInfo(info) {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoCacheHit()
+            return true
+        }
+
+        if TryGetCachedBoundSymbolInfo(node, out info) {
+            return true
+        }
+
+        if let identifier: IdentifierNameSyntax = node {
+            if identifier.Parent is InvocationExpressionSyntax invocation &&
+                IsSameSyntaxNode(invocation.Expression, identifier) &&
+                TryGetCachedSymbolInfo(invocation, out info) {
+                StoreSymbolMapping(node, info)
+                return true
+            }
+
+            if let access: MemberAccessExpressionSyntax = identifier.Parent {
+                if IsSameSyntaxNode(access.Name, identifier) {
+                    if access.Parent is InvocationExpressionSyntax call &&
+                        IsSameSyntaxNode(call.Expression, access) && TryGetCachedSymbolInfo(call, out info) {
+                        StoreSymbolMapping(node, info)
+                        return true
+                    }
+
+                    if TryGetCachedSymbolInfo(access, out info) {
+                        StoreSymbolMapping(node, info)
+                        return true
+                    }
+                } else if IsSameSyntaxNode(access.Expression, identifier) &&
+                    TryGetCachedBoundNode(access) is BoundMemberAccessExpression { Receiver: BoundExpression receiver } {
+                    info = receiver.GetSymbolInfo()
+                    if HasSymbolInfo(info) {
+                        info = ProjectBackingFieldSymbolsToAssociatedProperty(node, info)
+                        StoreSymbolMapping(node, info)
+                        return true
+                    }
+                }
+            }
+
+            if identifier.Parent is MemberBindingExpressionSyntax binding &&
+                IsSameSyntaxNode(binding.Name, identifier) && TryGetCachedSymbolInfo(binding, out info) {
+                StoreSymbolMapping(node, info)
+                return true
+            }
+        }
+
+        info = default
+        return false
+    }
+
+    // Available queries must not bind cold bodies, create operations or run diagnostics.
+    internal func TryGetAvailableSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool =>
+        TryGetAvailableSymbolInfoCore(node, false, out info)
+
+    private func TryGetAvailableSymbolInfoCore(node: SyntaxNode, allowBinding: bool, out info: SymbolInfo) -> bool {
+        if node is MemberBindingExpressionSyntax binding && TryGetMemberBindingTargetMemberSymbolInfo(binding, out info) {
+            StoreSymbolMapping(node, info)
+            return true
+        }
+
+        let isValue = node is IdentifierNameSyntax candidate && IsValueIdentifierLookupContext(candidate)
+        if isValue && node is IdentifierNameSyntax identifier {
+            if TryGetFunctionExpressionParameterReferenceSymbolInfo(identifier, allowBinding, out info) {
+                return true
+            }
+
+            if TryGetAvailableForTargetSymbolInfo(identifier, out info) {
+                StoreSymbolMapping(node, info)
+                if let target: Symbol = info.Symbol {
+                    StoreNodeInterestSymbolDescriptor(node, target)
+                }
+                return true
+            }
+
+            if let visible: Symbol = TryLookupVisibleValueSymbol(identifier) {
+                return CacheAvailableSymbol(node, visible, out info)
+            }
+        }
+
+        if TryGetCachedSymbolInfo(node, out info) {
+            return true
+        }
+
+        if isValue && node is IdentifierNameSyntax reference &&
+            TryResolveAvailableLocalReferenceFromSyntax(reference, out let resolved) && resolved is LocalSymbol local {
+            return CacheAvailableSymbol(node, local, out info)
+        }
+
+        if node is IdentifierNameSyntax aliasName && TryLookupAvailableAlias(aliasName, out let foundAlias) &&
+            foundAlias is AliasSymbol alias {
+            return CacheAvailableSymbol(node, alias, out info)
+        }
+
+        if TryGetAvailableNamespaceSymbolInfo(node, out info) {
+            return true
+        }
+
+        if node is IdentifierNameSyntax typeName && IsAvailableNamedTypeLookupContext(typeName) &&
+            TryLookupAvailableNamedType(typeName.Identifier.ValueText, 0, out let foundType) && foundType is NamedTypeSymbol namedType {
+            return CacheAvailableSymbol(node, namedType, out info)
+        }
+
+        if TryGetAvailableMemberAccessSymbolInfo(node, out info) ||
+            TryGetCachedNodeInterestSymbolInfo(node, out info) || TryGetDeclarationSymbolInfo(node, out info) {
+            return true
+        }
+
+        info = default
+        return false
+    }
+
+    private func CacheAvailableSymbol(node: SyntaxNode, symbol: Symbol, out info: SymbolInfo) -> bool {
+        info = SymbolInfo(symbol)
+        StoreSymbolMapping(node, info)
+        StoreNodeInterestSymbolDescriptor(node, symbol)
+        return true
+    }
+
+    private func TryGetAvailableNamespaceSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        let candidate: ExpressionSyntax? = node match {
+            MemberAccessExpressionSyntax access => access
+            SimpleNameSyntax name when name.Parent is MemberAccessExpressionSyntax parent &&
+                IsSameSyntaxNode(parent.Name, name) => parent
+            SimpleNameSyntax name => name
+            _ => null
+        }
+
+        if candidate is not ExpressionSyntax expression || !TryResolveAvailableNamespaceExpression(expression, out let found) ||
+            found is not NamespaceSymbol symbol {
+            info = default
+            return false
+        }
+
+        info = SymbolInfo(symbol)
+        StoreSymbolMapping(node, info)
+        if !object.ReferenceEquals(node, expression) {
+            StoreSymbolMapping(expression, info)
+        }
+        StoreNodeInterestSymbolDescriptor(node, symbol)
+        return true
+    }
+
+    private func TryResolveAvailableNamespaceExpression(expression: ExpressionSyntax,
+        [NotNullWhen(true)] out namespaceSymbol: NamespaceSymbol?) -> bool {
+        namespaceSymbol = expression match {
+            SimpleNameSyntax name => Compilation.SymbolLookup.LookupNamespaceSourceFirst(null, name.Identifier.ValueText)
+            MemberAccessExpressionSyntax { Expression: ExpressionSyntax receiver, Name: SimpleNameSyntax memberName }
+                when TryResolveAvailableNamespaceExpression(receiver, out let parent) =>
+                    Compilation.SymbolLookup.LookupNamespaceSourceFirst(parent, memberName.Identifier.ValueText)
+            _ => null
+        }
+
+        return namespaceSymbol is not null
+    }
+
+    private func TryGetAvailableForTargetSymbolInfo(identifier: IdentifierNameSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        if identifier.Parent is not ForStatementSyntax statement || !IsSameSyntaxNode(statement.Target, identifier) ||
+            string.IsNullOrWhiteSpace(identifier.Identifier.ValueText) {
+            return false
+        }
+
+        if TryGetForIterationElementType(statement.Expression) is not TypeSymbol iterationType || iterationType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        info = SymbolInfo(CreateSyntheticInterestLocalSymbol(identifier.Identifier.ValueText, iterationType, identifier))
+        return true
+    }
+
+    private func TryGetVisibleValueIdentifierSymbolInfo(identifier: IdentifierNameSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        if !IsValueIdentifierLookupContext(identifier) {
+            return false
+        }
+
+        if TryGetSymbolMapping(identifier, out let cached) && cached.Symbol is LocalSymbol or ParameterSymbol {
+            info = cached
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoCacheHit()
+            return true
+        }
+
+        var visible: Symbol? = null
+        if TryGetCachedBoundNode(identifier) is BoundExpression value && !IsLikelyStaleFunctionBodyNode(value) {
+            let boundInfo = value.GetSymbolInfo()
+            if boundInfo.Symbol is LocalSymbol or ParameterSymbol {
+                visible = boundInfo.Symbol
+                Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBoundCacheHit()
+            }
+        }
+
+        let symbol: Symbol = visible ?? TryLookupVisibleValueSymbol(identifier) else {
+            return false
+        }
+
+        return CacheAvailableSymbol(identifier, symbol, out info)
+    }
+
+    private static func IsValueIdentifierLookupContext(identifier: IdentifierNameSyntax) -> bool {
+        return identifier.Parent match {
+            MemberAccessExpressionSyntax access when IsSameSyntaxNode(access.Name, identifier) => false
+            MemberBindingExpressionSyntax binding when IsSameSyntaxNode(binding.Name, identifier) => false
+            QualifiedNameSyntax or TypeAnnotationClauseSyntax or TypeArgumentSyntax or ImportDirectiveSyntax or
+                AttributeSyntax or NameColonSyntax => false
+            _ => true
+        }
+    }
+
+    private func TryGetFunctionExpressionParameterReferenceSymbolInfo(identifier: IdentifierNameSyntax,
+        allowBinding: bool, out info: SymbolInfo) -> bool {
+        info = default
+        if !TryGetEnclosingFunctionExpression(identifier, out let enclosing) || enclosing is not FunctionExpressionSyntax callback {
+            return false
+        }
+
+        for parameter in GetFunctionExpressionParameters(callback) {
+            if !string.Equals(parameter.Identifier.ValueText, identifier.Identifier.ValueText, StringComparison.Ordinal) {
+                continue
+            }
+
+            if HasShadowingLocal(identifier, callback) {
+                return false
+            }
+
+            if !TryResolveFunctionExpressionParameterSymbolFast(parameter, out var symbol) || symbol is null {
+                symbol = if allowBinding { GetFunctionExpressionParameterSymbol(parameter) } else { null }
+            }
+
+            return symbol is ParameterSymbol resolved && CacheAvailableSymbol(identifier, resolved, out info)
+        }
+
+        return false
+    }
+
+    private func TryLookupAvailableAlias(identifier: IdentifierNameSyntax, out alias: AliasSymbol?) -> bool {
+        alias = null
+        if !IsAvailableNamedTypeLookupContext(identifier) {
+            return false
+        }
+
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        var current: Binder? = GetBinderForIncrementalSemanticQuery(identifier)
+        while let binder: Binder = current {
+            if binder is ImportBinder imports && imports.GetAliases().TryGetValue(name, out let aliases) {
+                alias = aliases.FirstOrDefault()
+                return alias is not null
+            }
+            current = binder.ParentBinder
+        }
+
+        return false
+    }
+
+    private static func IsAvailableNamedTypeLookupContext(identifier: IdentifierNameSyntax) -> bool {
+        var current: SyntaxNode? = identifier
+        while let node: SyntaxNode = current {
+            if node is TypeSyntax {
+                return true
+            }
+            current = node.Parent
+        }
+
+        if !IsLikelyTypeIdentifier(identifier.Identifier.ValueText) {
+            return false
+        }
+
+        return identifier.Parent match {
+            InvocationExpressionSyntax invocation => IsSameSyntaxNode(invocation.Expression, identifier)
+            MemberAccessExpressionSyntax access => IsSameSyntaxNode(access.Expression, identifier)
+            _ => false
+        }
+    }
+}

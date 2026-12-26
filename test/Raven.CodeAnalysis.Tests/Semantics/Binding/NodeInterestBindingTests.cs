@@ -7,6 +7,41 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 
 public sealed class NodeInterestBindingTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void MemberNameDoesNotResolveToSameNamedLambdaParameter(bool tryFirst, bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Item {
+                val Size: int => 42
+            }
+            class Container {
+                func Run() -> unit {
+                    let measure: (Item) -> int = Size => Size.Size
+                }
+            }
+            """);
+        var compilation = Compilation.Create("member-name", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(tree);
+        var access = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single();
+        if (tryFirst)
+            Assert.True(model.TryGetSymbolInfo(access.Name, out _));
+
+        var property = Assert.IsAssignableFrom<PropertySymbol>(model.GetSymbolInfo(access.Name).Symbol);
+        Assert.Equal("Item", property.ContainingType?.Name);
+        Assert.True(model.TryGetSymbolInfo(access.Name, out var info));
+        Assert.True(SymbolEqualityComparer.Default.Equals(property, info.Symbol));
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(access.Expression).Symbol);
+        Assert.Equal("Item", parameter.Type.Name);
+    }
+
     [Fact]
     public void GetSymbolInfo_ResolvesLocalFromSyntaxNodeWithoutPrecomputingDiagnostics()
     {

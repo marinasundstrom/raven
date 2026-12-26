@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port cached and available symbol queries (2026-12-26)
+
+Ported TryGetSymbolInfo, cached symbol recovery and available lookup for
+values, aliases, namespaces and iteration targets. Both sources now check
+tree ownership first and distinguish a member name from a same-named
+lambda parameter. Parameter resolution shares one scan and restricts
+contextual binding to authoritative queries. Named type lookup walks the
+parent chain once.
+
+All five new shared cases failed before the fixes. The same 212 focused
+and 7,520 parity cases passed on .NET 11 with C# and with 243 methods
+routed through verified Raven IL, including all 13 in this slice. The
+hybrid still uses C# for the full GetSymbolInfo dispatcher, binding and
+cache storage. Native neoCLR execution remains untested.
+
 ## Reconcile guarded interpolation and verify overload selection (2026-12-26)
 
 Integrated main cb2c51c14 through the port's split overload services

@@ -82,6 +82,16 @@ contextual type once. Preserve the conversion already classified for a
 cast or an `as` expression. A successful type-syntax lookup can return its
 cached mapping directly.
 
+Both `GetSymbolInfo` and `TryGetSymbolInfo` validate syntax-tree ownership
+before using cached state. A matching span in a different tree cannot identify
+a symbol in this model.
+
+Only use local and lambda parameter lookup for identifiers in value positions.
+In `Size => Size.Size`, the receiver refers to the parameter and the name after
+the dot refers to a member. Preserve that distinction before and after binding
+the body. Available-state queries can use the fast parameter lookup. Only
+authoritative queries may fall back to contextual parameter binding.
+
 For an identifier used as an invocation argument, resolve a visible local or
 parameter before considering a contextual method group. Ordinary value queries
 must not search all imported functions or complete unrelated source declarations
