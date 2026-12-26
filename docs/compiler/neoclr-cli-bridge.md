@@ -23604,3 +23604,17 @@ IInterpolationOperation exposes the optional alignment expression, its constant 
 empty format from an omitted one. Executable output contains ordinary calls,
 with no persisted template, deferred expression or new metadata opcode.
 A future native lowering can consume the same parts directly.
+
+## Captured interpolations for neoCLR structured logging (development)
+
+With the selected neoCLR object assembly's `System.Text.InterpolatedText` as
+the expected type, Raven lowers a source interpolation to ordinary calls to
+`Begin`, builder append methods and `Finish`. A builder captures literal
+segments, values, simple identifier names, format strings and constant
+alignments. Other expression names are empty. The first implementation boxes
+value fields and retains references. Capture is shallow. The expression tree
+and source spelling are erased in both CLI and native images. No synthetic
+placeholder string, metadata marker or new VM instruction is needed. The
+library owns rendering and logging dispatch. The .NET target keeps its
+existing string behavior. The neoCLR structured logging sample exercises
+capture, deferred display and composition.

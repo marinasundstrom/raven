@@ -13,6 +13,11 @@ internal sealed partial class NeoClrCliRuntimeContract
             ? type : null;
     }
 
+    internal override bool IsInterpolationCapture(ITypeSymbol? target) =>
+        target is INamedTypeSymbol { Name: "InterpolatedText" } type &&
+        type.ContainingAssembly?.Name == Options.MetadataImportOptions?.ObjectAssemblyName &&
+        type.ToFullyQualifiedMetadataName() == "System.Text.InterpolatedText";
+
     internal override bool SupportsFunctionTypeMethods => true;
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;
