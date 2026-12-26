@@ -32,6 +32,48 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
             tree);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RecursiveDiagnosticQuery_DoesNotPublishPartialResults(bool document)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Probe {
+                func Value() -> int => inspect!()
+                func Other() -> int => Missing()
+            }
+            """);
+        SemanticModel? model = null;
+        System.Collections.Generic.IEnumerable<Diagnostic>? nested = null;
+        var called = false;
+        var macro = new DiagnosticQueryMacro(() =>
+        {
+            called = true;
+            nested = document ? model!.GetDocumentDiagnostics() : model!.GetDiagnostics();
+        });
+        model = compilation.AddMacroReferences(new MacroReference(macro)).GetSemanticModel(tree);
+
+        var result = document ? model.GetDocumentDiagnostics() : model.GetDiagnostics();
+
+        Assert.True(called);
+        Assert.NotNull(nested);
+        Assert.Empty(nested);
+        Assert.Contains(result, d => d.GetMessage().Contains("Missing", StringComparison.Ordinal));
+        Assert.Same(result, document ? model.GetDocumentDiagnostics() : model.GetDiagnostics());
+    }
+
+    private sealed class DiagnosticQueryMacro(Action query) : IMacroDefinition
+    {
+        public string Name => "inspect";
+
+        public FreestandingMacroExpansionResult Expand(FreestandingMacroContext context)
+        {
+            query();
+            return FreestandingMacroExpansionResult.FromExpression(
+                SyntaxFactory.LiteralExpression(SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(1)));
+        }
+    }
+
     [Fact]
     public void GetExpandedRoot_RewritesAttachedAndFreestandingMacros()
     {

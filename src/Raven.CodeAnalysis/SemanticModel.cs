@@ -33,7 +33,6 @@ public partial class SemanticModel : MacroLoweringServices
     private readonly ConcurrentDictionary<SyntaxNode, MacroEmbeddedLanguageProjection> _macroEmbeddedLanguageProjectionCache = new();
 
     private readonly DeclaredSymbolLookup _declaredSymbolLookup;
-    private readonly object _diagnosticsCollectionGate = new();
     private readonly object _bindingSetupGate = new();
     private readonly object _expandedRootGate = new();
     private bool _declarationsComplete;
@@ -383,233 +382,96 @@ public partial class SemanticModel : MacroLoweringServices
         return s_completionService.GetCompletionsAsync(this, position, cancellationToken);
     }
 
-    public IImmutableList<Diagnostic> GetDiagnostics(CancellationToken cancellationToken = default)
+    private ImmutableArray<Diagnostic> BindDiagnosticBodies(
+        CompilationUnitSyntax root,
+        bool requireCompleteDeclarations,
+        DiagnosticBindingInstrumentation diagnosticInstrumentation,
+        CancellationToken cancellationToken)
     {
-        using var semanticAccess = EnterSemanticAccess(cancellationToken);
+        var phaseStart = Stopwatch.GetTimestamp();
+        var binder = requireCompleteDeclarations
+            ? GetRootBinderForCompleteDiagnostics(root)
+            : GetBinderForIncrementalSemanticQuery(root);
+        diagnosticInstrumentation.RecordBinderSelectionTicks(Stopwatch.GetTimestamp() - phaseStart);
+        EnsureConstructorInitializersBound();
 
-        InvalidateStaleFreestandingMacroExpansions();
+        var diagnosticsBuilder = ImmutableArray.CreateBuilder<Diagnostic>();
+        if (!requireCompleteDeclarations &&
+            TryCollectIncrementalDiagnostics(root, binder, diagnosticsBuilder, diagnosticInstrumentation))
+        {
+            diagnosticInstrumentation.RecordIncrementalPass();
+        }
+        else
+        {
+            diagnosticInstrumentation.RecordFullPass();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!requireCompleteDeclarations)
+            {
+                phaseStart = Stopwatch.GetTimestamp();
+                Compilation.EnsureSourceDeclarationsDeclared();
+                EnsureDeclarations();
+                diagnosticInstrumentation.RecordDeclarationTicks(Stopwatch.GetTimestamp() - phaseStart);
+            }
 
-        if (_diagnostics is null)
-            EnsureDiagnosticBindingCompleted(requireCompleteDeclarations: true, cancellationToken);
+            phaseStart = Stopwatch.GetTimestamp();
+            foreach (var binderState in EnumerateDiagnosticBinders())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Declaration and import-scope binders own diagnostics produced
+                // while deriving the scope itself. Keep those immutable syntax facts
+                // intact; the rebind below is for executable/body binders.
+                if (ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binderState))
+                    continue;
 
-        return _diagnostics;
-    }
+                binderState.Diagnostics.ClearDiagnostics(root.Span);
+            }
 
-    internal IImmutableList<Diagnostic> GetDocumentDiagnostics(CancellationToken cancellationToken = default)
-    {
-        using var semanticAccess = EnterSemanticAccess(cancellationToken);
+            ClearCachedBoundNodes(root.Span);
+            diagnosticInstrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart);
 
-        InvalidateStaleFreestandingMacroExpansions();
+            phaseStart = Stopwatch.GetTimestamp();
+            if (root is CompilationUnitSyntax topLevelUnit &&
+                Compilation.HasRunnableFileScopeCode(topLevelUnit))
+            {
+                EnsureTopLevelCompilationUnitBound(topLevelUnit, ensureSourceDeclarations: requireCompleteDeclarations, inferReturnTypeOnly: true);
+            }
+            Traverse(root, binder);
+            diagnosticInstrumentation.RecordTraverseTicks(Stopwatch.GetTimestamp() - phaseStart);
 
-        if (_documentDiagnostics is null)
-            EnsureDiagnosticBindingCompleted(requireCompleteDeclarations: false, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            phaseStart = Stopwatch.GetTimestamp();
+            DocumentationCommentValidator.Analyze(this, root, binder.Diagnostics);
+            diagnosticInstrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart);
 
-        return _documentDiagnostics;
-    }
+            phaseStart = Stopwatch.GetTimestamp();
+            var rootDiagnostics = CollectAllBinderDiagnostics(cancellationToken);
+            StoreBoundDiagnostics(root, rootDiagnostics);
+            diagnosticsBuilder.AddRange(rootDiagnostics);
+            diagnosticInstrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart);
+        }
 
-    private void EnsureDiagnosticBindingCompleted(
-        bool requireCompleteDeclarations = true,
-        CancellationToken cancellationToken = default)
-    {
-        lock (_diagnosticsCollectionGate)
+        cancellationToken.ThrowIfCancellationRequested();
+        phaseStart = Stopwatch.GetTimestamp();
+        // Executable traversal intentionally skips signature syntax. Revalidate
+        // parameter attributes on the diagnostic path, including local functions
+        // and primary constructors, after their owning symbols are available.
+        foreach (var parameter in root.DescendantNodes().OfType<ParameterSyntax>())
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            if (requireCompleteDeclarations && _diagnostics is not null)
-                return;
-
-            if (!requireCompleteDeclarations && _documentDiagnostics is not null)
-                return;
-
-            var currentThreadId = Environment.CurrentManagedThreadId;
-            if (_isCollectingDiagnostics)
-            {
-                if (_diagnosticCollectionThreadId == currentThreadId)
-                    return;
-            }
-
-            _isCollectingDiagnostics = true;
-            _diagnosticCollectionThreadId = currentThreadId;
-            var previousDiagnosticBindingCancellationToken = _diagnosticBindingCancellationToken;
-            _diagnosticBindingCancellationToken = cancellationToken;
-
-            try
-            {
-                var diagnosticInstrumentation = Compilation.PerformanceInstrumentation.DiagnosticBinding;
-                diagnosticInstrumentation.RecordCall(requireCompleteDeclarations);
-                cancellationToken.ThrowIfCancellationRequested();
-                var root = SyntaxTree.GetRoot();
-                using var sourceNamespaceLookupSuppression = requireCompleteDeclarations
-                    ? null
-                    : Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
-
-                if (!requireCompleteDeclarations &&
-                    TryCollectTransferredDocumentDiagnostics(root, out var transferredDiagnostics))
-                {
-                    _documentDiagnostics = transferredDiagnostics;
-                    diagnosticInstrumentation.RecordTransferredDocumentHit();
-                    return;
-                }
-
-                var phaseStart = Stopwatch.GetTimestamp();
-                if (requireCompleteDeclarations)
-                {
-                    Compilation.EnsureSourceDeclarationsComplete();
-                    EnsureDeclarations();
-                }
-                else
-                {
-                    // Document diagnostics should first use demand-driven source declaration
-                    // lookup. Eagerly declaring every syntax tree here makes each edit pay a
-                    // project-wide declaration cost even when the edited owner only references
-                    // metadata or declarations already available from its own file.
-                    if (!Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree) &&
-                        root is CompilationUnitSyntax compilationUnit)
-                    {
-                        EnsureTopLevelFunctionDeclarations(compilationUnit, ensureSourceDeclarations: false);
-                    }
-
-                    EnsureDeclarations();
-                    EnsureMemberSignaturesDeclared();
-                }
-
-                diagnosticInstrumentation.RecordDeclarationTicks(Stopwatch.GetTimestamp() - phaseStart);
-
-                phaseStart = Stopwatch.GetTimestamp();
-                var binder = requireCompleteDeclarations
-                    ? GetRootBinderForCompleteDiagnostics(root)
-                    : GetBinderForIncrementalSemanticQuery(root);
-                diagnosticInstrumentation.RecordBinderSelectionTicks(Stopwatch.GetTimestamp() - phaseStart);
-                EnsureConstructorInitializersBound();
-
-                var diagnosticsBuilder = ImmutableArray.CreateBuilder<Diagnostic>();
-                if (!requireCompleteDeclarations &&
-                    TryCollectIncrementalDiagnostics(root, binder, diagnosticsBuilder, diagnosticInstrumentation))
-                {
-                    diagnosticInstrumentation.RecordIncrementalPass();
-                }
-                else
-                {
-                    diagnosticInstrumentation.RecordFullPass();
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!requireCompleteDeclarations)
-                    {
-                        phaseStart = Stopwatch.GetTimestamp();
-                        Compilation.EnsureSourceDeclarationsDeclared();
-                        EnsureDeclarations();
-                        diagnosticInstrumentation.RecordDeclarationTicks(Stopwatch.GetTimestamp() - phaseStart);
-                    }
-
-                    phaseStart = Stopwatch.GetTimestamp();
-                    foreach (var binderState in EnumerateDiagnosticBinders())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        // Declaration and import-scope binders own diagnostics produced
-                        // while deriving the scope itself. Keep those immutable syntax facts
-                        // intact; the rebind below is for executable/body binders.
-                        if (ShouldPreserveBinderDiagnosticsDuringExecutableRebind(binderState))
-                            continue;
-
-                        binderState.Diagnostics.ClearDiagnostics(root.Span);
-                    }
-
-                    ClearCachedBoundNodes(root.Span);
-                    diagnosticInstrumentation.RecordClearTicks(Stopwatch.GetTimestamp() - phaseStart);
-
-                    phaseStart = Stopwatch.GetTimestamp();
-                    if (root is CompilationUnitSyntax topLevelUnit &&
-                        Compilation.HasRunnableFileScopeCode(topLevelUnit))
-                    {
-                        EnsureTopLevelCompilationUnitBound(topLevelUnit, ensureSourceDeclarations: requireCompleteDeclarations, inferReturnTypeOnly: true);
-                    }
-                    Traverse(root, binder);
-                    diagnosticInstrumentation.RecordTraverseTicks(Stopwatch.GetTimestamp() - phaseStart);
-
-                    cancellationToken.ThrowIfCancellationRequested();
-                    phaseStart = Stopwatch.GetTimestamp();
-                    DocumentationCommentValidator.Analyze(this, root, binder.Diagnostics);
-                    diagnosticInstrumentation.RecordDocumentationTicks(Stopwatch.GetTimestamp() - phaseStart);
-
-                    phaseStart = Stopwatch.GetTimestamp();
-                    var rootDiagnostics = CollectAllBinderDiagnostics(cancellationToken);
-                    StoreBoundDiagnostics(root, rootDiagnostics);
-                    diagnosticsBuilder.AddRange(rootDiagnostics);
-                    diagnosticInstrumentation.RecordCollectTicks(Stopwatch.GetTimestamp() - phaseStart);
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                phaseStart = Stopwatch.GetTimestamp();
-                // Executable traversal intentionally skips signature syntax. Revalidate
-                // parameter attributes on the diagnostic path, including local functions
-                // and primary constructors, after their owning symbols are available.
-                foreach (var parameter in root.DescendantNodes().OfType<ParameterSyntax>())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (parameter.AttributeLists.Count == 0)
-                        continue;
-                    var parameterBinder = GetBinderForIncrementalSemanticQuery(parameter);
-                    BindDeclarationAttributes(parameter, parameterBinder, diagnosticsBuilder);
-                }
-
-                AnalyzeDeclarationDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations, cancellationToken);
-                diagnosticsBuilder.AddRange(_declarationDiagnostics.AsEnumerable());
-                var diagnostics = diagnosticsBuilder
-                    .Distinct()
-                    .ToImmutableArray();
-                diagnosticInstrumentation.RecordMaterializeTicks(Stopwatch.GetTimestamp() - phaseStart);
-
-                if (requireCompleteDeclarations)
-                    _diagnostics = diagnostics;
-                else
-                    _documentDiagnostics = diagnostics;
-
-                phaseStart = Stopwatch.GetTimestamp();
-                StoreSemanticDiagnosticDescriptors(root, diagnostics.ToImmutableArray());
-                diagnosticInstrumentation.RecordStoreDescriptorTicks(Stopwatch.GetTimestamp() - phaseStart);
-            }
-            finally
-            {
-                _diagnosticBindingCancellationToken = previousDiagnosticBindingCancellationToken;
-                _isCollectingDiagnostics = false;
-                _diagnosticCollectionThreadId = 0;
-            }
+            if (parameter.AttributeLists.Count == 0)
+                continue;
+            var parameterBinder = GetBinderForIncrementalSemanticQuery(parameter);
+            BindDeclarationAttributes(parameter, parameterBinder, diagnosticsBuilder);
         }
 
-        bool TryCollectTransferredDocumentDiagnostics(
-            SyntaxNode root,
-            out IImmutableList<Diagnostic> diagnostics)
-        {
-            diagnostics = ImmutableArray<Diagnostic>.Empty;
+        AnalyzeDeclarationDiagnostics(root, diagnosticsBuilder, requireCompleteDeclarations, cancellationToken);
+        diagnosticsBuilder.AddRange(_declarationDiagnostics.AsEnumerable());
+        var diagnostics = diagnosticsBuilder
+            .Distinct()
+            .ToImmutableArray();
+        diagnosticInstrumentation.RecordMaterializeTicks(Stopwatch.GetTimestamp() - phaseStart);
 
-            if (Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree))
-                return false;
-
-            var owners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root));
-            if (owners.Length == 0)
-                return false;
-
-            var builder = ImmutableArray.CreateBuilder<Diagnostic>();
-            foreach (var owner in owners)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (Compilation.IsChangedExecutableOwner(owner))
-                    return false;
-
-                if (!TryGetTransferredSemanticDiagnostics(owner, out var ownerDiagnostics))
-                    return false;
-
-                builder.AddRange(ownerDiagnostics);
-            }
-
-            if (_declarationsComplete)
-                builder.AddRange(_declarationDiagnostics.AsEnumerable());
-
-            diagnostics = builder
-                .Distinct()
-                .ToImmutableArray();
-            return true;
-        }
+        return diagnostics;
 
         void Traverse(SyntaxNode node, Binder currentBinder)
         {
@@ -1457,7 +1319,7 @@ public partial class SemanticModel : MacroLoweringServices
                 if (IsCoveredBy(owner, ownersToBind))
                     continue;
 
-                if (!TryGetTransferredSemanticDiagnostics(owner, out var diagnostics))
+                if (!TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out var diagnostics))
                     return false;
 
                 diagnosticsBuilder.AddRange(diagnostics);
@@ -1755,7 +1617,7 @@ public partial class SemanticModel : MacroLoweringServices
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!TryGetTransferredSemanticDiagnostics(owner, out var diagnostics))
+                if (!TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out var diagnostics))
                     return false;
 
                 diagnosticsBuilder.AddRange(diagnostics);
@@ -1794,25 +1656,6 @@ public partial class SemanticModel : MacroLoweringServices
 
             return expanded.ToArray();
         }
-
-        bool TryGetTransferredSemanticDiagnostics(
-            SyntaxNode owner,
-            out ImmutableArray<Diagnostic> diagnostics)
-        {
-            diagnostics = default;
-
-            if (!Compilation.TryGetSemanticDiagnosticDescriptors(owner, out var descriptors))
-                return false;
-
-            diagnostics = DiagnosticOwners.Restore(owner, descriptors, cancellationToken);
-            return true;
-        }
-
-        void StoreSemanticDiagnosticDescriptors(SyntaxNode root, ImmutableArray<Diagnostic> diagnostics)
-            => DiagnosticOwners.Store(root, IsRunnableFile(root), diagnostics, Compilation.StoreSemanticDiagnosticDescriptors);
-
-        bool IsRunnableFile(SyntaxNode root)
-            => root is CompilationUnitSyntax unit && Compilation.HasRunnableFileScopeCode(unit);
 
         static bool BelongsToOwner(Diagnostic diagnostic, SyntaxNode owner)
             => ReferenceEquals(diagnostic.Location.SourceTree, owner.SyntaxTree) &&

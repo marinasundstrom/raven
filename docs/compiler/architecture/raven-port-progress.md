@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic diagnostic queries and document reuse (2026-12-26)
+
+Separated diagnostic collection and cache publication from the remaining
+C# body traversal in BindDiagnosticBodies. Both coordinators check for
+cancellation before returning cached diagnostics under nested semantic
+access. Recursive macro queries without a completed result see an empty
+list and never cache it. Document transfer now uses null for a cache miss
+and preserves an empty list as a hit. Raven uses conditional disposal in
+finally because use requires a non-null resource.
+
+All four new cases failed on the original compiler. The 187 baseline cases,
+four regressions, 32 adjacent semantic access and attribute tests and 7,494
+parity tests passed by name on both .NET 11 runs. The verified hybrid used
+Raven diagnostic coordination, owner lookup, descriptor storage and
+restoration, macro document queries and invalidation. The C# host supplied
+semantic access, model storage, declaration binding and body traversal.
+No native neoCLR execution or self-hosted library build was attempted.
+
 ## Port expanded macro documents and refresh file-dependent declarations (2026-12-26)
 
 Ported expanded roots, declaration sections, member ordering, freestanding

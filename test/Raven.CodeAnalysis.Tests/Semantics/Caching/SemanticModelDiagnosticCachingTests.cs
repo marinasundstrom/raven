@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Diagnostics;
 using Raven.CodeAnalysis.Syntax;
@@ -7,6 +9,26 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelDiagnosticCachingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CachedDiagnosticsObserveCancellationInsideSemanticAccess(bool document)
+    {
+        var tree = SyntaxTree.ParseText("let x = Missing()");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var cached = document ? model.GetDocumentDiagnostics() : model.GetDiagnostics();
+        Assert.NotEmpty(cached);
+
+        using var access = model.EnterSemanticAccess(CancellationToken.None);
+        var token = new CancellationToken(canceled: true);
+        var exception = Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = document ? model.GetDocumentDiagnostics(token) : model.GetDiagnostics(token);
+        });
+        Assert.Equal(token, exception.CancellationToken);
+        Assert.Same(cached, document ? model.GetDocumentDiagnostics() : model.GetDiagnostics());
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void RunnableFileRetainsDiagnosticsWhenReusingTheCompilationUnit()
     {

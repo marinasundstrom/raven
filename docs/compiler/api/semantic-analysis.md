@@ -570,6 +570,19 @@ These APIs cooperate with the binder hierarchy described in the semantic binding
 architecture notes. Binders chain by scope so lookups naturally fall back to
 parent contexts while preserving local information.【F:docs/compiler/architecture/semantic-binding.md†L1-L64】
 
+### Diagnostic query lifetime
+
+The semantic model caches complete diagnostics and document diagnostics
+separately. Both queries honor cancellation before returning cached results,
+including when the caller already holds semantic access. A canceled cache
+read leaves the previous result available.
+
+A macro may query diagnostics while its owning model is collecting them.
+On the collecting thread, a nested request without a completed result
+returns an empty list. This temporary result never enters the cache.
+The outer query continues collecting diagnostics and publishes the completed
+result. A nested request with a completed result can still reuse it.
+
 ### Document diagnostic ownership
 
 Document diagnostics and workspace analyzers first check whether the

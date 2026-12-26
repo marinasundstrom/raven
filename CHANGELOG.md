@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed cached semantic diagnostic queries ignoring cancellation during
+  nested access. Recursive requests during diagnostic collection now return
+  an empty list when no completed result is available, preserving the
+  non-null API contract.
+
 - Fixed `GetExpandedDeclaration` returning stale syntax when a file read by a
   nested freestanding macro changed. Querying the expanded root first is optional.
 
