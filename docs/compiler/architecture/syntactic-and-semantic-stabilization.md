@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Callback overloads before full binding
+
+For a callback receiving an `int`, early queries used to take the first
+compatible overload. Declaring `Select(long) -> bool` before
+`Select(int) -> string` could therefore give an inferred local the type
+`bool` even though full binding selected the overload returning `string`.
+
+Method groups and calls inside expression-bodied callbacks now use the
+same conversion scoring as other available invocation queries. An exact
+input beats a widening conversion. If the best scores tie and the return
+types differ, the query leaves the callback result open. Pipe type lookup
+also defers to full binding when the highest-ranked result still contains
+a type parameter. This prevents a provisional `T` from entering the type
+cache. Full overload resolution is unchanged.
+
+The `AvailableCallback` cases in `CallbackOverloadInferenceTests` exercise
+both declaration orders, both callback forms, and conflicting results.
+
 ## Inferring extension type arguments from positional arguments
 
 For an extension on `int` declaring `func Echo<T>(value: T) -> T`, the

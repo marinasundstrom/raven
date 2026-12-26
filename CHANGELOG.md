@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed declaration-order-dependent return types in early semantic queries
+  for overloaded method groups and calls inside callbacks. A pipe query
+  now defers to full binding when its result still contains an unresolved
+  type parameter.
+
 - Fixed early semantic queries for generic extension calls such as
   `5 |> Echo("hello")`. When `Echo<T>(value: T)` returns `T`, the query now
   infers `string` from the written argument in both pipe and member syntax.

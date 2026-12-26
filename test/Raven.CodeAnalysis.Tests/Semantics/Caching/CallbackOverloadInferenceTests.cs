@@ -5,6 +5,64 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class CallbackOverloadInferenceTests
 {
+    [Fact, Trait("Target", "Shared")]
+    public void AvailableCallback_LeavesConflictingConversionResultsForFullBinding()
+    {
+        var tree = SyntaxTree.ParseText("""
+            extension IntExtras for int {
+                func Apply<T>(transform: (int) -> T) -> T => transform(self)
+            }
+            func Select(x: double) -> string => "hello"
+            func Select(x: long) -> bool => true
+            func Test() -> unit { let result = 5 |> Apply(Select) }
+            """);
+        var compilation = Compilation.Create("CallbackConversions", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var pipe = Assert.IsType<InfixOperatorExpressionSyntax>(declaration.Initializer!.Value);
+        Assert.False(model.TryGetAvailableTypeInfo(pipe, out _));
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.True(model.GetTypeInfo(pipe).Type?.SpecialType is SpecialType.System_String or SpecialType.System_Boolean);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void AvailableCallback_PrefersExactInputAcrossDeclarationOrders(bool methodGroup, bool exactFirst)
+    {
+        const string exact = "func Select(x: int) -> string => \"hello\"";
+        const string wider = "func Select(x: long) -> bool => true";
+        var callback = methodGroup ? "Select" : "x => input.Select(x)";
+        var tree = SyntaxTree.ParseText($$"""
+            extension IntExtras for int {
+                func Apply<T>(transform: (int) -> T) -> T => transform(self)
+            }
+            {{(methodGroup ? "" : "class Selector {")}}
+            {{(exactFirst ? exact : wider)}}
+            {{(exactFirst ? wider : exact)}}
+            {{(methodGroup ? "" : "}")}}
+            func Test({{(methodGroup ? "" : "input: Selector")}}) -> unit {
+                let result = 5 |> Apply({{callback}})
+            }
+            """);
+        var compilation = Compilation.Create("CallbackInputs", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var pipe = Assert.IsType<InfixOperatorExpressionSyntax>(declaration.Initializer!.Value);
+        Assert.True(model.TryGetAvailableTypeInfo(pipe, out var info));
+        Assert.Equal(SpecialType.System_String, info.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_String, Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declaration)).Type.SpecialType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(SpecialType.System_String, model.GetTypeInfo(pipe).Type?.SpecialType);
+    }
+
     [Theory, Trait("Target", "Shared")]
     [InlineData("5 |> Echo(\"hello\")", SpecialType.System_String)]
     [InlineData("5 |> Echo(true)", SpecialType.System_Boolean)]

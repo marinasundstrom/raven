@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port callback result inference and member lookup (2026-12-26)
+
+Method groups and calls in expression-bodied callbacks now rank overloads
+by argument conversion. Nested calls infer each argument once. Callback
+parameter lookup avoids copying the syntax list and creates a dictionary
+only for named inputs. Pipe queries defer unresolved generic results to
+full binding. Five shared tests cover declaration order and conflicting
+conversion results.
+
+The C# and hybrid runs matched by name on .NET 11 across 637 focused
+cases and 7,499 parity cases. The Raven assembly passed IL verification.
+The host still supplies function declaration lookup, callable resolution
+and local symbol lookup. Seven focused neoCLR cases ran on .NET. Native
+neoCLR execution remains unverified.
+
 ## Port generic candidate construction and receiver inference (2026-12-26)
 
 Available extension lookup now infers type arguments from ordinary

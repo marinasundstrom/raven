@@ -134,11 +134,9 @@ public partial class SemanticModel
             TryGetAvailableTypeInfo(pipe.Left, out var receiver) &&
             (receiver.Type ?? receiver.ConvertedType) is { TypeKind: not TypeKind.Error } receiverType)
         {
-            foreach (var candidate in candidates)
-            {
-                if (GetAvailablePipeInvocationReturnType(candidate, receiverType) is { TypeKind: not TypeKind.Error } result)
-                    return AvailableIdentity(result);
-            }
+            // Candidates are ranked. An open result must wait for full inference.
+            var result = GetAvailablePipeInvocationReturnType(candidates[0], receiverType);
+            return result is not null && IsUsefulAvailableExpressionType(result) ? AvailableIdentity(result) : null;
         }
 
         if (expression is IdentifierNameSyntax identifier && TryGetEnclosingParameterTypeFromSyntax(identifier, out var parameter))
