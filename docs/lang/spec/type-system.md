@@ -323,6 +323,11 @@ the static type of the checked storage. Dereferencing the original `value`
 inside such a branch remains an error when it has type `string?`. Reference and
 value types follow the same rule.
 
+Testing alternatives such as `value is string or int` also leaves the
+original storage nullable. To pass a non-null value to another method,
+capture it first, for example `if value is object item && item is string or int`.
+Use `item` inside the branch.
+
 Projects can enable `<EnableIsNotNullNarrowing>true</EnableIsNotNullNarrowing>`
 to narrow an immutable local or parameter inside the true branch of a direct
 `value is not null` check. The declared symbol and uses outside that branch

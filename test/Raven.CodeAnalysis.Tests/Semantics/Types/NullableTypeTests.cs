@@ -153,6 +153,31 @@ func Inspect(value: Person?) -> unit {
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.NullableValueMemberAccess);
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrPattern_PreservesNullableStorageAndNonNullCapture(bool compatibility)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithEnableIsNotNullNarrowing(compatibility);
+        var (compilation, tree) = CreateCompilation("""
+            func Inspect(value: object?) {
+                if value is string or int {
+                    let original = value
+                }
+                if value is object item && item is string or int {
+                    let captured = item
+                }
+            }
+            """, options);
+        var model = compilation.GetSemanticModel(tree);
+        var locals = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.IsType<NullableTypeSymbol>(model.GetTypeInfo(locals[0].Initializer!.Value).Type);
+        Assert.False(model.GetTypeInfo(locals[1].Initializer!.Value).Type!.IsNullable);
+    }
+
     [Fact]
     public void GetTypeInfo_RemainsStaticInsideNullCheck()
     {

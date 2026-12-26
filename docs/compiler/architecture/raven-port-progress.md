@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Clarify nullable storage after alternative type tests (2026-12-26)
+
+The data-flow helper's explicit parent capture follows Raven's existing
+nullability rule. An or pattern tests the input without changing the
+original storage type. A typed capture introduces a non-null binding.
+This is intentional, including when direct is-not-null compatibility
+narrowing is enabled. No binder or overload-resolution change is needed.
+
+Both compatibility settings passed the shared semantic-model regression
+on .NET 11 using the C# host and the macro document hybrid. Both use the
+same underlying binder for this test.
+
 ## Verify .NET field access through class-constrained type parameters (2026-12-26)
 
 The macro document port exposed an invalid receiver for SyntaxNode.Green.
