@@ -1,5 +1,6 @@
 import System.*
 import System.Globalization.*
+
 class Meter {
     var Reads: int = 0
 
@@ -9,10 +10,21 @@ class Meter {
     }
 }
 
+func Inspect(message: FormattableString) {
+    var total = 0
+    Console.WriteLine("Composite format: ${message.Format}")
+    for value in message.GetArguments() {
+        if value is int reading { total += reading }
+    }
+    Console.WriteLine("Sum before rendering: $total")
+}
+
 func Main() {
     let meter = Meter()
-    let message: FormattableString = "Readings ${meter.Next():N2} / ${meter.Next():N2}"
+    let unit = "kPa"
+    let message: FormattableString = "Readings ${meter.Next():N2} / ${meter.Next():N2} $unit"
     Console.WriteLine("After capture: ${meter.Reads} reads")
+    Inspect(message)
 
     Console.WriteLine(message.ToString(CultureInfo.InvariantCulture))
     Console.WriteLine(message.ToString(CultureInfo.GetCultureInfo("sv-SE")))
