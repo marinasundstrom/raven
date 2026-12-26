@@ -3942,6 +3942,15 @@ and removes each symbol on exit. This permits repeated slots in a tuple or
 generic argument list. State machine normalization reuses the newly allocated
 argument array and copies nested reflection arguments only on substitution.
 
+The .NET backend uses `RuntimeMemberSignature` for method and constructor
+lookup. Imported methods retain their metadata signatures even when a
+constructed owner has substituted the symbol parameters. Generic slots
+compare by owner kind and ordinal. When an open runtime definition is
+compared with a construction, the definitions must match before examining
+arguments. Comparing candidates never needs to instantiate an unrelated
+definition. Tuple comparison walks the nested `ValueTuple` rest types in
+order without constructing a flattened element array.
+
 Ordinary and constructed method lookup share `RuntimeMethodSignature` in the
 .NET backend. It compares CLI signatures across reference and runtime
 reflection contexts. Nested names include the declaring type. Generic slots

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET member lookup rejecting renamed generic parameters and throwing
+  on unrelated generic definitions with incompatible arity or constraints.
+
 - Fixed .NET emission of imported generic overloads with different constraints.
   Raven now checks the selected signature before applying generic arguments.
 

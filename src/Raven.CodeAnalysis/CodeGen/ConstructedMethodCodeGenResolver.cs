@@ -277,7 +277,7 @@ internal static class ConstructedMethodCodeGenResolver
         }
 
         var result = RuntimeTypeSubstitution.Apply(candidate.ReturnType, arguments, ownerArguments);
-        if (MethodSymbolCodeGenResolver.ReturnTypesMatch(result, construction.ReturnType, codeGen))
+        if (RuntimeMemberSignature.ReturnTypesMatch(result, construction.ReturnType, codeGen))
             return true;
         if (debug)
             Console.Error.WriteLine($"  Rejected candidate {candidate} due to return type mismatch: {result} vs {construction.ReturnType}.");
@@ -353,7 +353,7 @@ internal static class ConstructedMethodCodeGenResolver
         }
 
         var normalizedRuntimeType = RuntimeTypeSubstitution.Apply(runtimeParameterType, methodRuntimeArguments, typeRuntimeArguments);
-        var equivalent = MethodSymbolCodeGenResolver.TypesEquivalent(normalizedRuntimeType, symbolParameterType, codeGen);
+        var equivalent = RuntimeMemberSignature.TypesEquivalent(normalizedRuntimeType, symbolParameterType, codeGen);
 
         if (!equivalent)
         {

@@ -775,7 +775,7 @@ internal static class MethodSymbolCodeGenResolver
         {
             foreach (var candidate in searchType.GetMethods(flags))
             {
-                if (!RuntimeMethodMatchesSymbol(candidate, methodSymbol, codeGen))
+                if (!RuntimeMemberSignature.MatchesMethod(candidate, methodSymbol, codeGen))
                     continue;
 
                 if (!projectFromDefinition)
@@ -825,7 +825,7 @@ internal static class MethodSymbolCodeGenResolver
         {
             foreach (var candidate in searchType.GetConstructors(flags))
             {
-                if (!RuntimeConstructorMatchesSymbol(candidate, constructorSymbol, codeGen))
+                if (!RuntimeMemberSignature.MatchesConstructor(candidate, constructorSymbol, codeGen))
                     continue;
 
                 if (!projectFromDefinition)
@@ -1034,7 +1034,7 @@ internal static class MethodSymbolCodeGenResolver
 
         foreach (var candidate in GetCandidateRuntimeMethods(runtimeType, methodSymbol, bindingFlags))
         {
-            if (!RuntimeMethodMatchesSymbol(candidate, methodSymbol, codeGen))
+            if (!RuntimeMemberSignature.MatchesMethod(candidate, methodSymbol, codeGen))
                 continue;
 
             return candidate;
@@ -1176,7 +1176,7 @@ internal static class MethodSymbolCodeGenResolver
 
         foreach (var candidate in runtimeType.GetConstructors(bindingFlags))
         {
-            if (!RuntimeConstructorMatchesSymbol(candidate, constructorSymbol, codeGen))
+            if (!RuntimeMemberSignature.MatchesConstructor(candidate, constructorSymbol, codeGen))
                 continue;
 
             return candidate;
@@ -1201,224 +1201,11 @@ internal static class MethodSymbolCodeGenResolver
         return flags;
     }
 
-    private static bool RuntimeMethodMatchesSymbol(MethodInfo candidate, PEMethodSymbol methodSymbol, CodeGenerator codeGen)
-    {
-        if (!string.Equals(candidate.Name, methodSymbol.MetadataName, StringComparison.Ordinal))
-            return false;
-
-        if (!RuntimeTypeMatches(candidate.DeclaringType, methodSymbol.ContainingType, codeGen))
-            return false;
-
-        if (candidate.IsStatic != methodSymbol.IsStatic)
-            return false;
-
-        if (candidate.IsGenericMethod != methodSymbol.IsGenericMethod)
-            return false;
-
-        if (candidate.IsGenericMethod && candidate.GetGenericArguments().Length != methodSymbol.TypeParameters.Length)
-            return false;
-
-        if (methodSymbol.ReflectionMethodBase is MethodInfo metadataMethod &&
-            !RuntimeMethodSignature.Matches(candidate, metadataMethod))
-        {
-            return false;
-        }
-        else if (methodSymbol.ReflectionMethodBase is MethodInfo)
-        {
-            // For PE methods from constructed generic containers, the symbol parameters
-            // can be substituted (for example Control) while the runtime MethodInfo is
-            // still declared on the generic definition (for example T). Matching the
-            // ref/lib metadata signature identifies the runtime method; further
-            // symbol-parameter comparison would reject valid generic-definition members.
-            return true;
-        }
-
-        if (!ParametersMatch(candidate.GetParameters(), methodSymbol.Parameters, codeGen))
-            return false;
-
-        return ReturnTypesMatch(candidate.ReturnType, methodSymbol.ReturnType, codeGen);
-    }
-
-    private static bool RuntimeMethodMatchesSymbol(MethodInfo candidate, MethodSymbol methodSymbol, CodeGenerator codeGen)
-    {
-        if (methodSymbol is PEMethodSymbol peMethodSymbol)
-            return RuntimeMethodMatchesSymbol(candidate, peMethodSymbol, codeGen);
-
-        if (!string.Equals(candidate.Name, methodSymbol.MetadataName, StringComparison.Ordinal))
-            return false;
-
-        if (!RuntimeTypeMatches(candidate.DeclaringType, methodSymbol.ContainingType, codeGen))
-            return false;
-
-        if (candidate.IsStatic != methodSymbol.IsStatic)
-            return false;
-
-        if (candidate.IsGenericMethod != methodSymbol.IsGenericMethod)
-            return false;
-
-        if (candidate.IsGenericMethod && candidate.GetGenericArguments().Length != methodSymbol.TypeParameters.Length)
-            return false;
-
-        if (!ParametersMatch(candidate.GetParameters(), methodSymbol.Parameters, codeGen))
-            return false;
-
-        return ReturnTypesMatch(candidate.ReturnType, methodSymbol.ReturnType, codeGen);
-    }
-
-    private static bool RuntimeConstructorMatchesSymbol(ConstructorInfo candidate, PEMethodSymbol constructorSymbol, CodeGenerator codeGen)
-    {
-        if (!string.Equals(candidate.Name, constructorSymbol.MetadataName, StringComparison.Ordinal))
-            return false;
-
-        if (!RuntimeTypeMatches(candidate.DeclaringType, constructorSymbol.ContainingType, codeGen))
-            return false;
-
-        if (candidate.IsStatic != constructorSymbol.IsStatic)
-            return false;
-
-        return ParametersMatch(candidate.GetParameters(), constructorSymbol.Parameters, codeGen);
-    }
-
-    private static bool RuntimeConstructorMatchesSymbol(ConstructorInfo candidate, MethodSymbol constructorSymbol, CodeGenerator codeGen)
-    {
-        if (constructorSymbol is PEMethodSymbol peMethodSymbol)
-            return RuntimeConstructorMatchesSymbol(candidate, peMethodSymbol, codeGen);
-
-        if (!string.Equals(candidate.Name, constructorSymbol.MetadataName, StringComparison.Ordinal))
-            return false;
-
-        if (!RuntimeTypeMatches(candidate.DeclaringType, constructorSymbol.ContainingType, codeGen))
-            return false;
-
-        if (candidate.IsStatic != constructorSymbol.IsStatic)
-            return false;
-
-        return ParametersMatch(candidate.GetParameters(), constructorSymbol.Parameters, codeGen);
-    }
-
     internal static ConstructorInfo? TryResolveConstructorBySymbolSignatureForType(
         MethodSymbol constructorSymbol,
         Type constructedDeclaringType,
         CodeGenerator codeGen)
         => TryResolveConstructorBySymbolSignature(constructorSymbol, constructedDeclaringType, codeGen);
-
-    private static bool RuntimeTypeMatches(Type? runtimeType, TypeSymbol? symbolType, CodeGenerator codeGen)
-    {
-        if (runtimeType is null || symbolType is null)
-            return false;
-
-        var expected = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbolType, codeGen);
-
-        if (runtimeType == expected)
-            return true;
-
-        if (runtimeType.IsGenericTypeDefinition && expected.IsGenericType)
-            return runtimeType == expected.GetGenericTypeDefinition();
-
-        if (runtimeType.IsGenericType && expected.IsGenericTypeDefinition)
-            return runtimeType.GetGenericTypeDefinition() == expected;
-
-        return false;
-    }
-
-    internal static bool ParametersMatch(ParameterInfo[] runtimeParameters, ImmutableArray<ParameterSymbol> parameterSymbols, CodeGenerator codeGen)
-    {
-        if (runtimeParameters.Length != parameterSymbols.Length)
-            return false;
-
-        for (var i = 0; i < runtimeParameters.Length; i++)
-        {
-            if (!ParameterMatches(runtimeParameters[i], parameterSymbols[i], codeGen))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool ParameterMatches(ParameterInfo runtimeParameter, ParameterSymbol symbolParameter, CodeGenerator codeGen)
-    {
-        if (symbolParameter.RefKind == RefKind.Out && !runtimeParameter.IsOut)
-            return false;
-
-        if (symbolParameter.RefKind == RefKind.Ref && !runtimeParameter.ParameterType.IsByRef)
-            return false;
-
-        if (symbolParameter.RefKind == RefKind.In && !(runtimeParameter.IsIn || runtimeParameter.ParameterType.IsByRef))
-            return false;
-
-        var runtimeParameterType = runtimeParameter.ParameterType;
-        var symbolParameterType = symbolParameter.Type;
-
-        if (symbolParameter.IsByRefParameter)
-        {
-            if (!runtimeParameterType.IsByRef)
-                return false;
-
-            runtimeParameterType = runtimeParameterType.GetElementType() ?? runtimeParameterType;
-            symbolParameterType = symbolParameter.GetByRefElementType();
-        }
-
-        return TypesEquivalent(runtimeParameterType, symbolParameterType, codeGen);
-    }
-
-    internal static bool ReturnTypesMatch(Type runtimeReturnType, TypeSymbol symbolReturnType, CodeGenerator codeGen)
-    {
-        if (symbolReturnType.SpecialType == SpecialType.System_Void)
-            return runtimeReturnType == typeof(void);
-
-        if (symbolReturnType.SpecialType == SpecialType.System_Unit)
-        {
-            if (runtimeReturnType == typeof(void))
-                return true;
-
-            if (codeGen.UnitType is not null)
-                return TypesEquivalentCore(runtimeReturnType, codeGen.UnitType);
-
-            return false;
-        }
-
-        return TypesEquivalent(runtimeReturnType, symbolReturnType, codeGen);
-    }
-
-    internal static bool TypesEquivalent(Type runtimeType, TypeSymbol symbolType, CodeGenerator codeGen)
-    {
-        if (symbolType is TypeParameterSymbol typeParameter)
-            return RuntimeTypeMatchesTypeParameter(runtimeType, typeParameter);
-
-        if (symbolType.SpecialType == SpecialType.System_Unit)
-        {
-            if (runtimeType == typeof(void))
-                return true;
-
-            if (codeGen.UnitType is not null)
-                return TypesEquivalentCore(runtimeType, codeGen.UnitType);
-
-            return false;
-        }
-
-        if (symbolType is NamedTypeSymbol namedTuple && !namedTuple.TupleElements.IsDefaultOrEmpty && namedTuple.TupleElements.Length > 0)
-            return RuntimeTupleMatchesSymbol(runtimeType, namedTuple.TupleElements, codeGen);
-
-        var expectedType = TypeSymbolExtensionsForCodeGen.GetClrType(symbolType, codeGen);
-        return TypesEquivalentCore(runtimeType, expectedType);
-    }
-
-    private static bool RuntimeTypeMatchesTypeParameter(Type runtimeType, TypeParameterSymbol typeParameter)
-    {
-        if (!runtimeType.IsGenericParameter)
-            return false;
-
-        // Persisted generic parameter builders expose their slot kind before
-        // DeclaringMethod is available. Use that kind when matching signatures.
-        bool isMethodParameter = typeParameter.OwnerKind == TypeParameterOwnerKind.Method;
-        if (isMethodParameter != runtimeType.IsGenericMethodParameter)
-            return false;
-
-        if (runtimeType.GenericParameterPosition != typeParameter.Ordinal)
-            return false;
-
-        return string.Equals(runtimeType.Name, typeParameter.Name, StringComparison.Ordinal);
-    }
 
     private static ConstructorInfo ResolveConstructedConstructorInfo(ConstructedMethodSymbol constructedConstructor, CodeGenerator codeGen)
     {
@@ -1481,122 +1268,5 @@ internal static class MethodSymbolCodeGenResolver
         }
 
         return definitionInfo;
-    }
-
-    private static bool TypesEquivalentCore(Type left, Type right)
-    {
-        if (left == right)
-            return true;
-
-        if (left.IsByRef || right.IsByRef)
-        {
-            if (left.IsByRef != right.IsByRef)
-                return false;
-
-            return TypesEquivalentCore(left.GetElementType()!, right.GetElementType()!);
-        }
-
-        if (left.IsPointer || right.IsPointer)
-        {
-            if (left.IsPointer != right.IsPointer)
-                return false;
-
-            return TypesEquivalentCore(left.GetElementType()!, right.GetElementType()!);
-        }
-
-        if (left.IsArray || right.IsArray)
-        {
-            if (!RuntimeMethodSignature.SameArrayShape(left, right))
-                return false;
-
-            return TypesEquivalentCore(left.GetElementType()!, right.GetElementType()!);
-        }
-
-        if (left.IsGenericType || right.IsGenericType)
-        {
-            if (left.IsGenericType != right.IsGenericType)
-                return false;
-
-            if (left.IsGenericTypeDefinition != right.IsGenericTypeDefinition)
-            {
-                if (left.IsGenericTypeDefinition)
-                    left = left.MakeGenericType(right.GetGenericArguments());
-                else if (right.IsGenericTypeDefinition)
-                    right = right.MakeGenericType(left.GetGenericArguments());
-            }
-
-            if (left.GetGenericTypeDefinition() != right.GetGenericTypeDefinition())
-                return false;
-
-            var leftArgs = left.GetGenericArguments();
-            var rightArgs = right.GetGenericArguments();
-
-            if (leftArgs.Length != rightArgs.Length)
-                return false;
-
-            for (var i = 0; i < leftArgs.Length; i++)
-            {
-                if (!TypesEquivalentCore(leftArgs[i], rightArgs[i]))
-                    return false;
-            }
-
-            return true;
-        }
-
-        return left == right;
-    }
-
-    private static bool RuntimeTupleMatchesSymbol(Type runtimeType, ImmutableArray<FieldSymbol> tupleElements, CodeGenerator codeGen)
-    {
-        var runtimeElementTypes = FlattenValueTupleElementTypes(runtimeType);
-        if (runtimeElementTypes is null)
-            return false;
-
-        if (runtimeElementTypes.Length != tupleElements.Length)
-            return false;
-
-        for (var i = 0; i < runtimeElementTypes.Length; i++)
-        {
-            if (!TypesEquivalent(runtimeElementTypes[i], tupleElements[i].Type, codeGen))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static Type[]? FlattenValueTupleElementTypes(Type runtimeType)
-    {
-        if (!IsValueTupleType(runtimeType))
-            return null;
-
-        if (!runtimeType.IsGenericType)
-            return Array.Empty<Type>();
-
-        var genericArguments = runtimeType.GetGenericArguments();
-
-        if (genericArguments.Length <= 7)
-            return genericArguments;
-
-        if (genericArguments.Length != 8)
-            return null;
-
-        var nested = FlattenValueTupleElementTypes(genericArguments[7]);
-        if (nested is null)
-            return null;
-
-        var result = new Type[7 + nested.Length];
-        Array.Copy(genericArguments, result, 7);
-        Array.Copy(nested, 0, result, 7, nested.Length);
-        return result;
-    }
-
-    private static bool IsValueTupleType(Type runtimeType)
-    {
-        var definition = runtimeType;
-        if (runtimeType.IsGenericType)
-            definition = runtimeType.GetGenericTypeDefinition();
-
-        var fullName = definition.FullName ?? definition.Name;
-        return fullName == "System.ValueTuple" || fullName.StartsWith("System.ValueTuple`", StringComparison.Ordinal);
     }
 }

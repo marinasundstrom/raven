@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method and constructor signature matching (2026-12-27)
+
+Extracted RuntimeMemberSignature from MethodSymbolCodeGenResolver and
+shared it with constructed method lookup. The previous compiler rejected
+renamed slots and tried to close unrelated open definitions, throwing on
+arity mismatches. Both sources now compare slot kind and position, compare
+definitions before arguments and walk tuple rest types without allocating
+flattened arrays. The shared regression cases also check an incompatible
+constraint, signature placeholders and long tuple element order.
+
+The initial .NET 11 baseline passed 197 focused cases. Both hosts matched
+200 focused and 7,589 shared tests by name. The Raven matcher and the
+constructed method resolver, projection, substitution and metadata signature
+components passed IL verification. Native neoCLR was not exercised.
+
 ## Port the constructed method resolver and check overloads before construction (2026-12-27)
 
 Ported .NET candidate selection, builder caching, parameter and return

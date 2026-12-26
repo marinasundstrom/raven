@@ -6,6 +6,51 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Fact]
+    public void MemberSignaturesUseSlotPositionAndOwnerInsteadOfParameterNames()
+    {
+        var generator = CreateGenerator();
+        var owner = generator.Compilation.GetTypeByMetadataName("System.Array")!;
+        var slot = Assert.Single(Assert.Single(owner.GetMembers("Empty").OfType<MethodSymbol>()).TypeParameters);
+        var renamed = Assert.Single(typeof(Right).GetMethod(nameof(Right.Identity))!.GetGenericArguments());
+
+        Assert.NotEqual(slot.Name, renamed.Name);
+        Assert.True(RuntimeMemberSignature.TypesEquivalent(renamed, slot, generator));
+        Assert.True(RuntimeMemberSignature.TypesEquivalent(Type.MakeGenericMethodParameter(0), slot, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(Type.MakeGenericMethodParameter(1), slot, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof(List<>).GetGenericArguments()[0], slot, generator));
+    }
+
+    [Fact]
+    public void MemberSignaturesRejectUnrelatedOpenDefinitionsWithoutConstructingThem()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!.Construct(text);
+
+        Assert.True(RuntimeMemberSignature.TypesEquivalent(typeof(List<>), list, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof(Dictionary<,>), list, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof(Nullable<>), list, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof(List<int>), list, generator));
+    }
+
+    [Fact]
+    public void MemberSignaturesCheckTupleElementsAcrossRestBoundary()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var tuple = compilation.CreateTupleTypeSymbol(Enumerable.Range(0, 9)
+            .Select(i => (name: (string?)null, type: (TypeSymbol)(i == 7 ? text : number))));
+
+        Assert.True(RuntimeMemberSignature.TypesEquivalent(typeof((int, int, int, int, int, int, int, string, int)), tuple, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof((int, int, int, int, int, int, int, int, string)), tuple, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof((int, int, int, int, int, int, int, string)), tuple, generator));
+        Assert.False(RuntimeMemberSignature.TypesEquivalent(typeof(ValueTuple<int, int, int, int, int, int, int, int>), tuple, generator));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
