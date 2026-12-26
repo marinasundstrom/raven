@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port conditional, conditional access, await, argument and invocation operations (2026-12-26)
+
+Both sources now initialize typed children through the lazy operation tree.
+Regression tests reproduced missing parents on conditionals and conditional
+calls, and an invalid cast when await had only enclosing syntax. The tests
+also check named arguments, ordering, identity and awaiter symbols. Calls
+without an instance reuse the argument array for traversal.
+
+On .NET 11, the reference and hybrid builds passed the same 187 focused
+tests and 7,525 parity tests by name. IL verification passed for the Raven
+assembly with the factory and 51 concrete operation implementations.
+The hybrid still uses the C# semantic model, operation base and remaining
+operations. Native neoCLR execution was not tested.
+
 ## Forward inherited .NET interface members from referenced assemblies (2026-12-26)
 
 The cross-assembly regression failed to load the derived type because its

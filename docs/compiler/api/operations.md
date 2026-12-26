@@ -35,6 +35,13 @@ Each operation caches the typed symbol information from the corresponding bound
 node (such as referenced locals, methods, or properties) and reuses
 `SemanticModel.GetOperation` to populate children on demand.
 
+For conditionals, conditional access, invocations, arguments and await
+expressions, reading a typed child property initializes the same children as
+`ChildOperations`. For example, `call.Arguments[0].Parent` is the call even
+before a visitor traverses it. Instance receivers precede arguments in traversal.
+When an await operation is projected with only enclosing syntax, its awaiter
+symbols remain available and its syntax-dependent operand is absent.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes

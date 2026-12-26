@@ -15,6 +15,49 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class OperationTests : CompilationTestBase
 {
     [Fact]
+    public void TypedChildrenOfConditionalCallHaveParentsBeforeTraversal()
+    {
+        var (compilation, tree) = CreateCompilation("func Slice(text: string?) => text?.Substring(startIndex: 1)");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ConditionalAccessExpressionSyntax>().Single();
+        var access = Assert.IsAssignableFrom<ConditionalAccessOperation>(model.GetOperation(syntax));
+        Assert.Same(access, access.Receiver!.Parent);
+        var call = Assert.IsAssignableFrom<InvocationOperation>(access.WhenNotNull);
+        Assert.Same(access, call.Parent);
+        Assert.Same(call, call.Instance!.Parent);
+        var argument = Assert.IsAssignableFrom<ArgumentOperation>(Assert.Single(call.Arguments));
+        Assert.Same(call, argument.Parent);
+        Assert.True(argument.IsNamed);
+        Assert.Equal("startIndex", argument.Name);
+        Assert.Same(argument, argument.Value!.Parent);
+        Assert.Same(call.Instance, call.ChildOperations[0]);
+        Assert.Same(argument, call.ChildOperations[1]);
+    }
+
+    [Fact]
+    public void AwaitProjectionHandlesEnclosingSyntaxAndParentsTheMappedOperand()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            import System.Threading.Tasks.*
+            class C {
+                static async func Read(gate: Task<int>) -> Task<int> => await gate
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var syntax = root.DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundAwaitExpression>(model.GetBoundNode(syntax));
+        var projected = Assert.IsAssignableFrom<AwaitOperation>(OperationFactory.Create(model, root, bound));
+        Assert.Empty(projected.ChildOperations);
+        var mapped = Assert.IsAssignableFrom<AwaitOperation>(model.GetOperation(syntax));
+        Assert.Same(mapped, mapped.Operation!.Parent);
+        Assert.Same(mapped.Operation, Assert.Single(mapped.ChildOperations));
+        Assert.Same(bound.GetAwaiterMethod, mapped.GetAwaiterMethod);
+        Assert.Same(bound.GetResultMethod, mapped.GetResultMethod);
+        Assert.Same(bound.IsCompletedProperty, mapped.IsCompletedProperty);
+    }
+
+    [Fact]
     public void GetOperation_ValidatesTreeAndCancellationBeforeReturningCachedNodes()
     {
         const string source = "let value = 42";
@@ -277,8 +320,10 @@ var value = if flag 1 else 2
         operation.WhenFalse.ShouldNotBeNull();
         operation.WhenTrue!.Kind.ShouldBe(OperationKind.Literal);
         operation.WhenFalse!.Kind.ShouldBe(OperationKind.Literal);
-        operation.ChildOperations.Length.ShouldBe(3);
         operation.Condition!.Parent.ShouldBeSameAs(operation);
+        operation.WhenTrue.Parent.ShouldBeSameAs(operation);
+        operation.WhenFalse.Parent.ShouldBeSameAs(operation);
+        operation.ChildOperations.Length.ShouldBe(3);
         model.GetOperation(ifExpressionSyntax).ShouldBeSameAs(operation);
     }
 

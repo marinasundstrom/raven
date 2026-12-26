@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing operation parent links when reading conditional branches, call
+  receivers, arguments or await operands before traversal. Await queries with
+  only enclosing syntax now return an absent operand without throwing.
+
 - Fixed operator queries throwing when only enclosing syntax is available.
   Reading an operand or member receiver now establishes its parent before
   operation tree traversal.
