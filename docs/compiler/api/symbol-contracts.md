@@ -58,14 +58,17 @@ not establish native neoCLR execution or a completed symbol implementation port.
 
 ## Inherited interface implementations
 
-A public member inherited from a source base can implement an interface
+A public member inherited from a base class can implement an interface
 introduced by a derived class. The .NET emitter identifies matching inherited
 members before it defines method builders, independent of file order.
-An otherwise nonvirtual implementation receives a final virtual CLI slot.
-The source symbol stays nonvirtual and unrelated overloads keep their own
-metadata. This pass only changes methods defined in the current compilation.
-Already compiled nonvirtual base members would require separate forwarding
-support on the derived type.
+For a nonvirtual method or accessor defined in the current compilation, the
+emitter gives the base implementation a final virtual CLI slot. The source
+symbol stays nonvirtual and unrelated overloads keep their own metadata.
+
+For an imported nonvirtual implementation, the .NET emitter maps the interface
+slot to a private, compiler-generated method on the derived type. That method
+calls the matching base overload directly, passing through any method type
+arguments. The imported assembly and the derived type’s public API stay unchanged.
 
 ## Generic interface implementation signatures
 

@@ -22,6 +22,7 @@ internal class TypeGenerator
 
     private Dictionary<MethodSymbol, MethodBuilder>? _baseCallBridges;
     private HashSet<MethodSymbol>? _inheritedInterfaceSlots;
+    private List<(MethodSymbol Contract, MethodSymbol Target)>? _importedInterfaceForwarders;
     private int _lambdaClosureOrdinal;
 
     private Compilation _compilation;
@@ -2536,7 +2537,7 @@ internal class TypeGenerator
     internal void PrepareInheritedInterfaceSlots()
     {
         if (TypeSymbol is not NamedTypeSymbol { TypeKind: TypeKind.Class, BaseType: { } parent } named ||
-            named.Interfaces.IsDefaultOrEmpty || parent.OriginalDefinition is not SourceNamedTypeSymbol)
+            named.Interfaces.IsDefaultOrEmpty)
             return;
 
         foreach (var contract in GetAllInterfaces(named))
@@ -2558,7 +2559,7 @@ internal class TypeGenerator
 
     private void RegisterInheritedSlot(NamedTypeSymbol parent, MethodSymbol contract)
     {
-        for (var current = parent; current?.OriginalDefinition is SourceNamedTypeSymbol; current = current.BaseType)
+        for (var current = parent; current is not null; current = current.BaseType)
         {
             foreach (var member in current.GetMembers(contract.Name))
             {
@@ -2569,8 +2570,16 @@ internal class TypeGenerator
                 if (!candidate.IsVirtual && !candidate.IsOverride && !candidate.IsAbstract &&
                     candidate.OriginalDefinition is MethodSymbol definition)
                 {
-                    var generator = CodeGen.GetOrCreateTypeGenerator(current);
-                    (generator._inheritedInterfaceSlots ??= new(SymbolEqualityComparer.Default)).Add(definition);
+                    if (current.OriginalDefinition is SourceNamedTypeSymbol)
+                    {
+                        var generator = CodeGen.GetOrCreateTypeGenerator(current);
+                        (generator._inheritedInterfaceSlots ??= new(SymbolEqualityComparer.Default)).Add(definition);
+                    }
+                    else
+                    {
+                        // An imported method cannot gain a virtual slot in its defining assembly.
+                        (_importedInterfaceForwarders ??= []).Add((contract, candidate));
+                    }
                 }
 
                 return;
@@ -2689,6 +2698,21 @@ internal class TypeGenerator
 
                 TypeBuilder.DefineMethodOverride(methodBuilder, interfaceMethodInfo);
             }
+        }
+
+        if (_importedInterfaceForwarders is null)
+            return;
+
+        for (var i = 0; i < _importedInterfaceForwarders.Count; i++)
+        {
+            var (contract, target) = _importedInterfaceForwarders[i];
+            if (!TryGetInterfaceMethodInfo(contract, out var declaration))
+                continue;
+
+            var bridge = DefineBaseCallBridge($"<>__interfaceForward{i}",
+                MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                contract, CodeGen.GetMethodInfoOrMetadataProxy(target));
+            TypeBuilder.DefineMethodOverride(bridge, declaration);
         }
     }
 
@@ -3012,9 +3036,15 @@ internal class TypeGenerator
         if (_baseCallBridges.TryGetValue(method, out var existing))
             return existing;
 
-        var bridge = TypeBuilder!.DefineMethod(
-            $"<>__baseCall{_baseCallBridges.Count}",
-            MethodAttributes.Private | MethodAttributes.HideBySig,
+        var bridge = DefineBaseCallBridge($"<>__baseCall{_baseCallBridges.Count}", 0, method, target);
+        _baseCallBridges.Add(method, bridge);
+        return bridge;
+    }
+
+    private MethodBuilder DefineBaseCallBridge(string name, MethodAttributes attributes, MethodSymbol method, MethodInfo target)
+    {
+        var bridge = TypeBuilder!.DefineMethod(name,
+            MethodAttributes.Private | MethodAttributes.HideBySig | attributes,
             CallingConventions.Standard);
         var typeParameters = method.TypeParameters;
         if (!typeParameters.IsDefaultOrEmpty)
@@ -3045,7 +3075,6 @@ internal class TypeGenerator
             il.Emit(OpCodes.Ldarg, i + 1);
         il.Emit(OpCodes.Call, target);
         il.Emit(OpCodes.Ret);
-        _baseCallBridges.Add(method, bridge);
         return bridge;
     }
 

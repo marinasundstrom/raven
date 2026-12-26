@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Forward inherited .NET interface members from referenced assemblies (2026-12-26)
+
+The cross-assembly regression failed to load the derived type because its
+inherited getter had no interface slot. The .NET emitter now generates
+private forwarding methods for matching imported nonvirtual implementations.
+The test exercises a getter, overload resolution and a generic method through
+an inherited interface, and checks that no new public method is exposed.
+
+On .NET 11 the C# and hybrid builds passed the same 246 focused cases and
+7,525 parity cases by name. IL verification passed for the Raven assembly
+containing the operation factory and 46 operation implementations. Both
+builds use the C# emitter. Preserve this case when porting TypeGenerator.
+Native neoCLR dispatch was outside this .NET metadata change and was not run.
+
 ## Port operator and member receiver operations (2026-12-26)
 
 Added nine Raven implementations for unary, binary, coalescing, grouping,
