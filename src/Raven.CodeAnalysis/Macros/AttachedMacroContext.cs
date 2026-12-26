@@ -15,14 +15,27 @@ public class AttachedMacroContext : MacroContext
         SyntaxNode targetDeclaration,
         SyntaxNode currentDeclaration,
         CancellationToken cancellationToken = default)
+        : this(compilation, semanticModel, (DeclarationAttachmentSyntax)syntax, targetDeclaration, currentDeclaration, cancellationToken)
+    {
+    }
+
+    public AttachedMacroContext(
+        Compilation compilation,
+        SemanticModel semanticModel,
+        DeclarationAttachmentSyntax syntax,
+        SyntaxNode targetDeclaration,
+        SyntaxNode currentDeclaration,
+        CancellationToken cancellationToken = default)
         : base(syntax ?? throw new ArgumentNullException(nameof(syntax)))
     {
         Compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
         SemanticModel = semanticModel ?? throw new ArgumentNullException(nameof(semanticModel));
-        Syntax = syntax;
+        Attachment = syntax;
         TargetDeclaration = targetDeclaration ?? throw new ArgumentNullException(nameof(targetDeclaration));
         CurrentDeclaration = currentDeclaration ?? throw new ArgumentNullException(nameof(currentDeclaration));
-        Arguments = CreateArguments(syntax.ArgumentList, semanticModel);
+        Arguments = syntax is MacroClauseSyntax clause
+            ? [new MacroArgument(clause.Carrier.Expression, semanticModel)]
+            : CreateArguments(ArgumentList, semanticModel);
         CancellationToken = cancellationToken;
     }
 
@@ -30,9 +43,11 @@ public class AttachedMacroContext : MacroContext
 
     public SemanticModel SemanticModel { get; }
 
-    public AttributeSyntax Syntax { get; }
+    public DeclarationAttachmentSyntax Attachment { get; }
 
-    public ArgumentListSyntax? ArgumentList => Syntax.ArgumentList;
+    public AttributeSyntax? Syntax => Attachment as AttributeSyntax;
+
+    public ArgumentListSyntax? ArgumentList => Syntax?.ArgumentList;
 
     public ImmutableArray<MacroArgument> Arguments { get; }
 
@@ -47,7 +62,7 @@ public class AttachedMacroContext : MacroContext
         DiagnosticSeverity severity = DiagnosticSeverity.Error,
         SyntaxNode? syntax = null,
         string? code = null)
-        => new(severity, message, syntax?.GetLocation() ?? Syntax.Name.GetLocation(), code);
+        => new(severity, message, syntax?.GetLocation() ?? Attachment.Name.GetLocation(), code);
 
     public MacroExpansionDiagnostic CreateArgumentDiagnostic(
         MacroArgument argument,

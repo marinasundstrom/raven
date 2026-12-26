@@ -1401,10 +1401,8 @@ public partial class SemanticModel
         MemberDeclarationSyntax effectiveMember = member;
         var peerDeclarations = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>();
 
-        foreach (var attribute in member.AttributeLists.SelectMany(static list => list.Attributes))
+        foreach (var attribute in MacroExpansionService.GetAttachments(member))
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
 
             var expansion = GetMacroExpansion(attribute);
             if (expansion is null)

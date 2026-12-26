@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 - 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
 
+- Block-bodied methods in type declarations accept attached macro clauses such as
+  `requires! quantity > 0`. Compact macros and class providers receive the
+  authored condition and can rewrite the method through the attached macro API.
+
 - 2026-12-20: Nested dictionary and sequence patterns use the receiver narrowed
   by a type test. Sequence patterns can use inherited count and indexer members.
   Empty sequences match only empty inputs. The neoCLR target supports nested

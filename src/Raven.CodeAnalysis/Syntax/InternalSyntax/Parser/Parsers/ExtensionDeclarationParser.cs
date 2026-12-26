@@ -199,6 +199,7 @@ internal sealed class ExtensionDeclarationParser : SyntaxParser
             returnType,
             argumentsBinding: null,
             constraintClauses,
+            List([]),
             body,
             expressionBody,
             terminatorToken);

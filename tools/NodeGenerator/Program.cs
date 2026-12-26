@@ -437,6 +437,7 @@ List<FactoryDefinitionModel> LoadFactoriesFromXml(string path)
                 {
                     Slot = defaultElement.Attribute("Slot")?.Value ?? throw new Exception("Factory default missing Slot"),
                     Token = defaultElement.Attribute("Token")?.Value,
+                    EmptyList = ParseBool(defaultElement.Attribute("EmptyList")),
                     Null = ParseBool(defaultElement.Attribute("Null"))
                 }).ToList()
             }).ToList()
@@ -648,9 +649,12 @@ void ValidateFactoryDefinitions(List<SyntaxNodeModel> model, List<FactoryDefinit
                     errors.Add($"Factory '{factory.Node}' overload {overloadIndex + 1}: slot '{@default.Slot}' can only use Null=\"true\" when the slot is nullable or an optional token.");
                 }
 
-                if (@default.Token is null && !@default.Null)
+                if (@default.EmptyList && slot.Type != "List")
+                    errors.Add($"Factory default for {@default.Slot} requires a list slot.");
+
+                if (@default.Token is null && !@default.Null && !@default.EmptyList)
                 {
-                    errors.Add($"Factory '{factory.Node}' overload {overloadIndex + 1}: default for slot '{@default.Slot}' must specify Token=\"...\" or Null=\"true\".");
+                    errors.Add($"Factory '{factory.Node}' overload {overloadIndex + 1}: default for slot '{@default.Slot}' must specify Token, Null or EmptyList.");
                 }
             }
 

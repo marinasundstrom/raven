@@ -13,11 +13,14 @@ public static class AttributeSyntaxExtensions
     }
 
     public static bool TryGetMacroName(this AttributeSyntax attribute, out string macroName)
+        => TryGetMacroName((DeclarationAttachmentSyntax)attribute, out macroName);
+
+    public static bool TryGetMacroName(this DeclarationAttachmentSyntax attribute, out string macroName)
     {
         if (attribute is null)
             throw new ArgumentNullException(nameof(attribute));
 
-        if (!attribute.IsMacroAttribute())
+        if (attribute is AttributeSyntax ordinary && !ordinary.IsMacroAttribute())
         {
             macroName = string.Empty;
             return false;

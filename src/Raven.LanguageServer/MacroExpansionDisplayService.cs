@@ -30,7 +30,7 @@ internal static class MacroExpansionDisplayService
     {
         display = default;
 
-        var attribute = FindMacroAttribute(root, offset);
+        var attribute = FindMacroAttachment(root, offset);
         if (attribute is not null)
             return TryCreateDisplay(semanticModel, attribute, out display);
 
@@ -61,14 +61,14 @@ internal static class MacroExpansionDisplayService
         if (end < start)
             (start, end) = (end, start);
 
-        var attribute = FindMacroAttribute(root, start)
-            ?? FindMacroAttribute(root, start + ((end - start) / 2))
-            ?? FindMacroAttribute(root, end)
-            ?? FindMacroAttribute(root, end > start ? end - 1 : end)
+        var attribute = FindMacroAttachment(root, start)
+            ?? FindMacroAttachment(root, start + ((end - start) / 2))
+            ?? FindMacroAttachment(root, end)
+            ?? FindMacroAttachment(root, end > start ? end - 1 : end)
             ?? root.DescendantNodes()
-                .OfType<AttributeSyntax>()
+                .OfType<DeclarationAttachmentSyntax>()
                 .FirstOrDefault(attributeSyntax =>
-                    attributeSyntax.IsMacroAttribute() &&
+                    attributeSyntax.TryGetMacroName(out _) &&
                     Intersects(GetInvocationHeadSpan(attributeSyntax), start, end));
 
         if (attribute is not null)
@@ -108,7 +108,7 @@ internal static class MacroExpansionDisplayService
 
     private static bool TryCreateDisplay(
         SemanticModel semanticModel,
-        AttributeSyntax attribute,
+        DeclarationAttachmentSyntax attribute,
         out MacroExpansionDisplay display)
     {
         display = default;
@@ -128,7 +128,7 @@ internal static class MacroExpansionDisplayService
 
         display = new MacroExpansionDisplay(
             macroName ?? attribute.Name.ToString(),
-            $"#[{macroName ?? attribute.Name.ToString()}]",
+            attribute is MacroClauseSyntax ? $"{macroName}!" : $"#[{macroName}]",
             attribute.Span,
             previewText,
             fullText);
@@ -255,7 +255,7 @@ internal static class MacroExpansionDisplayService
         }
     }
 
-    private static AttributeSyntax? FindMacroAttribute(SyntaxNode root, int offset)
+    private static DeclarationAttachmentSyntax? FindMacroAttachment(SyntaxNode root, int offset)
     {
         foreach (var candidateOffset in NormalizeOffsets(offset, root.FullSpan.End))
         {
@@ -269,7 +269,7 @@ internal static class MacroExpansionDisplayService
                 continue;
             }
 
-            var attribute = token.Parent?.AncestorsAndSelf().OfType<AttributeSyntax>().FirstOrDefault(static attr => attr.IsMacroAttribute());
+            var attribute = token.Parent?.AncestorsAndSelf().OfType<DeclarationAttachmentSyntax>().FirstOrDefault(static attr => attr.TryGetMacroName(out _));
             if (attribute is not null && !GetInvocationHeadSpan(attribute).Contains(candidateOffset))
                 continue;
 
@@ -395,8 +395,12 @@ internal static class MacroExpansionDisplayService
         return builder.ToString();
     }
 
-    private static TextSpan GetInvocationHeadSpan(AttributeSyntax attribute)
+    private static TextSpan GetInvocationHeadSpan(DeclarationAttachmentSyntax attachment)
     {
+        if (attachment is MacroClauseSyntax clause)
+            return TextSpan.FromBounds(clause.Name.Span.Start, clause.ExclamationToken.Span.End);
+
+        var attribute = (AttributeSyntax)attachment;
         var end = attribute.ArgumentList?.Span.Start ?? attribute.Span.End;
         return TextSpan.FromBounds(attribute.HashToken.Span.Start, end);
     }
