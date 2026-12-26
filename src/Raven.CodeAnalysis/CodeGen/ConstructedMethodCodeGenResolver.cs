@@ -220,7 +220,7 @@ internal static class ConstructedMethodCodeGenResolver
                 continue;
             }
 
-            var normalizedReturnType = SubstituteRuntimeType(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
+            var normalizedReturnType = RuntimeTypeSubstitution.Apply(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
             if (!MethodSymbolCodeGenResolver.ReturnTypesMatch(normalizedReturnType, returnTypeSymbol, codeGen))
             {
                 if (debug)
@@ -355,7 +355,7 @@ internal static class ConstructedMethodCodeGenResolver
         if (!ParametersMatch(construction, candidateParameters, parameterSymbols, methodRuntimeArguments, typeRuntimeArguments, codeGen, debug))
             return false;
 
-        var normalizedReturnType = SubstituteRuntimeType(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
+        var normalizedReturnType = RuntimeTypeSubstitution.Apply(candidate.ReturnType, methodRuntimeArguments, typeRuntimeArguments);
         if (!MethodSymbolCodeGenResolver.ReturnTypesMatch(normalizedReturnType, returnTypeSymbol, codeGen))
             return false;
 
@@ -450,7 +450,7 @@ internal static class ConstructedMethodCodeGenResolver
             namedArgument.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
             runtimeArgument.IsGenericType)
         {
-            var asyncRuntimeParameters = new Type[stateMachine.TypeParameters.Length];
+            var asyncRuntimeParameters = new Type?[stateMachine.TypeParameters.Length];
 
             foreach (var mapping in stateMachine.TypeParameterMappings)
             {
@@ -464,7 +464,7 @@ internal static class ConstructedMethodCodeGenResolver
                     asyncRuntimeParameters[mapping.StateMachineParameter.Ordinal] = asyncResolved;
             }
 
-            runtimeArgument = SubstituteStateMachineRuntimeGenerics(runtimeArgument, asyncRuntimeParameters);
+            runtimeArgument = RuntimeTypeSubstitution.ApplyStateMachine(runtimeArgument, asyncRuntimeParameters);
         }
 
         return SubstituteRuntimeTypeUsingSymbol(runtimeArgument, symbolArgument, codeGen);
@@ -493,9 +493,7 @@ internal static class ConstructedMethodCodeGenResolver
         {
             var symbolElement = (symbolArgument as ArrayTypeSymbol)?.ElementType ?? symbolArgument;
             var substitutedElement = SubstituteRuntimeTypeUsingSymbol(runtimeType.GetElementType()!, symbolElement, codeGen);
-            return runtimeType.GetArrayRank() == 1
-                ? substitutedElement.MakeArrayType()
-                : substitutedElement.MakeArrayType(runtimeType.GetArrayRank());
+            return RuntimeTypeSubstitution.WithElement(runtimeType, substitutedElement);
         }
 
         if (runtimeType.IsGenericParameter)
@@ -530,40 +528,6 @@ internal static class ConstructedMethodCodeGenResolver
         }
 
         return runtimeType;
-    }
-
-    private static Type SubstituteStateMachineRuntimeGenerics(Type runtimeType, Type[] asyncRuntimeParameters)
-    {
-        if (runtimeType.IsGenericParameter)
-        {
-            var position = runtimeType.GenericParameterPosition;
-            if ((uint)position < (uint)asyncRuntimeParameters.Length && asyncRuntimeParameters[position] is Type mapped)
-                return mapped;
-
-            return runtimeType;
-        }
-
-        if (!runtimeType.IsGenericType)
-            return runtimeType;
-
-        var definition = runtimeType.IsGenericTypeDefinition ? runtimeType : runtimeType.GetGenericTypeDefinition();
-        var arguments = runtimeType.GetGenericArguments();
-        var replaced = false;
-
-        for (var i = 0; i < arguments.Length; i++)
-        {
-            var substituted = SubstituteStateMachineRuntimeGenerics(arguments[i], asyncRuntimeParameters);
-            if (!ReferenceEquals(substituted, arguments[i]))
-            {
-                arguments[i] = substituted;
-                replaced = true;
-            }
-        }
-
-        if (!replaced)
-            return runtimeType;
-
-        return definition.MakeGenericType(arguments);
     }
 
     private static bool TryGetSourceMethod(MethodSymbol methodSymbol, out SourceMethodSymbol sourceMethod)
@@ -622,7 +586,7 @@ internal static class ConstructedMethodCodeGenResolver
             {
                 if (debug)
                 {
-                    var normalized = SubstituteRuntimeType(runtimeParameters[i].ParameterType, methodRuntimeArguments, typeRuntimeArguments);
+                    var normalized = RuntimeTypeSubstitution.Apply(runtimeParameters[i].ParameterType, methodRuntimeArguments, typeRuntimeArguments);
                     var symbolType = parameterSymbols[i].IsByRefParameter
                         ? parameterSymbols[i].GetByRefElementType()
                         : parameterSymbols[i].Type;
@@ -673,7 +637,7 @@ internal static class ConstructedMethodCodeGenResolver
             symbolParameterType = symbolParameter.GetByRefElementType();
         }
 
-        var normalizedRuntimeType = SubstituteRuntimeType(runtimeParameterType, methodRuntimeArguments, typeRuntimeArguments);
+        var normalizedRuntimeType = RuntimeTypeSubstitution.Apply(runtimeParameterType, methodRuntimeArguments, typeRuntimeArguments);
         var equivalent = MethodSymbolCodeGenResolver.TypesEquivalent(normalizedRuntimeType, symbolParameterType, codeGen);
 
         if (!equivalent)
@@ -695,93 +659,6 @@ internal static class ConstructedMethodCodeGenResolver
 
         return true;
     }
-
-    private static Type SubstituteRuntimeType(Type runtimeType, Type[] methodRuntimeArguments, Type[]? typeRuntimeArguments)
-    {
-        if (runtimeType.IsByRef)
-        {
-            var element = SubstituteRuntimeType(runtimeType.GetElementType()!, methodRuntimeArguments, typeRuntimeArguments);
-            return element.MakeByRefType();
-        }
-
-        if (runtimeType.IsPointer)
-        {
-            var element = SubstituteRuntimeType(runtimeType.GetElementType()!, methodRuntimeArguments, typeRuntimeArguments);
-            return element.MakePointerType();
-        }
-
-        if (runtimeType.IsArray)
-        {
-            var element = SubstituteRuntimeType(runtimeType.GetElementType()!, methodRuntimeArguments, typeRuntimeArguments);
-            return runtimeType.GetArrayRank() == 1
-                ? element.MakeArrayType()
-                : element.MakeArrayType(runtimeType.GetArrayRank());
-        }
-
-        if (runtimeType.IsGenericParameter)
-        {
-            if (runtimeType.DeclaringMethod is not null)
-            {
-                var position = runtimeType.GenericParameterPosition;
-                if (position >= 0 && position < methodRuntimeArguments.Length)
-                    return methodRuntimeArguments[position];
-            }
-            else if (runtimeType.DeclaringType is not null && typeRuntimeArguments is { Length: > 0 })
-            {
-                var mapped = SubstituteTypeParameterFromDeclaringType(runtimeType, runtimeType.DeclaringType, typeRuntimeArguments, methodRuntimeArguments);
-                if (mapped is not null)
-                    return mapped;
-            }
-
-            return runtimeType;
-        }
-
-        if (runtimeType.IsGenericType)
-        {
-            var substitutedArguments = runtimeType.GetGenericArguments()
-                .Select(argument => SubstituteRuntimeType(argument, methodRuntimeArguments, typeRuntimeArguments))
-                .ToArray();
-
-            var definition = runtimeType.IsGenericTypeDefinition
-                ? runtimeType
-                : runtimeType.GetGenericTypeDefinition();
-
-            return MakeGenericTypePreservingBuilders(definition, substitutedArguments);
-        }
-
-        return runtimeType;
-    }
-
-    private static Type? SubstituteTypeParameterFromDeclaringType(Type genericParameter, Type declaringType, Type[] typeRuntimeArguments, Type[] methodRuntimeArguments)
-    {
-        var definition = declaringType.IsGenericTypeDefinition
-            ? declaringType
-            : declaringType.GetGenericTypeDefinition();
-
-        var definitionParameters = definition.GetGenericArguments();
-        var index = Array.IndexOf(definitionParameters, genericParameter);
-        if (index >= 0 && index < typeRuntimeArguments.Length)
-        {
-            var mapped = typeRuntimeArguments[index];
-            if (!ReferenceEquals(mapped, genericParameter))
-                return SubstituteRuntimeType(mapped, methodRuntimeArguments, typeRuntimeArguments);
-        }
-
-        // Some runtimes reuse declaring-type parameters for nested generic parameter builders where GenericParameterPosition
-        // refers to the overall argument list instead of the declaring definition. Fall back to positional lookup if available.
-        var position = genericParameter.GenericParameterPosition;
-        if (position >= 0 && position < typeRuntimeArguments.Length)
-        {
-            var mapped = typeRuntimeArguments[position];
-            if (!ReferenceEquals(mapped, genericParameter))
-                return SubstituteRuntimeType(mapped, methodRuntimeArguments, typeRuntimeArguments);
-        }
-
-        return null;
-    }
-
-    private static Type MakeGenericTypePreservingBuilders(Type definition, Type[] arguments)
-        => definition.MakeGenericType(arguments);
 
     private static Type GetProjectedRuntimeType(ConstructedMethodSymbol? construction,
         TypeSymbol symbol,
@@ -839,9 +716,7 @@ internal static class ConstructedMethodCodeGenResolver
             if (symbol is ArrayTypeSymbol array)
             {
                 var elementType = GetProjectedRuntimeType(construction, array.ElementType, codeGen, treatUnitAsVoid, isTopLevel: false, visiting);
-                return array.Rank == 1
-                    ? elementType.MakeArrayType()
-                    : elementType.MakeArrayType(array.Rank);
+                return RuntimeTypeSubstitution.MakeArray(array, elementType);
             }
 
             if (symbol is NullableTypeSymbol nullable)

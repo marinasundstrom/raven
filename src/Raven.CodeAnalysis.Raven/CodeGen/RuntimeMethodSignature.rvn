@@ -165,12 +165,7 @@ internal static class RuntimeMethodSignature {
                 return false
             }
 
-            let vector = if let pe: PEArrayTypeSymbol = array {
-                pe.GetTypeInfo().IsSZArray
-            } else {
-                array.Rank == 1
-            }
-            return runtime.IsSZArray == vector && MatchesElement(runtime, array.ElementType)
+            return runtime.IsSZArray == RuntimeTypeSubstitution.IsVector(array) && MatchesElement(runtime, array.ElementType)
         }
 
         if let pointer: PointerTypeSymbol = symbol {

@@ -3935,6 +3935,17 @@ names. Matching descends through constructed arguments, pointers, by-reference
 parameters and arrays. Array rank alone cannot distinguish a vector (`T[]`)
 from a rank-one multidimensional array (`T[*]`). Both rank and vector status
 must agree. This comparison does not change native neoCLR metadata identity.
+
+`RuntimeTypeSubstitution` preserves array shape when substituting a generic
+element or projecting a PE array symbol. Method placeholders expose their
+slot kind even when `DeclaringMethod` throws. Owner arguments are applied
+simultaneously so reversing two open slots does not recursively reapply
+the same mapping. Method slots inside replacement arguments still resolve.
+Async state machine slots can be absent, in which case the corresponding
+parameter remains open. Unchanged constructions retain their reflection
+objects. The general reflection importer still constructs some array symbols
+from rank alone, so the PE array projection test covers the module import
+path specifically.
 Other symbol implementations and shared compiler adapters remain .NET-specific;
 this does not make all symbols platform-neutral.
 Repeated-emission coverage exercises imported generic containers and tuple fields

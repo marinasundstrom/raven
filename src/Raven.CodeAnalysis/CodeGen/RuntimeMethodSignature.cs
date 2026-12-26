@@ -158,8 +158,7 @@ internal static class RuntimeMethodSignature
             if (!runtime.IsArray || runtime.GetArrayRank() != array.Rank)
                 return false;
 
-            var vector = array is PEArrayTypeSymbol pe ? pe.GetTypeInfo().IsSZArray : array.Rank == 1;
-            return runtime.IsSZArray == vector && MatchesElement(runtime, array.ElementType);
+            return runtime.IsSZArray == RuntimeTypeSubstitution.IsVector(array) && MatchesElement(runtime, array.ElementType);
         }
 
         if (symbol is PointerTypeSymbol pointer)

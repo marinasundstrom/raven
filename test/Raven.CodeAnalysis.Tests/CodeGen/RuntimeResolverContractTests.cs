@@ -141,6 +141,66 @@ public sealed class RuntimeResolverContractTests
         Assert.False(RuntimeMethodSignature.MatchesSymbol(Type.MakeGenericMethodParameter(0), parameter));
     }
 
+    [Fact]
+    public void RuntimeSubstitutionPreservesArrayShapeAndIndirection()
+    {
+        var slot = typeof(Left).GetMethod(nameof(Left.Identity))!.GetGenericArguments()[0];
+        Type[] arguments = [typeof(int)];
+        Assert.Equal(typeof(int[]), RuntimeTypeSubstitution.Apply(slot.MakeArrayType(), arguments, null));
+        Assert.Equal(typeof(int).MakeArrayType(1), RuntimeTypeSubstitution.Apply(slot.MakeArrayType(1), arguments, null));
+        Assert.Equal(typeof(int[,]).MakeByRefType(),
+            RuntimeTypeSubstitution.Apply(slot.MakeArrayType(2).MakeByRefType(), arguments, null));
+        Assert.Equal(typeof(int).MakePointerType(), RuntimeTypeSubstitution.Apply(slot.MakePointerType(), arguments, null));
+    }
+
+    [Fact]
+    public void SignaturePlaceholdersResolveWithoutReadingDeclaringMethod()
+    {
+        var slot = Type.MakeGenericMethodParameter(0);
+        Assert.Equal(typeof(string), RuntimeTypeSubstitution.Apply(slot, [typeof(string)], null));
+        Assert.Same(slot, RuntimeTypeSubstitution.Apply(slot, [], null));
+        Assert.Same(slot, RuntimeTypeSubstitution.ApplyStateMachine(slot, [null]));
+    }
+
+    [Fact]
+    public void OwnerArgumentsAreSubstitutedSimultaneously()
+    {
+        var pair = typeof(ValueTuple<,>);
+        var slots = pair.GetGenericArguments();
+        Type[] reversed = [slots[1], slots[0]];
+        Assert.Equal(pair.MakeGenericType(reversed), RuntimeTypeSubstitution.Apply(pair, [], reversed));
+        Assert.Same(pair, RuntimeTypeSubstitution.Apply(pair, [], slots));
+        var methodSlot = typeof(Left).GetMethod(nameof(Left.Identity))!.GetGenericArguments()[0];
+        Assert.Equal(typeof((int[], string)), RuntimeTypeSubstitution.Apply(pair, [typeof(int)],
+            [methodSlot.MakeArrayType(), typeof(string)]));
+    }
+
+    [Fact]
+    public void StateMachineSubstitutionLeavesUnmappedSlotsIntact()
+    {
+        var pair = typeof(ValueTuple<,>);
+        var slots = pair.GetGenericArguments();
+        var open = pair.MakeGenericType(slots[0], slots[1].MakeArrayType(1));
+        Assert.Same(open, RuntimeTypeSubstitution.ApplyStateMachine(open, [null, null]));
+        var expected = pair.MakeGenericType(slots[0], typeof(bool).MakeArrayType(1));
+        Assert.Equal(expected, RuntimeTypeSubstitution.ApplyStateMachine(open, [null, typeof(bool)]));
+    }
+
+    [Fact]
+    public void ImportedRankOneArrayRetainsNonVectorShape()
+    {
+        var generator = CreateGenerator();
+        var integer = generator.Compilation.GetSpecialType(SpecialType.System_Int32);
+        var module = Assert.IsType<PEModuleSymbol>(integer.ContainingModule);
+        var assembly = Assert.IsType<PEAssemblySymbol>(module.ContainingAssembly);
+        var element = assembly.GetAssemblyInfo().GetType("System.Int32")!;
+        var array = Assert.IsType<PEArrayTypeSymbol>(module.GetType(element.MakeArrayType(1)));
+        var runtime = generator.RuntimeSymbolResolver.GetType(array);
+        Assert.Equal(1, runtime.GetArrayRank());
+        Assert.False(runtime.IsSZArray);
+        Assert.True(RuntimeMethodSignature.MatchesSymbol(runtime, array));
+    }
+
     private static class Left
     {
         public sealed class Item;

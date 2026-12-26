@@ -50,7 +50,7 @@ public static class TypeSymbolExtensionsForCodeGen
             return TryGetTargetMetadataType(nullable.UnderlyingType);
         if (symbol is ArrayTypeSymbol array &&
             TryGetTargetMetadataType(array.ElementType) is { } element)
-            return array.Rank == 1 ? element.MakeArrayType() : element.MakeArrayType(array.Rank);
+            return RuntimeTypeSubstitution.MakeArray(array, element);
         if (symbol is PENamedTypeSymbol peType)
             return peType.GetTypeInfo();
         if (symbol is ConstructedNamedTypeSymbol constructed &&
@@ -227,9 +227,7 @@ public static class TypeSymbolExtensionsForCodeGen
             if (typeSymbol is ArrayTypeSymbol arrayType)
             {
                 var elementClrType = GetClrTypeInternal(arrayType.ElementType, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
-                return arrayType.Rank == 1
-                    ? elementClrType.MakeArrayType()
-                    : elementClrType.MakeArrayType(arrayType.Rank);
+                return RuntimeTypeSubstitution.MakeArray(arrayType, elementClrType);
             }
 
             if (typeSymbol is RefTypeSymbol refTypeType)

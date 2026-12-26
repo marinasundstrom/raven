@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic method and async slot substitution (2026-12-27)
+
+A .NET 11 reproduction showed that substituting T[*] produced int[] and
+reading DeclaringMethod on a signature placeholder threw. The C# and Raven
+helpers preserve array shape, identify slots by kind and position, and
+apply owner arguments simultaneously. They retain unchanged runtime types
+and allocate a replacement argument buffer only when an argument changes.
+
+Both hosts passed the same 137 focused and 7,571 shared tests. The hybrid
+used eight IL-verified Raven files. New tests include swapped owner slots,
+missing async slots and a PE module array round trip. The general reflection
+loader still needs to preserve non-vector rank-one arrays. Native neoCLR
+was not exercised.
+
 ## Share and port .NET method signature matching (2026-12-27)
 
 Both previous reflection matchers accepted same-named nested types under

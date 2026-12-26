@@ -1,0 +1,127 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeTypeSubstitution {
+    internal static func Apply(type: Type, methodArguments: Type[], ownerArguments: Type[]?) -> Type =>
+        Substitute(type, methodArguments, ownerArguments, false)
+
+    internal static func ApplyStateMachine(type: Type, slots: Type?[]) -> Type =>
+        Substitute(type, slots, null, true)
+
+    internal static func IsVector(array: ArrayTypeSymbol) -> bool {
+        return if let pe: PEArrayTypeSymbol = array {
+            pe.GetTypeInfo().IsSZArray
+        } else {
+            array.Rank == 1
+        }
+    }
+
+    internal static func MakeArray(array: ArrayTypeSymbol, element: Type) -> Type {
+        return if IsVector(array) {
+            element.MakeArrayType()
+        } else {
+            element.MakeArrayType(array.Rank)
+        }
+    }
+
+    internal static func WithElement(type: Type, element: Type) -> Type {
+        if type.IsByRef {
+            return element.MakeByRefType()
+        }
+
+        if type.IsPointer {
+            return element.MakePointerType()
+        }
+
+        return if type.IsSZArray {
+            element.MakeArrayType()
+        } else {
+            element.MakeArrayType(type.GetArrayRank())
+        }
+    }
+
+    private static func Substitute(type: Type, slots: Type?[], ownerArguments: Type[]?, stateMachine: bool) -> Type {
+        if type.IsGenericParameter {
+            var position = type.GenericParameterPosition
+            // Signature placeholders expose slot kind but can throw on DeclaringMethod.
+            if stateMachine || type.IsGenericMethodParameter {
+                if position >= 0 && position < slots.Length && slots[position] is Type replacement {
+                    return replacement
+                }
+
+                return type
+            }
+
+            let owners: Type[] = ownerArguments else {
+                return type
+            }
+
+            if owners.Length == 0 {
+                return type
+            }
+
+            if let owner: Type = type.DeclaringType {
+                let definition = if owner.IsGenericTypeDefinition {
+                    owner
+                } else {
+                    owner.GetGenericTypeDefinition()
+                }
+                let index = Array.IndexOf(definition.GetGenericArguments(), type)
+                if index >= 0 && index < owners.Length {
+                    position = index
+                }
+            }
+
+            if position < 0 || position >= owners.Length {
+                return type
+            }
+
+            // Owner arguments are simultaneous substitutions. Reapplying the same
+            // mapping to a replacement can recurse forever on Pair<U, T>.
+            let mapped = owners[position]
+            return Substitute(mapped, slots, null, false)
+        }
+
+        if type.IsArray || type.IsByRef || type.IsPointer {
+            let element = type.GetElementType() ?? throw InvalidOperationException("Missing runtime element type.")
+            let substituted = Substitute(element, slots, ownerArguments, stateMachine)
+            if object.ReferenceEquals(element, substituted) {
+                return type
+            }
+
+            return WithElement(type, substituted)
+        }
+
+        if !type.IsGenericType {
+            return type
+        }
+
+        let arguments = type.GetGenericArguments()
+        var updated: Type[]? = null
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            let result = Substitute(argument, slots, ownerArguments, stateMachine)
+            if object.ReferenceEquals(result, argument) {
+                continue
+            }
+
+            let buffer = updated ?? (Type[])arguments.Clone()
+            buffer[i] = result
+            updated = buffer
+        }
+
+        let replacements: Type[] = updated else {
+            return type
+        }
+
+        let generic = if type.IsGenericTypeDefinition {
+            type
+        } else {
+            type.GetGenericTypeDefinition()
+        }
+        return generic.MakeGenericType(replacements)
+    }
+}
