@@ -14,10 +14,10 @@ public partial class Compilation
             : FileScopeInfo.Collect(root);
 
     internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
-    {
-        var scope = GetFileScopeInfo(compilationUnit);
-        return scope.HasMacroCandidates ? GetBindableGlobalStatements(scope, GetMacroRegistry()) : scope.Globals;
-    }
+        => GetBindableGlobalStatements(GetFileScopeInfo(compilationUnit));
+
+    internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(FileScopeInfo scope)
+        => scope.HasMacroCandidates ? GetBindableGlobalStatements(scope, GetMacroRegistry()) : scope.Globals;
 
     // FileScopeInfo separates functions from statements before macro filtering.
     internal bool HasRunnableFileScopeCode(CompilationUnitSyntax compilationUnit)

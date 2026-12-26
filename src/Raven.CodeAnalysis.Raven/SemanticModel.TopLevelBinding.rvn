@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static readonly field s_globalStatementsDisabled: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAV7001", "Top-level statements are disabled", "", "",
+        "Top-level statements are disabled by compilation options", "compiler", DiagnosticSeverity.Error, true)
+
+    private func CreateTopLevelBinder(cu: CompilationUnitSyntax, fileScopedNamespace: FileScopedNamespaceDeclarationSyntax?,
+        namespaceSymbol: NamespaceSymbol, parentBinder: Binder) -> Binder {
+        let scope = Compilation.GetFileScopeInfo(cu)
+        var globals: IReadOnlyList<GlobalStatementSyntax> = Compilation.GetBindableGlobalStatements(scope)
+        let disabled = !Compilation.Options.AllowGlobalStatements && globals.Count > 0
+        let diagnostics = parentBinder.Diagnostics
+        if disabled {
+            for statement in globals {
+                diagnostics.Report(Diagnostic.Create(s_globalStatementsDisabled, statement.GetLocation()))
+            }
+
+            globals = Array.Empty<GlobalStatementSyntax>()
+        }
+
+        if scope.HasMain {
+            for statement in globals {
+                DiagnosticBagExtensions.ReportTopLevelStatementsDisallowedWithMainFunction(diagnostics, statement.GetLocation())
+            }
+        }
+
+        if let file: FileScopedNamespaceDeclarationSyntax = fileScopedNamespace {
+            for member in cu.Members {
+                if member == file {
+                    break
+                }
+
+                DiagnosticBagExtensions.ReportFileScopedNamespaceOutOfOrder(diagnostics, member.GetLocation())
+            }
+        }
+
+        // FileScopeInfo keeps function declarations separate from executable statements.
+        let console = Compilation.Options.OutputKind == OutputKind.ConsoleApplication
+        if globals.Count > 0 {
+            if !console {
+                DiagnosticBagExtensions.ReportFileScopedCodeRequiresConsole(diagnostics, globals[0].GetLocation())
+            }
+
+            Compilation.SyntaxTreeWithFileScopedCode ??= cu.SyntaxTree
+        }
+
+        if scope.HasMain || (globals.Count == 0 &&
+            (!console || scope.HasNonGlobalMembers || disabled || !ShouldCreateImplicitTopLevelProgram(cu))) {
+            return parentBinder
+        }
+
+        let target = NamespaceSymbolExtensions.AsSourceNamespace(namespaceSymbol) ??
+            throw InvalidOperationException("Top-level programs require a source namespace.")
+        let program = Compilation.GetOrCreateTopLevelProgram(cu, target, globals)
+        let scriptMethod: SourceMethodSymbol = if let implementation: SynthesizedMainAsyncMethodSymbol = program.Async {
+            implementation
+        } else {
+            program.Main
+        }
+
+        let executableParent: Binder = if Compilation.IsSubmission {
+            SubmissionBinder(parentBinder, Compilation.GetPreviousSubmissionDeclarations())
+        } else {
+            parentBinder
+        }
+        let binder = TopLevelBinder(executableParent, self, scriptMethod, program.Main, cu)
+
+        // Declaring functions can reenter binder lookup for the unit or any global.
+        CacheBinder(cu, binder)
+        for statement in globals {
+            CacheBinder(statement, binder)
+        }
+        for function in scope.Functions {
+            CacheBinder(function, binder)
+        }
+
+        binder.DeclareGlobalFunctions(scope.Functions)
+        return binder
+    }
+
+    private func ShouldCreateImplicitTopLevelProgram(current: CompilationUnitSyntax) -> bool {
+        if let selected: SyntaxTree = Compilation.SyntaxTreeWithFileScopedCode {
+            return selected == current.SyntaxTree
+        }
+
+        for tree in Compilation.SyntaxTrees {
+            let scope = Compilation.GetFileScopeInfo(tree.GetRoot())
+            if !scope.HasNonGlobalMembers && Compilation.GetBindableGlobalStatements(scope).Count == 0 {
+                return tree == current.SyntaxTree
+            }
+        }
+
+        return false
+    }
+}

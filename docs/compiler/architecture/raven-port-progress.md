@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port top-level binder creation and implicit program selection (2026-12-26)
+
+Ported file-scope diagnostics, implicit program selection, submission parent
+selection and eager binder caching before global function declarations.
+Both implementations reuse the parsed file-scoped namespace and one file
+scope lookup. Executable statements already exclude function declarations,
+so the first statement supplies the diagnostic location without another scan.
+
+All 214 focused cases matched the baseline and both .NET 11 runs. The 7,494
+parity cases also matched by name and ILVerify passed for the Raven probe.
+The hybrid ran Raven top-level binding and global statement filtering with
+C# compilation-unit imports, program synthesis and previous submission
+services. Heap-async entry point selection was tested on the .NET host.
+Native neoCLR execution remains unverified.
+
 ## Port root binder setup and declared type recovery (2026-12-26)
 
 Shared root binder initialization between ordinary and incremental queries

@@ -339,6 +339,19 @@ creating the binder. If no parent can be resolved, binder lookup reports an
 `ArgumentException` for `node`. Public semantic queries still require nodes from
 the model's own tree.
 
+### Top-level binding
+
+The compilation caches a file's executable statements and function declarations
+separately in `FileScopeInfo`. Top-level binding filters declaration-only macro
+calls from the executable statements. An explicit `Main` prevents synthesis of
+a second entry point. For an empty console program the binder honors the tree
+already selected by the compilation, or finds the first eligible tree.
+
+Before declaring global functions, the semantic model caches the top-level
+binder for the compilation unit, its executable statements and its functions.
+This lets reentrant symbol queries reuse the same scope. Script submissions
+place declarations from previous submissions in a separate parent scope.
+
 ## Diagnostics
 
 `SemanticModel.GetDiagnostics` consolidates binder diagnostics, deduplicates

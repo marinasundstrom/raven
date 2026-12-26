@@ -16,14 +16,15 @@ public open partial class Compilation {
         return _fileScopes.GetOrAdd(tree, static func(_, unit) => FileScopeInfo.Collect(unit), root)
     }
 
-    internal func GetBindableGlobalStatements(compilationUnit: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> {
-        let scope = GetFileScopeInfo(compilationUnit)
-        return if scope.HasMacroCandidates {
+    internal func GetBindableGlobalStatements(compilationUnit: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> =>
+        GetBindableGlobalStatements(GetFileScopeInfo(compilationUnit))
+
+    internal func GetBindableGlobalStatements(scope: FileScopeInfo) -> IReadOnlyList<GlobalStatementSyntax> =>
+        if scope.HasMacroCandidates {
             GetBindableGlobalStatements(scope, GetMacroRegistry())
         } else {
             scope.Globals
         }
-    }
 
     // FileScopeInfo separates functions from statements before macro filtering.
     internal func HasRunnableFileScopeCode(compilationUnit: CompilationUnitSyntax) -> bool =>

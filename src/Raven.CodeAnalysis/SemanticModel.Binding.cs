@@ -1768,7 +1768,7 @@ public partial class SemanticModel
         foreach (var diagnostic in compilationUnitBinder.Diagnostics.AsEnumerable())
             importBinder.Diagnostics.Report(diagnostic);
 
-        var topLevelBinder = CreateTopLevelBinder(cu, targetNamespace, compilationUnitBinder);
+        var topLevelBinder = CreateTopLevelBinder(cu, fileScopedNamespace, targetNamespace, compilationUnitBinder);
 
         foreach (var diagnostic in importBinder.Diagnostics.AsEnumerable())
             topLevelBinder.Diagnostics.Report(diagnostic);
@@ -2194,115 +2194,87 @@ public partial class SemanticModel
                 filePath.EndsWith(".Prelude.g.rvn", StringComparison.OrdinalIgnoreCase);
     }
 
-    private Binder CreateTopLevelBinder(CompilationUnitSyntax cu, NamespaceSymbol namespaceSymbol, Binder parentBinder)
+    private Binder CreateTopLevelBinder(CompilationUnitSyntax cu, FileScopedNamespaceDeclarationSyntax? fileScopedNamespace,
+        NamespaceSymbol namespaceSymbol, Binder parentBinder)
     {
-        var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        var bindableGlobals = Compilation.GetBindableGlobalStatements(cu);
-        var hasNonGlobalMembers = Compilation.HasNonGlobalMembers(cu);
-        var hadDisabledGlobalStatements = false;
-
-        if (!Compilation.Options.AllowGlobalStatements && bindableGlobals.Count > 0)
+        var scope = Compilation.GetFileScopeInfo(cu);
+        var globals = Compilation.GetBindableGlobalStatements(scope);
+        var disabled = !Compilation.Options.AllowGlobalStatements && globals.Count > 0;
+        var diagnostics = parentBinder.Diagnostics;
+        if (disabled)
         {
-            foreach (var statement in bindableGlobals)
-                parentBinder.Diagnostics.Report(Diagnostic.Create(s_globalStatementsDisabled, statement.GetLocation()));
+            foreach (var statement in globals)
+                diagnostics.Report(Diagnostic.Create(s_globalStatementsDisabled, statement.GetLocation()));
 
-            bindableGlobals = [];
-            hadDisabledGlobalStatements = true;
+            globals = [];
         }
 
-        var fileScope = Compilation.GetFileScopeInfo(cu);
-        var hasTopLevelMainFunction = fileScope.HasMain;
-        if (hasTopLevelMainFunction)
+        if (scope.HasMain)
         {
-            foreach (var statement in bindableGlobals)
-            {
-                parentBinder.Diagnostics.ReportTopLevelStatementsDisallowedWithMainFunction(statement.GetLocation());
-            }
+            foreach (var statement in globals)
+                diagnostics.ReportTopLevelStatementsDisallowedWithMainFunction(statement.GetLocation());
         }
 
-        var supportsTopLevelProgram = Compilation.Options.OutputKind == OutputKind.ConsoleApplication;
-
-        var shouldCreateTopLevelProgram = !hasTopLevelMainFunction && (bindableGlobals.Count > 0
-            || (supportsTopLevelProgram
-                && bindableGlobals.Count == 0
-                && !hasNonGlobalMembers
-                && !hadDisabledGlobalStatements
-                && ShouldCreateImplicitTopLevelProgramForCompilationUnit(cu)));
-        var hasExecutableFileScopedCode = bindableGlobals.Any(static g => g.Statement is not FunctionStatementSyntax);
-
-        if (fileScopedNamespace != null)
+        if (fileScopedNamespace is not null)
         {
             foreach (var member in cu.Members)
             {
                 if (member == fileScopedNamespace)
                     break;
 
-                parentBinder.Diagnostics.ReportFileScopedNamespaceOutOfOrder(member.GetLocation());
+                diagnostics.ReportFileScopedNamespaceOutOfOrder(member.GetLocation());
             }
         }
 
-        if (hasExecutableFileScopedCode)
+        // FileScopeInfo keeps function declarations separate from executable statements.
+        var console = Compilation.Options.OutputKind == OutputKind.ConsoleApplication;
+        if (globals.Count > 0)
         {
-            var firstExecutableGlobal = bindableGlobals.First(static g => g.Statement is not FunctionStatementSyntax);
-
-            if (Compilation.Options.OutputKind != OutputKind.ConsoleApplication)
-                parentBinder.Diagnostics.ReportFileScopedCodeRequiresConsole(firstExecutableGlobal.GetLocation());
+            if (!console)
+                diagnostics.ReportFileScopedCodeRequiresConsole(globals[0].GetLocation());
 
             Compilation.SyntaxTreeWithFileScopedCode ??= cu.SyntaxTree;
         }
 
-        if (!shouldCreateTopLevelProgram)
-            return parentBinder;
-
-        var (programClass, mainMethod, asyncImplementation) = Compilation.GetOrCreateTopLevelProgram(
-            cu,
-            namespaceSymbol.AsSourceNamespace()!,
-            bindableGlobals);
-
-        var scriptMethod = asyncImplementation is { } asyncMain
-            ? (SourceMethodSymbol)asyncMain
-            : mainMethod;
-
-        var executableParentBinder = Compilation.IsSubmission
-            ? new SubmissionBinder(parentBinder, Compilation)
-            : parentBinder;
-        var topLevelBinder = new TopLevelBinder(executableParentBinder, this, scriptMethod, mainMethod, cu);
-
-        // Cache the compilation unit and its global statements before binding.
-        //
-        // Binding the statements will request declared symbols, which rely on
-        // binder lookup through SemanticModel.GetBinder. Without priming the
-        // cache, any attempt to resolve the compilation unit binder re-enters
-        // BindCompilationUnit, causing unbounded recursion (see stack trace in
-        // bug report). By caching eagerly we guarantee re-entrant lookups
-        // retrieve the partially constructed top-level binder instead of
-        // rebuilding it.
-        CacheBinder(cu, topLevelBinder);
-
-        foreach (var statement in bindableGlobals)
-            CacheBinder(statement, topLevelBinder);
-        foreach (var function in fileScope.Functions)
-            CacheBinder(function, topLevelBinder);
-
-        topLevelBinder.DeclareGlobalFunctions(fileScope.Functions);
-
-        return topLevelBinder;
-
-        bool ShouldCreateImplicitTopLevelProgramForCompilationUnit(CompilationUnitSyntax current)
+        if (scope.HasMain || (globals.Count == 0 &&
+            (!console || scope.HasNonGlobalMembers || disabled || !ShouldCreateImplicitTopLevelProgram(cu))))
         {
-            if (Compilation.SyntaxTreeWithFileScopedCode is { } selected)
-                return selected == current.SyntaxTree;
-
-            var firstEligibleSyntaxTree = Compilation.SyntaxTrees
-                .Select(tree => tree.GetRoot() as CompilationUnitSyntax)
-                .FirstOrDefault(root =>
-                    root is not null
-                    && Compilation.GetBindableGlobalStatements(root).Count == 0
-                    && !Compilation.HasNonGlobalMembers(root))
-                ?.SyntaxTree;
-
-            return firstEligibleSyntaxTree == current.SyntaxTree;
+            return parentBinder;
         }
+
+        var target = namespaceSymbol.AsSourceNamespace() ??
+            throw new InvalidOperationException("Top-level programs require a source namespace.");
+        var program = Compilation.GetOrCreateTopLevelProgram(cu, target, globals);
+        var scriptMethod = (SourceMethodSymbol?)program.Async ?? program.Main;
+        var executableParent = Compilation.IsSubmission
+            ? new SubmissionBinder(parentBinder, Compilation.GetPreviousSubmissionDeclarations())
+            : parentBinder;
+        var binder = new TopLevelBinder(executableParent, this, scriptMethod, program.Main, cu);
+
+        // Declaring functions can reenter binder lookup for the unit or any global.
+        CacheBinder(cu, binder);
+        foreach (var statement in globals)
+            CacheBinder(statement, binder);
+        foreach (var function in scope.Functions)
+            CacheBinder(function, binder);
+
+        binder.DeclareGlobalFunctions(scope.Functions);
+        return binder;
+    }
+
+    private bool ShouldCreateImplicitTopLevelProgram(CompilationUnitSyntax current)
+    {
+        if (Compilation.SyntaxTreeWithFileScopedCode is { } selected)
+            return selected == current.SyntaxTree;
+
+        foreach (var tree in Compilation.SyntaxTrees)
+        {
+            var scope = Compilation.GetFileScopeInfo(tree.GetRoot());
+            if (!scope.HasNonGlobalMembers && Compilation.GetBindableGlobalStatements(scope).Count == 0)
+                return tree == current.SyntaxTree;
+        }
+
+        return false;
     }
 
     private static string? GetFileScopedMetadataName(MemberDeclarationSyntax declaration, string logicalName)
