@@ -79,6 +79,10 @@ internal open class AsyncStorageRewriter(machine: SynthesizedAsyncStateMachineTy
         } else {
             VisitExpression(node.Receiver) ?? node.Receiver
         }
+        if let member: FieldSymbol = node.Symbol {
+            return node.Update(node.Symbol, node.ValueType, FieldReceiver(receiver, member), storage,
+                node.IsOutDiscard, node.IsUntypedOutDeclaration)
+        }
         return node.Update(node.Symbol, node.ValueType, receiver, storage, node.IsOutDiscard, node.IsUntypedOutDeclaration)
     }
 
@@ -112,14 +116,19 @@ internal open class AsyncStorageRewriter(machine: SynthesizedAsyncStateMachineTy
     }
 
     override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode {
-        var receiver = VisitExpression(node.Receiver) ?? node.Receiver
-        if receiver is null && !node.Field.IsStatic &&
-            !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, machine) {
+        let receiver = VisitExpression(node.Receiver) ?? node.Receiver
+        let right = VisitExpression(node.Right) ?? node.Right
+        return node.Update(FieldReceiver(receiver, node.Field), node.Field, right, node.UnitType, node.RequiresReceiverAddress)
+    }
+
+    // An implicit instance field still belongs to the original receiver inside MoveNext.
+    private func FieldReceiver(receiver: BoundExpression?, member: FieldSymbol) -> BoundExpression? {
+        if receiver is null && !member.IsStatic &&
+            !SymbolEqualityComparer.Default.Equals(member.ContainingType, machine) {
             if let target: SourceFieldSymbol = machine.ThisField {
-                receiver = Access(target)
+                return Access(target)
             }
         }
-        let right = VisitExpression(node.Right) ?? node.Right
-        return node.Update(receiver, node.Field, right, node.UnitType, node.RequiresReceiverAddress)
+        return receiver
     }
 }

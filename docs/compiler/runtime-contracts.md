@@ -1099,7 +1099,14 @@ can be dropped when the supplied arguments already cover the full extension
 signature. The trace describes the normalized inputs before temporary storage.
 
 When a block requires temporary storage, evaluation proceeds from the instance
-receiver through the arguments in order. The compiler host supplies temporary
+receiver through the arguments in order. Null literals, including omitted
+reference defaults, stay at the call site so that a temporary of type
+`object` cannot erase the parameter type. When an async method passes an
+implicit instance field by reference, the state machine takes its address
+through the saved receiver. Explicit receivers and static fields retain their
+own storage.
+
+The compiler host supplies temporary
 locals, unit and error symbols, the containing symbol and optional tracing
 through `InvocationLoweringServices`. Target metadata and call emission remain
 with the existing backends.

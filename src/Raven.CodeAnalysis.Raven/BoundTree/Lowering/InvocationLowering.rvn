@@ -99,6 +99,11 @@ internal readonly struct InvocationLowering(visitor: BoundTreeRewriter, services
     }
 
     private func Hoist(expression: BoundExpression, name: string, statements: List<BoundStatement>) -> BoundExpression {
+        // A null literal needs no evaluation and loses its target type in an object temporary.
+        if expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } {
+            return expression
+        }
+
         let local = services.Temporary(name, expression.Type ?? services.ErrorType)
         statements.Add(BoundLocalDeclarationStatement(
             ImmutableArray.Create(BoundVariableDeclarator(local, expression))))

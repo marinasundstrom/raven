@@ -69,6 +69,8 @@ internal class AsyncStorageRewriter(SynthesizedAsyncStateMachineTypeSymbol machi
             ReferenceEquals(original.Receiver, node.Receiver) && storage is BoundMemberAccessExpression rewritten
             ? rewritten.Receiver
             : VisitExpression(node.Receiver) ?? node.Receiver;
+        if (node.Symbol is FieldSymbol member)
+            receiver = FieldReceiver(receiver, member);
         return node.Update(node.Symbol, node.ValueType, receiver, storage, node.IsOutDiscard, node.IsUntypedOutDeclaration);
     }
 
@@ -98,12 +100,13 @@ internal class AsyncStorageRewriter(SynthesizedAsyncStateMachineTypeSymbol machi
     public override BoundNode VisitFieldAssignmentExpression(BoundFieldAssignmentExpression node)
     {
         var receiver = VisitExpression(node.Receiver) ?? node.Receiver;
-        if (receiver is null && !node.Field.IsStatic &&
-            !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, machine) &&
-            machine.ThisField is { } field)
-            receiver = Access(field);
-
         var right = VisitExpression(node.Right) ?? node.Right;
-        return node.Update(receiver, node.Field, right, node.UnitType, node.RequiresReceiverAddress);
+        return node.Update(FieldReceiver(receiver, node.Field), node.Field, right, node.UnitType, node.RequiresReceiverAddress);
     }
+
+    // An implicit instance field still belongs to the original receiver inside MoveNext.
+    private BoundExpression? FieldReceiver(BoundExpression? receiver, FieldSymbol member) =>
+        receiver is null && !member.IsStatic &&
+        !SymbolEqualityComparer.Default.Equals(member.ContainingType, machine) &&
+        machine.ThisField is { } field ? Access(field) : receiver;
 }

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET calls when an object initializer precedes an omitted
+  nullable reference argument, and when an async method passes an implicit
+  instance field by reference after awaiting.
+
 - Fixed `RavenCompiler.Compile<TDelegate>` and `compile<TDelegate>!` dropping
   nested type names such as `List<int>.Enumerator` in .NET delegate signatures.
 

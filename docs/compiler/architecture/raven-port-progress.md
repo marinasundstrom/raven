@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve call arguments across blocks and suspension (2026-12-26)
+
+Porting script execution exposed two shared lowering defects. Hoisting
+a null literal into an object temporary erased the optional parameter's
+type. Addressing an implicit instance field after await targeted the state
+machine. The two sources now keep the literal at the call site and share
+receiver selection for field writes and addresses.
+
+All three new .NET regressions failed IL verification before the fixes.
+Both async machine representations and the initializer case now verify
+and execute. The same 71 focused cases passed on the C# seed and on a
+hybrid host using Raven invocation and async storage lowering with the
+script port. The broader parity run exposed a separate script assembly
+lifetime issue. Native neoCLR was not run.
+
 ## Port runtime expression compilation (2026-12-26)
 
 Ported `RavenCompiler` and `RavenCompilationException` for .NET. The seed

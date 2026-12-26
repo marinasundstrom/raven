@@ -97,6 +97,10 @@ internal readonly struct InvocationLowering(BoundTreeRewriter visitor, Invocatio
 
     private BoundExpression Hoist(BoundExpression expression, string name, List<BoundStatement> statements)
     {
+        // A null literal needs no evaluation and loses its target type in an object temporary.
+        if (expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral })
+            return expression;
+
         var local = services.Temporary(name, expression.Type ?? services.ErrorType);
         statements.Add(new BoundLocalDeclarationStatement(
             ImmutableArray.Create(new BoundVariableDeclarator(local, expression))));
