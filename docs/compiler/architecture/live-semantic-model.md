@@ -93,6 +93,14 @@ context and provisional callback recovery, and retain the existing cache rules
 for diagnostic collection and invalidated snapshots. This reuse belongs inside
 the semantic API so analyzers and language services receive the same answers.
 
+If available lookup cannot finish generic inference for an overload, it
+defers the whole call to authoritative binding. Once arguments are known,
+constraint filtering preserves declaration order. If every candidate fails
+its constraints, the result retains the original candidates and reports
+`CandidateReason.OverloadResolutionFailure`. Otherwise the result exposes
+only applicable candidates. The invocation, target expression and member
+name share the selected symbol information.
+
 Ordinary type-name formatting must not probe union classification just to decide
 whether to append union alternatives. Check the requested display options and the
 union-symbol contract first: source union classification can bind attributes.

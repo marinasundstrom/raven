@@ -1907,75 +1907,66 @@ public partial class SemanticModel : MacroLoweringServices
 
             if (methods.Any(static method => method.TypeParameters.Length > 0))
             {
+                var constructed = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length);
                 if (TryGetInvocationGenericName(invocation.Expression) is { } genericName)
                 {
-                    var typeArguments = ResolveAvailableTypeArguments(genericName.TypeArgumentList);
-                    if (typeArguments.IsDefaultOrEmpty ||
-                        typeArguments.Length != genericName.TypeArgumentList.Arguments.Count)
-                    {
+                    var types = ResolveAvailableTypeArguments(genericName.TypeArgumentList);
+                    if (types.IsDefaultOrEmpty || types.Length != genericName.TypeArgumentList.Arguments.Count)
                         return false;
-                    }
 
-                    methods = methods
-                        .Select(method => method.TypeParameters.Length == typeArguments.Length
-                            ? method.Construct(typeArguments.ToArray())
-                            : method)
-                        .ToImmutableArray();
+                    var arguments = types.ToArray();
+                    foreach (var method in methods)
+                        constructed.Add(method.TypeParameters.Length == arguments.Length ? method.Construct(arguments) : method);
                 }
                 else
                 {
-                    var inferredMethods = methods
-                        .Select(method => ConstructAvailableGenericInvocationCandidate(method, invocation))
-                        .ToImmutableArray();
-
-                    // Available semantic state is only an optimization. If it cannot fully
-                    // infer one member of an overload set, do not silently remove that member
-                    // and let a less suitable overload win; let authoritative binding decide.
-                    if (inferredMethods.Any(static method =>
-                            method.TypeParameters.Length > 0 &&
-                            HasUnresolvedMethodTypeParameters(method)))
+                    foreach (var method in methods)
                     {
-                        return false;
-                    }
+                        var inferred = ConstructAvailableGenericInvocationCandidate(method, invocation);
+                        // A partially inferred overload set must go back to authoritative binding.
+                        if (inferred.TypeParameters.Length > 0 && HasUnresolvedMethodTypeParameters(inferred))
+                            return false;
 
-                    methods = inferredMethods;
+                        constructed.Add(inferred);
+                    }
                 }
+
+                methods = constructed.MoveToImmutable();
             }
 
-            var rejectedByConstraints = ImmutableArray.CreateBuilder<MethodSymbol>();
-            var applicableMethods = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length);
-            var constraintBinder = GetBinderForIncrementalSemanticQuery(invocation);
-            foreach (var method in methods)
+            ImmutableArray<MethodSymbol>.Builder? applicable = null;
+            var binder = GetBinderForIncrementalSemanticQuery(invocation);
+            for (var index = 0; index < methods.Length; index++)
             {
-                if (method.IsGenericMethod &&
-                    method.TypeArguments.Length == method.TypeParameters.Length &&
+                var method = methods[index];
+                if (method.IsGenericMethod && method.TypeArguments.Length == method.TypeParameters.Length &&
                     method.TypeArguments.All(static argument => argument is not TypeParameterSymbol) &&
-                    !OverloadResolver.SatisfiesMethodConstraints(
-                        method,
-                        method.TypeArguments,
-                        Compilation,
-                        constraintBinder,
-                        out _))
+                    !OverloadResolver.SatisfiesMethodConstraints(method, method.TypeArguments, Compilation, binder, out _))
                 {
-                    rejectedByConstraints.Add(method);
+                    if (applicable is null)
+                    {
+                        applicable = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length - 1);
+                        applicable.AddRange(methods, index);
+                    }
+
                     continue;
                 }
 
-                applicableMethods.Add(method);
+                applicable?.Add(method);
             }
 
-            if (applicableMethods.Count == 0 && rejectedByConstraints.Count > 0)
+            if (applicable is not null)
             {
-                info = new SymbolInfo(
-                    CandidateReason.OverloadResolutionFailure,
-                    rejectedByConstraints.Cast<Symbol>().ToImmutableArray());
-                CacheAvailableInvocationSymbolInfo(invocation, info);
-                return true;
+                if (applicable.Count == 0)
+                {
+                    info = new SymbolInfo(CandidateReason.OverloadResolutionFailure, ImmutableArray<Symbol>.CastUp(methods));
+                    CacheAvailableInvocationSymbolInfo(invocation, info);
+                    return true;
+                }
+
+                methods = applicable.ToImmutable();
             }
 
-            methods = applicableMethods.ToImmutable();
-
-            var candidates = methods.Cast<Symbol>().ToImmutableArray();
             var preferred = methods.Length == 1
                 ? methods[0]
                 : TryChooseAvailablePipeInvocationMethodCandidate(methods, invocation) ??
@@ -1985,7 +1976,7 @@ public partial class SemanticModel : MacroLoweringServices
             if (preferred is null)
                 return false;
 
-            info = new SymbolInfo(preferred, candidates);
+            info = new SymbolInfo(preferred, ImmutableArray<Symbol>.CastUp(methods));
             CacheAvailableInvocationSymbolInfo(invocation, info);
             return true;
         }
@@ -2008,7 +1999,7 @@ public partial class SemanticModel : MacroLoweringServices
             return false;
         }
 
-        var candidates = candidateMethods.Cast<Symbol>().ToImmutableArray();
+        var candidates = ImmutableArray<Symbol>.CastUp(candidateMethods);
         var preferred = candidateMethods.Length == 1
             ? candidateMethods[0]
             : TryChooseInvocationMethodCandidate(candidateMethods, invocation, InvocationCandidateFallback.FirstCandidate);
@@ -2119,9 +2110,6 @@ public partial class SemanticModel : MacroLoweringServices
 
         switch (invocation.Expression)
         {
-            case SimpleNameSyntax simpleName:
-                StoreSymbolMapping(simpleName, info);
-                break;
             case MemberAccessExpressionSyntax { Name: SimpleNameSyntax memberName }:
                 StoreSymbolMapping(memberName, info);
                 break;

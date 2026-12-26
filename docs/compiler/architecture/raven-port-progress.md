@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation symbol selection and caching (2026-12-26)
+
+Raven now handles generic construction, constraint filtering, argument
+count fallback and caching for invocation targets. Both sources reuse
+the immutable candidate array when every candidate passes or every
+candidate fails. Only mixed results require a filtered copy. The tests
+exercise both declaration orders and compare the selected method with
+the one returned at the member name.
+
+On .NET 11 the C# and hybrid runs matched 338 focused tests and 7,508
+parity tests by name. The harness routed all seven new methods through
+verified Raven IL. The host still provides the binder, constraint checks
+and underlying semantic caches. Native neoCLR execution remains untested.
+
 ## Port extension invocation lookup and recover grouped receivers (2026-12-26)
 
 Both implementations consult available receiver types before unwrapping

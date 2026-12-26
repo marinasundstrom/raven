@@ -1,0 +1,194 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetAvailableInvocationSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let invocation: InvocationExpressionSyntax = TryGetInvocationForSymbolInfoNode(node) else {
+            return false
+        }
+
+        if !_availableInvocationSymbolInfoInProgress.TryAdd(invocation, 0) {
+            return false
+        }
+
+        try {
+            if !TryGetAvailableInvocationCandidates(invocation, out let candidates) || candidates.IsDefaultOrEmpty {
+                return false
+            }
+
+            var methods = candidates
+            if methods.Any(static func(method) => method.TypeParameters.Length > 0) {
+                let constructed = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length)
+                if let genericName: GenericNameSyntax = TryGetInvocationGenericName(invocation.Expression) {
+                    let types = ResolveAvailableTypeArguments(genericName.TypeArgumentList)
+                    if types.IsDefaultOrEmpty || types.Length != genericName.TypeArgumentList.Arguments.Count {
+                        return false
+                    }
+
+                    let arguments = types.ToArray()
+                    for method in methods {
+                        constructed.Add(if method.TypeParameters.Length == arguments.Length then method.Construct(arguments) else method)
+                    }
+                } else {
+                    for method in methods {
+                        let inferred = ConstructAvailableGenericInvocationCandidate(method, invocation)
+                        // A partially inferred overload set must go back to authoritative binding.
+                        if inferred.TypeParameters.Length > 0 && HasUnresolvedMethodTypeParameters(inferred) {
+                            return false
+                        }
+
+                        constructed.Add(inferred)
+                    }
+                }
+
+                methods = constructed.MoveToImmutable()
+            }
+
+            var applicable: ImmutableArray<MethodSymbol>.Builder? = null
+            let binder = GetBinderForIncrementalSemanticQuery(invocation)
+            for index in 0..methods.Length {
+                let method = methods[index]
+                if method.IsGenericMethod && method.TypeArguments.Length == method.TypeParameters.Length &&
+                    method.TypeArguments.All(static func(argument) => argument is not TypeParameterSymbol) &&
+                    !OverloadResolver.SatisfiesMethodConstraints(method, method.TypeArguments, Compilation, binder, out _) {
+                    if applicable is null {
+                        let prefix = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length - 1)
+                        prefix.AddRange(methods, index)
+                        applicable = prefix
+                    }
+
+                    continue
+                }
+
+                applicable?.Add(method)
+            }
+
+            if let filtered: ImmutableArray<MethodSymbol>.Builder = applicable {
+                if filtered.Count == 0 {
+                    info = SymbolInfo(CandidateReason.OverloadResolutionFailure, ImmutableArray<Symbol>.CastUp<MethodSymbol>(methods))
+                    CacheAvailableInvocationSymbolInfo(invocation, info)
+                    return true
+                }
+
+                methods = filtered.ToImmutable()
+            }
+
+            let preferred: MethodSymbol = (if methods.Length == 1 then methods[0] else
+                TryChooseAvailablePipeInvocationMethodCandidate(methods, invocation) ??
+                TryChooseAvailableInvocationMethodCandidate(methods, invocation) ??
+                TryChooseInvocationMethodCandidate(methods, invocation, InvocationCandidateFallback.None)) else {
+                return false
+            }
+
+            info = SymbolInfo(preferred, ImmutableArray<Symbol>.CastUp<MethodSymbol>(methods))
+            CacheAvailableInvocationSymbolInfo(invocation, info)
+            return true
+        } finally {
+            _availableInvocationSymbolInfoInProgress.TryRemove(invocation, out _)
+        }
+    }
+
+    private static func TryCreateAvailableInvocationSymbolInfo(methods: IEnumerable<MethodSymbol>,
+        invocation: InvocationExpressionSyntax, out info: SymbolInfo) -> bool {
+        let candidates = methods.ToImmutableArray<MethodSymbol>()
+        if candidates.IsDefaultOrEmpty || candidates.Any(static func(method) => method.TypeParameters.Length > 0) {
+            info = default
+            return false
+        }
+
+        let preferred = if candidates.Length == 1 then candidates[0] else
+            TryChooseInvocationMethodCandidate(candidates, invocation, InvocationCandidateFallback.FirstCandidate)
+        info = SymbolInfo(preferred, ImmutableArray<Symbol>.CastUp<MethodSymbol>(candidates))
+        return true
+    }
+
+    internal enum InvocationCandidateFallback {
+        None
+        FirstCandidate
+        FirstCompatibleOrSecondCandidateWhenArgumentsPresent
+    }
+
+    internal static func TryChooseInvocationMethodCandidate(methods: IEnumerable<MethodSymbol>,
+        invocation: InvocationExpressionSyntax, fallback: InvocationCandidateFallback) -> MethodSymbol? {
+        let candidates = methods.ToImmutableArray<MethodSymbol>()
+        let argumentCount = invocation.ArgumentList.Arguments.Count
+        var selected: MethodSymbol? = null
+        for method in candidates {
+            if !TryGetFastParameterCount(method, out let total) {
+                continue
+            }
+
+            let offset = if method.IsExtensionMethod && invocation.Expression is MemberAccessExpressionSyntax then 1 else 0
+            if total < offset {
+                continue
+            }
+
+            let visible = total - offset
+            let known = TryGetFastRequiredParameterCount(method, offset, out let count, out let hasParams)
+            let required = if known then count else visible
+            if argumentCount < required || (!hasParams && argumentCount > visible) {
+                continue
+            }
+
+            if selected is not null {
+                return if fallback == InvocationCandidateFallback.None then null else selected
+            }
+
+            selected = method
+        }
+
+        if selected is not null {
+            return selected
+        }
+
+        return fallback match {
+            InvocationCandidateFallback.FirstCandidate => candidates.FirstOrDefault()
+            InvocationCandidateFallback.FirstCompatibleOrSecondCandidateWhenArgumentsPresent
+                when argumentCount > 0 && candidates.Length > 1 => candidates[1]
+            _ => null
+        }
+    }
+
+    private static func TryGetInvocationForSymbolInfoNode(node: SyntaxNode) -> InvocationExpressionSyntax? =>
+        node match {
+            InvocationExpressionSyntax invocation => invocation
+            SimpleNameSyntax name when name.Parent is InvocationExpressionSyntax direct &&
+                IsSameSyntaxNode(direct.Expression, name) => direct
+            SimpleNameSyntax name when name.Parent is MemberAccessExpressionSyntax access &&
+                IsSameSyntaxNode(access.Name, name) && access.Parent is InvocationExpressionSyntax call &&
+                IsSameSyntaxNode(call.Expression, access) => call
+            MemberAccessExpressionSyntax member when member.Parent is InvocationExpressionSyntax memberCall &&
+                IsSameSyntaxNode(memberCall.Expression, member) => memberCall
+            _ => null
+        }
+
+    private static func TryGetInvokedName(node: SyntaxNode, invocation: InvocationExpressionSyntax) -> SimpleNameSyntax? =>
+        node match {
+            SimpleNameSyntax name when IsSameSyntaxNode(invocation.Expression, name) => name
+            SimpleNameSyntax name when name.Parent is MemberAccessExpressionSyntax access &&
+                IsSameSyntaxNode(access.Name, name) && IsSameSyntaxNode(invocation.Expression, access) => name
+            SimpleNameSyntax name when name.Parent is MemberBindingExpressionSyntax binding &&
+                IsSameSyntaxNode(binding.Name, name) && IsSameSyntaxNode(invocation.Expression, binding) => name
+            _ => null
+        }
+
+    private func CacheAvailableInvocationSymbolInfo(invocation: InvocationExpressionSyntax, info: SymbolInfo) -> unit =>
+        CacheInvocationTargetSymbolInfo(invocation, info)
+
+    private func CacheInvocationTargetSymbolInfo(invocation: InvocationExpressionSyntax, info: SymbolInfo) -> unit {
+        StoreSymbolMapping(invocation, info)
+        StoreSymbolMapping(invocation.Expression, info)
+        invocation.Expression match {
+            MemberAccessExpressionSyntax { Name: SimpleNameSyntax memberName } => StoreSymbolMapping(memberName, info)
+            MemberBindingExpressionSyntax { Name: SimpleNameSyntax boundName } => StoreSymbolMapping(boundName, info)
+            _ => ()
+        }
+    }
+}

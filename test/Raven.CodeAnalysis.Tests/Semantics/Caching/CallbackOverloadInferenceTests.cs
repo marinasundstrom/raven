@@ -6,6 +6,35 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class CallbackOverloadInferenceTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InvocationSymbolInfo_PreservesApplicableOverloadAcrossConstraintOrder(bool validFirst)
+    {
+        const string valid = "static func Pick<T>(x: T) -> int where T: struct => 1";
+        const string rejected = "static func Pick<T>(x: object) -> string where T: class => \"rejected\"";
+        var tree = SyntaxTree.ParseText($$"""
+            static class Runner {
+                {{(validFirst ? valid : rejected)}}
+                {{(validFirst ? rejected : valid)}}
+            }
+            func Main() -> unit { let result = Runner.Pick<int>(1) }
+            """);
+        var compilation = Compilation.Create("ConstraintOrder", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        Assert.Equal(2, candidates.Length);
+        var info = model.GetSymbolInfo(call);
+        var selected = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
+        Assert.Equal(SpecialType.System_Int32, selected.ReturnType.SpecialType);
+        Assert.Same(selected, Assert.Single(info.CandidateSymbols));
+        var name = Assert.IsType<MemberAccessExpressionSyntax>(call.Expression).Name;
+        Assert.Same(selected, model.GetSymbolInfo(name).Symbol);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData("1", 2)]
     [InlineData("1, 2", 1)]
     public void AvailableExtensionCandidates_FilterByArgumentCountAcrossRepeatedQueries(string arguments, int expected)
