@@ -101,7 +101,7 @@ internal static class OverloadArgumentMapper {
         return true
     }
 
-    private static func FindParameterIndex(parameters: ImmutableArray<ParameterSymbol>, name: string) -> int {
+    internal static func FindParameterIndex(parameters: ImmutableArray<ParameterSymbol>, name: string) -> int {
         // Primary-constructor labels accept PascalCase or camelCase, as in C# Raven.
         for i in 0..parameters.Length {
             if string.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase) {

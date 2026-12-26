@@ -99,6 +99,12 @@ the invocation on the right of the pipe. When callback recovery is needed,
 walk each argument once and refresh every callback before rebinding the call.
 Stopping at the first successful refresh can leave later callbacks stale.
 
+For a named callback argument, resolve the label against each candidate's
+parameter names using the overload mapper. The source position can refer to
+a different delegate when arguments are reordered. Only positional arguments
+use the receiver offset. The available query may still defer when it cannot
+obtain candidates without binding a body.
+
 A lambda signature and a direct query for one of its parameters must
 report the same explicit default before the body is bound. Both paths use
 the parameter's type to evaluate the authored default. Literals need no

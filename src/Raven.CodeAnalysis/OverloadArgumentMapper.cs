@@ -123,7 +123,7 @@ internal static class OverloadArgumentMapper
         return true;
     }
 
-    private static int FindParameterIndex(ImmutableArray<ParameterSymbol> parameters, string name)
+    internal static int FindParameterIndex(ImmutableArray<ParameterSymbol> parameters, string name)
     {
         // Raven convention: primary constructor parameters are declared PascalCase (e.g. Message, Code)
         // but named argument labels in call sites are camelCase (e.g. message:, code:).

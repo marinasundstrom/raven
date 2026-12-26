@@ -1,0 +1,318 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryGetFunctionExpressionDelegateType(function: FunctionExpressionSyntax, out delegateType: TypeSymbol?) -> bool {
+        if _functionExpressionDelegateTypeCache.TryGetValue(function, out let cached) &&
+            cached.TypeKind != TypeKind.Error && !ContainsTypeParameter(cached) {
+            delegateType = cached
+            return true
+        }
+
+        if TryGetCachedBoundNode(function) is BoundFunctionExpression bound &&
+            !IsLikelyStaleFunctionBodyNode(bound) && bound.DelegateType is TypeSymbol known {
+            delegateType = known
+            CacheFunctionExpressionDelegateType(function, known)
+            return true
+        }
+
+        if TryGetContextualBoundFunctionExpression(function, out let contextual) &&
+            contextual?.DelegateType is TypeSymbol { TypeKind: not TypeKind.Error } inferred {
+            delegateType = inferred
+            CacheFunctionExpressionDelegateType(function, inferred)
+            return true
+        }
+
+        if TryGetAvailableFunctionExpressionDelegateType(function, out delegateType) {
+            CacheFunctionExpressionDelegateType(function, delegateType)
+            return true
+        }
+
+        delegateType = null
+        return false
+    }
+
+    private func CacheFunctionExpressionDelegateType(function: FunctionExpressionSyntax, delegateType: TypeSymbol?) -> unit {
+        if delegateType is TypeSymbol { TypeKind: not TypeKind.Error } type &&
+            !ContainsTypeParameter(type) && !ContainsErrorTypeShallow(type) {
+            _functionExpressionDelegateTypeCache[function] = type
+        }
+    }
+
+    internal func TryGetAvailableFunctionExpressionDelegateType(function: FunctionExpressionSyntax, out delegateType: TypeSymbol?) -> bool {
+        delegateType = null
+        let argument: ArgumentSyntax = function.Parent else {
+            return false
+        }
+        let list: ArgumentListSyntax = argument.Parent else {
+            return false
+        }
+        let invocation: InvocationExpressionSyntax = list.Parent else {
+            return false
+        }
+
+        let name = argument.NameColon?.Name.Identifier.ValueText
+        var index = 0
+        if name is null {
+            for current in list.Arguments {
+                if IsSameSyntaxNode(current, argument) {
+                    break
+                }
+                index++
+            }
+            if index >= list.Arguments.Count {
+                return false
+            }
+        }
+
+        if TryGetCachedFunctionExpressionDelegateTypeFromInvocation(invocation, index, name, out delegateType) {
+            return true
+        }
+
+        if invocation.Parent is InfixOperatorExpressionSyntax { OperatorToken: { Kind: SyntaxKind.PipeToken } } pipe &&
+            IsSameSyntaxNode(pipe.Right, invocation) && TryGetAvailableTypeInfo(pipe.Left, out let info) &&
+            (info.Type ?? info.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error } receiver &&
+            TryGetAvailablePipeInvocationCandidates(invocation, out let pipeMethods) &&
+            TryGetDelegateTypeFromCandidateParameter(pipeMethods, name, index + 1, receiver, out delegateType) {
+            return true
+        }
+
+        if invocation.Expression is MemberAccessExpressionSyntax access &&
+            TryGetAvailableReceiverType(access.Expression) is TypeSymbol { TypeKind: not TypeKind.Error } extensionReceiver &&
+            TryGetAvailableExtensionInvocationCandidates(invocation, out let extensions) &&
+            TryGetDelegateTypeFromCandidateParameter(extensions, name, index + 1, extensionReceiver, out delegateType) {
+            return true
+        }
+
+        return TryGetAvailableInvocationCandidates(invocation, out let methods) &&
+            TryGetDelegateTypeFromCandidateParameter(methods, name, index, null, out delegateType)
+    }
+
+    internal func TryGetAvailableFunctionExpressionReturnType(function: FunctionExpressionSyntax, out returnType: TypeSymbol?) -> bool {
+        if _functionExpressionSymbolCache.TryGetValue(function, out let cached) &&
+            cached.ReturnType.TypeKind != TypeKind.Error && !ContainsTypeParameter(cached.ReturnType) {
+            returnType = cached.ReturnType
+            return true
+        }
+
+        if TryGetCachedBoundNode(function) is BoundFunctionExpression bound &&
+            !IsLikelyStaleFunctionBodyNode(bound) && bound.ReturnType.TypeKind != TypeKind.Error &&
+            !ContainsTypeParameter(bound.ReturnType) {
+            returnType = bound.ReturnType
+            return true
+        }
+
+        if TryGetAvailableFunctionExpressionDelegateType(function, out let delegateType) &&
+            delegateType is NamedTypeSymbol named &&
+            named.GetDelegateInvokeMethod()?.ReturnType is TypeSymbol { TypeKind: not TypeKind.Error } inferred &&
+            !ContainsTypeParameter(inferred) {
+            returnType = inferred
+            return true
+        }
+
+        returnType = null
+        return false
+    }
+
+    private func TryGetCachedFunctionExpressionDelegateTypeFromInvocation(invocation: InvocationExpressionSyntax,
+        index: int, name: string?, out delegateType: TypeSymbol?) -> bool {
+        if TryGetCachedInvocationDelegateTypeFromBoundNode(invocation, index, name, out delegateType) {
+            return true
+        }
+
+        if TryGetCachedInvocationMethods(invocation, out let methods) {
+            let parameterIndex = GetFunctionArgumentParameterIndex(invocation, methods, index, out let receiver)
+            return TryGetDelegateTypeFromCandidateParameter(methods, name, parameterIndex, receiver, out delegateType)
+        }
+
+        return false
+    }
+
+    private func TryGetCachedInvocationDelegateTypeFromBoundNode(invocation: InvocationExpressionSyntax,
+        index: int, name: string?, out delegateType: TypeSymbol?) -> bool {
+        delegateType = null
+        var cached = TryGetCachedBoundNode(invocation) as BoundInvocationExpression
+        if cached is null &&
+            invocation.Parent is InfixOperatorExpressionSyntax { OperatorToken: { Kind: SyntaxKind.PipeToken } } pipe &&
+            IsSameSyntaxNode(pipe.Right, invocation) {
+            cached = TryGetCachedBoundNode(pipe) as BoundInvocationExpression
+        }
+
+        let bound: BoundInvocationExpression = cached else {
+            return false
+        }
+
+        let parameterIndex = if bound.Method.IsExtensionMethod && bound.ExtensionReceiver is not null then index + 1 else index
+        return TryGetDelegateTypeFromCandidateParameter(bound.Method, name, parameterIndex, bound.ExtensionReceiver?.Type, out delegateType)
+    }
+
+    private func TryGetCachedInvocationMethods(invocation: InvocationExpressionSyntax, out methods: ImmutableArray<MethodSymbol>) -> bool {
+        let hasInvocation = TryGetCachedSymbolInfo(invocation, out let invocationInfo)
+        let hasExpression = TryGetCachedSymbolInfo(invocation.Expression, out let expressionInfo)
+        if !hasInvocation && !hasExpression {
+            methods = ImmutableArray<MethodSymbol>.Empty
+            return false
+        }
+
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+        if hasInvocation {
+            AddCachedInvocationMethods(builder, invocationInfo)
+        }
+        if hasExpression {
+            AddCachedInvocationMethods(builder, expressionInfo)
+        }
+
+        methods = builder.ToImmutable()
+        return methods.Length > 0
+    }
+
+    private static func AddCachedInvocationMethods(builder: ImmutableArray<MethodSymbol>.Builder, info: SymbolInfo) -> unit {
+        if let method: MethodSymbol = info.Symbol {
+            AddCachedInvocationMethod(builder, method)
+        }
+
+        if !info.CandidateSymbols.IsDefaultOrEmpty {
+            for candidate in info.CandidateSymbols {
+                if let alternative: MethodSymbol = candidate {
+                    AddCachedInvocationMethod(builder, alternative)
+                }
+            }
+        }
+    }
+
+    private static func AddCachedInvocationMethod(builder: ImmutableArray<MethodSymbol>.Builder, method: MethodSymbol) -> unit {
+        for existing in builder {
+            if SymbolEqualityComparer.Default.Equals(existing, method) {
+                return
+            }
+        }
+
+        builder.Add(method)
+    }
+
+    private func GetFunctionArgumentParameterIndex(invocation: InvocationExpressionSyntax, methods: ImmutableArray<MethodSymbol>,
+        index: int, out receiverType: TypeSymbol?) -> int {
+        receiverType = null
+        if invocation.Parent is InfixOperatorExpressionSyntax { OperatorToken: { Kind: SyntaxKind.PipeToken } } pipe &&
+            IsSameSyntaxNode(pipe.Right, invocation) {
+            receiverType = TryGetCachedReceiverType(pipe.Left) ?? TryGetAvailableReceiverType(pipe.Left)
+            return index + 1
+        }
+
+        if invocation.Expression is MemberAccessExpressionSyntax access && methods.Any(static func(method) => method.IsExtensionMethod) {
+            receiverType = TryGetCachedReceiverType(access.Expression) ?? TryGetAvailableReceiverType(access.Expression)
+            if receiverType is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return index + 1
+            }
+        }
+
+        return index
+    }
+
+    private static func TryGetDelegateTypeFromCandidateParameter(methods: ImmutableArray<MethodSymbol>, name: string?,
+        argumentIndex: int, receiverType: TypeSymbol?, out delegateType: TypeSymbol?) -> bool {
+        delegateType = null
+        if methods.IsDefaultOrEmpty {
+            return false
+        }
+
+        for method in methods {
+            if TryGetDelegateTypeFromCandidateParameter(method, name, argumentIndex, receiverType, out delegateType) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func TryGetDelegateTypeFromCandidateParameter(method: MethodSymbol, name: string?,
+        argumentIndex: int, receiverType: TypeSymbol?, out delegateType: TypeSymbol?) -> bool {
+        delegateType = null
+        if !TryGetFastParameterCount(method, out let count) || count == 0 {
+            return false
+        }
+
+        let index = if let label: string = name then OverloadArgumentMapper.FindParameterIndex(method.Parameters, label) else argumentIndex
+        if index < 0 || index >= count || !TryGetFastParameterType(method, index, out let candidate) ||
+            candidate is not TypeSymbol parameter || parameter.ContainsErrorType() {
+            return false
+        }
+
+        var type = parameter
+        if receiverType is TypeSymbol receiver && TryGetFastParameterType(method, 0, out let first) &&
+            first is TypeSymbol receiverParameter && TryInferExtensionReceiverSubstitutions(receiverParameter, receiver, out let substitutions) {
+            type = SubstituteTypeParameters(type, substitutions)
+        }
+
+        if !TryUnwrapCallableDelegateType(type, out let callable) {
+            return false
+        }
+
+        delegateType = callable
+        return true
+    }
+
+    private func TryGetAvailableOrCachedFunctionExpressionDelegateType(function: FunctionExpressionSyntax,
+        out delegateType: TypeSymbol?, allowCandidateLookup: bool = true) -> bool {
+        if _functionExpressionDelegateTypeCache.TryGetValue(function, out let cached) &&
+            cached.TypeKind != TypeKind.Error && !ContainsTypeParameter(cached) && !ContainsErrorTypeShallow(cached) {
+            delegateType = cached
+            return true
+        }
+
+        if TryGetCachedBoundNode(function) is BoundFunctionExpression bound &&
+            !IsLikelyStaleFunctionBodyNode(bound) && bound.DelegateType is TypeSymbol { TypeKind: not TypeKind.Error } known {
+            delegateType = known
+            CacheFunctionExpressionDelegateType(function, known)
+            return true
+        }
+
+        if TryGetTargetTypedFunctionExpressionDelegateType(function, out delegateType) {
+            CacheFunctionExpressionDelegateType(function, delegateType)
+            return true
+        }
+
+        if TryGetAvailableFunctionExpressionDelegateType(function, out delegateType) &&
+            delegateType is TypeSymbol { TypeKind: not TypeKind.Error } {
+            CacheFunctionExpressionDelegateType(function, delegateType)
+            return true
+        }
+
+        if !allowCandidateLookup {
+            delegateType = null
+        }
+        return false
+    }
+
+    private func TryGetTargetTypedFunctionExpressionDelegateType(function: FunctionExpressionSyntax, out delegateType: TypeSymbol?) -> bool {
+        delegateType = null
+        if function.Parent is not EqualsValueClauseSyntax initializer || !IsSameSyntaxNode(initializer.Value, function) ||
+            initializer.Parent is not VariableDeclaratorSyntax variable || variable.TypeAnnotation?.Type is not TypeSyntax syntax {
+            return false
+        }
+
+        var target: TypeSymbol? = null
+        if TryGetAvailableFunctionParameterType(syntax, out let available) {
+            target = available
+        } else if TryGetAvailableTypeInfo(syntax, out let info) {
+            target = info.Type ?? info.ConvertedType
+        }
+
+        if (target is not TypeSymbol { TypeKind: not TypeKind.Error } || ContainsTypeParameter(target)) &&
+            TryBindAvailableTypeSyntax(syntax, out let bound) {
+            target = bound
+        }
+
+        if target is not TypeSymbol { TypeKind: not TypeKind.Error } type ||
+            !TryUnwrapCallableDelegateType(type, out let callable) {
+            return false
+        }
+
+        delegateType = callable
+        return true
+    }
+}

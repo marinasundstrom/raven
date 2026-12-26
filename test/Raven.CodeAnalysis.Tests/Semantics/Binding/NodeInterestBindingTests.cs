@@ -156,6 +156,51 @@ class C {
         Assert.Equal(SpecialType.System_Int32, callable.GetDelegateInvokeMethod()?.ReturnType.SpecialType);
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_AvailableDelegateType_UsesNamedCallbackParameter(bool bindFirst)
+        => AssertNamedCallbackParameter(TargetPlatform.DotNet, bindFirst);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoClrWithHostReferences_AvailableDelegateType_UsesNamedCallbackParameter(bool bindFirst)
+        => AssertNamedCallbackParameter(TargetPlatform.NeoCLR, bindFirst);
+
+    private static void AssertNamedCallbackParameter(TargetPlatform target, bool bindFirst)
+    {
+        const string source = """
+            class Container {
+                static func Apply(number: (int) -> int, text: (string) -> string) -> unit {}
+                func Run() -> unit {
+                    Container.Apply(text: word => word, number: value => value)
+                }
+            }
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("named-callbacks", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        if (bindFirst)
+            Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(call));
+
+        var callbacks = call.DescendantNodes().OfType<FunctionExpressionSyntax>().ToArray();
+        Assert.Equal(2, callbacks.Length);
+        for (var index = 0; index < callbacks.Length; index++)
+        {
+            Assert.True(model.TryGetAvailableFunctionExpressionDelegateType(callbacks[index], out var type));
+            var invoke = Assert.IsAssignableFrom<NamedTypeSymbol>(type).GetDelegateInvokeMethod();
+            var expected = index == 0 ? SpecialType.System_String : SpecialType.System_Int32;
+            Assert.Equal(expected, Assert.Single(invoke!.Parameters).Type.SpecialType);
+            Assert.Equal(expected, invoke.ReturnType.SpecialType);
+        }
+
+        if (!bindFirst)
+            Assert.False(model.HasCachedBoundNodeForTesting(call));
+    }
+
     [Fact]
     public void TryGetFunctionExpressionDelegateType_ResolvesContextualDelegateWithoutFullDiagnostics()
     {

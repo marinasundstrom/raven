@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed delegate type queries for reordered named callbacks returning
+  another parameter's signature before and after invocation binding.
+
 - Fixed lambda symbol queries losing explicit parameter defaults before
   the lambda body was bound.
 

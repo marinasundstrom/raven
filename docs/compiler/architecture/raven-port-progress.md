@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port delegate queries and resolve named callbacks by label (2026-12-26)
+
+Both implementations now use the overload mapper to find a named callback
+on each candidate. Four regressions previously reported the integer delegate
+for a reordered string callback before and after binding on .NET and neoCLR
+with host references. Bound calls avoid allocating a single-method array.
+Cache misses no longer allocate a method builder when neither query has a hit.
+
+On .NET 11 the C# and hybrid runs matched 287 focused tests and 7,508
+parity tests by name. The harness routed all 14 delegate query methods
+through verified Raven IL. The host still supplies the overload mapper,
+type syntax lookup, contextual binding and cache storage. Native neoCLR
+was not executed.
+
 ## Port lambda symbol creation and preserve explicit defaults (2026-12-26)
 
 The shallow lambda signature now uses the same default evaluator as a
