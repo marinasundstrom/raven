@@ -121,6 +121,17 @@ available, retain contextual binding so method-group overload selection remains
 authoritative. This ordering belongs in the shared semantic API, not in analyzer
 or language-server workarounds.
 
+When available lookup returns only method candidates, `TryGetSymbolInfo`
+must allow contextual selection before reporting the group. For example,
+the delegate type in `let callback: System.Action<string> = Logger.Log`
+selects the string overload even when this is the first query. Resolve the
+delegate target once per binding attempt. Without a target, preserve the
+candidate set.
+
+Inside an authored macro body, only look up macro parameters in value
+positions. In `ToString.ToString()`, a parameter named `ToString` supplies
+the receiver. The name following the dot identifies the invoked method.
+
 Before treating a simple invocation name as constructor shorthand, available-state
 lookup must respect containing and inherited methods with that name. If scoped
 lookup finds a method group, defer to authoritative overload binding. Keep source

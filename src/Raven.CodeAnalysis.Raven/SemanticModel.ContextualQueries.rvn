@@ -1,0 +1,238 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetContextualSymbolInfo(node: SyntaxNode, cancellationToken: CancellationToken, out info: SymbolInfo) -> bool {
+        if node is ConstructorInitializerSyntax { Parent: ConstructorDeclarationSyntax declaration } {
+            Compilation.EnsureSourceDeclarationsComplete()
+            EnsureDeclarations()
+            EnsureConstructorInitializersBound()
+            info = if GetDeclaredSymbol(declaration) is SourceMethodSymbol { ConstructorInitializer: BoundObjectCreationExpression initializer } {
+                SymbolInfo(initializer.Constructor)
+            } else {
+                SymbolInfo.None
+            }
+            return true
+        }
+
+        if let macroSymbol: MacroSymbol = ResolveMacroReference(node) {
+            return CacheAvailableSymbol(node, macroSymbol, out info)
+        }
+
+        EnsureContainingFreestandingMacroReplacementSyntax(node)
+        if TryGetMacroReplacementSyntax(node, out let replacement) &&
+            replacement is SyntaxNode rewritten && !object.ReferenceEquals(rewritten, node) {
+            info = GetSymbolInfo(rewritten, cancellationToken)
+            StoreSymbolMapping(node, info)
+            return true
+        }
+
+        if node is IdentifierNameSyntax identifier && GetMacroParameterReference(identifier) is ParameterSymbol parameter {
+            return CacheAvailableSymbol(node, parameter, out info)
+        }
+
+        if TryGetPipeInvocationSymbolInfo(node, out let pipeInfo) {
+            return CacheProjectedSymbolInfo(node, pipeInfo, out info)
+        }
+
+        if node is AttributeSyntax attribute && BindAttribute(attribute)?.AttributeConstructor is MethodSymbol constructor {
+            return CacheAvailableSymbol(node, constructor, out info)
+        }
+
+        if node is SimpleNameSyntax name && name is IdentifierNameSyntax or GenericNameSyntax &&
+            TryGetCasePatternHeadSymbol(name, out let head) && head is Symbol caseSymbol {
+            return CacheAvailableSymbol(node, caseSymbol, out info)
+        }
+
+        if node is IdentifierNameSyntax property && TryGetPropertySubpatternMemberSymbol(property, out let found) &&
+            found is Symbol member {
+            return CacheAvailableSymbol(node, member, out info)
+        }
+
+        if let typeSyntax: TypeSyntax = node {
+            if TryGetProjectedPatternTypeSymbol(typeSyntax, out let projection) && projection is Symbol projected {
+                return CacheAvailableSymbol(node, projected, out info)
+            }
+
+            if IsExplicitTypeSyntaxContext(typeSyntax) {
+                if typeSyntax is IdentifierNameSyntax typeName && TryLookupAvailableAlias(typeName, out let candidate) &&
+                    candidate is AliasSymbol alias {
+                    return CacheAvailableSymbol(node, alias, out info)
+                }
+
+                if GetTypeInfo(typeSyntax).Type is TypeSymbol type && type.TypeKind != TypeKind.Error {
+                    return CacheAvailableSymbol(node, type, out info)
+                }
+            }
+        }
+
+        if node is IdentifierNameSyntax reference && IsValueIdentifierLookupContext(reference) &&
+            TryGetFunctionExpressionParameterReferenceSymbolInfo(reference, true, out info) {
+            return true
+        }
+
+        if TryGetInvocationTargetSymbolInfo(node, out let invocationInfo, cancellationToken) {
+            return CacheProjectedSymbolInfo(node, invocationInfo, out info)
+        }
+
+        if node is MemberBindingExpressionSyntax binding && TryGetMemberBindingTargetMemberSymbolInfo(binding, out info) {
+            StoreSymbolMapping(node, info)
+            return true
+        }
+
+        if let value: IdentifierNameSyntax = node {
+            return TryGetContextualIdentifierInfo(value, cancellationToken, out info)
+        }
+
+        info = default
+        return false
+    }
+
+    private func CacheProjectedSymbolInfo(node: SyntaxNode, candidate: SymbolInfo, out info: SymbolInfo) -> bool {
+        info = ProjectBackingFieldSymbolsToAssociatedProperty(node, candidate)
+        StoreSymbolMapping(node, info)
+        return true
+    }
+
+    private func TryGetContextualIdentifierInfo(identifier: IdentifierNameSyntax,
+        cancellationToken: CancellationToken, out info: SymbolInfo) -> bool {
+        let name = identifier.Identifier.ValueText
+        if identifier.Parent is MemberAccessExpressionSyntax access && IsSameSyntaxNode(access.Name, identifier) &&
+            access.Parent is InvocationExpressionSyntax invocation && IsSameSyntaxNode(invocation.Expression, access) {
+            if ShouldUseDirectTypeMemberFastPath(access.Expression) &&
+                TryResolveAvailableTypeExpression(access.Expression, out let resolved) && resolved is NamedTypeSymbol receiver &&
+                TryCreateAvailableInvocationSymbolInfo(receiver.GetMembers(name).OfType<MethodSymbol>(), invocation, out let direct) {
+                _ = CacheProjectedSymbolInfo(identifier, direct, out info)
+                StoreSymbolMapping(access, info)
+                StoreSymbolMapping(invocation, info)
+                return true
+            }
+
+            if TryGetAvailableInvocationSymbolInfo(invocation, out let available) {
+                info = ProjectBackingFieldSymbolsToAssociatedProperty(identifier, available)
+                if HasSymbolInfo(info) {
+                    StoreSymbolMapping(identifier, info)
+                    return true
+                }
+            }
+
+            var invocationInfo = GetSymbolInfo(invocation, cancellationToken)
+            if HasSymbolInfo(invocationInfo) {
+                if invocationInfo.Symbol is null && TryChoosePreferredCandidate(invocationInfo.CandidateSymbols, name, out let preferred) {
+                    invocationInfo = SymbolInfo(preferred)
+                }
+                return CacheProjectedSymbolInfo(identifier, invocationInfo, out info)
+            }
+        }
+
+        if identifier.Parent is InvocationExpressionSyntax pipeline && IsSameSyntaxNode(pipeline.Expression, identifier) &&
+            TryLookupPipelineInvocationSymbol(pipeline, name, out let pipelineInfo) {
+            return CacheProjectedSymbolInfo(identifier, pipelineInfo, out info)
+        }
+
+        if identifier.Parent is WithAssignmentSyntax assignment && IsSameSyntaxNode(assignment.Name, identifier) &&
+            TryGetWithAssignmentMemberSymbolInfo(assignment, out info) ||
+            identifier.Parent is NameColonSyntax { Parent: ArgumentSyntax argument } colon &&
+            IsSameSyntaxNode(colon.Name, identifier) && TryGetArgumentParameterSymbolInfo(argument, out info) {
+            StoreSymbolMapping(identifier, info)
+            return true
+        }
+
+        // Visible locals and parameters take priority over contextual method groups.
+        if TryGetVisibleValueIdentifierSymbolInfo(identifier, out info) {
+            return true
+        }
+
+        if TryGetContextualArgumentSymbolInfo(identifier, out info) {
+            StoreSymbolMapping(identifier, info)
+            return true
+        }
+
+        info = default
+        return false
+    }
+
+    private func GetMacroParameterReference(identifier: IdentifierNameSyntax) -> ParameterSymbol? {
+        if !IsValueIdentifierLookupContext(identifier) ||
+            identifier.FirstAncestorOrSelf<MacroDeclarationSyntax>() is not MacroDeclarationSyntax declaration {
+            return null
+        }
+
+        Compilation.EnsureSourceDeclarationsDeclared()
+        if !TryGetMacroSymbol(declaration, out let candidate) || candidate is not MacroDeclarationSymbol macroSymbol {
+            return null
+        }
+
+        let name = identifier.Identifier.ValueText
+        for parameter in macroSymbol.Parameters {
+            if string.Equals(parameter.Name, name, StringComparison.Ordinal) {
+                return parameter
+            }
+        }
+
+        return null
+    }
+
+    private static func HasMethodGroupCandidates(info: SymbolInfo) -> bool {
+        if info.Symbol is not null || info.CandidateSymbols.IsDefaultOrEmpty {
+            return false
+        }
+
+        for candidate in info.CandidateSymbols {
+            if candidate is MethodSymbol {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func TryCompleteAvailableSymbolInfo(node: SyntaxNode, available: SymbolInfo, out info: SymbolInfo) -> bool {
+        info = available
+        if node is ExpressionSyntax expression && GetMethodGroupTarget(expression, available) is TypeSymbol target {
+            if !TryBindMethodGroupToTarget(expression, target, out info) {
+                return false
+            }
+        } else if let symbol: Symbol = available.Symbol {
+            StoreNodeInterestSymbolDescriptor(node, symbol)
+        }
+
+        StoreSymbolMapping(node, info)
+        return true
+    }
+
+    private func GetMethodGroupTarget(expression: ExpressionSyntax, info: SymbolInfo) -> TypeSymbol? {
+        if HasMethodGroupCandidates(info) && TryGetTargetTypeForExpression(expression, out let type) &&
+            type is TypeSymbol { TypeKind: TypeKind.Delegate } target {
+            return target
+        }
+        return null
+    }
+
+    private func TryBindTargetTypedMethodGroup(expression: ExpressionSyntax, currentInfo: SymbolInfo, out info: SymbolInfo) -> bool {
+        info = default
+        return GetMethodGroupTarget(expression, currentInfo) is TypeSymbol target &&
+            TryBindMethodGroupToTarget(expression, target, out info)
+    }
+
+    private func TryBindMethodGroupToTarget(expression: ExpressionSyntax, targetType: TypeSymbol, out info: SymbolInfo) -> bool {
+        info = default
+        let binder = GetBinderForIncrementalSemanticQuery(expression)
+        if !TryGetNearestBlockBinder(binder, out let nearest) || nearest is not BlockBinder blockBinder {
+            return false
+        }
+
+        let resolved = blockBinder.BindExpressionWithTargetTypeForSemanticQuery(expression, targetType).GetSymbolInfo()
+        if resolved.Symbol is null {
+            return false
+        }
+
+        info = resolved
+        return true
+    }
+}

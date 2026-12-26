@@ -22,7 +22,8 @@ public partial class SemanticModel
             return HasSymbolInfo(info);
         }
 
-        if (TryGetAvailableSymbolInfoCore(node, allowBinding: true, out info))
+        if (TryGetAvailableSymbolInfoCore(node, allowBinding: true, out info) &&
+            (node is not ExpressionSyntax || !HasMethodGroupCandidates(info)))
             return true;
 
         info = GetSymbolInfo(node, cancellationToken);

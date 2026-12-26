@@ -7,6 +7,42 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MethodReferenceSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void DotNet_TargetTypedMethodGroupSelectsOverloadAcrossQueryOrder(bool tryFirst, bool diagnosticsFirst)
+    {
+        const string source = """
+            class Logger {
+                static func Log(value: int) -> unit {}
+                static func Log(value: string) -> unit {}
+            }
+
+            func Main() -> unit {
+                let callback: System.Action<string> = Logger.Log
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, options: new CompilationOptions(OutputKind.ConsoleApplication));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(tree);
+        var access = GetMemberAccess(tree, "Logger.Log");
+        if (tryFirst)
+        {
+            Assert.True(model.TryGetSymbolInfo(access, out var first));
+            Assert.Equal("Logger.Log(string)", FormatSignature(Assert.IsAssignableFrom<MethodSymbol>(first.Symbol)));
+        }
+
+        var selected = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(access).Symbol);
+        Assert.Equal("Logger.Log(string)", FormatSignature(selected));
+        Assert.True(model.TryGetSymbolInfo(access, out var info));
+        Assert.True(SymbolEqualityComparer.Default.Equals(selected, info.Symbol));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void MethodGroupWithoutTargetContext_ReportsCandidates()
     {

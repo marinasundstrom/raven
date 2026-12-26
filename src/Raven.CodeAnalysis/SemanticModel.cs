@@ -404,228 +404,8 @@ public partial class SemanticModel : MacroLoweringServices
         using var semanticQueryBinding = EnterSemanticQueryBinding();
         Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoQuery();
 
-        if (node is ConstructorInitializerSyntax { Parent: ConstructorDeclarationSyntax declaration })
-        {
-            Compilation.EnsureSourceDeclarationsComplete();
-            EnsureDeclarations();
-            EnsureConstructorInitializersBound();
-            return GetDeclaredSymbol(declaration) is SourceMethodSymbol { ConstructorInitializer: { } initializer }
-                ? new SymbolInfo(initializer.Constructor)
-                : SymbolInfo.None;
-        }
-
-        if (ResolveMacroReference(node) is { } macroSymbol)
-        {
-            var macroInfo = new SymbolInfo(macroSymbol);
-            StoreSymbolMapping(node, macroInfo);
-            StoreNodeInterestSymbolDescriptor(node, macroSymbol);
-            return macroInfo;
-        }
-
-        EnsureContainingFreestandingMacroReplacementSyntax(node);
-        if (TryGetMacroReplacementSyntax(node, out var macroReplacement) &&
-            !ReferenceEquals(macroReplacement, node))
-        {
-            var replacementInfo = GetSymbolInfo(macroReplacement, cancellationToken);
-            StoreSymbolMapping(node, replacementInfo);
-            return replacementInfo;
-        }
-
-        if (node is IdentifierNameSyntax macroParameterReference &&
-            TryGetMacroParameterReference(macroParameterReference, out var macroParameter))
-        {
-            var macroParameterInfo = new SymbolInfo(macroParameter);
-            StoreSymbolMapping(node, macroParameterInfo);
-            StoreNodeInterestSymbolDescriptor(node, macroParameter);
-            return macroParameterInfo;
-        }
-
-        if (TryGetPipeInvocationSymbolInfo(node, out var pipeInvocationInfo))
-        {
-            pipeInvocationInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, pipeInvocationInfo);
-            StoreSymbolMapping(node, pipeInvocationInfo);
-            return pipeInvocationInfo;
-        }
-
-        if (node is AttributeSyntax attributeSyntax &&
-            BindAttribute(attributeSyntax)?.AttributeConstructor is { } attributeConstructor)
-        {
-            var attributeInfo = new SymbolInfo(attributeConstructor);
-            StoreSymbolMapping(node, attributeInfo);
-            StoreNodeInterestSymbolDescriptor(node, attributeConstructor);
-            return attributeInfo;
-        }
-
-        if (node is IdentifierNameSyntax casePatternIdentifier &&
-            TryGetCasePatternHeadSymbol(casePatternIdentifier, out var casePatternIdentifierSymbol))
-        {
-            var casePatternInfo = new SymbolInfo(casePatternIdentifierSymbol);
-            StoreSymbolMapping(node, casePatternInfo);
-            StoreNodeInterestSymbolDescriptor(node, casePatternIdentifierSymbol);
-            return casePatternInfo;
-        }
-
-        if (node is IdentifierNameSyntax propertyPatternIdentifier &&
-            TryGetPropertySubpatternMemberSymbol(propertyPatternIdentifier, out var propertyPatternMember))
-        {
-            var propertyPatternInfo = new SymbolInfo(propertyPatternMember);
-            StoreSymbolMapping(node, propertyPatternInfo);
-            StoreNodeInterestSymbolDescriptor(node, propertyPatternMember);
-            return propertyPatternInfo;
-        }
-
-        if (node is GenericNameSyntax casePatternGenericName &&
-            TryGetCasePatternHeadSymbol(casePatternGenericName, out var casePatternGenericSymbol))
-        {
-            var casePatternInfo = new SymbolInfo(casePatternGenericSymbol);
-            StoreSymbolMapping(node, casePatternInfo);
-            StoreNodeInterestSymbolDescriptor(node, casePatternGenericSymbol);
-            return casePatternInfo;
-        }
-
-        if (node is TypeSyntax patternTypeSyntax &&
-            TryGetProjectedPatternTypeSymbol(patternTypeSyntax, out var projectedPatternType))
-        {
-            var patternTypeInfo = new SymbolInfo(projectedPatternType);
-            StoreSymbolMapping(node, patternTypeInfo);
-            StoreNodeInterestSymbolDescriptor(node, projectedPatternType);
-            return patternTypeInfo;
-        }
-
-        if (node is TypeSyntax typeSyntax &&
-            IsExplicitTypeSyntaxContext(typeSyntax))
-        {
-            if (typeSyntax is IdentifierNameSyntax typeIdentifier &&
-                TryLookupAvailableAlias(typeIdentifier, out var aliasSymbol) &&
-                aliasSymbol is not null)
-            {
-                var aliasInfo = new SymbolInfo(aliasSymbol);
-                StoreSymbolMapping(node, aliasInfo);
-                StoreNodeInterestSymbolDescriptor(node, aliasSymbol);
-                return aliasInfo;
-            }
-
-            var type = GetTypeInfo(typeSyntax).Type;
-            if (type is not null && type.TypeKind != TypeKind.Error)
-            {
-                var typeInfo = new SymbolInfo(type);
-                StoreSymbolMapping(node, typeInfo);
-                StoreNodeInterestSymbolDescriptor(node, type);
-                return typeInfo;
-            }
-        }
-
-        if (node is IdentifierNameSyntax functionParameterReference && IsValueIdentifierLookupContext(functionParameterReference) &&
-            TryGetFunctionExpressionParameterReferenceSymbolInfo(functionParameterReference, allowBinding: true, out var functionParameterInfo))
-        {
-            return functionParameterInfo;
-        }
-
-        if (TryGetInvocationTargetSymbolInfo(node, out var invocationTargetInfo, cancellationToken))
-        {
-            invocationTargetInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, invocationTargetInfo);
-            StoreSymbolMapping(node, invocationTargetInfo);
-            return invocationTargetInfo;
-        }
-
-        if (node is IdentifierNameSyntax invokedMemberName &&
-            invokedMemberName.Parent is MemberAccessExpressionSyntax invokedMemberAccess &&
-            IsSameSyntaxNode(invokedMemberAccess.Name, invokedMemberName) &&
-            invokedMemberAccess.Parent is InvocationExpressionSyntax invokedMemberInvocation &&
-            IsSameSyntaxNode(invokedMemberInvocation.Expression, invokedMemberAccess))
-        {
-            if (ShouldUseDirectTypeMemberFastPath(invokedMemberAccess.Expression) &&
-                TryResolveAvailableTypeExpression(invokedMemberAccess.Expression, out var invokedReceiverType) &&
-                TryCreateAvailableInvocationSymbolInfo(
-                    invokedReceiverType.GetMembers(invokedMemberName.Identifier.ValueText).OfType<MethodSymbol>(),
-                    invokedMemberInvocation,
-                    out var directTypeMemberInfo))
-            {
-                directTypeMemberInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, directTypeMemberInfo);
-                StoreSymbolMapping(node, directTypeMemberInfo);
-                StoreSymbolMapping(invokedMemberAccess, directTypeMemberInfo);
-                StoreSymbolMapping(invokedMemberInvocation, directTypeMemberInfo);
-                return directTypeMemberInfo;
-            }
-
-            if (TryGetAvailableInvocationSymbolInfo(invokedMemberInvocation, out var availableInvocationInfo))
-            {
-                availableInvocationInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, availableInvocationInfo);
-                if (HasSymbolInfo(availableInvocationInfo))
-                {
-                    StoreSymbolMapping(node, availableInvocationInfo);
-                    return availableInvocationInfo;
-                }
-            }
-
-            var invocationInfo = GetSymbolInfo(invokedMemberInvocation, cancellationToken);
-            if (invocationInfo.Symbol is not null || !invocationInfo.CandidateSymbols.IsDefaultOrEmpty)
-            {
-                if (invocationInfo.Symbol is null &&
-                    TryChoosePreferredCandidate(invocationInfo.CandidateSymbols, invokedMemberName.Identifier.ValueText, out var preferredCandidate))
-                {
-                    invocationInfo = new SymbolInfo(preferredCandidate);
-                }
-
-                invocationInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, invocationInfo);
-                StoreSymbolMapping(node, invocationInfo);
-                return invocationInfo;
-            }
-        }
-
-        if (node is IdentifierNameSyntax pipelineIdentifier &&
-            pipelineIdentifier.Parent is InvocationExpressionSyntax pipelineInvocation &&
-            IsSameSyntaxNode(pipelineInvocation.Expression, pipelineIdentifier))
-        {
-            if (TryLookupPipelineInvocationSymbol(pipelineInvocation, pipelineIdentifier.Identifier.ValueText, out var directPipelineInfo))
-            {
-                directPipelineInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, directPipelineInfo);
-                StoreSymbolMapping(node, directPipelineInfo);
-                return directPipelineInfo;
-            }
-        }
-
-        if (node is IdentifierNameSyntax earlyWithAssignmentIdentifier &&
-            earlyWithAssignmentIdentifier.Parent is WithAssignmentSyntax earlyWithAssignment &&
-            IsSameSyntaxNode(earlyWithAssignment.Name, earlyWithAssignmentIdentifier) &&
-            TryGetWithAssignmentMemberSymbolInfo(earlyWithAssignment, out var earlyWithAssignmentInfo))
-        {
-            StoreSymbolMapping(node, earlyWithAssignmentInfo);
-            return earlyWithAssignmentInfo;
-        }
-
-        if (node is IdentifierNameSyntax earlyArgumentName &&
-            earlyArgumentName.Parent is NameColonSyntax earlyNameColon &&
-            earlyNameColon.Parent is ArgumentSyntax earlyArgument &&
-            IsSameSyntaxNode(earlyNameColon.Name, earlyArgumentName) &&
-            TryGetArgumentParameterSymbolInfo(earlyArgument, out var earlyArgumentInfo))
-        {
-            StoreSymbolMapping(node, earlyArgumentInfo);
-            return earlyArgumentInfo;
-        }
-
-        if (node is MemberBindingExpressionSyntax earlyMemberBinding &&
-            TryGetMemberBindingTargetMemberSymbolInfo(earlyMemberBinding, out var earlyMemberBindingInfo))
-        {
-            StoreSymbolMapping(node, earlyMemberBindingInfo);
-            return earlyMemberBindingInfo;
-        }
-
-        // A visible value owns this name before contextual method-group lookup.
-        // Avoid searching every import and completing declarations for ordinary
-        // local/parameter arguments queried by analyzers and language services.
-        if (node is IdentifierNameSyntax earlyValueIdentifier &&
-            TryGetVisibleValueIdentifierSymbolInfo(earlyValueIdentifier, out var earlyValueInfo))
-        {
-            return earlyValueInfo;
-        }
-
-        if (node is IdentifierNameSyntax contextualArgumentIdentifier &&
-            TryGetContextualArgumentSymbolInfo(contextualArgumentIdentifier, out var contextualArgumentInfo))
-        {
-            StoreSymbolMapping(node, contextualArgumentInfo);
-            return contextualArgumentInfo;
-        }
+        if (TryGetContextualSymbolInfo(node, cancellationToken, out var contextualInfo))
+            return contextualInfo;
 
         if (TryGetCachedSymbolInfo(node, out var symbolInfo))
         {
@@ -714,27 +494,12 @@ public partial class SemanticModel : MacroLoweringServices
             }
         }
 
-        if (TryGetAvailableSymbolInfo(node, out var availableSymbolInfo) &&
-            (availableSymbolInfo.Symbol is not null || !availableSymbolInfo.CandidateSymbols.IsDefaultOrEmpty))
+        if (TryGetAvailableSymbolInfo(node, out var availableSymbolInfo) && HasSymbolInfo(availableSymbolInfo))
         {
-            if (node is ExpressionSyntax availableExpression &&
-                TryBindTargetTypedMethodGroup(availableExpression, availableSymbolInfo, out var targetTypedAvailableInfo))
-            {
-                StoreSymbolMapping(node, targetTypedAvailableInfo);
-                return targetTypedAvailableInfo;
-            }
+            if (TryCompleteAvailableSymbolInfo(node, availableSymbolInfo, out var completedAvailable))
+                return completedAvailable;
 
-            if (node is ExpressionSyntax unresolvedAvailableExpression &&
-                IsTargetTypedMethodGroup(unresolvedAvailableExpression, availableSymbolInfo))
-            {
-                goto BindAfterDeclarations;
-            }
-
-            if (availableSymbolInfo.Symbol is { } availableSymbol)
-                StoreNodeInterestSymbolDescriptor(node, availableSymbol);
-
-            StoreSymbolMapping(node, availableSymbolInfo);
-            return availableSymbolInfo;
+            goto BindAfterDeclarations;
         }
 
         if (node is IdentifierNameSyntax earlyMemberIdentifier &&
@@ -764,29 +529,10 @@ public partial class SemanticModel : MacroLoweringServices
             EnsureTopLevelFunctionDeclarations(compilationUnit);
 
         if (TryGetAvailableSymbolInfo(node, out var postDeclarationAvailableSymbolInfo) &&
-            (postDeclarationAvailableSymbolInfo.Symbol is not null ||
-             !postDeclarationAvailableSymbolInfo.CandidateSymbols.IsDefaultOrEmpty))
+            HasSymbolInfo(postDeclarationAvailableSymbolInfo) &&
+            TryCompleteAvailableSymbolInfo(node, postDeclarationAvailableSymbolInfo, out var completedPostDeclaration))
         {
-            if (node is ExpressionSyntax postDeclarationExpression &&
-                TryBindTargetTypedMethodGroup(
-                    postDeclarationExpression,
-                    postDeclarationAvailableSymbolInfo,
-                    out var targetTypedPostDeclarationInfo))
-            {
-                StoreSymbolMapping(node, targetTypedPostDeclarationInfo);
-                return targetTypedPostDeclarationInfo;
-            }
-
-            if (node is not ExpressionSyntax unresolvedPostDeclarationExpression ||
-                !IsTargetTypedMethodGroup(unresolvedPostDeclarationExpression, postDeclarationAvailableSymbolInfo))
-            {
-                if (postDeclarationAvailableSymbolInfo.Symbol is { } postDeclarationAvailableSymbol)
-                    StoreNodeInterestSymbolDescriptor(node, postDeclarationAvailableSymbol);
-
-                StoreSymbolMapping(node, postDeclarationAvailableSymbolInfo);
-                return postDeclarationAvailableSymbolInfo;
-            }
-
+            return completedPostDeclaration;
         }
 
         SymbolInfo info;
@@ -1156,59 +902,6 @@ public partial class SemanticModel : MacroLoweringServices
 
         StoreSymbolMapping(node, info);
         return info;
-    }
-
-    private bool TryBindTargetTypedMethodGroup(
-        ExpressionSyntax expression,
-        SymbolInfo currentInfo,
-        out SymbolInfo info)
-    {
-        info = default;
-        if (!IsTargetTypedMethodGroup(expression, currentInfo) ||
-            !TryGetTargetTypeForExpression(expression, out var targetType) ||
-            targetType is null)
-        {
-            return false;
-        }
-
-        var binder = GetBinderForIncrementalSemanticQuery(expression);
-        if (!TryGetNearestBlockBinder(binder, out var blockBinder))
-            return false;
-
-        var bound = blockBinder.BindExpressionWithTargetTypeForSemanticQuery(expression, targetType);
-        var resolvedInfo = bound.GetSymbolInfo();
-        if (resolvedInfo.Symbol is null)
-            return false;
-
-        info = resolvedInfo;
-        return true;
-    }
-
-    private bool IsTargetTypedMethodGroup(ExpressionSyntax expression, SymbolInfo info)
-        => info.Symbol is null &&
-           !info.CandidateSymbols.IsDefaultOrEmpty &&
-           info.CandidateSymbols.Any(static candidate => candidate is MethodSymbol) &&
-           TryGetTargetTypeForExpression(expression, out var targetType) &&
-           targetType is { TypeKind: TypeKind.Delegate };
-
-    private bool TryGetMacroParameterReference(
-        IdentifierNameSyntax identifier,
-        out ParameterSymbol parameter)
-    {
-        parameter = null!;
-        var declaration = identifier.Ancestors()
-            .OfType<MacroDeclarationSyntax>()
-            .FirstOrDefault();
-        if (declaration is null)
-            return false;
-
-        Compilation.EnsureSourceDeclarationsDeclared();
-        if (!TryGetMacroSymbol(declaration, out var macro))
-            return false;
-
-        parameter = macro.Parameters.FirstOrDefault(candidate =>
-            string.Equals(candidate.Name, identifier.Identifier.ValueText, StringComparison.Ordinal))!;
-        return parameter is not null;
     }
 
     private static bool IsLikelyTypeIdentifier(string name)

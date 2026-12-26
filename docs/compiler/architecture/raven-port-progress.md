@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port contextual symbol queries and delegate overload selection (2026-12-26)
+
+Extracted constructor initializers, macro references, patterns, type names,
+invocations and argument queries from GetSymbolInfo. Both sources now restrict
+macro parameter lookup to value positions and allow a delegate context to
+select an overload before TryGetSymbolInfo returns candidates. Reuse the
+delegate target within each binding attempt.
+
+Three of six new cases failed before the fixes. On .NET 11 the C# and verified
+hybrid runs passed the same 423 focused tests and 7,520 parity tests. The
+hybrid routed 291 semantic methods including all nine new helpers, plus the
+out analyzer. The main dispatcher, binders and macro registry remain in C#.
+
+After integrating the tagged-template changes from main through 1b822d709,
+the .NET 11 compiler and .NET 10 neoCLR backend built successfully. The
+integrated C# run passed 102 interpolation, conditional out, method reference
+and macro symbol tests. After reconciling FormattableText through 1c892bb84,
+the final .NET 11 C# and verified hybrid runs matched all 7,523 parity cases,
+including the template-site copy and runtime target contracts. Native neoCLR
+execution was not tested here.
+
 ## Track forwarded out arguments in assignments (2026-12-26)
 
 The contextual symbol port exposed a false RAV0269 for a discarded call.

@@ -76,6 +76,40 @@ public sealed class MacroSymbolTests : CompilationTestBase
         Assert.Equal(SpecialType.System_Int32, symbol.Type.SpecialType);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MacroParameterDoesNotHideMemberWithSameName(bool memberFirst)
+    {
+        const string source = """
+            import Raven.CodeAnalysis.Syntax.*
+
+            macro Format(ToString: int) {
+                let text = ToString.ToString()
+                expand SyntaxFactory.ParseExpression(text)
+            }
+
+            func Main() -> int => Format!(42)
+            """;
+        var tree = SyntaxTree.ParseText(SourceText.From(source), path: "main.rvn");
+        var compilation = Compilation.Create("MacroConsumer", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default)
+            .AddSyntaxTreesWithLocalMacros(tree);
+        var model = compilation.GetSemanticModel(tree, source.IndexOf("let text", StringComparison.Ordinal));
+        var declaration = model.SyntaxTree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().Single();
+        var access = declaration.Body!.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Single(node => node.Name.Identifier.ValueText == "ToString");
+
+        if (memberFirst)
+            Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(access.Name).Symbol);
+
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(access.Expression).Symbol);
+        Assert.Same(model.GetDeclaredSymbol(declaration.ParameterList.Parameters.Single()), parameter);
+        var member = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(access.Name).Symbol);
+        Assert.Equal("ToString", member.Name);
+        Assert.Empty(member.Parameters);
+    }
+
     [Fact]
     public void AuthoredMacroPosition_BindsParameterLocalsAndMemberInvocations()
     {

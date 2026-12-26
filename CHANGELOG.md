@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `TryGetSymbolInfo` returning unresolved method candidates when a
+  delegate type selects an overload. Macro parameters also no longer hide
+  same-named members in symbol queries.
+
 - Fixed a false RAV0269 when a call forwards an `out` parameter and its
   result is assigned to a local or discarded. Short-circuited calls still
   require assignment on paths that skip the call.
