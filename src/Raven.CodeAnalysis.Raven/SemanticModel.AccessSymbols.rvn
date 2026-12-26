@@ -189,7 +189,7 @@ public open partial class SemanticModel {
             return false
         }
 
-        if !TryBindInterestRegion(invocation, out let root) ||
+        if !TryBindInterestRegion(invocation, out let region) || region is not BoundExpression root ||
             !TryFindBoundNodeBySyntax(root, identifier, out let bound) || bound is not BoundExpression expression {
             return false
         }

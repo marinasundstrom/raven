@@ -10,6 +10,39 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class InvocationOperatorTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, "42", SpecialType.System_Int32)]
+    [InlineData(false, "\"text\"", SpecialType.System_String)]
+    [InlineData(true, "42", SpecialType.System_Int32)]
+    [InlineData(true, "\"text\"", SpecialType.System_String)]
+    public void OverloadedCallableParameter_ResolvesByArgumentType(bool bindFirst, string argument, SpecialType expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Callable {
+                func self(value: int) -> int => value
+                func self(value: string) -> string => value
+            }
+            class Runner {
+                func Run(callback: Callable) -> unit {
+                    let result = callback({{argument}})
+                }
+            }
+            """);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        if (bindFirst)
+            Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(call));
+
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(call).Symbol);
+        Assert.Equal("Invoke", method.Name);
+        Assert.Equal(expected, Assert.Single(method.Parameters).Type.SpecialType);
+        Assert.Equal(expected, method.ReturnType.SpecialType);
+        var bound = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(call));
+        Assert.True(SymbolEqualityComparer.Default.Equals(bound.Method, method));
+        Assert.Equal(expected, model.GetTypeInfo(call).Type?.SpecialType);
+    }
+
     [Fact]
     public void InvocationOperator_BindsToInvokeMethod()
     {

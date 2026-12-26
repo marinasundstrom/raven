@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic query binding and callable receiver recovery (2026-12-26)
+
+Both implementations bind the relevant region, refresh stale initializers
+and preserve diagnostic collection mode. Region lookup now explicitly
+permits a null result on failure. Callable recovery searches local function
+and method parameters from the inside out. The single-candidate path avoids
+building an array. Four cases check overloaded callable parameters against
+the bound method before and after binding.
+
+On .NET 11 the C# and hybrid runs matched 298 focused tests and 7,508
+parity tests by name. All eight methods were routed through verified
+Raven IL. The host still supplies the binder, root selection, cache
+storage and macro replacement lookup. Native neoCLR was not executed.
+
 ## Port delegate queries and resolve named callbacks by label (2026-12-26)
 
 Both implementations now use the overload mapper to find a named callback

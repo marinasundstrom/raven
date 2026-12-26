@@ -1,0 +1,229 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryResolveInvocationOperatorFromReceiver(invocation: InvocationExpressionSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let expression = invocation.Expression
+        if TryGetAvailableTypeInfo(expression, out let available) &&
+            TryResolveInvocationOperatorFromReceiverType(available.Type ?? available.ConvertedType, invocation, out info) {
+            return true
+        }
+
+        if TryGetAvailableSymbolInfo(expression, out let symbol) &&
+            TryResolveInvocationOperatorFromReceiverType(GetTypeFromSymbol(symbol.Symbol?.UnderlyingSymbol ?? symbol.Symbol), invocation, out info) {
+            return true
+        }
+
+        if expression is IdentifierNameSyntax identifier && TryResolveEnclosingParameterType(identifier, out let parameterType) &&
+            TryResolveInvocationOperatorFromReceiverType(parameterType, invocation, out info) {
+            return true
+        }
+
+        let bound = GetBinder(expression).BindSymbol(expression)
+        return TryResolveInvocationOperatorFromReceiverType(GetTypeFromSymbol(bound.Symbol?.UnderlyingSymbol ?? bound.Symbol), invocation, out info)
+    }
+
+    private func TryResolveEnclosingParameterType(identifier: IdentifierNameSyntax, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        for owner in identifier.Ancestors() {
+            let list: ParameterListSyntax = owner match {
+                MethodDeclarationSyntax method => method.ParameterList
+                FunctionStatementSyntax function => function.ParameterList
+                _ => continue
+            }
+
+            for parameter in list.Parameters {
+                if parameter.Identifier.ValueText != name {
+                    continue
+                }
+
+                if let syntax: TypeSyntax = parameter.TypeAnnotation?.Type {
+                    if TryResolveAvailableTypeSyntax(syntax, out let direct) && direct.TypeKind != TypeKind.Error {
+                        type = direct
+                        return true
+                    }
+
+                    if syntax is NullableTypeSyntax nullable && TryResolveAvailableTypeSyntax(nullable.ElementType, out let element) &&
+                        element.TypeKind != TypeKind.Error {
+                        type = element
+                        return true
+                    }
+                }
+
+                // Do not recover an unresolved parameter from a shadowed declaration.
+                type = (GetDeclaredSymbol(parameter) as ParameterSymbol)?.Type
+                return type is TypeSymbol { TypeKind: not TypeKind.Error }
+            }
+        }
+
+        return false
+    }
+
+    private static func TryResolveInvocationOperatorFromReceiverType(receiverType: TypeSymbol?,
+        invocation: InvocationExpressionSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let underlying = if let nullable: NullableTypeSymbol = receiverType then nullable.UnderlyingType else receiverType
+        if underlying?.GetNonNullableType() is not NamedTypeSymbol { TypeKind: not TypeKind.Error } receiver {
+            return false
+        }
+
+        let count = invocation.ArgumentList.Arguments.Count
+        var first: MethodSymbol? = null
+        var candidates: ImmutableArray<Symbol>.Builder? = null
+        for member in receiver.GetMembers("Invoke") {
+            if member is not MethodSymbol { IsStatic: false } method ||
+                !TryGetFastParameterCount(method, out let parameterCount) || parameterCount != count {
+                continue
+            }
+
+            let initial: MethodSymbol = first else {
+                first = method
+                continue
+            }
+
+            if candidates is null {
+                let builder = ImmutableArray.CreateBuilder<Symbol>()
+                builder.Add(initial)
+                candidates = builder
+            }
+            candidates?.Add(method)
+        }
+
+        let selected: MethodSymbol = first else {
+            return false
+        }
+
+        info = if let builder: ImmutableArray<Symbol>.Builder = candidates {
+            SymbolInfo(CandidateReason.OverloadResolutionFailure, builder.ToImmutable())
+        } else {
+            SymbolInfo(selected)
+        }
+        return true
+    }
+
+    private func TryBindInterestRegion(expression: ExpressionSyntax, [NotNullWhen(true)] out boundExpression: BoundExpression?,
+        includeExtendedExecutableRoots: bool = false) -> bool {
+        boundExpression = null
+        let region: SyntaxNode = GetInterestBindingRoot(expression, includeExtendedExecutableRoots) else {
+            return false
+        }
+        if !TryGetBoundNodeForSemanticQuery(region, out let root) ||
+            !TryFindBoundNodeBySyntax(root, expression, out let node) || node is not BoundExpression bound {
+            return false
+        }
+
+        boundExpression = bound
+        if !IsLikelyStaleInitializerExpression(expression, bound) {
+            return true
+        }
+
+        var refresh = region
+        if TryGetEnclosingFunctionExpression(expression, out let enclosing) && enclosing is FunctionExpressionSyntax callback &&
+            TryGetContextualBindingRoot(callback, out let context) && !object.ReferenceEquals(context, callback) {
+            refresh = context
+        }
+
+        ClearCachedSemanticState(refresh)
+        if !TryGetBoundNodeForSemanticQuery(refresh, out var refreshed) {
+            if object.ReferenceEquals(refresh, region) {
+                return true
+            }
+
+            ClearCachedSemanticState(region)
+            if !TryGetBoundNodeForSemanticQuery(region, out refreshed) {
+                return true
+            }
+        }
+
+        if TryFindBoundNodeBySyntax(refreshed, expression, out let replacement) && replacement is BoundExpression updated {
+            boundExpression = updated
+        }
+
+        return true
+    }
+
+    private func IsLikelyStaleInitializerExpression(expression: ExpressionSyntax, bound: BoundExpression) -> bool {
+        if bound.Type is not TypeSymbol type || !type.ContainsErrorType() {
+            return false
+        }
+
+        let declarator: VariableDeclaratorSyntax = expression.AncestorsAndSelf().OfType<VariableDeclaratorSyntax>().FirstOrDefault() else {
+            return false
+        }
+
+        return declarator.Initializer?.Value is not null &&
+            TryGetCachedBoundNode(declarator) is BoundVariableDeclarator variable && !variable.Local.Type.ContainsErrorType()
+    }
+
+    private func EnsureDeclarationInterestBound(symbol: Symbol) -> unit {
+        for reference in symbol.DeclaringSyntaxReferences {
+            let syntax: SyntaxNode = reference.GetSyntax() else {
+                continue
+            }
+            let root: SyntaxNode = GetInterestBindingRoot(syntax, true) else {
+                continue
+            }
+
+            _ = GetBoundNode(root, BoundTreeView.Original)
+            return
+        }
+    }
+
+    private func TryGetBoundNodeForSemanticQuery(node: SyntaxNode, out boundNode: BoundNode) -> bool {
+        EnsureBindingReadyForSemanticQuery()
+        EnsureContainingFreestandingMacroReplacementSyntax(node)
+        if TryGetMacroReplacementSyntax(node, out let replacement) && replacement is SyntaxNode rewritten &&
+            !object.ReferenceEquals(rewritten, node) {
+            return TryGetBoundNodeForSemanticQuery(rewritten, out boundNode)
+        }
+
+        if let statement: GlobalStatementSyntax = node {
+            boundNode = BindContextualRootForSemanticQuery(statement)
+            return true
+        }
+
+        if TryGetCachedBoundNode(node) is BoundNode cached && !IsLikelyStaleFunctionBodyNode(cached) {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeCacheHit()
+            boundNode = cached
+            return true
+        }
+
+        if TryGetContextualBindingRoot(node, out let root) && !object.ReferenceEquals(root, node) && root is not CompilationUnitSyntax {
+            let contextual = if TryGetCachedBoundNode(root) is BoundNode existing && !IsLikelyStaleFunctionBodyNode(existing) {
+                existing
+            } else {
+                BindContextualRootForSemanticQuery(root)
+            }
+
+            if TryFindBoundNodeBySyntax(contextual, node, out let result) {
+                CacheBoundNode(node, result, GetBinderForIncrementalSemanticQuery(node))
+                Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit()
+                boundNode = result
+                return true
+            }
+        }
+
+        if IsMemberInitializerExpression(node) {
+            boundNode = BindContextualRootForSemanticQuery(node)
+            return true
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeBindFallback()
+        boundNode = BindNodeWithCurrentDiagnosticMode(GetBinderForIncrementalSemanticQuery(node), node)
+        return true
+    }
+
+    private func BindNodeWithCurrentDiagnosticMode(binder: Binder, node: SyntaxNode) -> BoundNode =>
+        if IsCollectingBindingDiagnosticsForCurrentFlow then binder.GetOrBind(node) else binder.GetOrBindForSemanticQuery(node)
+}

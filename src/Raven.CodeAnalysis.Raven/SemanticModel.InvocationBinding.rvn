@@ -79,7 +79,7 @@ public open partial class SemanticModel {
             return true
         }
 
-        if TryBindInterestRegion(invocation, out let region) {
+        if TryBindInterestRegion(invocation, out let result) && result is BoundExpression region {
             info = region.GetSymbolInfo()
             if HasInvocationTargetSymbolInfo(info) {
                 CacheInvocationTargetSymbolInfo(invocation, info)
