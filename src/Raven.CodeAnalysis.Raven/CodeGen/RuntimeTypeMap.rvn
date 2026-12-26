@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal enum RuntimeTypeUsage {
+    Signature,
+    MethodBody,
+    CustomAttribute
+}
+
+internal class RuntimeTypeMap(codeGen: CodeGenerator) {
+    private readonly field _codeGen: CodeGenerator = codeGen ?? throw ArgumentNullException(nameof(codeGen))
+
+    func TryResolveTypeParameter(symbol: TypeParameterSymbol, usage: RuntimeTypeUsage,
+        [NotNullWhen(true)] out type: Type?) -> bool {
+        ArgumentNullException.ThrowIfNull(symbol, nameof(symbol))
+        return _codeGen.TryResolveRuntimeTypeParameter(symbol, usage, out type)
+    }
+}

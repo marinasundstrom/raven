@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FieldSymbolCodeGenResolver {
+    internal static func GetClrFieldInfo(fieldSymbol: FieldSymbol, codeGen: CodeGenerator) -> FieldInfo {
+        ArgumentNullException.ThrowIfNull(fieldSymbol, nameof(fieldSymbol))
+        ArgumentNullException.ThrowIfNull(codeGen, nameof(codeGen))
+
+        if codeGen.TryGetMetadataFieldProxy(fieldSymbol, out let proxy) && proxy is FieldInfo resolved {
+            return resolved
+        }
+
+        return match fieldSymbol {
+            TupleFieldSymbol tupleField => GetClrFieldInfo(tupleField.UnderlyingField, codeGen)
+            SourceFieldSymbol sourceField => (FieldInfo)codeGen.GetMemberBuilder(sourceField)
+            PEFieldSymbol peField => ResolveRuntimeFieldInfo(peField, codeGen)
+            SubstitutedFieldSymbol substituted => SubstitutedMemberCodeGenResolver.GetFieldInfo(substituted, codeGen)
+            _ => throw NotSupportedException("Unsupported field type: ${fieldSymbol.GetType().Name}")
+        }
+    }
+
+    private static func ResolveRuntimeFieldInfo(fieldSymbol: PEFieldSymbol, codeGen: CodeGenerator) -> FieldInfo {
+        let owner = fieldSymbol.ContainingType ??
+            throw InvalidOperationException("Field symbol '${fieldSymbol}' is missing a containing type.")
+        let runtimeType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(owner, codeGen)
+        let name = fieldSymbol.MetadataName
+        let isStatic = fieldSymbol.IsStatic
+        let bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly |
+            (if isStatic { BindingFlags.Static } else { BindingFlags.Instance })
+        let expectedFieldType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(fieldSymbol.Type, codeGen)
+
+        for candidate in runtimeType.GetFields(bindingFlags) {
+            if candidate.IsStatic == isStatic && string.Equals(candidate.Name, name, StringComparison.Ordinal) &&
+                RuntimeFieldTypeMatches(candidate.FieldType, expectedFieldType) {
+                return candidate
+            }
+        }
+
+        throw MissingFieldException(runtimeType.FullName, "${name} : ${expectedFieldType.FullName}")
+    }
+
+    private static func RuntimeFieldTypeMatches(runtimeType: Type, expectedType: Type) -> bool {
+        if runtimeType == expectedType {
+            return true
+        }
+
+        if runtimeType.IsGenericTypeDefinition && expectedType.IsGenericType {
+            return runtimeType == expectedType.GetGenericTypeDefinition()
+        }
+
+        if runtimeType.IsGenericType && expectedType.IsGenericTypeDefinition {
+            return runtimeType.GetGenericTypeDefinition() == expectedType
+        }
+
+        return false
+    }
+}

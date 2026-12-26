@@ -1,6 +1,4 @@
 using System;
-using System.Diagnostics.SymbolStore;
-using System.Reflection;
 using System.Reflection.Emit;
 
 namespace Raven.CodeAnalysis.CodeGen;
@@ -30,5 +28,4 @@ internal sealed class ReflectionEmitILBuilderFactory : IILBuilderFactory
 
         return new ReflectionEmitILBuilder(ilGenerator, methodBase);
     }
-
 }

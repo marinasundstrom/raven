@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port runtime symbol resolution and IL builder selection (2026-12-26)
+
+The Raven port now selects the reflection IL builder and resolves runtime
+symbols, type parameters and fields. Both implementations scan declared
+fields directly to avoid a filtering iterator and closure. Lookup signatures
+describe nullable misses and non-null results on success.
+
+The temporary .NET 11 host replaced all four C# files with the IL-verified
+Raven assembly. The C# seed and hybrid host passed the same 59 focused tests
+and 7,560 shared parity tests. New cases cover static imported fields, fields
+on constructed generic types and invalid resolver inputs. The host still
+uses C# for constructed and substituted member resolution. Native neoCLR
+execution was outside this CLI slice.
+
 ## Port optional parameter metadata emission (2026-12-26)
 
 The C# flag regression reproduced HasDefault for Type.Missing even though

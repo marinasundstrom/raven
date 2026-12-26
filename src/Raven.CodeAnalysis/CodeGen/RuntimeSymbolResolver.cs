@@ -13,14 +13,9 @@ internal interface IRuntimeSymbolResolver
     FieldInfo GetFieldInfo(FieldSymbol fieldSymbol);
 }
 
-internal sealed class RuntimeSymbolResolver : IRuntimeSymbolResolver
+internal sealed class RuntimeSymbolResolver(CodeGenerator codeGenerator) : IRuntimeSymbolResolver
 {
-    private readonly CodeGenerator _codeGenerator;
-
-    public RuntimeSymbolResolver(CodeGenerator codeGenerator)
-    {
-        _codeGenerator = codeGenerator ?? throw new ArgumentNullException(nameof(codeGenerator));
-    }
+    private readonly CodeGenerator _codeGenerator = codeGenerator ?? throw new ArgumentNullException(nameof(codeGenerator));
 
     public Type GetType(TypeSymbol typeSymbol, bool treatUnitAsVoid = false, RuntimeTypeUsage usage = RuntimeTypeUsage.Signature)
         => TypeSymbolExtensionsForCodeGen.ResolveType(typeSymbol, _codeGenerator, treatUnitAsVoid, usage);

@@ -8,10 +8,8 @@ internal static class FieldSymbolCodeGenResolver
 {
     internal static FieldInfo GetClrFieldInfo(FieldSymbol fieldSymbol, CodeGenerator codeGen)
     {
-        if (fieldSymbol is null)
-            throw new ArgumentNullException(nameof(fieldSymbol));
-        if (codeGen is null)
-            throw new ArgumentNullException(nameof(codeGen));
+        ArgumentNullException.ThrowIfNull(fieldSymbol);
+        ArgumentNullException.ThrowIfNull(codeGen);
 
         if (codeGen.TryGetMetadataFieldProxy(fieldSymbol, out var proxy))
             return proxy;
@@ -28,33 +26,23 @@ internal static class FieldSymbolCodeGenResolver
 
     private static FieldInfo ResolveRuntimeFieldInfo(PEFieldSymbol fieldSymbol, CodeGenerator codeGen)
     {
-        if (fieldSymbol.ContainingType is null)
+        var owner = fieldSymbol.ContainingType ??
             throw new InvalidOperationException($"Field symbol '{fieldSymbol}' is missing a containing type.");
-
-        var runtimeType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(fieldSymbol.ContainingType, codeGen);
+        var runtimeType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(owner, codeGen);
+        var name = fieldSymbol.MetadataName;
+        var isStatic = fieldSymbol.IsStatic;
         var bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly |
-                           (fieldSymbol.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-
-        var candidates = runtimeType
-            .GetFields(bindingFlags)
-            .Where(field => string.Equals(field.Name, fieldSymbol.MetadataName, StringComparison.Ordinal));
-
+                           (isStatic ? BindingFlags.Static : BindingFlags.Instance);
         var expectedFieldType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(fieldSymbol.Type, codeGen);
 
-        foreach (var candidate in candidates)
+        foreach (var candidate in runtimeType.GetFields(bindingFlags))
         {
-            if (candidate.IsStatic != fieldSymbol.IsStatic)
-                continue;
-
-            if (!RuntimeFieldTypeMatches(candidate.FieldType, expectedFieldType))
-                continue;
-
-            return candidate;
+            if (candidate.IsStatic == isStatic && string.Equals(candidate.Name, name, StringComparison.Ordinal) &&
+                RuntimeFieldTypeMatches(candidate.FieldType, expectedFieldType))
+                return candidate;
         }
 
-        throw new MissingFieldException(
-            runtimeType.FullName,
-            $"{fieldSymbol.MetadataName} : {expectedFieldType.FullName}");
+        throw new MissingFieldException(runtimeType.FullName, $"{name} : {expectedFieldType.FullName}");
     }
 
     private static bool RuntimeFieldTypeMatches(Type runtimeType, Type expectedType)

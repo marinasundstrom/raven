@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -62,7 +63,7 @@ internal class CodeGenerator
         _mappings[symbol] = memberInfo;
     }
 
-    public MemberInfo? GetMemberBuilder(SourceSymbol symbol)
+    public MemberInfo GetMemberBuilder(SourceSymbol symbol)
     {
         if (_mappings.TryGetValue(symbol, out var memberInfo))
             return memberInfo;
@@ -1838,9 +1839,9 @@ internal class CodeGenerator
         return proxy;
     }
 
-    internal bool TryGetMetadataFieldProxy(FieldSymbol field, out FieldInfo proxy)
+    internal bool TryGetMetadataFieldProxy(FieldSymbol field, [NotNullWhen(true)] out FieldInfo? proxy)
     {
-        proxy = null!;
+        proxy = null;
         if (!UsesTargetMetadata || field.ContainingType is null || !IsClosedMetadataType(field.ContainingType))
             return false;
         var original = field;
@@ -3333,10 +3334,10 @@ internal class CodeGenerator
         return false;
     }
 
-    internal bool TryGetRuntimeTypeForTypeParameter(TypeParameterSymbol symbol, out Type type)
+    internal bool TryGetRuntimeTypeForTypeParameter(TypeParameterSymbol symbol, [NotNullWhen(true)] out Type? type)
         => RuntimeTypeMap.TryResolveTypeParameter(symbol, RuntimeTypeUsage.Signature, out type);
 
-    internal bool TryResolveRuntimeTypeParameter(TypeParameterSymbol symbol, RuntimeTypeUsage usage, out Type type)
+    internal bool TryResolveRuntimeTypeParameter(TypeParameterSymbol symbol, RuntimeTypeUsage usage, [NotNullWhen(true)] out Type? type)
     {
         var normalized = (TypeParameterSymbol)(symbol.OriginalDefinition ?? symbol);
 
@@ -3445,7 +3446,7 @@ internal class CodeGenerator
             }
         }
 
-        type = null!;
+        type = null;
         if (CodeGenFlags.PrintDebug)
             PrintDebug($"[CodeGen:TypeParam] Lookup miss {symbol.Name}");
         return false;

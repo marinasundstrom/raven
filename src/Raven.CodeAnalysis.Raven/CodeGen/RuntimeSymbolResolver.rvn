@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface IRuntimeSymbolResolver {
+    func GetType(typeSymbol: TypeSymbol, treatUnitAsVoid: bool = false,
+        usage: RuntimeTypeUsage = RuntimeTypeUsage.Signature) -> Type
+
+    func GetMethodInfo(methodSymbol: MethodSymbol) -> MethodInfo
+
+    func GetConstructorInfo(constructorSymbol: MethodSymbol) -> ConstructorInfo
+
+    func GetFieldInfo(fieldSymbol: FieldSymbol) -> FieldInfo
+}
+
+internal class RuntimeSymbolResolver(codeGenerator: CodeGenerator) : IRuntimeSymbolResolver {
+    private readonly field _codeGenerator: CodeGenerator = codeGenerator ?? throw ArgumentNullException(nameof(codeGenerator))
+
+    func GetType(typeSymbol: TypeSymbol, treatUnitAsVoid: bool = false,
+        usage: RuntimeTypeUsage = RuntimeTypeUsage.Signature) -> Type =>
+        TypeSymbolExtensionsForCodeGen.ResolveType(typeSymbol, _codeGenerator, treatUnitAsVoid, usage)
+
+    func GetMethodInfo(methodSymbol: MethodSymbol) -> MethodInfo =>
+        MethodSymbolCodeGenResolver.GetClrMethodInfo(methodSymbol, _codeGenerator)
+
+    func GetConstructorInfo(constructorSymbol: MethodSymbol) -> ConstructorInfo =>
+        MethodSymbolCodeGenResolver.GetClrConstructorInfo(constructorSymbol, _codeGenerator)
+
+    func GetFieldInfo(fieldSymbol: FieldSymbol) -> FieldInfo =>
+        FieldSymbolCodeGenResolver.GetClrFieldInfo(fieldSymbol, _codeGenerator)
+}

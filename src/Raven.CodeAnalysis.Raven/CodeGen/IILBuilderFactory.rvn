@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+
+internal interface IILBuilderFactory {
+    func Create(methodGenerator: MethodGenerator) -> IILBuilder
+}
+
+internal class ReflectionEmitILBuilderFactory : IILBuilderFactory {
+    static val Instance: ReflectionEmitILBuilderFactory { get; } = ReflectionEmitILBuilderFactory()
+
+    private init() {
+    }
+
+    func Create(methodGenerator: MethodGenerator) -> IILBuilder {
+        let methodBase = methodGenerator.MethodBase
+        let ilGenerator = match methodBase {
+            MethodBuilder methodBuilder => methodBuilder.GetILGenerator()
+            ConstructorBuilder constructorBuilder => constructorBuilder.GetILGenerator()
+            _ => throw InvalidOperationException("Unsupported method base type: ${methodBase?.GetType()}")
+        }
+
+        return ReflectionEmitILBuilder(ilGenerator, methodBase)
+    }
+}
