@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 
@@ -119,13 +120,13 @@ public partial class Compilation
         SyntaxNode context,
         string macroName,
         int arity,
-        out MacroDeclarationSymbol symbol,
+        [NotNullWhen(true)] out MacroDeclarationSymbol? symbol,
         out bool isAmbiguous)
     {
         EnsureSetup();
 
         symbol = ResolveLocalMacroDeclarationSymbol(
-            BootstrapCompilationServices.Instance, context, macroName, arity, out isAmbiguous)!;
+            BootstrapCompilationServices.Instance, context, macroName, arity, out isAmbiguous);
         return symbol is not null;
     }
 

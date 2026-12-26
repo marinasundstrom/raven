@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect compilation macro resolution and local declaration lookup (2026-12-26)
+
+Both compilers pass syntax trees to the registry for attached and freestanding
+macros. Local lookup initializes compilation state and forwards ambiguity
+independently of the nullable declaration. Raven binds that declaration
+explicitly in the service and fragment lookup because conditional nullability
+attributes do not narrow Raven storage. This slice also exposed the forwarded
+`out` assignment defect fixed in `4e7e29346`.
+
+On .NET 11, 492 distinct focused cases and 7,499 parity cases passed with
+matching names in C# and the hybrid host. The host routed macro resolution,
+local lookup and output assignment analysis through Raven. A separate
+22-case subset also routed fragment resolution through Raven. Both probe
+assemblies passed IL verification. Compilation state, setup and registry
+dependencies remained in the C# host. Native neoCLR was not exercised.
+
 ## Port overload resolution services and guard model-free cancellation (2026-12-26)
 
 Connected the Raven resolver to candidate inference, specificity, argument
