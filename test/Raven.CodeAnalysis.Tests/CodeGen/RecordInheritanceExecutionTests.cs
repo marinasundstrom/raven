@@ -6,6 +6,31 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class RecordInheritanceExecutionTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PositionalRecordInAnotherFileReusesInheritedStorage(bool derivedFirst)
+    {
+        var parent = SyntaxTree.ParseText("public open record Reading(Station: int)", path: "Reading.rvn");
+        var child = SyntaxTree.ParseText("public record Measured(Station: int, Value: int) : Reading(Station)", path: "Measured.rvn");
+        var compilation = Compilation.Create("SplitRecords", derivedFirst ? [child, parent] : [parent, child],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var measured = loaded.Assembly.GetType("Measured")!;
+        var station = measured.GetProperty("Station")!;
+        Assert.Equal(measured.BaseType, station.DeclaringType);
+        var fields = measured.GetFields(System.Reflection.BindingFlags.DeclaredOnly |
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.Single(fields);
+        var sample = Activator.CreateInstance(measured, 3, 17);
+        Assert.Equal(3, station.GetValue(sample));
+        Assert.Equal(17, measured.GetProperty("Value")!.GetValue(sample));
+    }
+
+    [Theory]
     [InlineData("abstract override func ToString() -> string")]
     [InlineData("override func ToString() -> string => \"base\"")]
     public void ClosedRecordHierarchyPreservesAuthoredStringDispatch(string baseMember)
