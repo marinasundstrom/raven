@@ -309,6 +309,23 @@ let welcome = "\u200Fمرحبا ${name}! أهلا بك في ${city}"
 The `\u200F` right-to-left mark keeps the greeting flowing correctly even when
 mixing scripts in the same interpolated string.
 
+### Rendering one capture on .NET and neoCLR
+
+| Operation | .NET | neoCLR |
+| --- | --- | --- |
+| Capture type | `System.FormattableString` | `System.Text.InterpolatedText` |
+| Render with invariant culture | `message.ToString(CultureInfo.InvariantCulture)` | `message.Render(Culture.Invariant)` |
+| Render in Swedish | `message.ToString(CultureInfo.GetCultureInfo("sv-SE"))` | `message.Render(Culture.SwedishSweden)` |
+
+Both samples capture `"Readings ${meter.Next():N2} / ${meter.Next():N2}"`.
+The two calls to `Next()` run left to right at capture time and return 1 and 2.
+Each render applies `N2` to those same values using the supplied culture.
+
+The invariant render produces `Readings 1.00 / 2.00` and the Swedish render produces
+`Readings 1,00 / 2,00`. The read count stays at two after both renders.
+
+[.NET sample](../../../samples/strings/string-interpolation-capture.rav) · [neoCLR sample and expected output](https://github.com/marinasundstrom/neoCLR/tree/main/samples/interpolation-capture)
+
 ## Encoded string literals
 
 An encoded string literal applies an encoding suffix directly to a string or
