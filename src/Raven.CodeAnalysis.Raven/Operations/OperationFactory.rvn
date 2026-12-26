@@ -202,7 +202,7 @@ internal static class OperationFactory {
                 SingleVariableDesignatorOperationImplementation(semanticModel, singleVariableDesignator, source, isImplicit)
             BoundDiscardDesignator discardDesignator =>
                 DiscardDesignatorOperationImplementation(semanticModel, discardDesignator, source, isImplicit)
-            BoundArrayCreationExpression array when source is InvocationExpressionSyntax invocation =>
+            BoundArrayCreationExpression array when source is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 1 =>
                 ArrayCreationOperationImplementation(semanticModel, array, invocation, isImplicit)
             BoundCollectionExpression collection =>
                 CollectionOperationImplementation(semanticModel, collection, source, isImplicit)

@@ -91,12 +91,18 @@ subpatterns. Keys and subpatterns retain their respective source order.
 The factory unwraps internal required-result and nullable-value nodes
 before choosing an operation. At collection comprehension syntax, a
 spread wrapping the comprehension exposes the comprehension itself.
-Ordinary spread elements retain their own operation.
+Ordinary spread elements retain their own operation. Typed access to a
+spread expression, dictionary entry or comprehension child establishes its
+parent before traversal. Comprehensions expose the source, an optional
+filter and the selector. Dictionary comprehensions expose the key selector
+before the value selector. An absent filter contributes no child.
 
 Field, property and method references use the same classification for
 ordinary and pointer access. Array allocation retains
 `OperationKind.ArrayCreation` and the array type even when the syntax
-cannot supply the invocation required by `ArrayCreationOperation`.
+cannot supply the single length argument required by `ArrayCreationOperation`.
+When that argument is available, reading `Length` establishes its parent
+and returns the same operation as traversal.
 
 ### Await, try, and propagation
 

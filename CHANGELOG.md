@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed array creation queries throwing when projected onto an invocation
+  without arguments. Array lengths, spread operands, dictionary entries and
+  comprehension children now have parent links on typed access.
+
 - Fixed duplicate visits to declaration pattern captures. Typed child queries
   on composite patterns now establish parent links before traversal.
 

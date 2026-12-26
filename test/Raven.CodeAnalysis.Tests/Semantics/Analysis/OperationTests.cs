@@ -75,6 +75,76 @@ public class OperationTests : CompilationTestBase
     }
 
     [Fact]
+    public void ArrayCreationParentsTheLengthBeforeTraversal()
+    {
+        var (compilation, tree) = CreateCompilation("let values = int[](3)");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<ArrayCreationOperation>(model.GetOperation(syntax));
+        Assert.Same(operation, operation.Length.Parent);
+        Assert.Same(operation.Length, Assert.Single(operation.ChildOperations));
+    }
+
+    [Fact]
+    public void ArrayCreationWithEmptyInvocationPreservesKindWithoutIndexingArguments()
+    {
+        var (compilation, tree) = CreateCompilation("let values = Make()");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var element = compilation.GetSpecialType(SpecialType.System_Int32);
+        var array = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.CreateArrayTypeSymbol(element));
+        var creation = new BoundArrayCreationExpression(array, new BoundDefaultValueExpression(element));
+        var operation = Assert.IsAssignableFrom<Operation>(OperationFactory.Create(model, syntax, creation));
+        Assert.Equal(OperationKind.ArrayCreation, operation.Kind);
+        Assert.Same(array, operation.Type);
+        Assert.All(operation.ChildOperations, child => Assert.Same(operation, child.Parent));
+        Assert.False(operation is ArrayCreationOperation);
+    }
+
+    [Fact]
+    public void FactoryLeafProjectionsPreserveTypesAndSyntax()
+    {
+        var (compilation, tree) = CreateCompilation("let value = 42");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var type = compilation.GetSpecialType(SpecialType.System_Int32);
+        Check<TypeOperation>(new BoundTypeExpression(type), OperationKind.TypeExpression);
+        Check<NamespaceOperation>(new BoundNamespaceExpression(compilation.GlobalNamespace), OperationKind.NamespaceExpression);
+        Check<InvalidOperation>(new BoundErrorExpression(type), OperationKind.Invalid);
+
+        void Check<T>(BoundExpression bound, OperationKind kind) where T : Operation
+        {
+            var operation = Assert.IsAssignableFrom<T>(OperationFactory.Create(model, syntax, bound));
+            Assert.Equal(kind, operation.Kind);
+            Assert.Same(syntax, operation.Syntax);
+            Assert.Same(bound.Type, operation.Type);
+            Assert.Empty(operation.ChildOperations);
+        }
+    }
+
+    [Fact]
+    public void CollectionProjectionWithoutFiltersOmitsConditionSlots()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let numbers = [1, 2]
+            let list = [for n in numbers => n]
+            let map = [for n in numbers => n: n]
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var collections = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().ToArray();
+        var list = Assert.IsAssignableFrom<CollectionOperation>(model.GetOperation(collections[1]));
+        var projection = Assert.IsAssignableFrom<CollectionComprehensionOperation>(Assert.Single(list.ChildOperations));
+        Assert.Null(projection.Condition);
+        Assert.Same(projection, projection.Selector!.Parent);
+        Assert.Equal(new[] { projection.Source, projection.Selector }, projection.ChildOperations);
+        var map = Assert.IsAssignableFrom<DictionaryOperation>(model.GetOperation(collections[2]));
+        var entry = Assert.IsAssignableFrom<DictionaryComprehensionOperation>(Assert.Single(map.Elements));
+        Assert.Null(entry.Condition);
+        Assert.Same(entry, entry.KeySelector!.Parent);
+        Assert.Equal(new[] { entry.Source, entry.KeySelector, entry.ValueSelector }, entry.ChildOperations);
+    }
+
+    [Fact]
     public void ArrayCreationWithoutInvocationSyntaxPreservesKindAndType()
     {
         var (compilation, tree) = CreateCompilation("let length = 2");
@@ -262,7 +332,7 @@ class C {
         var collectionOperation = Assert.IsAssignableFrom<CollectionOperation>(model.GetOperation(collectionSyntax));
         var operation = collectionOperation.ChildOperations.OfType<SpreadElementOperation>().Single();
 
-        operation.Expression.ShouldNotBeNull();
+        Assert.Same(operation, operation.Expression!.Parent);
         operation.Expression!.Kind.ShouldBe(OperationKind.LocalReference);
         operation.ChildOperations.Length.ShouldBe(1);
     }
@@ -1861,11 +1931,11 @@ let result = [for n in numbers if n % 2 == 0 => n * n]
         var operation = Assert.IsAssignableFrom<CollectionComprehensionOperation>(
             Assert.Single(collectionOperation.ChildOperations));
         operation.Kind.ShouldBe(OperationKind.CollectionComprehension);
-        operation.Source.ShouldNotBeNull();
+        Assert.Same(operation, operation.Source!.Parent);
         operation.Source!.Kind.ShouldBe(OperationKind.LocalReference);
-        operation.Condition.ShouldNotBeNull();
+        Assert.Same(operation, operation.Condition!.Parent);
         operation.Condition!.Kind.ShouldBe(OperationKind.Binary);
-        operation.Selector.ShouldNotBeNull();
+        Assert.Same(operation, operation.Selector!.Parent);
         operation.Selector!.Kind.ShouldBe(OperationKind.Binary);
         operation.IterationLocal.Name.ShouldContain("n");
         operation.ChildOperations.Length.ShouldBe(3);
@@ -1896,28 +1966,29 @@ let map = [
         var operation = Assert.IsAssignableFrom<DictionaryOperation>(model.GetOperation(dictionarySyntax));
         operation.Kind.ShouldBe(OperationKind.Dictionary);
         operation.Elements.Length.ShouldBe(3);
+        Assert.All(operation.Elements, child => Assert.Same(operation, child.Parent));
 
         var entry = Assert.IsAssignableFrom<DictionaryElementOperation>(operation.Elements[0]);
         entry.Kind.ShouldBe(OperationKind.DictionaryElement);
-        entry.Key.ShouldNotBeNull();
-        entry.Value.ShouldNotBeNull();
+        Assert.Same(entry, entry.Key!.Parent);
+        Assert.Same(entry, entry.Value!.Parent);
         entry.Key!.Kind.ShouldBe(OperationKind.Literal);
         entry.Value!.Kind.ShouldBe(OperationKind.Literal);
 
         var spread = Assert.IsAssignableFrom<DictionarySpreadElementOperation>(operation.Elements[1]);
         spread.Kind.ShouldBe(OperationKind.DictionarySpreadElement);
-        spread.Expression.ShouldNotBeNull();
+        Assert.Same(spread, spread.Expression!.Parent);
         spread.Expression!.Kind.ShouldBe(OperationKind.LocalReference);
 
         var comprehension = Assert.IsAssignableFrom<DictionaryComprehensionOperation>(operation.Elements[2]);
         comprehension.Kind.ShouldBe(OperationKind.DictionaryComprehension);
-        comprehension.Source.ShouldNotBeNull();
+        Assert.Same(comprehension, comprehension.Source!.Parent);
         comprehension.Source!.Kind.ShouldBe(OperationKind.LocalReference);
-        comprehension.Condition.ShouldNotBeNull();
+        Assert.Same(comprehension, comprehension.Condition!.Parent);
         comprehension.Condition!.Kind.ShouldBe(OperationKind.Binary);
-        comprehension.KeySelector.ShouldNotBeNull();
+        Assert.Same(comprehension, comprehension.KeySelector!.Parent);
         comprehension.KeySelector!.Kind.ShouldBe(OperationKind.Invocation);
-        comprehension.ValueSelector.ShouldNotBeNull();
+        Assert.Same(comprehension, comprehension.ValueSelector!.Parent);
         comprehension.ValueSelector!.Kind.ShouldBe(OperationKind.Binary);
         comprehension.KeyType.SpecialType.ShouldBe(SpecialType.System_String);
         comprehension.ValueType.SpecialType.ShouldBe(SpecialType.System_Int32);

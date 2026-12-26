@@ -115,7 +115,7 @@ internal static class OperationFactory
             BoundOrPattern orPattern => new OrPatternOperationImplementation(semanticModel, orPattern, syntax, isImplicit),
             BoundSingleVariableDesignator singleVariableDesignator => new SingleVariableDesignatorOperationImplementation(semanticModel, singleVariableDesignator, syntax, isImplicit),
             BoundDiscardDesignator discardDesignator => new DiscardDesignatorOperationImplementation(semanticModel, discardDesignator, syntax, isImplicit),
-            BoundArrayCreationExpression array when syntax is InvocationExpressionSyntax invocation => new ArrayCreationOperationImplementation(semanticModel, array, invocation, isImplicit),
+            BoundArrayCreationExpression array when syntax is InvocationExpressionSyntax invocation && invocation.ArgumentList.Arguments.Count == 1 => new ArrayCreationOperationImplementation(semanticModel, array, invocation, isImplicit),
             BoundCollectionExpression collection => new CollectionOperationImplementation(semanticModel, collection, syntax, isImplicit),
             BoundDictionaryExpression dictionary => new DictionaryOperationImplementation(semanticModel, dictionary, syntax, isImplicit),
             BoundCollectionComprehensionExpression comprehension => new CollectionComprehensionOperationImplementation(semanticModel, comprehension, syntax, isImplicit),

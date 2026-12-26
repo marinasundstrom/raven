@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Complete the concrete operation classes with collections and fallback operations (2026-12-26)
+
+Both sources now establish parent links for typed collection children and
+array lengths. An invocation without a single length argument retains the
+array creation kind and type through the existing fallback. The original
+compiler failed six of eight focused checks. Collection and dictionary
+construction now index syntax directly and reuse immutable bound arrays.
+
+On .NET 11 the C# and hybrid builds passed the same 224 focused tests and
+7,525 parity cases by name. The hybrid validation compared the complete set
+of concrete C# operation implementation names with the Raven sources and
+checked constructor references in the emitted assembly for all 100 classes.
+IL verification passed. This checks constructor routing, not individual
+runtime coverage of every class. The hybrid still uses the C# semantic
+model, operation contracts, base and visitors. Native neoCLR execution and
+standalone bootstrapping remain unverified.
+
 ## Port composite pattern operations and visit declaration captures once (2026-12-26)
 
 Case, declaration, positional, recursive, range, property and dictionary
