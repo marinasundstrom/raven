@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port extension invocation lookup and recover grouped receivers (2026-12-26)
+
+Both implementations consult available receiver types before unwrapping
+parentheses. Two new C# tests failed for grouped integer literals before
+the fix. They check repeated lookup with one and two arguments. Lookup
+skips empty cache entries, delays allocating a builder until a candidate
+matches and skips ordering a single result.
+
+On .NET 11 the C# and hybrid runs matched 233 focused tests and 7,508
+parity tests by name. The verified Raven IL handled lookup context,
+receiver typing, filtering and signature materialization. The C# host
+still supplied extension scopes, caches and the underlying binder.
+
 ## Port method macro clauses and enforce bang adjacency (2026-12-26)
 
 The Raven parser, declaration attachments, validation, expansion and

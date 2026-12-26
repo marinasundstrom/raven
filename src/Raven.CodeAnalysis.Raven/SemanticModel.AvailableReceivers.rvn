@@ -89,6 +89,10 @@ public open partial class SemanticModel {
             }
         }
 
+        if let parenthesized: ParenthesizedExpressionSyntax = receiver {
+            return TryGetAvailableReceiverType(parenthesized.Expression)
+        }
+
         if TryGetAvailableSymbolInfo(receiver, out let symbolInfo) {
             return GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol ?? symbolInfo.Symbol)
         }

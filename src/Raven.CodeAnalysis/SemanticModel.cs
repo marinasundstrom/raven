@@ -2142,44 +2142,28 @@ public partial class SemanticModel : MacroLoweringServices
         var extensionName = memberName.Identifier.ValueText;
         var receiverType = TryGetAvailableReceiverType(memberAccess.Expression) ??
                            TryGetCachedReceiverType(memberAccess.Expression);
-        var hasReceiverType = receiverType is not null && receiverType.TypeKind != TypeKind.Error;
-
-        if (!hasReceiverType)
+        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
             return false;
 
         using var sourceNamespaceLookupSuppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
-        var hasCachedExtensions = ExtensionMemberLookup.TryGetCached(
-                binder,
-                receiverType!,
-                out var cachedExtensions,
-                extensionName,
-                includePartialMatches: false,
-                kinds: ExtensionMemberKinds.InstanceMethods);
-        var usedCachedExtensions = hasCachedExtensions && !cachedExtensions.IsEmpty;
-        var extensions = usedCachedExtensions
-            ? cachedExtensions
-            : ExtensionMemberLookupResult.Empty;
-
-        methods = BuildAvailableExtensionMethods(extensions.InstanceMethods);
+        var minimumCount = invocation.ArgumentList.Arguments.Count + 1;
+        if (ExtensionMemberLookup.TryGetCached(binder, receiverType, out var cached, extensionName,
+                includePartialMatches: false, kinds: ExtensionMemberKinds.InstanceMethods) && !cached.InstanceMethods.IsEmpty)
+        {
+            methods = BuildAvailableExtensionMethods(cached.InstanceMethods);
+        }
 
         if (methods.IsDefaultOrEmpty)
         {
-            extensions = ExtensionMemberLookup.Lookup(
-                binder,
-                receiverType!,
-                extensionName,
-                includePartialMatches: false,
-                kinds: ExtensionMemberKinds.InstanceMethods);
+            var extensions = ExtensionMemberLookup.Lookup(binder, receiverType, extensionName,
+                includePartialMatches: false, kinds: ExtensionMemberKinds.InstanceMethods);
             methods = BuildAvailableExtensionMethods(extensions.InstanceMethods);
         }
 
         if (methods.IsDefaultOrEmpty)
             methods = BuildAvailableExtensionMethods(binder.LookupExtensionMethodsByName(extensionName));
 
-        if (methods.IsDefaultOrEmpty)
-            return false;
-
-        if (hasReceiverType)
+        if (methods.Length > 1)
         {
             methods = methods
                 .OrderByDescending(method =>
@@ -2189,21 +2173,34 @@ public partial class SemanticModel : MacroLoweringServices
                     TryGetFastParameterType(method, 0, out var parameterType) &&
                     parameterType is not null &&
                     parameterType.TypeKind != TypeKind.Error &&
-                    Compilation.ClassifyConversion(receiverType!, parameterType, includeUserDefined: false).Exists)
+                    Compilation.ClassifyConversion(receiverType, parameterType, includeUserDefined: false).Exists)
                 .ToImmutableArray();
         }
 
         return methods.Length > 0;
 
-        ImmutableArray<MethodSymbol> BuildAvailableExtensionMethods(IEnumerable<MethodSymbol> candidateMethods)
-            => candidateMethods
-                .Where(method => string.Equals(method.Name, extensionName, StringComparison.Ordinal))
-                .Where(method => TryGetFastParameterCount(method, out var parameterCount) &&
-                                 parameterCount >= invocation.ArgumentList.Arguments.Count + 1)
-                .Select(method => ConstructAvailableExtensionCandidate(method, receiverType!, invocation))
-                .Select(MaterializeAvailableInvocationCandidate)
-                .Where(method => IsAvailableExtensionReceiverCandidate(method, receiverType!))
-                .ToImmutableArray();
+        ImmutableArray<MethodSymbol> BuildAvailableExtensionMethods(IEnumerable<MethodSymbol> candidates)
+        {
+            ImmutableArray<MethodSymbol>.Builder? builder = null;
+            foreach (var method in candidates)
+            {
+                if (!string.Equals(method.Name, extensionName, StringComparison.Ordinal) ||
+                    !TryGetFastParameterCount(method, out var count) || count < minimumCount)
+                {
+                    continue;
+                }
+
+                var candidate = MaterializeAvailableInvocationCandidate(
+                    ConstructAvailableExtensionCandidate(method, receiverType, invocation));
+                if (IsAvailableExtensionReceiverCandidate(candidate, receiverType))
+                {
+                    builder ??= ImmutableArray.CreateBuilder<MethodSymbol>();
+                    builder.Add(candidate);
+                }
+            }
+
+            return builder?.ToImmutable() ?? ImmutableArray<MethodSymbol>.Empty;
+        }
     }
 
     private static MethodSymbol MaterializeAvailableInvocationCandidate(MethodSymbol method)

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic-model extension method lookup for parenthesized receivers
+  such as `(5).Pick(1)` before the containing body has been bound.
+
 - Method macro clauses now require the same adjacent bang as other macro
   invocations. Spaces and comments between the name and `!` prevent a clause.
 

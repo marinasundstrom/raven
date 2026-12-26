@@ -6,6 +6,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class CallbackOverloadInferenceTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("1", 2)]
+    [InlineData("1, 2", 1)]
+    public void AvailableExtensionCandidates_FilterByArgumentCountAcrossRepeatedQueries(string arguments, int expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            extension IntExtras for int {
+                func Pick(x: int) -> int => self + x
+                func Pick(x: int, y: int) -> int => self + x + y
+            }
+            func Main() -> unit { let result = (5).Pick({{arguments}}) }
+            """);
+        var compilation = Compilation.Create("ExtensionCandidates", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsDeclared();
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+
+        Assert.True(model.TryGetAvailableExtensionInvocationCandidates(call, out var first));
+        Assert.Equal(expected, first.Length);
+        Assert.All(first, method => Assert.Equal("Pick", method.Name));
+        Assert.True(model.TryGetAvailableExtensionInvocationCandidates(call, out var repeated));
+        Assert.Equal(first.ToArray(), repeated.ToArray());
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]

@@ -539,6 +539,13 @@ single candidate builder retains the first member for each shallow lookup
 identity across those boundaries. Name-only searches preserve open overloads.
 Receiver searches pass the static and partial-match choices to both levels.
 
+For an invocation such as `(5).Pick(1)`, available receiver lookup first
+checks the type of the whole receiver. If that yields no usable type, it
+looks through the parentheses before searching for extension methods.
+This keeps grouped literals eligible for lookup without binding the body.
+Candidate filtering includes the implicit receiver in the parameter count.
+Only sets with multiple candidates require ordering by receiver match.
+
 ExtensionScopeLookup streams candidates from a single namespace or imported
 type. The global, import and namespace binders use the same iterators. Lookup
 by name checks accessibility without matching a receiver or constructing a

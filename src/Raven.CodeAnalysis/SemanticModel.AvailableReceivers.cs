@@ -104,6 +104,9 @@ public partial class SemanticModel
                 return receiverType;
         }
 
+        if (receiver is ParenthesizedExpressionSyntax parenthesized)
+            return TryGetAvailableReceiverType(parenthesized.Expression);
+
         if (TryGetAvailableSymbolInfo(receiver, out var receiverInfo))
         {
             return GetTypeFromSymbol(receiverInfo.Symbol?.UnderlyingSymbol ?? receiverInfo.Symbol);
