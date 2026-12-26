@@ -42,7 +42,7 @@ internal static class FieldSymbolCodeGenResolver {
         throw MissingFieldException(runtimeType.FullName, "${name} : ${expectedFieldType.FullName}")
     }
 
-    private static func RuntimeFieldTypeMatches(runtimeType: Type, expectedType: Type) -> bool {
+    internal static func RuntimeFieldTypeMatches(runtimeType: Type, expectedType: Type) -> bool {
         if runtimeType == expectedType {
             return true
         }

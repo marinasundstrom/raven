@@ -58,6 +58,32 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void ImportedConstructorAndMethodUseTheSameClosedOwner()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var list = Assert.IsType<ConstructedNamedTypeSymbol>(definition.Construct(text));
+        var capacity = Assert.Single(list.InstanceConstructors.Where(ctor =>
+            ctor.Parameters.Length == 1 && ctor.Parameters[0].Type.SpecialType == SpecialType.System_Int32));
+        var add = Assert.Single(list.GetMembers("Add").OfType<MethodSymbol>().Where(method =>
+            method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 1 &&
+            method.Parameters[0].Type.SpecialType == SpecialType.System_String));
+
+        var constructor = generator.RuntimeSymbolResolver.GetConstructorInfo(capacity);
+        var method = generator.RuntimeSymbolResolver.GetMethodInfo(add);
+
+        Assert.Equal(typeof(List<string>), constructor.DeclaringType);
+        Assert.Equal(constructor.DeclaringType, method.DeclaringType);
+        Assert.Equal(typeof(string), Assert.Single(method.GetParameters()).ParameterType);
+        var values = Assert.IsType<List<string>>(constructor.Invoke([3]));
+        Assert.Equal(3, values.Capacity);
+        method.Invoke(values, ["first"]);
+        Assert.Equal("first", Assert.Single(values));
+    }
+
+    [Fact]
     public void ResolverGuardsIdentifyInvalidInputs()
     {
         Assert.Throws<ArgumentNullException>("codeGen", () => new RuntimeTypeMap(null!));

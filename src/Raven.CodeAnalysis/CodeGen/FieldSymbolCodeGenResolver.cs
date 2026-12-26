@@ -45,7 +45,7 @@ internal static class FieldSymbolCodeGenResolver
         throw new MissingFieldException(runtimeType.FullName, $"{name} : {expectedFieldType.FullName}");
     }
 
-    private static bool RuntimeFieldTypeMatches(Type runtimeType, Type expectedType)
+    internal static bool RuntimeFieldTypeMatches(Type runtimeType, Type expectedType)
     {
         if (runtimeType == expectedType)
             return true;

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port substituted member resolution (2026-12-27)
+
+Both implementations resolve constructors, methods and fields on constructed
+owners. They build parameter arrays directly, share the reflection field type
+comparison and request builder cache arguments only for source members.
+The new C# test invokes the capacity constructor and public Add method on the
+same closed List<string> and verifies the resulting contents.
+
+On .NET 11 the C# seed and hybrid host passed the same 112 focused and
+7,562 shared parity cases. The temporary host replaced six C# files with
+IL-verified Raven code, including the constructed type resolver and runtime
+symbol resolver. Generic method construction still uses C#. Native neoCLR
+execution was outside this reflection backend change.
+
 ## Port constructed generic type resolution (2026-12-26)
 
 Both implementations project imported and source generic arguments into a

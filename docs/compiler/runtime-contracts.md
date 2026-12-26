@@ -3910,6 +3910,16 @@ original definitions and containing types; they no longer accept a CodeGenerator
 or return reflection members. All reflection/codegen dependencies have been removed
 from the constructed-type symbol file.
 
+Both implementations request the full substitution list for source builder
+cache lookups. Imported members resolve against the constructed reflection
+type. Methods can fall back to metadata tokens when the owner has the same
+generic definition. If reflection cannot enumerate fields because a source
+type is still under construction, the resolver maps the definition's field
+with `TypeBuilder.GetField`. Ordinary and substituted imported fields use
+the same runtime type comparison. Shared .NET tests invoke the capacity
+constructor and public `Add(string)` on a closed `List<string>` and read a
+field from a closed tuple.
+
 `ConstructedMethodCodeGenResolver` handles generic method reflection lookup,
 signature matching, runtime argument projection and async/closure parameter mapping.
 ConstructedMethodSymbol retains semantic substitution and exposes an internal lookup
