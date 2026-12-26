@@ -838,6 +838,52 @@ match value {
     }
 
     [Fact]
+    public void PatternProjectionDeclarationVisitsEachCaptureOnce()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let pair = (1, 2)
+            let value = match pair {
+                (let first, let second) => first + second
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<PositionalPatternSyntax>().Single();
+        var operation = Assert.IsAssignableFrom<PositionalPatternOperation>(model.GetOperation(syntax));
+        var declaration = Assert.IsAssignableFrom<DeclarationPatternOperation>(operation.Subpatterns[0]);
+        var capture = Assert.IsAssignableFrom<SingleVariableDesignatorOperation>(declaration.Designator);
+        Assert.Equal("first", capture.Local.Name);
+        Assert.Same(declaration, capture.Parent);
+        Assert.Same(capture, Assert.Single(declaration.ChildOperations.OfType<DesignatorOperation>()));
+    }
+
+    [Fact]
+    public void PatternProjectionUnionCaseRetainsPayloadAndParent()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union class Outcome {
+                case Success(value: int)
+                case Failure(message: string)
+            }
+            func Read(result: Outcome) -> int => match result {
+                .Success(let value) => value
+                .Failure(_) => 0
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        var match = Assert.IsAssignableFrom<SwitchOperation>(model.GetOperation(syntax));
+        var success = Assert.IsAssignableFrom<CasePatternOperation>(match.Patterns[0]);
+        Assert.Equal("Success", success.CaseSymbol.Name);
+        var argument = Assert.IsAssignableFrom<DeclarationPatternOperation>(Assert.Single(success.Arguments));
+        Assert.Same(success, argument.Parent);
+        Assert.Same(argument, Assert.Single(success.ChildOperations));
+        var failure = Assert.IsAssignableFrom<CasePatternOperation>(match.Patterns[1]);
+        var discard = Assert.Single(failure.Arguments);
+        Assert.Equal(OperationKind.DiscardPattern, discard.Kind);
+        Assert.Same(failure, discard.Parent);
+    }
+
+    [Fact]
     public void GetOperation_PositionalPattern_ExposesSubpatterns()
     {
         const string source = """
@@ -856,6 +902,7 @@ var result = match tuple {
             .Single();
 
         var operation = Assert.IsAssignableFrom<PositionalPatternOperation>(model.GetOperation(positionalPatternSyntax));
+        Assert.All(operation.Subpatterns, child => Assert.Same(operation, child.Parent));
 
         operation.Subpatterns.Length.ShouldBe(2);
         operation.Subpatterns[0].Kind.ShouldBe(OperationKind.DeclarationPattern);
@@ -883,6 +930,7 @@ record class Person(Name: string, Age: int)
             .Single();
 
         var operation = Assert.IsAssignableFrom<RecursivePatternOperation>(model.GetOperation(patternSyntax));
+        Assert.All(operation.Arguments, child => Assert.Same(operation, child.Parent));
         operation.Kind.ShouldBe(OperationKind.RecursivePattern);
         operation.DeconstructMethod.Name.ShouldBe("Deconstruct");
         operation.Arguments.Length.ShouldBe(2);
@@ -911,6 +959,7 @@ record class Person(Name: string, Age: int, Items: string[])
             .Single();
 
         var operation = Assert.IsAssignableFrom<RecursivePatternOperation>(model.GetOperation(patternSyntax));
+        Assert.All(operation.Arguments, child => Assert.Same(operation, child.Parent));
         operation.Kind.ShouldBe(OperationKind.RecursivePattern);
         operation.DeconstructMethod.Name.ShouldBe("Deconstruct");
         operation.Arguments.Length.ShouldBe(3);
@@ -940,8 +989,10 @@ let result = match value {
         var operation = Assert.IsAssignableFrom<RangePatternOperation>(model.GetOperation(patternSyntax));
         operation.Kind.ShouldBe(OperationKind.RangePattern);
         operation.IsUpperExclusive.ShouldBeTrue();
-        operation.LowerBound.ShouldNotBeNull();
-        operation.UpperBound.ShouldNotBeNull();
+        Assert.Same(operation, operation.LowerBound!.Parent);
+        Assert.Same(operation, operation.UpperBound!.Parent);
+        Assert.Same(operation.LowerBound, operation.ChildOperations[0]);
+        Assert.Same(operation.UpperBound, operation.ChildOperations[1]);
         operation.LowerBound!.Kind.ShouldBe(OperationKind.Literal);
         operation.UpperBound!.Kind.ShouldBe(OperationKind.Literal);
     }
@@ -992,6 +1043,7 @@ record class Person(Name: string, Age: int)
             .Single();
 
         var operation = Assert.IsAssignableFrom<PropertyPatternOperation>(model.GetOperation(patternSyntax));
+        Assert.All(operation.Subpatterns, child => Assert.Same(operation, child.Parent));
         operation.Kind.ShouldBe(OperationKind.PropertyPattern);
         operation.Members.Length.ShouldBe(2);
         operation.Members[0].Name.ShouldBe("Name");
@@ -1020,9 +1072,11 @@ let result = value is Foo { Item.Size: 2 }
             .Single();
 
         var operation = Assert.IsAssignableFrom<PropertyPatternOperation>(model.GetOperation(patternSyntax));
+        Assert.All(operation.Subpatterns, child => Assert.Same(operation, child.Parent));
         operation.Members.Single().Name.ShouldBe("Item");
 
         var nested = Assert.IsAssignableFrom<PropertyPatternOperation>(operation.Subpatterns.Single());
+        Assert.Same(nested, Assert.Single(nested.Subpatterns).Parent);
         nested.Members.Single().Name.ShouldBe("Size");
         nested.Subpatterns.Single().Kind.ShouldBe(OperationKind.ConstantPattern);
     }
@@ -1053,6 +1107,7 @@ func Test(value: object) -> int {
         var operation = Assert.IsAssignableFrom<IsPatternOperation>(conditional.Condition);
         var pattern = Assert.IsAssignableFrom<PropertyPatternOperation>(operation.Pattern);
 
+        Assert.All(pattern.Subpatterns, child => Assert.Same(pattern, child.Parent));
         pattern.Kind.ShouldBe(OperationKind.PropertyPattern);
         pattern.Members.Length.ShouldBe(2);
         pattern.Members[0].Name.ShouldBe("Name");
@@ -1083,6 +1138,9 @@ let result = match value {
             .Single();
 
         var operation = Assert.IsAssignableFrom<DictionaryPatternOperation>(model.GetOperation(patternSyntax));
+        Assert.All(operation.Keys, child => Assert.Same(operation, child.Parent));
+        Assert.All(operation.Subpatterns, child => Assert.Same(operation, child.Parent));
+        Assert.Equal(operation.Keys.Concat(operation.Subpatterns), operation.ChildOperations);
         operation.Kind.ShouldBe(OperationKind.DictionaryPattern);
         operation.ReceiverType.Name.ShouldBe("IDictionary");
         operation.KeyType.SpecialType.ShouldBe(SpecialType.System_String);

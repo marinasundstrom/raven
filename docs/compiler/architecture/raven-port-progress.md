@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port composite pattern operations and visit declaration captures once (2026-12-26)
+
+Case, declaration, positional, recursive, range, property and dictionary
+patterns now share the lazy child collection with typed access in both
+sources. The original implementation failed ten cases. A declaration now
+reuses an existing designator instead of appending the same capture twice.
+Dictionary keys and subpatterns are collected in one pass over the syntax
+entries while retaining the existing traversal order.
+
+On .NET 11 the C# and hybrid builds passed the same 416 focused tests and
+7,525 parity cases by name. IL verification passed for the Raven assembly
+with 88 concrete implementations routed through its factory. The C# semantic
+model, operation base and remaining operations still host the port. Native
+neoCLR execution was not tested.
+
 ## Port lambdas, union cases, match operations and pattern operands (2026-12-26)
 
 Shared tests reproduced missing parent links and four relational comparisons

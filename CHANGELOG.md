@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate visits to declaration pattern captures. Typed child queries
+  on composite patterns now establish parent links before traversal.
+
 - Fixed comparison patterns reporting expression kinds instead of operator
   tokens when projected with enclosing syntax. Lambda bodies, union case
   arguments, match children and logical, constant, comparison and `is` pattern

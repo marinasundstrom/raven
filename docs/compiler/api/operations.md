@@ -79,6 +79,13 @@ arms to avoid associating a result with the wrong arm.
 the factory receives only enclosing syntax. For example, `>=` always returns
 `SyntaxKind.GreaterThanOrEqualsToken`.
 
+For composite patterns, the typed child properties and traversal return
+the same parented operations. A declaration's `Designator` appears once
+in `ChildOperations`, including when the syntax already supplies the capture.
+Property patterns visit the optional designator before the subpatterns.
+Dictionary patterns visit the optional designator, then all keys, then all
+subpatterns. Keys and subpatterns retain their respective source order.
+
 ### Operation classification
 
 The factory unwraps internal required-result and nullable-value nodes
