@@ -6548,6 +6548,19 @@ settings; ordinary .NET project defaults are unchanged. Runtime seeds remain
 execution inputs. See the [project contract](neoclr-cli-bridge.md#native-only-project-core-selection-2026-10-09)
 for properties, failures, adapter ownership and validation limits.
 
+## Synthesized method body services
+
+The compilation provides the record clone name from the selected runtime
+contract and resolves the comparer, hash and display members from the
+compilation's references. Union formatting selects `Concat` overloads from
+the configured string member provider, using both bound operands. This
+preserves the distinction between primitive storage and member providers.
+
+The body factory builds the original tree. The compilation caches that
+tree by method identity and supplies the published original to the lowerer.
+A separate cache holds lowered bodies. A request for an original body
+does not force lowering.
+
 ## Missing synthesized string support (2026-10-09)
 
 Generated union/record formatting requires a usable String.Concat overload.

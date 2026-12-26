@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect synthesized bodies and source method runtime policy (2026-12-26)
+
+The Raven compilation now supplies the record and union factory services,
+connects original and lowered body lookup, and delegates terminal source
+method classification to the configured failure contract. Union formatting
+uses the selected string member provider and overload resolution.
+
+The .NET 11 bootstrap and IL-verified hybrid matched by name on 570 focused
+tests, 70 adjacent tests and 7,499 parity tests. The hybrid used the Raven
+cache and factory through compilation requests. A separate run routed all
+38 internal factory methods to Raven for the 65 direct factory and cache
+cases included in the focused count. Existing non-null assertions produced
+RAV0403 warnings. The host still supplies overload resolution, the lowerer
+and code generation. Native neoCLR execution remains unverified.
+
 ## Connect lowering, async and iterator compilation services (2026-12-26)
 
 Ported the lowering context, async preparation callbacks, iterator rewriter

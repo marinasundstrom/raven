@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+
+public open partial class Compilation : SynthesizedMethodBodyServices, MethodBodyFactoryServices {
+    val MethodBodyFactoryServices.RecordCloneMethodName: string => RuntimeRecordCloneMethodName
+
+    val UnionDisplayServices.StringMemberProvider: NamedTypeSymbol => GetPrimitiveMemberProvider(SpecialType.System_String)
+
+    func UnionDisplayServices.ResolveStringConcat(left: BoundExpression, right: BoundExpression) -> MethodSymbol {
+        let candidates = GetPrimitiveMemberProvider(SpecialType.System_String).GetMembers("Concat").OfType<MethodSymbol>()
+        let arguments: BoundArgument[] = [BoundArgument(left, RefKind.None, null), BoundArgument(right, RefKind.None, null)]
+        return OverloadResolver.ResolveOverload(candidates, arguments, self).Method
+            ?? throw MissingSynthesizedRuntimeMemberException("String.Concat", 2)
+    }
+
+    val RecordHashServices.RecordHashCodeType: NamedTypeSymbol? => GetTypeByMetadataName("System.HashCode")
+
+    func RecordEqualityServices.RequireEqualityComparerDefinition() -> NamedTypeSymbol =>
+        GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1")
+            ?? throw InvalidOperationException("Failed to resolve EqualityComparer<T>.")
+
+    func RecordDisplayServices.RequireRecordStringBuilder() -> NamedTypeSymbol =>
+        GetTypeByMetadataName("System.Text.StringBuilder")
+            ?? throw MissingSynthesizedRuntimeMemberException("System.Text.StringBuilder", 0)
+
+    val RecordDisplayServices.RecordStackCheck: MethodSymbol? {
+        get {
+            let helpers: NamedTypeSymbol = GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeHelpers") else {
+                return null
+            }
+            return helpers.GetMembers("EnsureSufficientExecutionStack").OfType<MethodSymbol>()
+                .FirstOrDefault(static func(candidate) => candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.IsEmpty)
+        }
+    }
+
+    func SynthesizedMethodBodyServices.CreateBody(method: MethodSymbol) -> BoundBlockStatement? =>
+        SynthesizedMethodBodyFactory.CreateBody(self, method)
+
+    func SynthesizedMethodBodyServices.LowerBody(method: MethodSymbol, original: BoundBlockStatement) -> BoundBlockStatement =>
+        Lowerer.LowerBlock(method, original)
+
+    internal func TryGetSynthesizedMethodBody(method: MethodSymbol?, view: BoundTreeView,
+        [NotNullWhen(true)] out body: BoundBlockStatement?) -> bool {
+        body = GetSynthesizedMethodBody(self, method, view)
+        return body is not null
+    }
+}
