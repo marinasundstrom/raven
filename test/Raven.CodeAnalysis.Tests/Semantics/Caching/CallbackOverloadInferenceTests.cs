@@ -6,6 +6,36 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class CallbackOverloadInferenceTests
 {
     [Theory, Trait("Target", "Shared")]
+    [InlineData("1", "NumberBox")]
+    [InlineData("\"text\"", "TextBox")]
+    public void AvailableReceiver_CachesSelectedOverloadAndAllCandidates(string argument, string expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class NumberBox { func Read() -> int => 1 }
+            class TextBox { func Read() -> string => "text" }
+            static class Runner {
+                static func Pick(x: int) -> NumberBox => NumberBox()
+                static func Pick(x: string) -> TextBox => TextBox()
+            }
+            func Main() -> unit { let result = Runner.Pick({{argument}}).Read() }
+            """);
+        var compilation = Compilation.Create("ReceiverOverloads", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Single(node => node.Expression.ToString().EndsWith(".Read", StringComparison.Ordinal));
+        var receiver = Assert.IsType<InvocationExpressionSyntax>(((MemberAccessExpressionSyntax)call.Expression).Expression);
+        // Extension lookup needs the receiver type even when Read is an instance method.
+        Assert.False(model.TryGetAvailableExtensionInvocationCandidates(call, out _));
+        Assert.True(model.TryGetCachedSymbolInfo(receiver, out var info));
+        Assert.Equal(expected, Assert.IsAssignableFrom<MethodSymbol>(info.Symbol).ReturnType.Name);
+        Assert.Equal(2, info.CandidateSymbols.Length);
+        Assert.Contains(info.Symbol, info.CandidateSymbols);
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        Assert.Equal(expected, Assert.Single(candidates).ContainingType?.Name);
+    }
+
+    [Theory, Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
     public void AvailableReturnType_PrefersExactMatchOverLowerScoringTie(bool exactFirst)

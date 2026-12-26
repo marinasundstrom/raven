@@ -1,0 +1,157 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetNonContextualAvailableArgumentType(expression: ExpressionSyntax) -> TypeSymbol? {
+        if TryGetCachedBoundNode(expression) is BoundExpression cached &&
+            !IsLikelyStaleFunctionBodyNode(cached) {
+            let type = cached.Type ?? cached.GetConvertedType()
+            if type is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return type
+            }
+        }
+
+        if TryGetNodeInterestSymbolType(expression, out let symbolType) &&
+            symbolType is TypeSymbol { TypeKind: not TypeKind.Error } {
+            return symbolType
+        }
+
+        if expression is IdentifierNameSyntax && TryGetAvailableTypeInfo(expression, out let identifierInfo) &&
+            (identifierInfo.Type ?? identifierInfo.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error } availableType {
+            return availableType
+        }
+
+        if TryGetAvailableLiteralType(expression, out let literal) &&
+            literal is TypeSymbol { TypeKind: not TypeKind.Error } {
+            return literal
+        }
+
+        if expression is WithExpressionSyntax withExpression &&
+            TryGetWithReceiverType(withExpression.Expression, out let receiver) &&
+            receiver is TypeSymbol { TypeKind: not TypeKind.Error } {
+            return receiver
+        }
+
+        let invocation: InvocationExpressionSyntax = expression else {
+            return null
+        }
+        if TryGetAvailableInvocationCandidates(invocation, false, out let candidates) &&
+            TryGetCommonAvailableInvocationReturnType(candidates, out let common) &&
+            common is TypeSymbol { TypeKind: not TypeKind.Error } {
+            return common
+        }
+
+        if TryGetAvailableInvocationSymbolInfo(invocation, out let info) &&
+            info.Symbol is MethodSymbol selected &&
+            GetInvocationReturnType(selected) is TypeSymbol { TypeKind: not TypeKind.Error } result {
+            return result
+        }
+
+        return null
+    }
+
+    private func TryGetCachedReceiverType(receiver: ExpressionSyntax) -> TypeSymbol? {
+        if TryGetCachedTypeInfo(receiver, out let cached) && cached is TypeInfo info && HasTypeInfo(info) {
+            let type = info.Type ?? info.ConvertedType
+            if type is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return type
+            }
+        }
+
+        if let bound: BoundExpression = TryGetCachedBoundNode(receiver) {
+            let type = bound.Type ?? bound.GetConvertedType()
+            if type is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return type
+            }
+        }
+
+        if TryGetCachedSymbolInfo(receiver, out let symbolInfo) {
+            return GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol ?? symbolInfo.Symbol)
+        }
+
+        return null
+    }
+
+    private func TryGetAvailableReceiverType(receiver: ExpressionSyntax) -> TypeSymbol? {
+        if receiver is InvocationExpressionSyntax invocation &&
+            TryGetAvailableInvocationReceiverReturnType(invocation, out let result) {
+            return result
+        }
+
+        if TryGetAvailableTypeInfo(receiver, out let info) {
+            let type = info.Type ?? info.ConvertedType
+            if type is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return type
+            }
+        }
+
+        if TryGetAvailableSymbolInfo(receiver, out let symbolInfo) {
+            return GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol ?? symbolInfo.Symbol)
+        }
+
+        return null
+    }
+
+    private func TryGetAvailableInvocationReceiverReturnType(invocation: InvocationExpressionSyntax,
+        [NotNullWhen(true)] out returnType: TypeSymbol?) -> bool {
+        returnType = null
+        if !TryGetAvailableInvocationCandidates(invocation, out let candidates) || candidates.IsDefaultOrEmpty {
+            return false
+        }
+
+        let resolved = candidates.RemoveAll(HasUnresolvedMethodTypeParameters)
+        let methods = if resolved.IsDefaultOrEmpty then candidates else resolved
+        var selected: MethodSymbol? = null
+        if TryChooseAvailableInvocationMethodCandidate(methods, invocation, out let chosen) {
+            selected = chosen
+        } else if TryGetAvailableInvocationSymbolInfo(invocation, out let info) && info.Symbol is MethodSymbol fallback {
+            selected = fallback
+        }
+
+        if let method: MethodSymbol = selected {
+            if GetInvocationReturnType(method) is TypeSymbol result && IsUsefulAvailableExpressionType(result) {
+                returnType = result
+                StoreTypeMapping(invocation, AvailableIdentity(result))
+                StoreSymbolMapping(invocation, SymbolInfo(method, ImmutableArray<Symbol>.CastUp<MethodSymbol>(candidates)))
+                return true
+            }
+        }
+
+        if TryGetBestAvailableInvocationReturnType(invocation, candidates, out let best) &&
+            best is TypeSymbol { TypeKind: not TypeKind.Error } bestType {
+            returnType = bestType
+            StoreTypeMapping(invocation, AvailableIdentity(bestType))
+            return true
+        }
+
+        return false
+    }
+
+    private static func HasUnresolvedMethodTypeParameters(method: MethodSymbol) -> bool {
+        if method.TypeParameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        if ContainsTypeParameter(method.ReturnType) {
+            return true
+        }
+
+        for parameter in method.Parameters {
+            if ContainsTypeParameter(parameter.Type) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func IsExpressionTreeDelegateParameter(type: TypeSymbol) -> bool =>
+        ExpressionTreeTypes.IsExpressionTreeType(type)
+
+    private static func TryUnwrapCallableDelegateType(type: TypeSymbol, [NotNullWhen(true)] out delegateType: NamedTypeSymbol?) -> bool =>
+        ExpressionTreeTypes.TryUnwrapCallableDelegate(type, out delegateType)
+}

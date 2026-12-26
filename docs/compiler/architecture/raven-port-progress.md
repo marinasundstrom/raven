@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port argument and receiver type queries (2026-12-26)
+
+Both implementations recover argument types without contextual conversion
+and look up receiver types from cached state or available invocation results.
+Receiver lookup reuses the candidate array when no method needs filtering
+and uses ImmutableArray.CastUp to retain all candidates in the symbol cache.
+Two shared cases check that extension lookup on a chained call caches the
+selected overload and both candidates before ordinary instance lookup.
+
+The C# and hybrid runs matched by name on .NET 11 across 539 focused tests
+and 7,499 parity tests. The Raven assembly passed IL verification. The host
+still supplies invocation candidate discovery, pipe selection, node interest
+queries and semantic caches. Seven focused neoCLR cases ran on the .NET
+host. Native neoCLR execution remains unverified.
+
 ## Port invocation scoring and available return types (2026-12-26)
 
 Both sources share argument collection between candidate selection and
