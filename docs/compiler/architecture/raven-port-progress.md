@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port available type information and source and import lookup (2026-12-26)
+
+The type syntax query now has a Raven implementation covering cached
+information, predefined types, generic arguments, aliases and non-reporting
+binding. A missing predefined type has a nullable result in both sources.
+Named type lookup scans base type declarations once, including unions, and
+reuses the incremental binder and metadata name while searching imported
+scopes. Four parameter annotation cases check constructed classes, unions,
+wildcard and direct imports, and cached symbol identity.
+
+On .NET 11, 386 focused cases and 7,499 parity cases matched by name in
+the C# and hybrid runs. The Raven assembly passed IL verification and supplied
+the type syntax query, lookup, conversions and parameter type helpers.
+The host still provided expression and symbol queries, binder creation and
+cache storage. Native neoCLR was not exercised.
+
 ## Port semantic macro references and available type arguments (2026-12-26)
 
 Freestanding references, attributes and fragments now share local-first

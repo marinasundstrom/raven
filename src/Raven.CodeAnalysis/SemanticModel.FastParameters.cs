@@ -154,8 +154,7 @@ public partial class SemanticModel
 
     private bool TryGetAvailableFunctionParameterType(TypeSyntax typeSyntax, [NotNullWhen(true)] out TypeSymbol? type)
     {
-        if (TryGetAvailablePredefinedTypeInfo(typeSyntax, out var predefinedTypeInfo) &&
-            (predefinedTypeInfo.Type ?? predefinedTypeInfo.ConvertedType) is { } predefinedType)
+        if (GetAvailablePredefinedTypeInfo(typeSyntax)?.Type is { } predefinedType)
         {
             type = predefinedType;
             return true;

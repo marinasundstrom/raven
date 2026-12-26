@@ -9,6 +9,29 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Box<T> {}", "Box<int>", "Box")]
+    [InlineData("union class Choice<T> { case Some(value: T); case None }", "Choice<int>", "Choice")]
+    [InlineData("import System.Collections.Generic.*", "List<int>", "List")]
+    [InlineData("import System.Collections.Generic.List", "List<int>", "List")]
+    public void AvailableTypeInfo_ResolvesConstructedParameterTypesBeforeBodyBinding(
+        string declaration, string annotation, string expectedName)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            {{declaration}}
+            func Use(item: {{annotation}}) {}
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TypeAnnotationClauseSyntax>().Last().Type;
+
+        Assert.True(model.TryGetAvailableTypeInfo(syntax, out var initial));
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(initial.Type);
+        Assert.Equal(expectedName, type.Name);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(type.TypeArguments).SpecialType);
+        Assert.True(model.TryGetAvailableTypeInfo(syntax, out var cached));
+        Assert.Same(type, cached.Type);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void ShallowLocalMissDoesNotPreventLaterInitializerBinding()
     {
