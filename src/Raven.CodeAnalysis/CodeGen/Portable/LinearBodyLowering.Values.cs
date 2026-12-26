@@ -131,6 +131,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 (model.Compilation.Options.UseGraphemeChar || characterValue is GraphemeLiteralValue) &&
                 LinearGrapheme.Text(characterValue) is { } characterText:
                 return LowerGrapheme(characterText, Syntax(expression));
+            case BoundLiteralExpression { Value: TaggedTemplateSite site }:
+                instructions.Add(new(LinearInstructionKind.TaggedTemplateShape, site.Syntax, Method: site.Factory, TemplateSite: site));
+                return true;
             case BoundLiteralExpression literal when
                 LinearConstants.TryScalar(literal.Value, literal.Type, capabilities, instructions, Syntax(expression)):
                 return true;

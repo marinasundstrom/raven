@@ -22,6 +22,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   member name. `TryGetSymbolInfo` now rejects foreign syntax nodes before
   lookup and identifies the invalid `node` argument.
 
+- 2026-12-26: Native neoCLR tagged interpolations share one decoded template shape per source site and capture new values in evaluation order.
 - 2026-12-26: On .NET, direct interpolation with holes can select a custom interpolated string handler overload. A trailing constructor `out bool` can skip every append and hole while still calling the receiving method. A FormattableString or IFormattable destination captures the composite format and evaluated arguments for later culture-specific rendering. Paired .NET and neoCLR samples inspect positional arguments and named fields before rendering one capture in invariant and Swedish cultures.
 
 - Constant queries now reject expressions from another syntax tree before

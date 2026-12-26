@@ -25550,3 +25550,15 @@ in the final parameter is constructed only inside the enabled branch. A separate
 computed capture keeps its ordinary evaluation semantics. Existing locals, calls
 and branches implement this on both neoCLR engines. Previously compiled callers
 need recompilation to gain conditional hole evaluation.
+
+### Tagged-template site identity
+
+With a native core supplying `System.Text.TaggedTemplate`, a target-typed
+interpolation binds a fresh object array to a shared `TemplateShape`. The
+native emitter represents each syntax site with an internal non-generic holder
+and a readonly static field. Its type initializer builds only the decoded
+literal segments. Hole evaluation stays in the caller, in lexical order.
+The native metadata and runtime use existing type initialization, array,
+boxing and call instructions. This feature requires matching System.Runtime
+and the native emitter. It adds no conversion on the .NET target. Raw literal
+spelling and JavaScript-style tag syntax remain outside the contract.

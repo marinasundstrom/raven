@@ -26,5 +26,6 @@ enum BoundLiteralExpressionKind
     CharLiteral,
     TrueLiteral,
     FalseLiteral,
-    NullLiteral
+    NullLiteral,
+    TaggedTemplateShape
 }
