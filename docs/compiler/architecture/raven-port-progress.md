@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Validate the full Raven operations API and reconcile interface-bound inference (2026-12-26)
+
+On the a9e5d4a61 seed, the two-pass operations build described in the
+[bootstrap procedure](bootstrap-procedure.md#testing-the-complete-raven-operations-assembly)
+removed all C# operations from the test host. The host forwarded 215 types.
+Compiling against the original host mixed two definitions of `Operation`
+and left an error type for the conversion operand match. Rebinding against
+the forwarding host restored `Operation?` and the second image passed IL
+verification. The unchanged C# test assemblies passed the same 112 operation
+tests and 7,525 parity cases by name on .NET 11. The temporary host still
+provides binding and semantic queries.
+
+The subsequent merges of 37eceb594 and 24b3ecb55 retain inference in
+`MethodTypeInference` in both sources. Corrected an obsolete `IMethodSymbol`
+assertion in the incoming tests. The .NET 11 C# and hybrid runs matched all
+545 baseline overload cases plus the four new interface-bound cases, with
+the hybrid routing `Apply` through Raven. The Raven method inference and
+callable signature probes passed IL verification. The neoCLR backend built
+against the metadata SDK on .NET 10. Native execution was not repeated here.
+
 ## Run the Raven operation base with the complete concrete operation set (2026-12-26)
 
 Both internal factories now return `Operation?`, matching the semantic model

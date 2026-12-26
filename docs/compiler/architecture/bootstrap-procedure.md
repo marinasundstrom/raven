@@ -895,6 +895,39 @@ bypass the Raven factory. Report which contracts and visitors the host supplies.
 Keep naming migrations in their own commits, update generators and consumers,
 and document breaking public API changes in the changelog.
 
+### Testing the complete Raven operations assembly
+
+The operations API and the host depend on each other. The Raven nodes take a
+`SemanticModel`, and `SemanticModel.GetOperation` returns the operations
+assembly's `Operation?`. Use two passes when testing the whole folder before
+the remaining semantic model is available in Raven.
+
+1. Build the .NET seed and the C# tests. In a separate output directory, grant
+   the operations assembly friend access to a copy of the seed. Compile every
+   `Operations/*.rvn` file together, including both generated visitors. Give
+   the host and test assemblies friend access to the result. Use this first
+   image only as a reference for the next build.
+2. Build the C# host without `Operations/**/*.cs`, referencing the first image.
+   Forward the original operation types to that assembly, including internal
+   implementations used by friend tests. Check that the host defines no types
+   in `Raven.CodeAnalysis.Operations`. Type forwarding also preserves the
+   assembly-qualified type names in xUnit theory data.
+3. Recompile the same Raven sources against the rebuilt host and the first
+   image, preserving the operations assembly name and version. Use the second
+   image at runtime. Verify its IL against the rebuilt host before running
+   tests. A first pass against the original seed alone can mix two identities
+   for `Operation`. In particular, inspect the inferred type of the operand
+   match in `ConversionOperationImplementation` if verification reports an
+   `object` temporary where `Operation?` was expected.
+4. Run the unchanged C# test assemblies with each host. Compare test names
+   and outcomes for `OperationTests`, `OperationQueryTests`,
+   `OperationTreeContractTests` and the shared compiler parity suite.
+   A failed theory discovery can reduce the case count. Keep the two hosts
+   and their dependency manifests in separate output directories.
+
+This checks the Raven contracts, generated visitor dispatch, rewriter,
+factory and nodes together. It still uses C# binding and semantic queries.
+
 ### Generated symbol partials
 
 Keep concrete symbol visitor dispatch generated in both implementations. For symbols
