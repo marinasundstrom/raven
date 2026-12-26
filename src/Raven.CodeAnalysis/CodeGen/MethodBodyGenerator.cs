@@ -1790,9 +1790,7 @@ internal partial class MethodBodyGenerator
         if (type.IsArray)
         {
             var closedElement = CloseTypeFromMethodContext(type.GetElementType()!, declaringType);
-            return type.GetArrayRank() == 1
-                ? closedElement.MakeArrayType()
-                : closedElement.MakeArrayType(type.GetArrayRank());
+            return RuntimeTypeSubstitution.WithElement(type, closedElement);
         }
 
         if (type.IsGenericParameter)

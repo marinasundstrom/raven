@@ -1,3 +1,5 @@
+using System.Runtime.Loader;
+
 using Mono.Cecil;
 
 using Raven.CodeAnalysis.Syntax;
@@ -23,6 +25,38 @@ public sealed class NonVectorArrayTests : IDisposable
         var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         Assert.Equal("RAV0021", error.Id);
         Assert.Contains("int[*]", error.GetMessage());
+    }
+
+    [Fact]
+    public void ImportedArrayUsesItsActualLowerBound()
+    {
+        var fixture = CreateFixture();
+        var compilation = CreateCompilation(fixture, """
+            Storage.Values[5] = Storage.Values[6] + 3
+            return Storage.Values[5]
+            """);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var context = new AssemblyLoadContext(nameof(NonVectorArrayTests), isCollectible: true);
+        try
+        {
+            using var input = new MemoryStream(fixture);
+            var storage = context.LoadFromStream(input).GetType("Fixtures.Storage")!;
+            var values = Array.CreateInstance(typeof(int), [2], [5]);
+            values.SetValue(42, 6);
+            storage.GetField("Values")!.SetValue(null, values);
+
+            image.Position = 0;
+            var consumer = context.LoadFromStream(image).GetType("ArrayConsumer")!;
+            Assert.Equal(45, consumer.GetMethod("Run")!.Invoke(null, null));
+            Assert.Equal(45, values.GetValue(5));
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     private static byte[] CreateFixture()

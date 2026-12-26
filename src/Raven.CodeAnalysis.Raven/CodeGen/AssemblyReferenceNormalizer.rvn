@@ -27,7 +27,8 @@ internal static class AssemblyReferenceNormalizer {
         pdbOutput: Stream? = null,
         metadataFieldProxies: IReadOnlyDictionary<string, FieldSymbol>? = null,
         unitContract: RuntimeUnitContract? = null,
-        resolveTargetTypeScope: ((string) -> AssemblyNameReference?)? = null
+        resolveTargetTypeScope: ((string) -> AssemblyNameReference?)? = null,
+        restoreArrayAccessors: bool = false
     ) {
         if peInput is null {
             throw ArgumentNullException(nameof(peInput))
@@ -59,11 +60,14 @@ internal static class AssemblyReferenceNormalizer {
         let rewroteMetadataMethods = metadataMethodProxies is { Count: > 0 } || metadataFieldProxies is { Count: > 0 }
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences)
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences)
+        if restoreArrayAccessors {
+            RestoreArrayAccessors(module)
+        }
         RetargetKeptCoreLibraryTypeScopes(module, targetReferences)
         let retargetedRuntimeTypes = RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope)
         let coreLibRefs = module.AssemblyReferences.Where(func(reference) => string.Equals(reference.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase)).ToArray()
         if coreLibRefs.Length == 0 {
-            if repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 } {
+            if restoreArrayAccessors || repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 } {
                 RetargetAssemblyIdentities(module, targetReferences)
                 assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
                 return
@@ -122,7 +126,8 @@ internal static class AssemblyReferenceNormalizer {
         pdbInput: Stream? = null,
         pdbOutput: Stream? = null,
         metadataFieldProxies: IReadOnlyDictionary<string, FieldSymbol>? = null,
-        unitContract: RuntimeUnitContract? = null
+        unitContract: RuntimeUnitContract? = null,
+        restoreArrayAccessors: bool = false
     ) {
         ArgumentNullException.ThrowIfNull(peInput)
         ArgumentNullException.ThrowIfNull(peOutput)
@@ -141,6 +146,9 @@ internal static class AssemblyReferenceNormalizer {
         RestoreEnumBackingFieldFlags(module)
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences)
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences)
+        if restoreArrayAccessors {
+            RestoreArrayAccessors(module)
+        }
         RuntimeUnitProjection.Apply(module, unitContract, targetCoreLibrary)
         RetargetAssemblyIdentities(module, targetReferences)
         let targetReference = module.AssemblyReferences.FirstOrDefault(func(reference) => string.Equals(reference.FullName, targetCoreLibrary.FullName, StringComparison.OrdinalIgnoreCase)) ?? CloneAssemblyReference(targetCoreLibrary)
@@ -155,6 +163,26 @@ internal static class AssemblyReferenceNormalizer {
             module.AssemblyReferences.Add(targetReference)
         }
         assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
+    }
+
+    // PersistedAssemblyBuilder encodes rank-one ARRAY as SZARRAY. Raven emits
+    // these accessor calls only for non-vectors. Never mutate a shared TypeSpec.
+    private static func RestoreArrayAccessors(module: ModuleDefinition) {
+        for member in EnumerateMemberReferences(module) {
+            if member is MethodReference && (member.Name == "Get" || member.Name == "Set" || member.Name == "Address") {
+                if let array: ArrayType = member.DeclaringType {
+                    if array.IsVector {
+                        member.DeclaringType = NonVectorArray(array.ElementType)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func NonVectorArray(element: TypeReference) -> ArrayType {
+        let result = ArrayType(element)
+        result.Dimensions[0] = ArrayDimension(0, null)
+        return result
     }
 
     private static func RewriteMetadataFieldProxies(
@@ -175,6 +203,7 @@ internal static class AssemblyReferenceNormalizer {
                 original = substituted.OriginalField
             }
             let @field = module.ImportReference(( ( PEFieldSymbol ) original ).GetFieldInfo())
+            @field.FieldType = NormalizeImportedSignature(module, @field.FieldType, original.Type)
             @field.DeclaringType = CreateTypeReference(module, pair.Value.ContainingType!, targetReferences)
             return @field
         }, StringComparer.Ordinal)
@@ -320,6 +349,9 @@ internal static class AssemblyReferenceNormalizer {
         signature match {
             ArrayType array when currentType is ArrayTypeSymbol arraySymbol => {
                 let element = NormalizeImportedSignature(module, array.ElementType, arraySymbol.ElementType)
+                if array.IsVector && arraySymbol is { Rank: 1, IsSZArray: false } {
+                    return NonVectorArray(element)
+                }
                 if ReferenceEquals(element, array.ElementType) {
                     return array
                 }
@@ -478,7 +510,11 @@ internal static class AssemblyReferenceNormalizer {
             }))
         }
         if let array: ArrayTypeSymbol = symbol {
-            return ArrayType(CreateTypeReference(module, array.ElementType, targetReferences, context), array.Rank)
+            let element = CreateTypeReference(module, array.ElementType, targetReferences, context)
+            if array is { Rank: 1, IsSZArray: false } {
+                return NonVectorArray(element)
+            }
+            return ArrayType(element, array.Rank)
         }
         if symbol is ConstructedNamedTypeSymbol constructed && constructed.ConstructedFrom is NamedTypeSymbol definition && ! SymbolEqualityComparer.Default.Equals(constructed, definition) {
             let generic = GenericInstanceType(CreateTypeReference(module, definition, targetReferences, context))

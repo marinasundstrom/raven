@@ -27,7 +27,8 @@ internal static class AssemblyReferenceNormalizer
         Stream? pdbOutput = null,
         IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
         RuntimeUnitContract? unitContract = null,
-        Func<string, AssemblyNameReference?>? resolveTargetTypeScope = null)
+        Func<string, AssemblyNameReference?>? resolveTargetTypeScope = null,
+        bool restoreArrayAccessors = false)
     {
         if (peInput is null)
             throw new ArgumentNullException(nameof(peInput));
@@ -58,6 +59,8 @@ internal static class AssemblyReferenceNormalizer
         var rewroteMetadataMethods = metadataMethodProxies is { Count: > 0 } || metadataFieldProxies is { Count: > 0 };
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences);
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences);
+        if (restoreArrayAccessors)
+            RestoreArrayAccessors(module);
         RetargetKeptCoreLibraryTypeScopes(module, targetReferences);
         var retargetedRuntimeTypes = RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope);
         var coreLibRefs = module.AssemblyReferences
@@ -66,7 +69,7 @@ internal static class AssemblyReferenceNormalizer
 
         if (coreLibRefs.Length == 0)
         {
-            if (repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 })
+            if (restoreArrayAccessors || repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 })
             {
                 RetargetAssemblyIdentities(module, targetReferences);
                 assembly.Write(peOutput, CreateWriterParameters(pdbOutput));
@@ -135,7 +138,8 @@ internal static class AssemblyReferenceNormalizer
         Stream? pdbInput = null,
         Stream? pdbOutput = null,
         IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
-        RuntimeUnitContract? unitContract = null)
+        RuntimeUnitContract? unitContract = null,
+        bool restoreArrayAccessors = false)
     {
         ArgumentNullException.ThrowIfNull(peInput);
         ArgumentNullException.ThrowIfNull(peOutput);
@@ -157,6 +161,8 @@ internal static class AssemblyReferenceNormalizer
         RestoreEnumBackingFieldFlags(module);
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences);
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences);
+        if (restoreArrayAccessors)
+            RestoreArrayAccessors(module);
         RuntimeUnitProjection.Apply(module, unitContract, targetCoreLibrary);
         RetargetAssemblyIdentities(module, targetReferences);
         var targetReference = module.AssemblyReferences.FirstOrDefault(reference =>
@@ -184,6 +190,24 @@ internal static class AssemblyReferenceNormalizer
         assembly.Write(peOutput, CreateWriterParameters(pdbOutput));
     }
 
+    // PersistedAssemblyBuilder encodes rank-one ARRAY as SZARRAY. Raven emits
+    // these accessor calls only for non-vectors. Never mutate a shared TypeSpec.
+    private static void RestoreArrayAccessors(ModuleDefinition module)
+    {
+        foreach (var member in EnumerateMemberReferences(module))
+        {
+            if (member is MethodReference { Name: "Get" or "Set" or "Address", DeclaringType: ArrayType { IsVector: true } array })
+                member.DeclaringType = NonVectorArray(array.ElementType);
+        }
+    }
+
+    private static ArrayType NonVectorArray(TypeReference element)
+    {
+        var result = new ArrayType(element);
+        result.Dimensions[0] = new ArrayDimension(0, null);
+        return result;
+    }
+
     private static void RewriteMetadataFieldProxies(
         ModuleDefinition module,
         IReadOnlyDictionary<string, FieldSymbol>? proxies,
@@ -198,6 +222,7 @@ internal static class AssemblyReferenceNormalizer
             while (original is SubstitutedFieldSymbol substituted)
                 original = substituted.OriginalField;
             var field = module.ImportReference(((PEFieldSymbol)original).GetFieldInfo());
+            field.FieldType = NormalizeImportedSignature(module, field.FieldType, original.Type);
             field.DeclaringType = CreateTypeReference(module, pair.Value.ContainingType!, targetReferences);
             return field;
         }, StringComparer.Ordinal);
@@ -341,6 +366,8 @@ internal static class AssemblyReferenceNormalizer
         {
             case ArrayType array when type is ArrayTypeSymbol arraySymbol:
                 var element = NormalizeImportedSignature(module, array.ElementType, arraySymbol.ElementType);
+                if (array.IsVector && arraySymbol is { Rank: 1, IsSZArray: false })
+                    return NonVectorArray(element);
                 if (ReferenceEquals(element, array.ElementType))
                     return array;
                 var result = new ArrayType(element, array.Rank);
@@ -476,7 +503,10 @@ internal static class AssemblyReferenceNormalizer
                 : CreateTypeReference(module, pointer.PointedAtType, targetReferences, context));
 
         if (symbol is ArrayTypeSymbol array)
-            return new ArrayType(CreateTypeReference(module, array.ElementType, targetReferences, context), array.Rank);
+        {
+            var element = CreateTypeReference(module, array.ElementType, targetReferences, context);
+            return array is { Rank: 1, IsSZArray: false } ? NonVectorArray(element) : new ArrayType(element, array.Rank);
+        }
 
         if (symbol is ConstructedNamedTypeSymbol constructed &&
             constructed.ConstructedFrom is NamedTypeSymbol definition &&

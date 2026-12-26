@@ -4634,6 +4634,16 @@ Element substitution, including nullable element
 projection, preserves the original array shape. Native neoCLR vector metadata
 continues to describe vectors.
 
+On .NET 11, `PersistedAssemblyBuilder` can encode a rank-one non-vector
+as a vector. When loading an imported `T[*]` field on a closed owner, the CLI
+emitter uses a temporary field reference and restores the imported signature
+during PE normalization. Ordinary indexing uses the array runtime methods
+`Get`, `Set` and `Address`. Only outputs containing rank-one non-vector
+accessors require the additional pass to restore their declaring array type.
+The execution test uses a lower bound of 5. This covers direct field access,
+leaving inferred local signatures and arbitrary imported method signatures
+for separate validation.
+
 PE owns CLI vector collection interfaces and RuntimeIterationContract iterable/
 array-shape projection, including validation and rejection of invalid explicit
 shapes without host-interface fallback. Ordinary CLI array member lookup still

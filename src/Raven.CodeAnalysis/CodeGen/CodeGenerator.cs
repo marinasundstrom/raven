@@ -1762,6 +1762,8 @@ internal class CodeGenerator
         return resources;
     }
 
+    internal bool HasNonVectorArrayAccessors { get; set; }
+
     private void WriteFinalPe(
         Stream rawPeStream,
         Stream output,
@@ -1791,6 +1793,7 @@ internal class CodeGenerator
                 targetReferences: targetReferences,
                 metadataMethodProxies: _metadataMethodProxies,
                 metadataFieldProxies: _metadataFieldProxies,
+            restoreArrayAccessors: HasNonVectorArrayAccessors,
                 pdbInput: provisionalPdbStream,
                 pdbOutput: pdbOutputStream,
                 unitContract: Compilation.Options.RuntimeUnitContract);
@@ -1804,6 +1807,7 @@ internal class CodeGenerator
             targetReferences: targetReferences,
             metadataMethodProxies: _metadataMethodProxies,
             metadataFieldProxies: _metadataFieldProxies,
+            restoreArrayAccessors: HasNonVectorArrayAccessors,
             pdbInput: provisionalPdbStream,
             pdbOutput: pdbOutputStream,
             unitContract: Compilation.Options.RuntimeUnitContract,
@@ -1842,7 +1846,8 @@ internal class CodeGenerator
     internal bool TryGetMetadataFieldProxy(FieldSymbol field, [NotNullWhen(true)] out FieldInfo? proxy)
     {
         proxy = null;
-        if (!UsesTargetMetadata || field.ContainingType is null || !IsClosedMetadataType(field.ContainingType))
+        if ((!UsesTargetMetadata && field.Type is not ArrayTypeSymbol { Rank: 1, IsSZArray: false }) ||
+            field.ContainingType is null || !IsClosedMetadataType(field.ContainingType))
             return false;
         var original = field;
         while (original is SubstitutedFieldSymbol substituted)

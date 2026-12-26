@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve imported rank-one array fields through CLI emission (2026-12-27)
+
+A compiled consumer previously threw MissingFieldException because the .NET
+11 persisted writer changed int[*] to int[]. Both normalizers restore the
+field and array accessor signatures. The shared execution regression writes
+and reads index 5 on an array with lower bound 5 and verifies the backing
+storage. Other signature contexts remain separate validation work.
+
+The C# host and the hybrid host with nine IL-verified Raven components,
+including AssemblyReferenceNormalizer, matched all 283 focused and 7,580
+shared tests by name on .NET 11. Native neoCLR was not run.
+
 ## Check runtime nulls in exact reference patterns (2026-12-27)
 
 The Raven metadata normalizer encountered a null DeclaringType on a

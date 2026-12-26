@@ -2335,7 +2335,7 @@ internal partial class ExpressionGenerator : Generator
 
         if (target is ArrayTypeSymbol arrayTypeSymbol)
         {
-            if (arrayTypeSymbol.Rank != 1)
+            if (!arrayTypeSymbol.IsSZArray)
                 throw new NotSupportedException("Collection expressions do not support multidimensional array emission.");
 
             if (!collectionExpression.Elements.OfType<BoundSpreadElement>().Any())
@@ -3511,7 +3511,7 @@ internal partial class ExpressionGenerator : Generator
             if (element is not BoundSpreadElement spread)
                 continue;
 
-            if (spread.Expression.Type is not ArrayTypeSymbol { Rank: 1 } sourceArrayType)
+            if (spread.Expression.Type is not ArrayTypeSymbol { IsSZArray: true } sourceArrayType)
                 return false;
 
             if (!SymbolEqualityComparer.Default.Equals(sourceArrayType.ElementType, targetElementType))
@@ -4121,7 +4121,7 @@ internal partial class ExpressionGenerator : Generator
                 method.TypeParameters.Length == 1 && method.Parameters.Length == 0 &&
                 method.TypeParameters[0].ConstraintKind == TypeParameterConstraintKind.None &&
                 method.TypeParameters[0].ConstraintTypes.IsEmpty &&
-                method.ReturnType is ArrayTypeSymbol { Rank: 1 } array &&
+                method.ReturnType is ArrayTypeSymbol { IsSZArray: true } array &&
                 SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[0]));
         if (factory is not null)
         {
@@ -4256,7 +4256,7 @@ internal partial class ExpressionGenerator : Generator
     {
         var arrayType = boundArrayAccessExpression.Receiver.Type as ArrayTypeSymbol;
 
-        if (arrayType is { Rank: > 1 })
+        if (arrayType is { IsSZArray: false })
         {
             EmitMultidimensionalArrayAccess(boundArrayAccessExpression, arrayType);
             return;
@@ -4287,7 +4287,7 @@ internal partial class ExpressionGenerator : Generator
         if (arrayAccess.Receiver.Type is not ArrayTypeSymbol arrayType)
             throw new NotSupportedException("Cannot take the address of a non-array element access.");
 
-        if (arrayType.Rank > 1)
+        if (!arrayType.IsSZArray)
         {
             EmitMultidimensionalArrayElementAddress(arrayAccess, arrayType);
             return;
@@ -4405,6 +4405,9 @@ internal partial class ExpressionGenerator : Generator
 
     private MethodInfo ResolveMultidimensionalArrayMethod(ArrayTypeSymbol arrayType, string name, bool includeValue)
     {
+        if (arrayType.Rank == 1)
+            MethodGenerator.TypeGenerator.CodeGen.HasNonVectorArrayAccessors = true;
+
         var parameterCount = arrayType.Rank + (includeValue ? 1 : 0);
         var parameterTypes = new Type[parameterCount];
 
@@ -5011,7 +5014,7 @@ internal partial class ExpressionGenerator : Generator
                 if (array.Left.Receiver.Type is not ArrayTypeSymbol arrayType)
                     throw new InvalidOperationException("Array assignment requires an array receiver.");
 
-                if (arrayType.Rank > 1)
+                if (!arrayType.IsSZArray)
                 {
                     EmitMultidimensionalArrayAssignment(array, arrayType);
                     break;
@@ -7778,7 +7781,7 @@ internal partial class ExpressionGenerator : Generator
     {
         paramsType = paramsType.GetNonNullableType();
 
-        if (paramsType is ArrayTypeSymbol { Rank: 1 } arrayType)
+        if (paramsType is ArrayTypeSymbol { IsSZArray: true } arrayType)
         {
             elementType = arrayType.ElementType;
             return true;

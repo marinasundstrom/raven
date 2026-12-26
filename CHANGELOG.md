@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET reads and writes through imported `T[*]` fields with nonzero
+  lower bounds. The emitted field reference now retains its array shape.
+
 - Fixed typed reference patterns on .NET accepting null when the input and
   pattern had the same non-nullable static type.
 
