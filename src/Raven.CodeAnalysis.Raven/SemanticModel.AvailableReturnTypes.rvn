@@ -1,0 +1,148 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func IsUsefulAvailableExpressionType(type: TypeSymbol?) -> bool =>
+        type is TypeSymbol { TypeKind: not TypeKind.Error } && !ContainsTypeParameter(type)
+
+    private static func GetInvocationReturnType(method: MethodSymbol) -> TypeSymbol? =>
+        if method.MethodKind == MethodKind.Constructor then method.ContainingType else NullableMetadataFacts.GetReturnType(method)
+
+    private static func GetAvailablePipeInvocationReturnType(method: MethodSymbol, receiverType: TypeSymbol) -> TypeSymbol? {
+        let returnType = NullableMetadataFacts.GetReturnType(method)
+        if returnType.ContainsErrorType() {
+            return returnType
+        }
+
+        let parameters = method.Parameters
+        if parameters.Length > 0 &&
+            TryInferExtensionReceiverSubstitutions(parameters[0].Type, receiverType, out let substitutions) {
+            return SubstituteTypeParameters(returnType, substitutions)
+        }
+
+        return returnType
+    }
+
+    private func TryGetBestAvailableInvocationReturnType(invocation: InvocationExpressionSyntax,
+        invocationCandidates: ImmutableArray<MethodSymbol>, [NotNullWhen(true)] out returnType: TypeSymbol?) -> bool {
+        returnType = null
+        if invocationCandidates.IsDefaultOrEmpty {
+            return false
+        }
+
+        let argumentTypes: TypeSymbol?[] = GetAvailableArgumentTypes(invocation) else {
+            return false
+        }
+        var ambiguous = false
+        var bestScore = int.MinValue
+        for candidate in invocationCandidates {
+            if !TryScoreAvailableInvocationCandidate(candidate, invocation, argumentTypes, out let score) {
+                continue
+            }
+
+            let candidateReturnType = GetInvocationReturnType(candidate)
+            if !IsUsefulAvailableExpressionType(candidateReturnType) {
+                // An unresolved overload can still be the best match.
+                returnType = null
+                return false
+            }
+
+            if score > bestScore {
+                returnType = candidateReturnType
+                bestScore = score
+                ambiguous = false
+                continue
+            }
+
+            if score == bestScore && !HaveEquivalentAvailableTypeShape(returnType, candidateReturnType) {
+                ambiguous = true
+            }
+        }
+
+        if ambiguous {
+            returnType = null
+        }
+        return returnType is not null
+    }
+
+    private static func TryGetCommonAvailableInvocationReturnType(invocationCandidates: ImmutableArray<MethodSymbol>,
+        out returnType: TypeSymbol?) -> bool {
+        returnType = null
+        for candidate in invocationCandidates {
+            let candidateReturnType = GetInvocationReturnType(candidate)
+            if !IsUsefulAvailableExpressionType(candidateReturnType) {
+                returnType = null
+                return false
+            }
+
+            if returnType is null {
+                returnType = candidateReturnType
+                continue
+            }
+
+            if !HaveEquivalentAvailableTypeShape(returnType, candidateReturnType) {
+                returnType = null
+                return false
+            }
+        }
+
+        return returnType is not null
+    }
+
+    private static func HaveEquivalentAvailableTypeShape(left: TypeSymbol?, right: TypeSymbol?) -> bool {
+        let first: TypeSymbol = left else {
+            return right is null
+        }
+        let second: TypeSymbol = right else {
+            return false
+        }
+
+        if SymbolEqualityComparer.Default.Equals(first, second) {
+            return true
+        }
+        if first.SpecialType != SpecialType.None || second.SpecialType != SpecialType.None {
+            return first.SpecialType == second.SpecialType
+        }
+
+        if first is NamedTypeSymbol leftNamed && second is NamedTypeSymbol rightNamed {
+            if !string.Equals(leftNamed.MetadataName, rightNamed.MetadataName, StringComparison.Ordinal) ||
+                leftNamed.Arity != rightNamed.Arity ||
+                !SymbolEqualityComparer.Default.Equals(leftNamed.ContainingNamespace, rightNamed.ContainingNamespace) ||
+                !SymbolEqualityComparer.Default.Equals(leftNamed.ContainingType, rightNamed.ContainingType) ||
+                leftNamed.TypeArguments.Length != rightNamed.TypeArguments.Length {
+                return false
+            }
+
+            var index = 0
+            while index < leftNamed.TypeArguments.Length {
+                if !HaveEquivalentAvailableTypeShape(leftNamed.TypeArguments[index], rightNamed.TypeArguments[index]) {
+                    return false
+                }
+                index++
+            }
+
+            return true
+        }
+
+        return string.Equals(first.ToDisplayString(), second.ToDisplayString(), StringComparison.Ordinal)
+    }
+
+    private static func ContainsTypeParameter(type: TypeSymbol?) -> bool {
+        type match {
+            TypeParameterSymbol => return true
+            NullableTypeSymbol nullable => return ContainsTypeParameter(nullable.UnderlyingType)
+            ArrayTypeSymbol array => return ContainsTypeParameter(array.ElementType)
+            NamedTypeSymbol named => {
+                let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+                return !arguments.IsDefaultOrEmpty && arguments.Any(ContainsTypeParameter)
+            }
+            _ => return false
+        }
+    }
+}

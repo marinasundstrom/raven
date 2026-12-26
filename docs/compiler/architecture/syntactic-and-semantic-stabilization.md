@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Return types before full overload resolution
+
+When overloads tie, the semantic model can still report a return type if
+the best candidates agree. Comparing only the metadata name and type
+arguments incorrectly treated `Left.Item` and `Right.Item` as equivalent.
+Both implementations now compare the containing namespace and enclosing
+type as well. If the best candidates disagree, the query leaves the type
+unresolved.
+
+A tie between weaker candidates no longer ends scoring early. A later
+exact match can determine the result without a fallback query. This
+affects available type information only. Full overload resolution is
+unchanged. The `AvailableReturnType` cases in `CallbackOverloadInferenceTests`
+cover distinct namespaces and both declaration orders for an exact match.
+
 ## Propagation queries on user-defined unions
 
 The semantic model can inspect a union before binding its enclosing body.

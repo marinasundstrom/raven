@@ -5,6 +5,51 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class CallbackOverloadInferenceTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AvailableReturnType_PrefersExactMatchOverLowerScoringTie(bool exactFirst)
+    {
+        const string exact = "static func Pick(x: int) -> bool => true";
+        var tree = SyntaxTree.ParseText($$"""
+            static class Runner {
+                {{(exactFirst ? exact : "")}}
+                static func Pick(x: long) -> string => "long"
+                static func Pick(x: double) -> int => 0
+                {{(exactFirst ? "" : exact)}}
+            }
+            func Main() -> unit { let result = Runner.Pick(1) }
+            """);
+        var compilation = Compilation.Create("AvailableOverloads", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableTypeInfo(call, out var info));
+        Assert.Equal(SpecialType.System_Boolean, info.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_Boolean, model.GetTypeInfo(call).Type?.SpecialType);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void AvailableReturnType_DoesNotMergeUnrelatedTypesWithTheSameName()
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Left { class Item {} }
+            namespace Right { class Item {} }
+            static class Runner {
+                static func Pick(x: int, y: long) -> Left.Item => Left.Item()
+                static func Pick(x: long, y: int) -> Right.Item => Right.Item()
+            }
+            func Main() -> unit { let result = Runner.Pick(1, 1) }
+            """);
+        var compilation = Compilation.Create("DistinctOverloads", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Last();
+        Assert.True(model.TryGetAvailableInvocationCandidates(call, out var candidates));
+        Assert.Equal(2, candidates.Length);
+        Assert.False(model.TryGetAvailableTypeInfo(call, out _));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

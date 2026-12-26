@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation scoring and available return types (2026-12-26)
+
+Both sources share argument collection between candidate selection and
+return type inference, and use parameter queries without copying the
+parameter list. Scoring now considers stronger candidates after a tie.
+An ambiguous invocation returning unrelated types with the same name
+in different namespaces no longer yields a false common type.
+
+On .NET 11 the C# and hybrid runs matched by name across 537 focused
+cases and 7,499 parity cases. The Raven assembly passed IL verification.
+The C# host still supplies noncontextual argument and receiver queries,
+pipe candidate selection and generic substitution. Native neoCLR was
+not exercised.
+
 ## Port source member signature lookup across syntax trees (2026-12-26)
 
 Both sources locate matching declarations before preparing the owning
