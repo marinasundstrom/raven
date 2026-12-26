@@ -228,6 +228,13 @@ internal abstract class Generator
         return semanticModel;
     }
 
+    protected void EmitUnexpectedNeverReturn()
+    {
+        ILGenerator.Emit(OpCodes.Ldstr, "A computation declared to never return completed normally.");
+        ILGenerator.Emit(OpCodes.Newobj, typeof(InvalidOperationException).GetConstructor([typeof(string)])!);
+        ILGenerator.Emit(OpCodes.Throw);
+    }
+
     protected internal void EmitConversion(TypeSymbol from, TypeSymbol to, Conversion conversion, bool isChecked = false)
     {
         // Imported signatures can retain System.Nullable<T> rather than Raven's
@@ -237,6 +244,12 @@ internal abstract class Generator
 
         if (conversion.IsIdentity && !RequiresNullableProjectionConversion(from, to))
             return;
+
+        if (from.IsNever())
+        {
+            EmitUnexpectedNeverReturn();
+            return;
+        }
 
         if (to is RefTypeSymbol && from is AddressTypeSymbol)
             return;

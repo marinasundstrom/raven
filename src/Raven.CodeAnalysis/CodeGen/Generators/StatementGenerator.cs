@@ -209,6 +209,14 @@ internal class StatementGenerator : Generator
         var expressionEmitInfo = EmitInfo.None;
         IILocal? resultTemp = null;
 
+        if (returnType.IsNever())
+        {
+            if (expression is not null)
+                new ExpressionGenerator(this, expression).Emit2();
+            EmitUnexpectedNeverReturn();
+            return;
+        }
+
         var isVoidLikeReturn = returnType.SpecialType == SpecialType.System_Void ||
             (returnType.SpecialType == SpecialType.System_Unit && !MethodBodyGenerator.RequiresUnitReturnValue);
         var hasExceptionExit = TryGetExceptionExitLabel(out _);

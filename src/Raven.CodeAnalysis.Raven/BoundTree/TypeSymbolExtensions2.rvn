@@ -5,6 +5,16 @@ import Raven.CodeAnalysis.Symbols.*
 
 public static class TypeSymbolExtensions2 {
     [Extension]
+    internal static func IsNever(type: TypeSymbol?) -> bool {
+        if type is NamedTypeSymbol { Name: "Never", Arity: 0, ContainingType: null } marker {
+            let owner = marker.ContainingAssembly?.Name
+            let ns = marker.ContainingNamespace?.ToMetadataName()
+            return owner == "System.Runtime" && ns == "System" || owner == "Raven.Core" && ns == "Raven"
+        }
+        return false
+    }
+
+    [Extension]
     static func GetElementType(type: TypeSymbol?) -> TypeSymbol? => type match {
         ArrayTypeSymbol array => array.ElementType
         PointerTypeSymbol pointer => pointer.PointedAtType

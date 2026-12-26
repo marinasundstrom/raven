@@ -15,6 +15,23 @@ shapes a consistent source-language meaning. Nullable reference and value types,
 for example, are both written and analyzed as `T?` even though .NET represents
 them differently in metadata.
 
+## Never
+
+In type position, `!` denotes a computation with no possible value. A function
+declared `-> !` must never complete normally. A call to it can occupy an
+expression position that expects another type. For example, an integer-returning
+function can use `return Stop()` on a terminal path. In `Result<int, !>` the
+function can return a successful integer, and the error case has no possible
+payload. Prefix negation and postfix unwrap retain their expression meanings.
+
+On neoCLR the canonical type is `System.Never`. On .NET a direct method return
+emits CLR `void` with `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute`
+on the method. Raven recognizes this annotation on imported void methods.
+A .NET generic signature carries the sealed marker `Raven.Never` from Raven.Core.
+Use the matching core library when compiling these signatures.
+
+See the [executable example](../../../samples/types/never.rav).
+
 ## Type annotations
 
 Use type annotations where inference is insufficient or where a particular

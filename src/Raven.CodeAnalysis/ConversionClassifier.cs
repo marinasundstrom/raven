@@ -36,6 +36,11 @@ internal static class ConversionClassifier
         source = NullableConversion.NormalizeForClassification(source);
         destination = NullableConversion.NormalizeForClassification(destination);
 
+        if (source.IsNever())
+            return new Conversion(isImplicit: true, isIdentity: SymbolEqualityComparer.Default.Equals(source, destination));
+        if (destination.IsNever())
+            return Conversion.None;
+
         if (source.SpecialType is SpecialType.System_Unit &&
             destination.SpecialType is SpecialType.System_Void ||
             source.SpecialType is SpecialType.System_Void &&

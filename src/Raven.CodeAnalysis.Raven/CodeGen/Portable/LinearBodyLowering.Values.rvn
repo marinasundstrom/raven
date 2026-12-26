@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import System.Linq.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -127,8 +128,15 @@ internal partial struct LinearBodyLowering {
                 return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary)
             BoundParenthesizedExpression parenthesized =>
                 return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary)
-            BoundConversionExpression conversion =>
+            BoundConversionExpression conversion => {
+                if conversion.Expression.Type is {} source && source.IsNever() &&
+                    source.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is {} absurd {
+                    if !LowerValue(conversion.Expression) { return false }
+                    instructions.Add(LinearInstruction(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(conversion.Type!)))
+                    return true
+                }
                 return operands.Convert(ref self, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary)
+            }
             BoundBinaryExpression binary =>
                 return operators.Binary(ref self, binary, Syntax(expression), atStatementBoundary)
             BoundFunctionExpression function => return calls.Function(ref self, function, Syntax(expression))

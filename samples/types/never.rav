@@ -1,0 +1,21 @@
+import System.*
+import System.Result.*
+
+class Gate {
+    static func Stop() -> ! {
+        throw InvalidOperationException("Gate is closed")
+    }
+
+    static func Read(ready: bool) -> int {
+        if ready { return 42 }
+        return Stop()
+    }
+
+    static func ReadKnown() -> Result<int, !> => Ok(Read(true))
+}
+
+func Main() {
+    if Gate.ReadKnown() is Ok(let value) {
+        Console.WriteLine(value)
+    }
+}

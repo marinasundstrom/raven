@@ -32,6 +32,7 @@ internal static class TypeSyntaxLookup
             SyntaxKind.ObjectKeyword => SpecialType.System_Object,
             SyntaxKind.NIntKeyword => SpecialType.System_IntPtr,
             SyntaxKind.NUIntKeyword => SpecialType.System_UIntPtr,
+            SyntaxKind.ExclamationToken => SpecialType.Never,
             SyntaxKind.UnitKeyword => SpecialType.System_Unit,
             _ => SpecialType.None
         };

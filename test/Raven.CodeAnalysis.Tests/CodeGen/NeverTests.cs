@@ -1,0 +1,75 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+using Raven.CodeAnalysis.Syntax;
+
+namespace Raven.CodeAnalysis.Tests;
+
+[Trait("Target", "DotNet")]
+public class NeverTests
+{
+    [Fact]
+    public void DirectReturnIsAnnotatedVoidAndNestedReturnRetainsMarker()
+    {
+        const string code = """
+            import System.*
+            class Gate {
+                public static func Stop() -> ! { throw InvalidOperationException("closed") }
+                public static func Marker() -> System.Collections.Generic.List<!> => []
+                public static func Read(ready: bool) -> int {
+                    if ready { return 42 }
+                    return Stop()
+                }
+            }
+            """;
+        var references = TestMetadataReferences.DefaultWithRavenCore;
+        var compilation = Compilation.Create("never-api", [SyntaxTree.ParseText(code)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var pe = new MemoryStream();
+        var result = compilation.Emit(pe);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(pe, references);
+        var gate = loaded.Assembly.GetType("Gate")!;
+        var stop = gate.GetMethod("Stop")!;
+        Assert.Equal(typeof(void), stop.ReturnType);
+        Assert.Contains(stop.CustomAttributes, a => a.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
+        var marker = Assert.Single(gate.GetMethod("Marker")!.ReturnType.GetGenericArguments());
+        Assert.Equal("Raven.Never", marker.FullName);
+        Assert.Equal("Raven.Core", marker.Assembly.GetName().Name);
+        var read = gate.GetMethod("Read")!;
+        Assert.Equal(42, read.Invoke(null, [true]));
+        Assert.IsType<InvalidOperationException>(Assert.Throws<TargetInvocationException>(() => read.Invoke(null, [false])).InnerException);
+    }
+
+    [Fact]
+    public void ImportedDoesNotReturnVoidIsUsableInAValuePosition()
+    {
+        const string source = """
+            import System.*
+            class Gate {
+                static func Read() -> int => Environment.FailFast("closed")
+            }
+            """;
+        var compilation = Compilation.Create("never-import", [SyntaxTree.ParseText(source)], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var pe = new MemoryStream();
+        var result = compilation.Emit(pe);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+    }
+
+    [Theory]
+    [InlineData("{ }")]
+    [InlineData("{ return }")]
+    [InlineData("=> 1")]
+    [InlineData("=> null")]
+    [InlineData("=> default")]
+    public void ReturningNormallyIsRejected(string body)
+    {
+        var tree = SyntaxTree.ParseText("class Gate { static func Stop() -> ! " + body + " }");
+        var compilation = Compilation.Create("never-invalid", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id is "RAV1503" or "RAV0175");
+    }
+}

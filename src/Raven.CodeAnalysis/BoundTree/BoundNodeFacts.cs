@@ -71,6 +71,7 @@ internal static class BoundNodeFacts
     }
 
     internal static bool IsTerminalRuntimeFault(MethodSymbol method) =>
+        method.ReturnType.IsNever() ||
         method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } ||
         Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method);
 

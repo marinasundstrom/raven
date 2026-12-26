@@ -37,6 +37,11 @@ internal static class ConversionClassifier {
         let source = NullableConversion.NormalizeForClassification(input)
         let destination = NullableConversion.NormalizeForClassification(target)
 
+        if source.IsNever() {
+            return Conversion(isImplicit: true, isIdentity: SymbolEqualityComparer.Default.Equals(source, destination))
+        }
+        if destination.IsNever() { return Conversion.None }
+
         if source.SpecialType == SpecialType.System_Unit && destination.SpecialType == SpecialType.System_Void ||
             source.SpecialType == SpecialType.System_Void && destination.SpecialType == SpecialType.System_Unit {
             return Conversion(isImplicit: true, isIdentity: true)
