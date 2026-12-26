@@ -25586,6 +25586,9 @@ path for both integers and strings.
 
 Against this rebuilt image, the unchanged Never sample printed `42` on the
 interpreter and JIT. A grapheme-range consumer also checked bounded, open-start
-and open-end slicing of `"a😀z"` on both engines. An independent record-copy
-fixture preserved the case and payload on the interpreter. JIT execution of
-that fixture still encounters the reference-constructor base-initializer check.
+and open-end slicing of `"a😀z"` on both engines. The neoCLR integration run at
+`679b34afc` subsequently verified record copying on both engines against the
+bootstrap-built core. Both fixtures printed `17`. The identity check confirmed
+a distinct clone with the same case and payload. The JIT now permits staging
+a non-receiver constructor argument in a local before the base call while
+still rejecting staging the receiver.
