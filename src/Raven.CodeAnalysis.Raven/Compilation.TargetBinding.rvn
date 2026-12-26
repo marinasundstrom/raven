@@ -1,5 +1,92 @@
 namespace Raven.CodeAnalysis
 
-public open partial class Compilation {
+import System.Threading.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation : BinderRuntime {
+    val BinderRuntime.SymbolLookup: CompilationSymbolLookup => SymbolLookup
+
+    val BinderRuntime.NamespaceLookup: NamespaceLookupServices => self
+
+    func BinderRuntime.EnsureSourceExtensionScopeDeclared(scope: NamespaceSymbol) => EnsureSourceExtensionScopeDeclared(scope)
+
+    func BinderRuntime.IsPreviousSubmissionAssembly(assembly: AssemblySymbol?) -> bool =>
+        IsPreviousSubmissionAssembly(assembly)
+
+    func BinderRuntime.IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool =>
+        AccessibilityUtilities.IsAccessible(symbol, within, filePath)
+
+    internal func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? =>
+        _target.RuntimeContract.PatternCollection(input, keyed)
+
+    internal func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
+        _target.RuntimeContract.ResolveMapLiteral(target)
+
+    private field _lockMethods: LockMethods?
+
+    internal func GetLockMethods() -> LockMethods? {
+        if let cached: LockMethods = Volatile.Read(ref _lockMethods) {
+            return cached
+        }
+
+        // Only cache successful resolution, scoped to this compilation.
+        let methods: LockMethods = _target.RuntimeContract.ResolveLockMethods(self) else {
+            return null
+        }
+        return Interlocked.CompareExchange(ref _lockMethods, methods, null) ?? methods
+    }
+
+    internal val DefaultItemCollectionTypes: (Exposed: string, Implementation: string) =>
+        _target.RuntimeContract.DefaultItemCollectionTypes
+
+    internal val DefaultKeyedCollectionTypes: (Exposed: string, Implementation: string) =>
+        _target.RuntimeContract.DefaultKeyedCollectionTypes
+
+    internal val SupportsCovariantMethodReturns: bool => _target.RuntimeContract.SupportsCovariantMethodReturns(self)
+
+    internal val SupportsFunctionTypeMethods: bool => _target.RuntimeContract.SupportsFunctionTypeMethods
+
     internal val SupportsFunctionReturnTypeProjection: bool => _target.RuntimeContract.SupportsFunctionReturnTypeProjection
+
+    internal val SupportsIntersectionTypes: bool => _target.RuntimeContract.SupportsIntersectionTypes
+
+    val TypeSyntaxLookupServices.SupportsCharKeyword: bool => _target.RuntimeContract.SupportsCharKeyword
+
+    val TypeBindingRuntime.HasNativeSelfContract: bool => HasNativeSelfContract
+
+    func TypeBindingRuntime.ResolveRuntimeSelfType() -> NamedTypeSymbol? => ResolveRuntimeSelfType()
+
+    val TypeBindingRuntime.SupportsFunctionReturnTypeProjection: bool => SupportsFunctionReturnTypeProjection
+
+    val TypeBindingRuntime.SupportsIntersectionTypes: bool => SupportsIntersectionTypes
+
+    val TypeBindingRuntime.UsesStructuralCompositions: bool => UsesStructuralCompositions
+
+    func TypeBindingRuntime.CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol =>
+        CreateTupleTypeSymbol(elements)
+
+    func TypeBindingRuntime.CreateCarrierUnion(types: TypeSymbol[]) -> TypeSymbol? {
+        let definition: NamedTypeSymbol = GetTypeByMetadataName("System.Union`${types.Length}") else {
+            return null
+        }
+        return if definition.TypeParameters.Length == types.Length then definition.Construct(types) else null
+    }
+
+    val TypeBindingServices.AllowNullableValueTypes: bool => Options.AllowNullableValueTypes
+
+    func TypeBindingServices.NormalizeResolvedTypeForTarget(type: TypeSymbol, definition: NamedTypeSymbol?)
+        -> (Type: TypeSymbol, Definition: NamedTypeSymbol?) =>
+        _target.RuntimeContract.NormalizeResolvedType(self, type, definition)
+
+    internal func GetNullableValueMemberLookupType(type: TypeSymbol, memberName: string) -> NamedTypeSymbol? =>
+        _target.RuntimeContract.GetNullableValueMemberLookupType(self, type, memberName)
+
+    func ElementTypeServices.CreatePointerTypeForTarget(elementType: TypeSymbol) -> TypeSymbol =>
+        CreatePointerTypeForTarget(elementType)
+
+    internal func CreatePointerTypeForTarget(elementType: TypeSymbol) -> TypeSymbol =>
+        CreatePointerTypeSymbol(_target.RuntimeContract.GetPointerElementType(self, elementType))
+
+    internal func GetSourceMemberLookupType(type: NamedTypeSymbol) -> NamedTypeSymbol? =>
+        _target.RuntimeContract.GetSourceMemberLookupType(self, type)
 }

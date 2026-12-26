@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : UseLoweringServices {
+    val UseDisposalServices.DisposalContract: RuntimeDisposalContract? => Options.RuntimeDisposalContract
+
+    func UseDisposalServices.GetDisposalType(metadataName: string, assemblyName: string?) -> NamedTypeSymbol? {
+        let provider: string = assemblyName else {
+            return GetTypeByMetadataName(metadataName)
+        }
+
+        let assembly = Assembly
+        return if assembly.Name == provider {
+            assembly.GetTypeByMetadataName(metadataName)
+        } else {
+            GetTypeByMetadataName(metadataName, provider)
+        }
+    }
+}

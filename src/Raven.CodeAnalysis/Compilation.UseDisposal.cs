@@ -5,9 +5,13 @@ public partial class Compilation : UseLoweringServices
     RuntimeDisposalContract? UseDisposalServices.DisposalContract => Options.RuntimeDisposalContract;
 
     NamedTypeSymbol? UseDisposalServices.GetDisposalType(string metadataName, string? assemblyName)
-        => assemblyName is null
-            ? GetTypeByMetadataName(metadataName)
-            : Assembly.Name == assemblyName
-                ? Assembly.GetTypeByMetadataName(metadataName)
-                : GetTypeByMetadataName(metadataName, assemblyName);
+    {
+        if (assemblyName is null)
+            return GetTypeByMetadataName(metadataName);
+
+        var assembly = Assembly;
+        return assembly.Name == assemblyName
+            ? assembly.GetTypeByMetadataName(metadataName)
+            : GetTypeByMetadataName(metadataName, assemblyName);
+    }
 }

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port binder runtime, indexed lookup and target adapters (2026-12-26)
+
+Connected the Raven compilation to binder and namespace lookup services,
+type construction policy, operator and method constraints, covariance,
+range slices, sequence definitions and disposal lookup. Both sources reuse
+the source assembly when checking the configured disposal provider.
+Indexed type requests declare shells only. Extension requests complete
+signatures in the candidate files. Raven binds nullable outputs explicitly
+and asserts tree ownership for declarations from the source index
+(`SyntaxTree!`, RAV0403).
+
+The .NET 11 bootstrap and IL-verified hybrid passed the same 358 binding
+and runtime cases, 155 lookup cases, 51 target and emission cases, 169
+additional type and operator cases and 7,499 parity cases by name.
+The hybrid routed the compilation adapters to Raven and retained the C#
+host, target objects and backend. Coverage includes neoCLR policy on .NET.
+Standalone compilation and execution on native neoCLR remain unverified.
+
 ## Initialize compilation targets and port runtime and emission services (2026-12-26)
 
 The Raven constructor now creates its target after storing references and

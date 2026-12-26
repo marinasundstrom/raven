@@ -7803,6 +7803,19 @@ execution on both runtimes. Both compiler sources provide the
 compilation adapter. The bootstrap host still supplies the concrete C# generator.
 
 
+## Binder access to compilation and runtime services
+
+The C# and Raven compilation adapters implement `BinderRuntime`. Lookup uses
+the compilation's source index. A type request declares the matching type
+shell without completing unrelated method signatures. Extension lookup needs
+signatures and limits declaration work to trees with candidates in the
+requested namespace.
+
+The selected runtime contract supplies collection defaults, lock methods,
+type capabilities, nullable member lookup, pointer element mapping and range
+slice members. Each compilation caches successful lock resolution only. A
+failed lookup can be retried after more declarations become available.
+
 ## Runtime-contract semantic services during compiler porting
 
 Both compilation constructors initialize `CompilationTarget` after storing
