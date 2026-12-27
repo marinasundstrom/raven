@@ -4,7 +4,6 @@ import System.*
 import System.IO.*
 import System.Reflection.*
 import System.Reflection.Emit.*
-import System.Runtime.CompilerServices.*
 import System.Threading.Tasks.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
@@ -64,11 +63,8 @@ internal readonly struct EntryPointEmission(private val il: IILBuilder, private 
             return null
         }
 
-        let helperType = "System.Runtime.CompilerServices.AsyncHelpers"
-        let runtime = typeof(AsyncTaskMethodBuilder).Assembly.GetType(helperType, throwOnError: false)
-            ?? Type.GetType(helperType + ", System.Private.CoreLib", throwOnError: false)
         let parameter = if returnsInt then typeof(Task<int>) else typeof(Task)
-        return runtime?.GetMethod("HandleAsyncEntryPoint", 0, BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding,
+        return AwaitEmission.RuntimeHelpersType?.GetMethod("HandleAsyncEntryPoint", 0, BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding,
             null, [parameter], null)
     }
 

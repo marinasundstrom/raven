@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Targets.*
+
+internal static class AwaitEmission {
+    private const HelperName: string = "System.Runtime.CompilerServices.AsyncHelpers"
+
+    internal static readonly field RuntimeHelpersType: Type? =
+        typeof(AsyncTaskMethodBuilder).Assembly.GetType(HelperName, throwOnError: false)
+        ?? Type.GetType(HelperName + ", System.Private.CoreLib", throwOnError: false)
+
+    // Keep only open runtime methods here. Closed methods may reference a generated type.
+    private static readonly field Helpers: Dictionary<string, MethodInfo> = FindHelpers()
+
+    private static func FindHelpers() -> Dictionary<string, MethodInfo> {
+        let helpers = Dictionary<string, MethodInfo>(StringComparer.Ordinal)
+        let runtime: Type = RuntimeHelpersType else {
+            return helpers
+        }
+
+        for method in runtime.GetMethods(BindingFlags.Public | BindingFlags.Static) {
+            if method.Name != "Await" {
+                continue
+            }
+            let parameters = method.GetParameters()
+            if parameters.Length != 1 {
+                continue
+            }
+
+            var parameter = parameters[0].ParameterType
+            if method.IsGenericMethodDefinition {
+                if !parameter.IsGenericType || method.GetGenericArguments().Length != 1 {
+                    continue
+                }
+                parameter = parameter.GetGenericTypeDefinition()
+            }
+
+            if let name: string = parameter.FullName {
+                helpers.TryAdd(name, method)
+            }
+        }
+        return helpers
+    }
+
+    internal static func Emit(host: ExpressionGenerator, node: BoundAwaitExpression, preserveResult: bool) {
+        // The target contract has already checked AsyncHelpers in the reference assemblies.
+        if !host.Compilation.IsRuntimeAsyncEnabled ||
+            DotNetRuntimeAsync.DirectAwaitParameter(node.Expression.Type) is not string name ||
+            !Helpers.TryGetValue(name, out let definition) {
+            EmitPattern(host, node)
+            return
+        }
+
+        // Nullable<T> is part of the task payload and must survive generic construction.
+        let helper = if definition.IsGenericMethodDefinition {
+            definition.MakeGenericMethod(host.ResolveClrType(node.ResultType))
+        } else {
+            definition
+        }
+
+        host.EmitExpression(node.Expression)
+        host.ILGenerator.Emit(OpCodes.Call, helper)
+        if helper.ReturnType != typeof(System.Void) {
+            if !preserveResult {
+                host.ILGenerator.Emit(OpCodes.Pop)
+            }
+        } else if preserveResult && (node.ResultType.SpecialType == SpecialType.System_Unit ||
+            node.GetResultMethod.ReturnType.SpecialType == SpecialType.System_Unit) {
+            host.EmitUnitValue()
+        }
+    }
+
+    private static func EmitPattern(host: ExpressionGenerator, node: BoundAwaitExpression) {
+        let il = host.ILGenerator
+        let getAwaiter = node.GetAwaiterMethod
+        let byAddress = !getAwaiter.IsStatic && node.Expression.Type is { IsValueType: true }
+        host.EmitExpression(node.Expression, emitAddress: byAddress)
+        il.Emit(if getAwaiter.IsStatic || byAddress then OpCodes.Call else OpCodes.Callvirt, host.GetMethodInfo(getAwaiter))
+
+        let getResult = node.GetResultMethod
+        if !getResult.IsStatic && node.AwaiterType.IsValueType {
+            let awaiter = il.DeclareLocal(host.ResolveClrType(node.AwaiterType))
+            il.Emit(OpCodes.Stloc, awaiter)
+            il.Emit(OpCodes.Ldloca, awaiter)
+        }
+        il.Emit(if getResult.IsStatic || node.AwaiterType.IsValueType then OpCodes.Call else OpCodes.Callvirt, host.GetMethodInfo(getResult))
+    }
+}

@@ -6721,6 +6721,18 @@ public API or CLI bridge representation. Focused modern .NET tests cover
 awaitless and suspended Task/ValueTask results, arrow bodies and negative
 non-unit returns; native runtime execution is separately qualified.
 
+For .NET 11 runtime async, direct awaits of `Task<T>`, `ValueTask<T>` and
+their configured forms use the full CLR payload type when constructing
+the generic await helper. In particular, awaiting `Task<int?>` must select
+the helper for `Nullable<int>`. Stripping the wrapper can corrupt the result
+or fail when the runtime examines the awaitable.
+
+The compilation's target capability check gates helper selection. The CLI
+emitter indexes host helper definitions once and constructs generic methods
+for the current emission. Only definitions are cached so generated types
+are not retained. The entry-point emitter shares the host helper type.
+Native neoCLR has a separate suspension protocol.
+
 For .NET 11 runtime-async emission, a generic task's unit result is a stored
 payload, not CLI void. Explicit and implicit returns leave the unit value on the
 stack; exception-region exits preserve it in a return local. Ordinary unit

@@ -96,7 +96,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Call, GetNullableValueGetter(receiverClrType));
     }
 
-    private EmitInfo EmitExpression(BoundExpression expression, bool emitAddress = false)
+    internal EmitInfo EmitExpression(BoundExpression expression, bool emitAddress = false)
     {
         return EmitExpression(expression, emitAddress ? EmitContext.Address : EmitContext.Value);
     }
@@ -345,7 +345,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundAwaitExpression awaitExpression:
-                EmitAwaitExpression(awaitExpression);
+                AwaitEmission.Emit(this, awaitExpression, _preserveResult);
                 break;
 
             case BoundReturnExpression returnExpression:
@@ -377,123 +377,6 @@ internal partial class ExpressionGenerator : Generator
         {
             _preserveResult = saved;
         }
-    }
-
-    private void EmitAwaitExpression(BoundAwaitExpression awaitExpression)
-    {
-        if (Compilation.IsRuntimeAsyncEnabled && TryEmitRuntimeAsyncAwait(awaitExpression, out var runtimeAsyncProducesValue))
-        {
-            if (!_preserveResult && runtimeAsyncProducesValue)
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-            }
-            else if (_preserveResult &&
-                !runtimeAsyncProducesValue &&
-                (awaitExpression.ResultType.SpecialType == SpecialType.System_Unit ||
-                 awaitExpression.Type.SpecialType == SpecialType.System_Unit ||
-                 awaitExpression.GetResultMethod.ReturnType.SpecialType == SpecialType.System_Unit))
-            {
-                EmitUnitValue();
-            }
-
-            return;
-        }
-
-        // Runtime-async mode keeps awaits in method bodies instead of rewriting to
-        // synthesized state-machine types. Emit the await pattern directly:
-        // expression.GetAwaiter().GetResult()
-        EmitExpression(awaitExpression.Expression);
-
-        var getAwaiterMethod = awaitExpression.GetAwaiterMethod;
-        var getAwaiterInfo = GetMethodInfo(getAwaiterMethod);
-
-        if (getAwaiterMethod.IsStatic)
-        {
-            ILGenerator.Emit(OpCodes.Call, getAwaiterInfo);
-        }
-        else
-        {
-            var getAwaiterCall = awaitExpression.Expression.Type.IsValueType ? OpCodes.Call : OpCodes.Callvirt;
-            ILGenerator.Emit(getAwaiterCall, getAwaiterInfo);
-        }
-
-        var awaiterClrType = ResolveClrType(awaitExpression.AwaiterType);
-        var awaiterLocal = ILGenerator.DeclareLocal(awaiterClrType);
-        ILGenerator.Emit(OpCodes.Stloc, awaiterLocal);
-
-        var getResultMethod = awaitExpression.GetResultMethod;
-        var getResultInfo = GetMethodInfo(getResultMethod);
-
-        if (getResultMethod.IsStatic)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, awaiterLocal);
-            ILGenerator.Emit(OpCodes.Call, getResultInfo);
-            return;
-        }
-
-        if (awaitExpression.AwaiterType.IsValueType)
-        {
-            ILGenerator.Emit(OpCodes.Ldloca, awaiterLocal);
-            ILGenerator.Emit(OpCodes.Call, getResultInfo);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, awaiterLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, getResultInfo);
-    }
-
-    private bool TryEmitRuntimeAsyncAwait(BoundAwaitExpression awaitExpression, out bool producesValue)
-    {
-        producesValue = false;
-
-        if (Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers") is not NamedTypeSymbol
-            {
-                TypeKind: not TypeKind.Error
-            })
-        {
-            return false;
-        }
-
-        var asyncHelpersType = typeof(AsyncTaskMethodBuilder).Assembly.GetType("System.Runtime.CompilerServices.AsyncHelpers", throwOnError: false)
-            ?? Type.GetType("System.Runtime.CompilerServices.AsyncHelpers, System.Private.CoreLib", throwOnError: false);
-        if (asyncHelpersType is null)
-            return false;
-
-        var awaitedTypeSymbol = awaitExpression.Expression.Type;
-        var helper = ResolveRuntimeAsyncAwaitHelper(asyncHelpersType, awaitedTypeSymbol, awaitExpression.ResultType);
-        if (helper is null)
-            return false;
-
-        EmitExpression(awaitExpression.Expression);
-        ILGenerator.Emit(OpCodes.Call, helper);
-        producesValue = helper.ReturnType != typeof(void);
-        return true;
-    }
-
-    private MethodInfo? ResolveRuntimeAsyncAwaitHelper(
-        Type asyncHelpersType,
-        TypeSymbol? awaitedTypeSymbol,
-        TypeSymbol resultType)
-    {
-        var name = Targets.DotNetRuntimeAsync.DirectAwaitParameter(awaitedTypeSymbol);
-        if (name is null)
-            return null;
-
-        var generic = name.EndsWith("`1", StringComparison.Ordinal);
-        foreach (var method in asyncHelpersType.GetMethods(BindingFlags.Public | BindingFlags.Static))
-        {
-            if (method.Name != "Await" || method.IsGenericMethodDefinition != generic ||
-                method.GetParameters() is not [{ ParameterType: var parameter }])
-                continue;
-
-            if (generic && parameter.IsGenericType)
-                parameter = parameter.GetGenericTypeDefinition();
-
-            if (parameter.FullName == name)
-                return generic ? method.MakeGenericMethod(ResolveClrType(resultType.GetNonNullableType())) : method;
-        }
-
-        return null;
     }
 
     private EmitInfo TryEmitAddress(BoundExpression expression)
@@ -6818,7 +6701,7 @@ internal partial class ExpressionGenerator : Generator
         new ExpressionGenerator(this, expr, preserveResult: true).Emit2();
     }
 
-    private void EmitUnitValue()
+    internal void EmitUnitValue()
     {
         var unitType = MethodGenerator.TypeGenerator.CodeGen.UnitType
             ?? throw new InvalidOperationException("Unit type was not emitted.");

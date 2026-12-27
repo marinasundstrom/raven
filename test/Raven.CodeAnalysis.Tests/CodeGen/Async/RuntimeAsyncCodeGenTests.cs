@@ -16,6 +16,38 @@ public sealed class RuntimeAsyncCodeGenTests
 
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData(false, "task")]
+    [InlineData(true, "task")]
+    [InlineData(false, "task.ConfigureAwait(false)")]
+    [InlineData(true, "task.ConfigureAwait(false)")]
+    [InlineData(false, "valueTask")]
+    [InlineData(true, "valueTask")]
+    [InlineData(false, "valueTask.ConfigureAwait(false)")]
+    [InlineData(true, "valueTask.ConfigureAwait(false)")]
+    public async Task DotNet_AwaitPreservesNullablePayload(bool useRuntimeAsync, string operand)
+    {
+        var code = $$"""
+            import System.Threading.Tasks.*
+
+            class Program {
+                static async func Read(task: Task<int?>, valueTask: ValueTask<int?>) -> Task<int> {
+                    let result = await {{operand}}
+                    return result ?? -1
+                }
+            }
+            """;
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var read = loaded.Assembly.GetType("Program")!.GetMethod("Read")!;
+        foreach (var value in new int?[] { null, 42 })
+        {
+            var task = Task.FromResult(value);
+            var result = Assert.IsAssignableFrom<Task<int>>(read.Invoke(null, [task, new ValueTask<int?>(task)]));
+            Assert.Equal(value ?? -1, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task DotNet_AsyncAddressesUseParameterAndLocalStorageAfterSuspension(bool useRuntimeAsync)

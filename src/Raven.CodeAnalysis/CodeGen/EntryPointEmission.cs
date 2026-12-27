@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Symbols;
@@ -67,11 +66,8 @@ internal readonly struct EntryPointEmission(IILBuilder il, IRuntimeSymbolResolve
             !EntryPointSignature.IsRuntimeAsyncEntryPointReturnType(returnType, compilation, out var returnsInt))
             return null;
 
-        const string helperType = "System.Runtime.CompilerServices.AsyncHelpers";
-        var runtime = typeof(AsyncTaskMethodBuilder).Assembly.GetType(helperType, throwOnError: false)
-            ?? Type.GetType(helperType + ", System.Private.CoreLib", throwOnError: false);
         var parameter = returnsInt ? typeof(Task<int>) : typeof(Task);
-        return runtime?.GetMethod("HandleAsyncEntryPoint", 0, BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding,
+        return AwaitEmission.RuntimeHelpersType?.GetMethod("HandleAsyncEntryPoint", 0, BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding,
             null, [parameter], null);
     }
 

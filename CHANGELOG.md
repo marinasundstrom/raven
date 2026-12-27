@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET 11 runtime async returning incorrect values or throwing when
+  awaiting `Task<int?>`, `ValueTask<int?>` and their configured forms.
+  Await helpers now preserve nullable value types.
+
 - 2026-12-27: the neoCLR target carries an interface’s `where Self: struct` requirement across assembly boundaries and applies its value-type guarantee to constrained generic callers. Native generic callers can also use an imported closed bound such as `ValueContract<int>`. An unsupported receiver clause or target is diagnosed.
 
 - Fixed match expressions treating `typeof`, `sizeof`, `nameof`, and `default`

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET await emission and preserve nullable payloads (2026-12-27)
+
+`AwaitEmission` handles direct runtime awaits and the awaiter pattern.
+Both implementations index the host's helper definitions once and share
+the helper type with entry-point emission. The fallback takes the address
+of a value-type receiver and only stores an awaiter when it needs an
+instance address.
+
+Before the fix, all four runtime-async cases for nullable Task and ValueTask
+payloads failed, including both configured forms. The state-machine controls
+passed. Removing nullable unwrapping from generic helper construction restored
+both null and present results. Native neoCLR's `NativeRuntimeAsyncLowerer`
+already constructs its wait method with `node.ResultType`.
+
+The .NET 11 reference, hybrid and hybrid recompilation matched 187 focused
+and adjacent tests and 7,647 compiler parity cases by name. Both Raven
+images passed IL verification and expression dispatch called the Raven
+await emitter. Native neoCLR was inspected but not executed.
+
 ## Port .NET type and name queries (2026-12-27)
 
 `TypeQueryEmission` emits `typeof`, `sizeof` and `nameof`. Both implementations
