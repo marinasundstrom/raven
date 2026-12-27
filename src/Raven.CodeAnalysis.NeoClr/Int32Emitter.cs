@@ -51,11 +51,11 @@ internal static class Int32Emitter
         // Collect all declarations before emitting any body, so calls do not depend on file order.
         foreach (var tree in compilation.SyntaxTrees)
         {
-            var model = compilation.GetSemanticModel(tree);
             var root = (CompilationUnitSyntax)tree.GetRoot();
             diagnosticSyntax = root;
-            foreach (var member in Flatten(root.Members))
+            foreach (var member in Flatten(NamespaceMembers(root)))
             {
+                var model = compilation.GetSemanticModel(member.SyntaxTree!);
                 diagnosticSyntax = member;
                 if (member is GlobalStatementSyntax { Statement: FunctionStatementSyntax declaration })
                 {
@@ -1672,13 +1672,16 @@ internal static class Int32Emitter
             return true;
         }
 
-        static IEnumerable<MemberDeclarationSyntax> Flatten(IEnumerable<MemberDeclarationSyntax> members)
+        IEnumerable<MemberDeclarationSyntax> NamespaceMembers(SyntaxNode scope) =>
+            compilation.GetEffectiveNamespaceMembers(scope).OfType<MemberDeclarationSyntax>();
+
+        IEnumerable<MemberDeclarationSyntax> Flatten(IEnumerable<MemberDeclarationSyntax> members)
         {
             foreach (var member in members)
             {
                 if (member is BaseNamespaceDeclarationSyntax ns)
                 {
-                    foreach (var child in Flatten(ns.Members)) yield return child;
+                    foreach (var child in Flatten(NamespaceMembers(ns))) yield return child;
                 }
                 else
                 {
