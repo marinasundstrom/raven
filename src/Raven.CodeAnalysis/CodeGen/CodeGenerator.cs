@@ -170,7 +170,6 @@ internal class CodeGenerator
     public Type? NullableContextAttributeType => _runtimeAttributes.NullableContextAttributeType;
     public Type? TupleElementNamesAttributeType => _runtimeAttributes.TupleElementNamesAttributeType;
     public Type? DiscriminatedUnionAttributeType => _runtimeAttributes.DiscriminatedUnionAttributeType;
-    public Type? UnionInterfaceType { get; private set; }
     public Type? RavenUnionCaseAttributeType => _runtimeAttributes.RavenUnionCaseAttributeType;
     public Type? RavenUnionCompanionAttributeType => _runtimeAttributes.RavenUnionCompanionAttributeType;
     public Type? RavenOptionNoneDefaultValueAttributeType => _runtimeAttributes.RavenOptionNoneDefaultValueAttributeType;
@@ -180,6 +179,7 @@ internal class CodeGenerator
     public Type? TopLevelAttributeType => _runtimeAttributes.TopLevelAttributeType;
 
     private readonly RuntimeAttributeEmission _runtimeAttributes;
+    private Type? _unionInterfaceType;
 
     internal void ApplyCustomAttributes(ImmutableArray<AttributeData> attributes, Action<CustomAttributeBuilder> apply)
         => CustomAttributeEmission.Apply(this, attributes, apply);
@@ -227,55 +227,7 @@ internal class CodeGenerator
         => _runtimeAttributes.CreatePatternParameterAttribute(parameter);
 
     internal Type GetUnionInterfaceType()
-    {
-        EnsureUnionInterfaceType();
-        return UnionInterfaceType!;
-    }
-
-    void EnsureUnionInterfaceType()
-    {
-        if (UnionInterfaceType is not null)
-            return;
-
-        if (_runtimeAttributes.TargetRuntimeTypeExists(Compilation.RuntimeUnionInterfaceTypeName))
-        {
-            TryBindRuntimeCoreTypes();
-            if (UnionInterfaceType is not null)
-                return;
-        }
-
-        if (!_compilation.Options.EmbedCoreTypes)
-        {
-            throw new InvalidOperationException($"Type '{Compilation.RuntimeUnionInterfaceTypeName}' not found in runtime assemblies.");
-        }
-
-        var objectType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Object), this);
-
-        var interfaceBuilder = ModuleBuilder.DefineType(
-            Compilation.RuntimeUnionInterfaceTypeName,
-            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
-
-        var valueProperty = interfaceBuilder.DefineProperty(
-            "Value",
-            PropertyAttributes.None,
-            objectType,
-            null);
-
-        var getter = interfaceBuilder.DefineMethod(
-            "get_Value",
-            MethodAttributes.Public |
-            MethodAttributes.Abstract |
-            MethodAttributes.Virtual |
-            MethodAttributes.HideBySig |
-            MethodAttributes.SpecialName |
-            MethodAttributes.NewSlot,
-            objectType,
-            Type.EmptyTypes);
-
-        valueProperty.SetGetMethod(getter);
-
-        UnionInterfaceType = interfaceBuilder.CreateType();
-    }
+        => _unionInterfaceType ??= EmbeddedCoreTypes.ResolveUnionInterface(this);
 
     public CodeGenerator(Compilation compilation, EmitOptions? emitOptions = null)
     {
@@ -317,11 +269,13 @@ internal class CodeGenerator
             ModuleBuilder = DefineDynamicModuleWithSymbols(AssemblyBuilder, _compilation.AssemblyName);
 
             if (!_compilation.Options.EmbedCoreTypes)
-                TryBindRuntimeCoreTypes();
+            {
+                _runtimeAttributes.BindRuntimeTypes();
+                _runtimeAttributes.BindUnionAttribute();
+            }
 
             _runtimeAttributes.PrepareExtensionMarker();
-            if (UnitType is null || _compilation.Options.EmbedCoreTypes)
-                CreateUnitStruct();
+            UnitType ??= EmbeddedCoreTypes.ResolveUnit(this);
 
             DefineTypeBuilders();
             PrintDebug("Type builders defined.");
@@ -899,21 +853,6 @@ internal class CodeGenerator
         }
     }
 
-    private void TryBindRuntimeCoreTypes()
-    {
-        _runtimeAttributes.BindRuntimeTypes();
-        UnitType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Unit");
-
-        _runtimeAttributes.BindUnionAttribute();
-
-        if (UnionInterfaceType is null &&
-            Compilation.GetTypeByMetadataName(Compilation.RuntimeUnionInterfaceTypeName) is PENamedTypeSymbol unionInterfaceSymbol)
-        {
-            UnionInterfaceType = unionInterfaceSymbol.GetTypeInfo().AsType();
-        }
-
-    }
-
     internal CustomAttributeBuilder? CreateExtensionMarkerNameAttribute(string markerName)
         => _runtimeAttributes.ExtensionMarker(markerName);
 
@@ -934,63 +873,6 @@ internal class CodeGenerator
 
     internal void ApplyParamsAttribute(ParameterSymbol parameter, Action<CustomAttributeBuilder> apply)
         => _runtimeAttributes.ApplyParams(parameter, apply);
-
-    private void CreateUnitStruct()
-    {
-        if (UnitType is not null)
-            return;
-
-        var unitBuilder = ModuleBuilder.DefineType(
-            "System.Unit",
-            TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
-            TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.ValueType"), this));
-
-        var valueField = unitBuilder.DefineField(
-            "Value",
-            unitBuilder,
-            FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly);
-
-        var equalsMethod = unitBuilder.DefineMethod(
-            "Equals",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Final,
-            TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Boolean"), this),
-            new[] { unitBuilder });
-        var ilEquals = equalsMethod.GetILGenerator();
-        ilEquals.Emit(OpCodes.Ldc_I4_1);
-        ilEquals.Emit(OpCodes.Ret);
-
-        var equalsObjMethod = unitBuilder.DefineMethod(
-            "Equals",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Final,
-            TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Boolean"), this),
-            new[] { TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Object"), this) });
-        var ilEqualsObj = equalsObjMethod.GetILGenerator();
-        ilEqualsObj.Emit(OpCodes.Ldarg_1);
-        ilEqualsObj.Emit(OpCodes.Isinst, unitBuilder);
-        ilEqualsObj.Emit(OpCodes.Ldnull);
-        ilEqualsObj.Emit(OpCodes.Cgt_Un);
-        ilEqualsObj.Emit(OpCodes.Ret);
-
-        var getHashCodeMethod = unitBuilder.DefineMethod(
-            "GetHashCode",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual,
-            TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Int32"), this),
-            Type.EmptyTypes);
-        var ilHash = getHashCodeMethod.GetILGenerator();
-        ilHash.Emit(OpCodes.Ldc_I4_0);
-        ilHash.Emit(OpCodes.Ret);
-
-        var toStringMethod = unitBuilder.DefineMethod(
-            "ToString",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual,
-            TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.String"), this),
-            Type.EmptyTypes);
-        var ilToString = toStringMethod.GetILGenerator();
-        ilToString.Emit(OpCodes.Ldstr, "()");
-        ilToString.Emit(OpCodes.Ret);
-
-        UnitType = unitBuilder.CreateType();
-    }
 
     private void DefineTypeBuilders()
     {

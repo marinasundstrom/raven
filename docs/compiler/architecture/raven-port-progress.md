@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET embedded core types (2026-12-27)
+
+EmbeddedCoreTypes resolves or defines System.Unit and the target's union
+interface. CodeGenerator caches the interface on first use instead of
+looking it up during every emission. Both unit equality overloads reuse
+the same Boolean type. A shared runtime test checks the static readonly
+field, typed and boxed equality, unrelated objects, hash and display.
+
+The .NET 11 C# build, hybrid and rebuilt hybrid matched 413 focused and
+7,648 parity cases by name and count. The first C# run stopped one test
+during host assembly discovery with BadImageFormatException. A full
+rerun used the same compiler binary. The host lookup fix is tracked
+separately. Both Raven assemblies passed IL verification and forwarded
+the core type helper and five attribute types. Tests used .NET 10 and 11
+reference sets and exercised neoCLR unit contracts on the .NET host.
+They did not run native neoCLR.
+
 ## Port .NET signature and hierarchy attributes (2026-12-27)
 
 RuntimeAttributeEmission now handles nullable flags and contexts, tuple

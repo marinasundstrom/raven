@@ -182,7 +182,7 @@ internal sealed partial class RuntimeAttributeEmission
         _discriminatedUnionCtor = embedded.Constructor;
     }
 
-    internal bool TargetRuntimeTypeExists(string metadataName)
+    private bool TargetRuntimeTypeExists(string metadataName)
         => Compilation.GetTypeByMetadataName(metadataName) is NamedTypeSymbol { TypeKind: not TypeKind.Error };
 
     private Type? ResolveTargetAttribute(string metadataName)

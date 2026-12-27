@@ -8629,6 +8629,19 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET embedded core types
+
+The .NET emitter resolves the configured union interface on first use and
+keeps it for the emission. A referenced interface takes precedence over
+embedding. When embedding is enabled and no reference supplies the interface,
+the output defines it with a read-only object-valued `Value` property.
+
+The embedded `System.Unit` is an empty value type with a static readonly
+`Value` field. All instances compare equal and format as `()`. The emitter
+can use a runtime-provided unit when embedding is disabled. A configured
+unit contract still controls the final storage representation. These
+Reflection.Emit choices do not change native neoCLR type definitions.
+
 ## .NET runtime attribute lifetime
 
 Each CodeGenerator owns one RuntimeAttributeEmission instance. It reuses

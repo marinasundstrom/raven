@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class EmbeddedCoreTypes {
+    private static func RuntimeType(generator: CodeGenerator, type: SpecialType) -> Type =>
+        TypeSymbolExtensionsForCodeGen.GetClrType(generator.Compilation.GetSpecialType(type), generator)
+
+    internal static func ResolveUnionInterface(generator: CodeGenerator) -> Type {
+        let compilation = generator.Compilation
+        let name = compilation.RuntimeUnionInterfaceTypeName
+        if let symbol: PENamedTypeSymbol = compilation.GetTypeByMetadataName(name) {
+            return symbol.GetTypeInfo().AsType()
+        }
+
+        if !compilation.Options.EmbedCoreTypes {
+            throw InvalidOperationException("Type '${name}' not found in runtime assemblies.")
+        }
+
+        let objectType = RuntimeType(generator, SpecialType.System_Object)
+        let builder = generator.ModuleBuilder.DefineType(
+            name,
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract)
+        let value = builder.DefineProperty("Value", PropertyAttributes.None, objectType, null)
+        let getter = builder.DefineMethod(
+            "get_Value",
+            MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual |
+                MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.NewSlot,
+            objectType,
+            Type.EmptyTypes)
+        value.SetGetMethod(getter)
+        return builder.CreateType() ?? throw InvalidOperationException("Could not create the union interface.")
+    }
+
+    internal static func ResolveUnit(generator: CodeGenerator) -> Type {
+        let compilation = generator.Compilation
+        if !compilation.Options.EmbedCoreTypes {
+            if let runtimeUnit: Type = compilation.DotNetHostRuntime.ResolveRuntimeType("System.Unit") {
+                return runtimeUnit
+            }
+        }
+
+        let builder = generator.ModuleBuilder.DefineType(
+            "System.Unit",
+            TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+            RuntimeType(generator, SpecialType.System_ValueType))
+        builder.DefineField("Value", builder, FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly)
+
+        let methods = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual
+        let equals = methods | MethodAttributes.Final
+        let boolean = RuntimeType(generator, SpecialType.System_Boolean)
+        let typedEquals = builder.DefineMethod("Equals", equals, boolean, [builder]).GetILGenerator()
+        typedEquals.Emit(OpCodes.Ldc_I4_1)
+        typedEquals.Emit(OpCodes.Ret)
+
+        let objectEquals = builder.DefineMethod("Equals", equals, boolean, [RuntimeType(generator, SpecialType.System_Object)]).GetILGenerator()
+        objectEquals.Emit(OpCodes.Ldarg_1)
+        objectEquals.Emit(OpCodes.Isinst, builder)
+        objectEquals.Emit(OpCodes.Ldnull)
+        objectEquals.Emit(OpCodes.Cgt_Un)
+        objectEquals.Emit(OpCodes.Ret)
+
+        let hash = builder.DefineMethod("GetHashCode", methods, RuntimeType(generator, SpecialType.System_Int32), Type.EmptyTypes).GetILGenerator()
+        hash.Emit(OpCodes.Ldc_I4_0)
+        hash.Emit(OpCodes.Ret)
+
+        let text = builder.DefineMethod("ToString", methods, RuntimeType(generator, SpecialType.System_String), Type.EmptyTypes).GetILGenerator()
+        text.Emit(OpCodes.Ldstr, "()")
+        text.Emit(OpCodes.Ret)
+        return builder.CreateType() ?? throw InvalidOperationException("Could not create System.Unit.")
+    }
+}
