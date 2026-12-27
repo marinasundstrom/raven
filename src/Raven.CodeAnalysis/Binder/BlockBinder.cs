@@ -4301,6 +4301,13 @@ partial class BlockBinder : Binder
 
     private BoundExpression ConvertMethodGroupToDelegate(BoundMethodGroupExpression methodGroup, ITypeSymbol targetType, SyntaxNode? syntax)
     {
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
+            targetType is INamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } signature)
+        {
+            var function = ConvertMethodGroupToDelegate(methodGroup, signature, syntax);
+            return ApplyConversion(function, nominal, Compilation.ClassifyConversion(signature, nominal), syntax);
+        }
+
         if (targetType is not INamedTypeSymbol delegateType || delegateType.TypeKind != TypeKind.Delegate)
             return methodGroup;
 

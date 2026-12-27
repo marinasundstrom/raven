@@ -40,6 +40,7 @@ internal static class NeoClrCapabilities
             source.Compilation.Options.MetadataImportOptions?.UseSourceCore == true &&
             type.OriginalDefinition.ToFullyQualifiedMetadataName() is "System.Span`1" or "System.ReadOnlySpan`1",
         allowsValueCapture: type =>
+            Compilation.IsNominalCallable(type) ||
             type.OriginalDefinition is NativeNamedTypeSymbol { IsRuntimeCancellationToken: true } ||
             type.OriginalDefinition is NativeNamedTypeSymbol { MemoryView: MemoryViewKind.Memory or MemoryViewKind.ReadOnlyMemory } ||
             type.ContainingAssembly is Raven.CodeAnalysis.Symbols.SourceAssemblySymbol source &&

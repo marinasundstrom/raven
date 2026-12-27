@@ -23739,3 +23739,5 @@ constructed nominal identity. The source lowering uses one function-valued
 field and a forwarding Invoke method. The native image carries the distinction
 between a callable declaration and an ordinary value type with the same fields.
 The .NET target reports RAV0480 for this declaration.
+
+Native nominal callable parameters accept a method group by binding its method and receiver against the declared function signature and then applying the nominal conversion. Async middleware can capture that bound value across suspension. This uses the native runtime contract.
