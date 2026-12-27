@@ -93,6 +93,48 @@ public sealed class ConditionalAccessBindingTests
             Assert.Same(readError, result.ResultTryGetValueForErrorCaseMethod);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MixedErrorsSelectSharedOrNestedResult(bool hasCommonError)
+    {
+        var common = hasCommonError ? Named("A", "Diagnostic") : null;
+        var host = new Services { CommonError = common };
+        var input = Named("A", "Input");
+        Set(input, "get_IsNullable", false);
+        var left = Named("A", "Left");
+        var right = Named("A", "Right");
+        var carrier = Make<UnionSymbol>(SymbolKind.Type, "Result", TypeKind.Class);
+        Set(carrier, "get_Arity", 2);
+        Set(carrier, "get_IsUnion", true);
+        Set(carrier, "get_IsNullable", false);
+        Set(carrier, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(input, left));
+        Members(carrier, Extractor(Variant("Ok")), Extractor(Variant("Error")));
+        var output = host.Output;
+        var member = Named("A", "Result");
+        Set(member, "get_OriginalDefinition", carrier);
+        Set(member, "get_Arity", 2);
+        Set(member, "get_TypeArguments", ImmutableArray.Create(output, right));
+        host.Output = member;
+        var mapped = Named("A", "Result");
+        Members(mapped, Extractor(Variant("Ok")), Extractor(Variant("Error")));
+        Set(carrier, "Construct", (Func<object?[]?, object?>)(args =>
+        {
+            var types = Assert.IsType<TypeSymbol[]>(Assert.Single(args!));
+            Assert.Same(hasCommonError ? output : member, types[0]);
+            Assert.Same(common ?? left, types[1]);
+            return mapped;
+        }));
+
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundCarrierConditionalAccessExpression>(
+            ConditionalAccessBinding.Bind(host, diagnostics, Syntax(), new BoundTypeExpression(carrier)));
+
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(mapped, result.Type);
+        Assert.Same(member, result.WhenPresent.Type);
+    }
+
     [Fact]
     public void ReferenceReceiverUsesPlaceholderAndKeepsAlreadyNullableResult()
     {
@@ -155,6 +197,8 @@ public sealed class ConditionalAccessBindingTests
         public BoundExpression? Receiver { get; private set; }
         public TypeSymbol ErrorType => throw new InvalidOperationException();
         public TypeSymbol UnitType => throw new InvalidOperationException();
+        public NamedTypeSymbol? CommonError { get; init; }
+        public NamedTypeSymbol? CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right) => CommonError;
         public NamedTypeSymbol? EnclosingCarrier => throw new InvalidOperationException();
         public PropagationInfo? Resolve(NamedTypeSymbol carrier) => null;
         public Conversion Classify(TypeSymbol source, TypeSymbol target) => throw new InvalidOperationException();

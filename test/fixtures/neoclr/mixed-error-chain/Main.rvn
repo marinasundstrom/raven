@@ -73,7 +73,7 @@ func Forward(app: Registration, route: bool) -> Result<Registration, WebApplicat
     return Ok(value)
 }
 
-func Main() -> Result<(), Error> {
+func Main(args: string[]) -> Result<(), Error> {
     let app = Registration()
     let Failure(first) = Forward(app, true) else { Panic("Expected route") }
     let Failure(second) = Forward(app, false) else { Panic("Expected name") }
@@ -100,6 +100,9 @@ func Main() -> Result<(), Error> {
     if !Object.ReferenceEquals(startupError, app.NameFailure) { Panic("Lost error at program boundary") }
     let report = startupError.WithContext("Configuring endpoint")
     if !Object.ReferenceEquals(report.Cause, startupError) { Panic("Unexpected diagnostic cause") }
+    if args.Length > 0 {
+        return Failure(report)
+    }
     Console.WriteLine("Passed mixed-error fluent chaining")
     return Ok(())
 }

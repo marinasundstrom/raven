@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port mixed-error Result member lowering (2026-12-27)
+
+Reconciled main's native Result composition and entry diagnostics with the
+published port. The C# and Raven binders choose the payload and residual
+before constructing a result. The new shared test reproduced construction
+of the wrong intermediate type on the prior seed. It also checks the nested
+fallback when the service supplies no common error. Both conditional access
+test doubles now implement the service added during integration.
+
+The lowerer checks a native capability and delegates to a readonly helper
+that reuses propagation locals and conversions. Both the receiver and the
+member are saved once on their respective paths. The .NET path retains
+ordinary conditional access.
+
+The hybrid forwards the complete Lowerer visitor, mixed-error rewrite,
+conditional access and chain binders and their service interfaces. A
+forwarding entry for the nested Case record is needed when reusing the C#
+test assembly. The outer compilation, target service and other lowering
+helpers remain C#. Both changed Raven context files were checked for syntax.
+The initial and recompiled Raven assemblies passed IL verification with
+twelve RAV0403 warnings, including two assertions on bound Result case types.
+
+The .NET 11 C# host, hybrid and rebuilt hybrid matched all 534 focused
+and 7,652 freshly built parity tests by name and count. The three compilers
+also built the mixed-error fixture. The neoCLR interpreter and JIT passed
+the normal run and the failing entry-point check for each build. The JIT
+reported DAM2004 about reflection in dynamically dispatched methods.
+
 ## Port .NET body preparation before type creation (2026-12-27)
 
 `BodyLoweringPreparation` replaces four descendant traversals for executable

@@ -94,22 +94,28 @@ internal static class ConditionalAccessBinding {
         let access = branch.Type ?? services.ErrorType
         let member = operation is MemberBindingExpressionSyntax or InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax }
         let plain = access.UnwrapLiteralType() ?? access
-        let output = if member then plain else plain.GetNonNullableType()
+        var output = if member then plain else plain.GetNonNullableType()
         var error: TypeSymbol? = if kind == BoundCarrierKind.Result then arguments[1] else null
-        let compose = member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
-            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) &&
-            (error is null || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], error))
-        var result: TypeSymbol = if compose { output } else if let residual: TypeSymbol = error {
+        var compose = false
+        if member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
+            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) {
+            if let previous: TypeSymbol = error {
+                let returnedArguments = returned.TypeArguments
+                compose = SymbolEqualityComparer.Default.Equals(returnedArguments[1], previous)
+                if !compose {
+                    if let common: NamedTypeSymbol = services.CommonResultError(carrier, previous, returnedArguments[1]) {
+                        output = returnedArguments[0]
+                        error = common
+                    }
+                }
+            } else {
+                compose = true
+            }
+        }
+        let result = if compose { output } else if let residual: TypeSymbol = error {
             carrier.Construct(output, residual)
         } else {
             carrier.Construct(output)
-        }
-        if !compose && member && error is TypeSymbol previous && output is NamedTypeSymbol nested &&
-            SymbolEqualityComparer.Default.Equals(nested.OriginalDefinition, carrier.OriginalDefinition) {
-            if services.CommonResultError(carrier, previous, nested.TypeArguments[1]) is NamedTypeSymbol common {
-                result = carrier.Construct(nested.TypeArguments[0], common)
-                error = common
-            }
         }
         ValidateReturn(services, diagnostics, syntax, kind, result, error)
         let mapped: NamedTypeSymbol = result else {

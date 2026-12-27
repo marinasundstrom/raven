@@ -90,17 +90,20 @@ internal static class ConditionalAccessBinding
         if (!member)
             output = output.GetNonNullableType();
         var error = kind == BoundCarrierKind.Result ? arguments[1] : null;
-        var compose = member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
-            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) &&
-            (error is null || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], error));
-        var result = compose ? output : error is null ? carrier.Construct(output) : carrier.Construct(output, error);
-        if (!compose && member && error is not null && output is NamedTypeSymbol nested &&
-            SymbolEqualityComparer.Default.Equals(nested.OriginalDefinition, carrier.OriginalDefinition) &&
-            services.CommonResultError(carrier, error, nested.TypeArguments[1]) is { } common)
+        var compose = false;
+        if (member && output is NamedTypeSymbol returned && Kind(returned) == kind &&
+            SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier))
         {
-            result = carrier.Construct(nested.TypeArguments[0], common);
-            error = common;
+            var returnedArguments = returned.TypeArguments;
+            compose = error is null || SymbolEqualityComparer.Default.Equals(returnedArguments[1], error);
+            if (!compose && error is not null &&
+                services.CommonResultError(carrier, error, returnedArguments[1]) is { } common)
+            {
+                output = returnedArguments[0];
+                error = common;
+            }
         }
+        var result = compose ? output : error is null ? carrier.Construct(output) : carrier.Construct(output, error);
         ValidateReturn(services, diagnostics, syntax, kind, result, error);
         if (result is not NamedTypeSymbol mapped)
             return new BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, result);

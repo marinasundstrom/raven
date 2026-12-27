@@ -9,6 +9,8 @@ internal interface LoweringContext : UseLoweringServices {
 
     val HasPropagationContract: bool { get; }
 
+    val SupportsMixedResultAccess: bool { get; }
+
     val LoweringTrace: ILoweringTraceSink? { get; }
 
     func GetLockMethods() -> LockMethods?

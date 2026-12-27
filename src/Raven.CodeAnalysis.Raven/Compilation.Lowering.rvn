@@ -11,6 +11,8 @@ public open partial class Compilation : LoweringContext {
 
     val LoweringContext.HasPropagationContract: bool => Options.RuntimePropagationContract is not null
 
+    val LoweringContext.SupportsMixedResultAccess: bool => Options.MetadataImportOptions?.UseNativeMetadata == true
+
     func LoweringContext.GetLockMethods() -> LockMethods? => GetLockMethods()
 
     val LoweringContext.MatchFailureType: NamedTypeSymbol? => GetTypeByMetadataName("System.InvalidOperationException")

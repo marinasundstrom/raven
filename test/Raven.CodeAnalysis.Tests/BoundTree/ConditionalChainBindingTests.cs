@@ -144,6 +144,7 @@ public sealed class ConditionalChainBindingTests
         public BoundExpression? MemberResult { get; set; }
         public TypeSymbol ErrorType { get; } = Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
         public TypeSymbol UnitType { get; } = Named("A", "Unit");
+        public NamedTypeSymbol? CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right) => null;
         public NamedTypeSymbol? EnclosingCarrier => throw new InvalidOperationException();
         public PropagationInfo? Resolve(NamedTypeSymbol carrier) => null;
         public Conversion Classify(TypeSymbol source, TypeSymbol target) => throw new InvalidOperationException();

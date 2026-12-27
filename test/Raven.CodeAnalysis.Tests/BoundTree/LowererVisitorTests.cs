@@ -11,6 +11,7 @@ internal sealed class LowererTestContext : LoweringContext
     public BinaryOperatorServices Operators { get; } = new PortableLoopLoweringContractTests.Services();
     public bool HasIterationContract => false;
     public bool HasPropagationContract => false;
+    public bool SupportsMixedResultAccess => false;
     public ILoweringTraceSink? LoweringTrace => null;
     public RuntimeDisposalContract? DisposalContract { get; init; }
     public NamedTypeSymbol UnitTypeSymbol => GetSpecialType(SpecialType.System_Unit);

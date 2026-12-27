@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis
+
+internal partial class Lowerer {
+    override func VisitCarrierConditionalAccessExpression(node: BoundCarrierConditionalAccessExpression) -> BoundNode? {
+        if node.CarrierKind == BoundCarrierKind.Result && _context.SupportsMixedResultAccess {
+            if let rewritten: BoundExpression = MixedResultAccessLowering.Rewrite(node, self) {
+                return VisitExpression(rewritten)
+            }
+        }
+        return base.VisitCarrierConditionalAccessExpression(node)
+    }
+}

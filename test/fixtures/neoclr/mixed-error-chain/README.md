@@ -16,10 +16,13 @@ A name failure retains the original error instance. A caller at the common
 boundary can read `Message` through the interface. Recovering a particular
 union case requires identifying the concrete error type first.
 
-The fixture also runs `func Main() -> Result<(), Error>`. A standalone `?`
+The fixture also runs `func Main(args: string[]) -> Result<(), Error>`. A standalone `?`
 widens a setup failure at that boundary. The checks exercise the same widening
 on a failing startup call, attach diagnostic context with `WithContext`, and
-verify that the reported cause is the original error instance.
+verify that the reported cause is the original error instance. The verifier
+then passes a guest argument to return that failure from Main. Both engines
+must exit with status 1 and write the endpoint context followed by the
+original cause to standard error.
 
 The binder considers interfaces in the `System.Error` hierarchy and chooses a
 shared interface only if it specializes every other shared error interface.

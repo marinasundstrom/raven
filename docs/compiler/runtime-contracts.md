@@ -178,6 +178,20 @@
 
 # Runtime Contracts
 
+## Mixed-error Result member chains (neoCLR only)
+
+The binder checks the carrier definition and arity before comparing error
+types. For distinct errors it asks the target for a common error interface
+before constructing the result. A unique shared interface lets the binder
+use the member's output directly. Otherwise the member result stays nested.
+Same-error composition and .NET behavior are unchanged.
+
+`LoweringContext.SupportsMixedResultAccess` enables the rewrite for native
+metadata. `MixedResultAccessLowering` stores the receiver and evaluates the
+member only on success. Each failure converts its original payload to the
+shared interface through the ordinary propagation conversion service.
+See the [native fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
+
 ## Discarded conditional calls (.NET)
 
 When a conditional access chain is a statement, the .NET emitter discards
