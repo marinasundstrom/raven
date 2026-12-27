@@ -39,7 +39,7 @@ internal class SequencePointSource {
         return syntax match {
             MethodDeclarationSyntax method => DeclarationEntry(method, method.Body, method.ExpressionBody)
             FunctionStatementSyntax function => DeclarationEntry(function, function.Body, function.ExpressionBody)
-            CompilationUnitSyntax root => (SyntaxNode?)MethodBodyGenerator.GetTopLevelStatements(root).FirstOrDefault() ?? root
+            CompilationUnitSyntax root => (SyntaxNode?)TopLevelEmission.Statements(root).FirstOrDefault() ?? root
             ArrowExpressionClauseSyntax arrow => arrow.Expression
             FunctionExpressionSyntax lambda => (SyntaxNode?)lambda.Body ?? (SyntaxNode?)lambda.ExpressionBody?.Expression ?? lambda
             BlockSyntax block when block.Statements.Count > 0 => block.Statements[0]

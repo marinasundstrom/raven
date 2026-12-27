@@ -3958,6 +3958,20 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `MethodBodyEmission` dispatches entry-point bridges and state
+machines before consulting synthesized bodies and source declarations.
+It initializes a constructor's receiver before local declaration can
+capture it. Expression-bodied accessors use statement emission for writes
+and expression emission for reads. The method host owns label completion.
+
+`TopLevelEmission` prefers the lowered compilation unit. Async fallback
+reuses the original block or builds one from executable statements and
+its resources before applying async lowering. The synchronous fallback
+allocates ordinary locals before resources and defines local functions
+after both. Top-level emission and debugger mapping use the same source
+order, including statements inside a file-scoped namespace and excluding
+local function declarations.
+
 On .NET, `SequencePointSource` maps bound statements to executable syntax.
 It searches for original mappings in the declaring model and then other
 source models before trying propagated mappings from lowering. This keeps

@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
@@ -156,292 +153,12 @@ internal class MethodBodyGenerator
 
         try
         {
-            EmitCore();
+            MethodBodyEmission.Emit(this, scope);
         }
         finally
         {
             if (ILGenerator is ILabelTrackingILBuilder tracking)
                 tracking.MarkAllLabels();
-        }
-    }
-
-    private void EmitCore()
-    {
-
-        if (MethodSymbol is SynthesizedMainMethodSymbol mainSymbol && mainSymbol.AsyncImplementation is { } asyncImplementation)
-        {
-            EntryPointEmission.Emit(this, asyncImplementation);
-            return;
-        }
-
-        if (MethodSymbol is SynthesizedEntryPointBridgeMethodSymbol bridgeMethod)
-        {
-            EntryPointEmission.Emit(this, bridgeMethod.AsyncImplementation);
-            return;
-        }
-
-        if (MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine)
-        {
-            StateMachineEmission.EmitAsync(this, asyncStateMachine);
-            return;
-        }
-
-        if (MethodSymbol.ContainingType is SynthesizedIteratorTypeSymbol iteratorType)
-        {
-            StateMachineEmission.EmitIterator(this, iteratorType);
-            return;
-        }
-
-        if (Compilation.TryGetSynthesizedMethodBody(MethodSymbol, BoundTreeView.Lowered, out var synthesizedBody) &&
-            synthesizedBody is not null)
-        {
-            if (MethodSymbol.MethodKind == MethodKind.Constructor)
-                ConstructorEmission.EmitSynthesizedPrelude(this);
-
-            EmitLoweredBody(synthesizedBody);
-            return;
-        }
-
-        var syntaxReference = MethodSymbol.DeclaringSyntaxReferences.FirstOrDefault();
-        if (syntaxReference is null)
-        {
-            ILGenerator.Emit(OpCodes.Ret);
-            return;
-        }
-
-        var syntax = syntaxReference.GetSyntax();
-
-        var semanticModel = Compilation.GetSemanticModel(syntax.SyntaxTree);
-
-        var boundBody = FunctionBodyEmission.GetBlock(MethodSymbol, semanticModel, syntax, out var expressionBodySyntax);
-        var expressionBody = expressionBodySyntax is null ? null :
-            semanticModel.GetBoundNode(expressionBodySyntax, BoundTreeView.Lowered) as BoundExpression;
-
-        // Emit an initial visible point for all source-backed members so debugger
-        // step-in can consistently land inside the member body.
-        EmitMethodEntrySequencePointOnce();
-
-        // Declaring locals can publish self into a shared closure. Initialize the
-        // receiver first so field stores and the base call use the actual argument.
-        if (syntax is BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax)
-            ConstructorEmission.EmitInitializers(this);
-
-        if (boundBody != null)
-            DeclareLocals(boundBody);
-
-        switch (syntax)
-        {
-            case CompilationUnitSyntax compilationUnit:
-                if (MethodSymbol is SourceMethodSymbol &&
-                    semanticModel.GetBoundNode(compilationUnit, BoundTreeView.Lowered) is BoundBlockStatement topLevelBody)
-                {
-                    EmitLoweredBody(topLevelBody);
-                    break;
-                }
-
-                if (MethodSymbol is SourceMethodSymbol sourceTopLevelMethod &&
-                    sourceTopLevelMethod.IsAsync &&
-                    semanticModel.GetBoundNode(compilationUnit, BoundTreeView.Original) is BoundBlockStatement originalTopLevelBody)
-                {
-                    var loweredTopLevelBody = AsyncLowerer.ShouldRewrite(sourceTopLevelMethod, originalTopLevelBody)
-                        ? AsyncLowerer.Rewrite(sourceTopLevelMethod, originalTopLevelBody)
-                        : originalTopLevelBody;
-
-                    EmitLoweredBody(loweredTopLevelBody);
-                    break;
-                }
-
-                if (MethodSymbol is SourceMethodSymbol asyncTopLevelMethod &&
-                    asyncTopLevelMethod.IsAsync)
-                {
-                    var topLevelStatements = GetTopLevelStatements(compilationUnit).ToArray();
-                    var boundStatements = new List<BoundStatement>(topLevelStatements.Length);
-                    var localsToDispose = ImmutableArray.CreateBuilder<LocalSymbol>();
-
-                    foreach (var statementSyntax in topLevelStatements)
-                    {
-                        if (semanticModel.GetBoundNode(statementSyntax, BoundTreeView.Original) is BoundStatement boundStatement)
-                            boundStatements.Add(boundStatement);
-
-                        if (statementSyntax is UseDeclarationStatementSyntax useDeclarationStatement)
-                        {
-                            foreach (var declarator in useDeclarationStatement.Declaration.Declarators)
-                            {
-                                if (GetDeclaredSymbol<LocalSymbol>(declarator) is { } localSymbol)
-                                    localsToDispose.Add(localSymbol);
-                            }
-                        }
-                    }
-
-                    var synthesizedBlock = new BoundBlockStatement(boundStatements, localsToDispose.ToImmutable());
-                    var loweredTopLevelBody = AsyncLowerer.ShouldRewrite(asyncTopLevelMethod, synthesizedBlock)
-                        ? AsyncLowerer.Rewrite(asyncTopLevelMethod, synthesizedBlock)
-                        : synthesizedBlock;
-
-                    EmitLoweredBody(loweredTopLevelBody);
-                    break;
-                }
-
-                foreach (var localDeclStmt in syntax.DescendantNodes()
-                    .OfType<LocalDeclarationStatementSyntax>())
-                {
-                    foreach (var localDeclarator in localDeclStmt.Declaration.Declarators)
-                    {
-                        var localSymbol = GetDeclaredSymbol<LocalSymbol>(localDeclarator);
-                        if (localSymbol?.Type is null)
-                            continue;
-
-                        var clrType = ResolveClrType(localSymbol.Type);
-                        var builder = ILGenerator.DeclareLocal(clrType);
-                        builder.SetLocalSymInfo(localSymbol.Name);
-
-                        scope.AddLocal(localSymbol, builder);
-                    }
-                }
-
-                var topLevelDisposables = ImmutableArray.CreateBuilder<LocalSymbol>();
-
-                foreach (var usingDeclStmt in syntax.DescendantNodes()
-                    .OfType<UseDeclarationStatementSyntax>())
-                {
-                    foreach (var localDeclarator in usingDeclStmt.Declaration.Declarators)
-                    {
-                        var localSymbol = GetDeclaredSymbol<LocalSymbol>(localDeclarator);
-                        if (localSymbol?.Type is null)
-                            continue;
-
-                        var clrType = ResolveClrType(localSymbol.Type);
-                        var builder = ILGenerator.DeclareLocal(clrType);
-                        builder.SetLocalSymInfo(localSymbol.Name);
-
-                        scope.AddLocal(localSymbol, builder);
-
-                        if (usingDeclStmt.Parent is GlobalStatementSyntax)
-                            topLevelDisposables.Add(localSymbol);
-                    }
-                }
-
-                foreach (var localFunction in compilationUnit.DescendantNodes().OfType<FunctionStatementSyntax>())
-                    FunctionBodyEmission.DefineLocalFunction(this, semanticModel, localFunction);
-
-                var statements = GetTopLevelStatements(compilationUnit);
-                MethodBlockEmission.EmitTopLevel(this, scope, semanticModel, statements, topLevelDisposables.ToImmutable());
-                break;
-
-            case FunctionStatementSyntax:
-            case MethodDeclarationSyntax:
-            case PropertyDeclarationSyntax:
-            case IndexerDeclarationSyntax:
-            case OperatorDeclarationSyntax:
-            case ConversionOperatorDeclarationSyntax:
-                if (boundBody != null)
-                    EmitMethodBlock(boundBody);
-                else if (expressionBody is not null)
-                {
-                    if (expressionBodySyntax is not null)
-                        EmitSequencePoint(expressionBodySyntax);
-
-                    FunctionBodyEmission.EmitExpression(this, expressionBody);
-                }
-                else
-                {
-                    ILGenerator.Emit(OpCodes.Ret);
-                }
-                break;
-
-            case BaseConstructorDeclarationSyntax:
-                if (MethodSymbol is not SourceMethodSymbol { DelegatesToSameTypeConstructor: true } delegating ||
-                    delegating.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
-                {
-                    ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
-                }
-
-                if (boundBody != null)
-                    EmitMethodBlock(boundBody, includeImplicitReturn: false);
-                else if (expressionBody is not null)
-                {
-                    if (expressionBodySyntax is not null)
-                        EmitSequencePoint(expressionBodySyntax);
-
-                    FunctionBodyEmission.EmitExpression(this, expressionBody, includeReturn: false);
-                }
-
-                ILGenerator.Emit(OpCodes.Ret);
-                break;
-
-            case ParameterlessConstructorDeclarationSyntax:
-            case InitializerBlockDeclarationSyntax:
-                ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
-
-                ILGenerator.Emit(OpCodes.Ret);
-                break;
-
-            case FinallyDeclarationSyntax:
-                if (boundBody != null)
-                    EmitMethodBlock(boundBody);
-                else
-                    ILGenerator.Emit(OpCodes.Ret);
-                break;
-
-            case AccessorDeclarationSyntax accessorDeclaration:
-                {
-                    if (boundBody != null)
-                    {
-                        EmitMethodBlock(boundBody);
-                    }
-                    else if (expressionBody is not null)
-                    {
-                        if (expressionBodySyntax is not null)
-                            EmitSequencePoint(expressionBodySyntax);
-
-                        if (MethodSymbol.MethodKind == MethodKind.PropertyGet)
-                        {
-                            FunctionBodyEmission.EmitExpression(this, expressionBody, includeReturn: false);
-                        }
-                        else
-                        {
-                            if (expressionBody is BoundAssignmentExpression assignment)
-                            {
-                                var stmt = new BoundAssignmentStatement(assignment);
-                                new StatementGenerator(baseGenerator, stmt).Emit();
-                            }
-                            else
-                            {
-                                var stmt = new BoundExpressionStatement(expressionBody);
-                                new StatementGenerator(baseGenerator, stmt).Emit();
-                            }
-                        }
-
-                        ILGenerator.Emit(OpCodes.Ret);
-                    }
-                    else
-                    {
-                        EventAccessorEmission.EmitOrReturn(this);
-                    }
-                    break;
-                }
-
-            case DelegateDeclarationSyntax:
-                {
-                    ILGenerator.Emit(OpCodes.Ret);
-                }
-                break;
-
-            case EventDeclarationSyntax:
-                EventAccessorEmission.EmitOrReturn(this);
-                break;
-
-            case ClassDeclarationSyntax:
-            case RecordDeclarationSyntax:
-            case StructDeclarationSyntax:
-                ConstructorEmission.EmitInitializers(this);
-                ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
-
-                ILGenerator.Emit(OpCodes.Ret);
-                break;
-
-            default:
-                throw new InvalidOperationException($"Unsupported syntax node in MethodBodyGenerator: {syntax.GetType().Name}");
         }
     }
 
@@ -484,7 +201,7 @@ internal class MethodBodyGenerator
         return _outerMethodClosureLocal;
     }
 
-    private void EmitMethodBlock(BoundBlockStatement block, bool includeImplicitReturn = true)
+    internal void EmitMethodBlock(BoundBlockStatement block, bool includeImplicitReturn = true)
     {
         EmitMethodEntrySequencePointOnce();
         MethodBlockEmission.Emit(this, scope, block, methodBody: true, includeImplicitReturn);
@@ -495,7 +212,7 @@ internal class MethodBodyGenerator
         MethodBlockEmission.Emit(this, scope, block, methodBody: false, includeImplicitReturn: false);
     }
 
-    private void EmitMethodEntrySequencePointOnce()
+    internal void EmitMethodEntrySequencePointOnce()
     {
         if (Compilation.Options.OptimizationLevel != OptimizationLevel.Release)
             SequencePoints.EmitEntry();
@@ -510,43 +227,10 @@ internal class MethodBodyGenerator
             ?? MethodSymbol.ReturnType;
     }
 
-    protected SymbolInfo GetSymbolInfo(SyntaxNode syntaxNode)
-    {
-        return Compilation
-                        .GetSemanticModel(syntaxNode.SyntaxTree)
-                        .GetSymbolInfo(syntaxNode);
-    }
-
-    protected TNode? GetDeclaredSymbol<TNode>(SyntaxNode syntaxNode)
-        where TNode : class, Symbol
-    {
-        return Compilation
-                        .GetSemanticModel(syntaxNode.SyntaxTree)
-                        .GetDeclaredSymbol(syntaxNode) as TNode;
-    }
-
     public Type ResolveClrType(TypeSymbol typeSymbol)
     {
         var mapped = StateMachineEmission.MapBodyType(typeSymbol, MethodSymbol.ContainingType, Compilation);
         return TypeSymbolExtensionsForCodeGen.GetClrType(mapped, MethodGenerator.TypeGenerator.CodeGen);
-    }
-
-    internal static IEnumerable<StatementSyntax> GetTopLevelStatements(CompilationUnitSyntax compilationUnit)
-    {
-        foreach (var member in compilationUnit.Members)
-        {
-            switch (member)
-            {
-                case GlobalStatementSyntax global when global.Statement is not FunctionStatementSyntax:
-                    yield return global.Statement;
-                    break;
-                case FileScopedNamespaceDeclarationSyntax fileScoped:
-                    foreach (var nestedGlobal in fileScoped.Members.OfType<GlobalStatementSyntax>()
-                                 .Where(static global => global.Statement is not FunctionStatementSyntax))
-                        yield return nestedGlobal.Statement;
-                    break;
-            }
-        }
     }
 
     internal int GetParameterPosition(ParameterSymbol parameter)

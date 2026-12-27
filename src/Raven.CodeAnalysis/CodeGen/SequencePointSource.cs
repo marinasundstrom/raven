@@ -36,7 +36,7 @@ internal sealed class SequencePointSource
             FunctionStatementSyntax function => function.Body is { } functionBody && functionBody.Statements.Count > 0
                 ? functionBody.Statements[0]
                 : (SyntaxNode?)function.ExpressionBody?.Expression ?? function,
-            CompilationUnitSyntax compilationUnit => (SyntaxNode?)MethodBodyGenerator.GetTopLevelStatements(compilationUnit).FirstOrDefault() ?? compilationUnit,
+            CompilationUnitSyntax compilationUnit => (SyntaxNode?)TopLevelEmission.Statements(compilationUnit).FirstOrDefault() ?? compilationUnit,
             ArrowExpressionClauseSyntax arrow => arrow.Expression,
             FunctionExpressionSyntax lambda => (SyntaxNode?)lambda.Body ?? lambda.ExpressionBody?.Expression ?? lambda,
             BlockSyntax block => block.Statements.Count > 0 ? block.Statements[0] : block,
@@ -321,7 +321,7 @@ internal sealed class SequencePointSource
                 { } block => block,
                 _ => (SyntaxNode?)lambda.ExpressionBody?.Expression ?? lambda
             },
-            CompilationUnitSyntax compilationUnit => (SyntaxNode?)MethodBodyGenerator.GetTopLevelStatements(compilationUnit).FirstOrDefault() ?? compilationUnit,
+            CompilationUnitSyntax compilationUnit => (SyntaxNode?)TopLevelEmission.Statements(compilationUnit).FirstOrDefault() ?? compilationUnit,
             BlockStatementSyntax => null,
             _ => syntax
         };

@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MethodBodyEmission {
+    internal static func Emit(host: MethodBodyGenerator, scope: Scope) {
+        let method = host.MethodSymbol
+        match method {
+            SynthesizedMainMethodSymbol { AsyncImplementation: MethodSymbol implementation } => {
+                EntryPointEmission.Emit(host, implementation)
+                return
+            }
+            SynthesizedEntryPointBridgeMethodSymbol bridge => {
+                EntryPointEmission.Emit(host, bridge.AsyncImplementation)
+                return
+            }
+            _ => {}
+        }
+
+        match method.ContainingType {
+            SynthesizedAsyncStateMachineTypeSymbol machine => {
+                StateMachineEmission.EmitAsync(host, machine)
+                return
+            }
+            SynthesizedIteratorTypeSymbol iterator => {
+                StateMachineEmission.EmitIterator(host, iterator)
+                return
+            }
+            _ => {}
+        }
+
+        if host.Compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Lowered, out let candidate) &&
+            candidate is BoundBlockStatement synthesized {
+            if method.MethodKind == MethodKind.Constructor {
+                ConstructorEmission.EmitSynthesizedPrelude(host)
+            }
+
+            host.EmitLoweredBody(synthesized)
+            return
+        }
+
+        let reference: SyntaxReference = method.DeclaringSyntaxReferences.FirstOrDefault() else {
+            host.ILGenerator.Emit(OpCodes.Ret)
+            return
+        }
+
+        let syntax = reference.GetSyntax()
+        let model = host.Compilation.GetSemanticModel(syntax.SyntaxTree!)
+        let body = FunctionBodyEmission.GetBlock(method, model, syntax, out let arrow)
+        let expression: BoundExpression? = if let value: ExpressionSyntax = arrow {
+            model.GetBoundNode(value, BoundTreeView.Lowered) as BoundExpression
+        } else {
+            null
+        }
+        host.EmitMethodEntrySequencePointOnce()
+
+        // Declaring locals can publish self into a shared closure. Initialize the
+        // receiver first so field stores and the base call use the actual argument.
+        if syntax is BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax {
+            ConstructorEmission.EmitInitializers(host)
+        }
+
+        if let block: BoundBlockStatement = body {
+            MethodLocalEmission.Declare(host, scope, block)
+        }
+
+        match syntax {
+            CompilationUnitSyntax root => {
+                TopLevelEmission.Emit(host, scope, model, root)
+                return
+            }
+            FunctionStatementSyntax or MethodDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or
+                OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or AccessorDeclarationSyntax or FinallyDeclarationSyntax => {
+                if let block: BoundBlockStatement = body {
+                    host.EmitMethodBlock(block)
+                    return
+                }
+                if expression is BoundExpression bound && arrow is ExpressionSyntax source {
+                    EmitArrow(host, syntax, source, bound)
+                    return
+                }
+                if syntax is AccessorDeclarationSyntax {
+                    EventAccessorEmission.EmitOrReturn(host)
+                    return
+                }
+            }
+            BaseConstructorDeclarationSyntax => {
+                if ShouldEmitDeclaredBlocks(method) {
+                    ConstructorEmission.EmitDeclaredBlocks(host, model, syntax)
+                }
+
+                if let block: BoundBlockStatement = body {
+                    host.EmitMethodBlock(block, includeImplicitReturn: false)
+                } else if expression is BoundExpression bound && arrow is ExpressionSyntax source {
+                    EmitArrow(host, syntax, source, bound)
+                    return
+                }
+            }
+            ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax => {
+                ConstructorEmission.EmitDeclaredBlocks(host, model, syntax)
+            }
+            EventDeclarationSyntax => {
+                EventAccessorEmission.EmitOrReturn(host)
+                return
+            }
+            ClassDeclarationSyntax or RecordDeclarationSyntax or StructDeclarationSyntax => {
+                ConstructorEmission.EmitInitializers(host)
+                ConstructorEmission.EmitDeclaredBlocks(host, model, syntax)
+            }
+            DelegateDeclarationSyntax => {}
+            _ => throw InvalidOperationException("Unsupported syntax node in MethodBodyGenerator: ${syntax.GetType().Name}")
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ret)
+    }
+
+    private static func ShouldEmitDeclaredBlocks(method: MethodSymbol) -> bool {
+        if method is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } delegating {
+            return delegating.ConstructorInitializer?.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol
+        }
+        return true
+    }
+
+    private static func EmitArrow(host: MethodBodyGenerator, declaration: SyntaxNode, arrow: ExpressionSyntax, expression: BoundExpression) {
+        host.EmitSequencePoint(arrow)
+        if declaration is AccessorDeclarationSyntax && host.MethodSymbol.MethodKind != MethodKind.PropertyGet {
+            let statement: BoundStatement = if let assignment: BoundAssignmentExpression = expression {
+                BoundAssignmentStatement(assignment)
+            } else {
+                BoundExpressionStatement(expression)
+            }
+            StatementGenerator(host.RootGenerator, statement).Emit()
+        } else {
+            FunctionBodyEmission.EmitExpression(host, expression, includeReturn: false)
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ret)
+    }
+}

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method body dispatch and top-level emission (2026-12-27)
+
+MethodBodyEmission selects entry points, state machines, synthesized
+bodies and source members. It shares arrow emission and preserves receiver
+initialization before closure capture. TopLevelEmission shares executable
+statement enumeration with the debugger. Its fallback walks descendants
+once, uses the current semantic model and keeps resource and function
+setup after ordinary local declarations. MethodBodyGenerator still owns
+per-method state and label completion in C#.
+
+Both .NET 11 hosts passed the same 584 baseline cases, three additional
+top-level cases and 7,642 parity cases. Two new cases check ordering and
+function exclusion with and without a file-scoped namespace. Raven IL
+verification, the rebuilt C# CLI's ASP.NET PDB case and the .NET 10 C#
+compiler build passed. Native neoCLR was not exercised.
+
 ## Port .NET statement-to-source mapping (2026-12-27)
 
 SequencePointSource resolves original and lowered syntax, match arms and
