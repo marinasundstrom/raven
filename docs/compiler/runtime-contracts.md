@@ -7213,6 +7213,22 @@ ranges check for overflow before incrementing, including a step equal to
 the minimum signed value. Portable neoCLR lowering retains its own range
 implementation.
 
+## .NET for-loop emission
+
+`ForLoopEmission` shares iteration-variable conversion and capture storage
+across indexed arrays, spans, ranges and enumerators. Arrays load values
+or references directly. Span indexers return an address and require a
+load of the element type. Enumerator acquisition precedes the protected
+region, so a failed acquisition never tries to dispose an uninitialized
+enumerator. Disposal continues to follow the selected runtime contract.
+
+Range statements evaluate start, end and step once in source order.
+Collection and dictionary comprehensions use the same endpoint evaluation
+and comparison logic with a known positive unit step. A filter that
+rejects the inclusive maximum still reaches the endpoint check before
+incrementing. The .NET emitter caches decimal comparison and zero members.
+Portable range lowering remains independent of these .NET member lookups.
+
 ## .NET statement values and exits
 
 `StatementValueEmission` handles explicit returns, throws and discarded

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET for-loop emission (2026-12-27)
+
+`ForLoopEmission` handles indexed arrays and spans, ranges and synchronous
+enumerators. All paths share iteration-variable conversion and capture
+storage. Collection and dictionary comprehensions share the range endpoint
+helpers and omit runtime direction tests for the known positive unit step.
+Decimal comparison and zero lookups are cached. The dictionary regression
+uses calls for both bounds and checks evaluation order, filtering and values.
+
+The .NET 11 reference, first hybrid and hybrid recompilation matched 351
+focused and adjacent tests and 7,647 compiler parity cases by name.
+Both images passed IL verification. The C# statement dispatcher and
+comprehension emitter call the Raven implementation. Portable enumeration
+and range contracts were covered on the host. Native neoCLR was not run.
+
 ## Port .NET statement values and exits (2026-12-27)
 
 `StatementValueEmission` handles returns, throws, expression statements

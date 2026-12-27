@@ -71,6 +71,35 @@ public class PortableArrayComprehensionTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryRangeBoundsAreEvaluatedOnceInOrder()
+    {
+        var tree = SyntaxTree.ParseText("""
+            static class Dictionaries {
+                static var Log: int = 0
+
+                private static func Bound(n: int) -> int {
+                    Log = Log * 10 + n
+                    return n
+                }
+
+                static func Run() -> int {
+                    let values: System.Collections.Generic.Dictionary<int, int> =
+                        [for i in Bound(1)..=Bound(3) if i > 1 => i: i * 2]
+                    return Log * 100 + values.Count * 10 + values[3]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("DictionaryBounds", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(1326, loaded.Assembly.GetType("Dictionaries")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void DictionaryInclusiveMaximumTerminatesOnDotNet()
     {
         var tree = SyntaxTree.ParseText("""

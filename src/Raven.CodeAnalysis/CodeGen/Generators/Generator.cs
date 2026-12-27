@@ -279,7 +279,7 @@ internal abstract class Generator(Generator? parent = null)
         };
     }
 
-    protected void EmitRangeLoopIncrement(TypeSymbol elementType, IILocal currentLocal, IILocal stepLocal, ILLabel endLabel)
+    internal void EmitRangeLoopIncrement(TypeSymbol elementType, IILocal currentLocal, IILocal stepLocal, ILLabel endLabel)
     {
         var il = ILGenerator;
         var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;

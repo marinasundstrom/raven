@@ -1,0 +1,294 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ForLoopEmission {
+    internal static func Emit(host: Generator, statement: BoundForStatement, labels: ImmutableArray<LabelSymbol>) {
+        let scope = Scope(host)
+        let il = host.ILGenerator
+        let begin = il.DefineLabel()
+        let next = il.DefineLabel()
+        let end = il.DefineLabel()
+        scope.SetLoopTargets(end, next, labels)
+
+        let iteration = statement.Iteration
+        if iteration.Kind == ForIterationKind.Range {
+            EmitRange(scope, statement, begin, next, end)
+        } else if statement.Collection.Type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan" } span &&
+            span.TypeArguments.Length == 1 && span.ContainingNamespace?.ToDisplayString() == "System" {
+            EmitIndexed(scope, statement, begin, next, end, span, span.TypeArguments[0], isSpan: true)
+        } else if iteration.Kind == ForIterationKind.Array {
+            let array = iteration.ArrayType ?? throw InvalidOperationException("Missing array type for array iteration.")
+            EmitIndexed(scope, statement, begin, next, end, array, array.ElementType, isSpan: false)
+        } else if iteration.Kind is ForIterationKind.Generic or ForIterationKind.NonGeneric {
+            EmitEnumerator(scope, statement, begin, next, end, labels)
+        }
+    }
+
+    private static func EmitElement(scope: Scope, variable: LocalSymbol?, source: TypeSymbol, target: TypeSymbol) {
+        let il = scope.ILGenerator
+        if !SymbolEqualityComparer.Default.Equals(source, target) {
+            let conversion = scope.Compilation.ClassifyConversion(source, target)
+            if conversion.Exists {
+                scope.EmitConversion(source, target, conversion)
+            }
+        }
+
+        let local: LocalSymbol = variable else {
+            il.Emit(OpCodes.Pop)
+            return
+        }
+
+        let storage = il.DeclareLocal(scope.ResolveClrType(target))
+        scope.AddLocal(local, storage)
+        il.Emit(OpCodes.Stloc, storage)
+        let body = scope.MethodBodyGenerator
+        if let capture: CapturedField = body.GetCapturedField(local) {
+            // Callbacks and direct reads must see the same iteration value.
+            body.EmitLoadCaptureOwner(capture)
+            il.Emit(OpCodes.Ldloc, storage)
+            il.Emit(OpCodes.Stfld, capture.Field)
+        }
+    }
+
+    private static func EmitIndexed(scope: Scope, statement: BoundForStatement, begin: ILLabel, next: ILLabel, end: ILLabel,
+        collection: TypeSymbol, element: TypeSymbol, isSpan: bool) {
+        let il = scope.ILGenerator
+        let clr = scope.ResolveClrType(collection)
+        let item = scope.ResolveClrType(element)
+        let data = EmitBound(scope, clr, statement.Collection)
+        let index = il.DeclareLocal(typeof(int))
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Stloc, index)
+        il.MarkLabel(begin)
+        il.Emit(OpCodes.Ldloc, index)
+        if isSpan {
+            let length = clr.GetProperty("Length")?.GetMethod
+                ?? throw InvalidOperationException("Missing Length getter on '${clr}'.")
+            let getter = clr.GetProperty("Item")?.GetMethod
+                ?? throw InvalidOperationException("Missing Item getter on '${clr}'.")
+            il.Emit(OpCodes.Ldloca, data)
+            il.Emit(OpCodes.Call, length)
+            il.Emit(OpCodes.Bge, end)
+            il.Emit(OpCodes.Ldloca, data)
+            il.Emit(OpCodes.Ldloc, index)
+            il.Emit(OpCodes.Call, getter)
+            il.Emit(OpCodes.Ldobj, item)
+        } else {
+            il.Emit(OpCodes.Ldloc, data)
+            il.Emit(OpCodes.Ldlen)
+            il.Emit(OpCodes.Conv_I4)
+            il.Emit(OpCodes.Bge, end)
+            il.Emit(OpCodes.Ldloc, data)
+            il.Emit(OpCodes.Ldloc, index)
+            if item.IsValueType || item.IsGenericParameter {
+                il.Emit(OpCodes.Ldelem, item)
+            } else {
+                il.Emit(OpCodes.Ldelem_Ref)
+            }
+        }
+
+        EmitElement(scope, statement.Local, element, statement.Local?.Type ?? element)
+        StatementGenerator(scope, statement.Body).Emit()
+        il.MarkLabel(next)
+        il.Emit(OpCodes.Ldloc, index)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Add)
+        il.Emit(OpCodes.Stloc, index)
+        il.Emit(OpCodes.Br, begin)
+        il.MarkLabel(end)
+    }
+
+    internal static func EmitBound(scope: Scope, clr: Type, expression: BoundExpression) -> IILocal {
+        let il = scope.ILGenerator
+        let local = il.DeclareLocal(clr)
+        ExpressionGenerator(scope, expression, EmitContext.Value).Emit()
+        il.Emit(OpCodes.Stloc, local)
+        return local
+    }
+
+    private static func EmitRange(scope: Scope, statement: BoundForStatement, begin: ILLabel, next: ILLabel, end: ILLabel) {
+        let iteration = statement.Iteration
+        let start = iteration.RangeStart ?? iteration.Range?.Left?.Value
+            ?? throw InvalidOperationException("Range iteration requires a start value.")
+        let limit = iteration.RangeEnd ?? iteration.Range?.Right?.Value
+            ?? throw InvalidOperationException("Range iteration requires an end value.")
+        let stride = iteration.RangeStep ?? throw InvalidOperationException("Range iteration requires a step value.")
+        let element = iteration.ElementType.UnwrapLiteralType() ?? iteration.ElementType
+        let clr = scope.ResolveClrType(element)
+        let current = EmitBound(scope, clr, start)
+        let last = EmitBound(scope, clr, limit)
+        let step = EmitBound(scope, clr, stride)
+        let il = scope.ILGenerator
+        let positive = il.DefineLabel()
+        let negative = il.DefineLabel()
+        let body = il.DefineLabel()
+        let kind = element.SpecialType
+        il.MarkLabel(begin)
+        EmitStepTest(il, kind, step, positive, greater: true)
+        EmitStepTest(il, kind, step, negative, greater: false)
+        il.Emit(OpCodes.Br, end)
+        il.MarkLabel(positive)
+        EmitRangeExit(il, kind, current, last, end, true, iteration.RangeUpperExclusive)
+        il.Emit(OpCodes.Br, body)
+        il.MarkLabel(negative)
+        EmitRangeExit(il, kind, current, last, end, false, iteration.RangeUpperExclusive)
+        il.MarkLabel(body)
+        il.Emit(OpCodes.Ldloc, current)
+        EmitElement(scope, statement.Local, element, statement.Local?.Type ?? element)
+        StatementGenerator(scope, statement.Body).Emit()
+        il.MarkLabel(next)
+        scope.EmitRangeLoopIncrement(element, current, step, end)
+        il.Emit(OpCodes.Br, begin)
+        il.MarkLabel(end)
+    }
+
+    private static func EmitStepTest(il: IILBuilder, kind: SpecialType, step: IILocal, target: ILLabel, greater: bool) {
+        il.Emit(OpCodes.Ldloc, step)
+        match kind {
+            SpecialType.System_Decimal => {
+                il.Emit(OpCodes.Ldsfld, DecimalMembers.Zero)
+                il.Emit(OpCodes.Call, DecimalMembers.Compare)
+                il.Emit(OpCodes.Ldc_I4_0)
+            }
+            SpecialType.System_Int64 or SpecialType.System_UInt64 => il.Emit(OpCodes.Ldc_I8, 0L)
+            SpecialType.System_Single => il.Emit(OpCodes.Ldc_R4, 0f)
+            SpecialType.System_Double => il.Emit(OpCodes.Ldc_R8, 0d)
+            _ => il.Emit(OpCodes.Ldc_I4_0)
+        }
+
+        if IsUnsigned(kind) {
+            il.Emit(if greater then OpCodes.Bgt_Un else OpCodes.Blt_Un, target)
+        } else {
+            il.Emit(if greater then OpCodes.Bgt else OpCodes.Blt, target)
+        }
+    }
+
+    internal static func EmitRangeExit(il: IILBuilder, kind: SpecialType, current: IILocal, last: IILocal, end: ILLabel,
+        positive: bool, upperExclusive: bool) {
+        il.Emit(OpCodes.Ldloc, current)
+        il.Emit(OpCodes.Ldloc, last)
+        if kind == SpecialType.System_Decimal {
+            il.Emit(OpCodes.Call, DecimalMembers.Compare)
+            il.Emit(OpCodes.Ldc_I4_0)
+        }
+
+        if IsUnsigned(kind) {
+            if positive {
+                il.Emit(if upperExclusive then OpCodes.Bge_Un else OpCodes.Bgt_Un, end)
+            } else {
+                il.Emit(if upperExclusive then OpCodes.Ble_Un else OpCodes.Blt_Un, end)
+            }
+        } else if positive {
+            il.Emit(if upperExclusive then OpCodes.Bge else OpCodes.Bgt, end)
+        } else {
+            il.Emit(if upperExclusive then OpCodes.Ble else OpCodes.Blt, end)
+        }
+    }
+
+    private static func IsUnsigned(kind: SpecialType) -> bool => kind is SpecialType.System_Byte or SpecialType.System_UInt16 or
+        SpecialType.System_Char or SpecialType.System_UInt32 or SpecialType.System_UInt64
+
+    private static class DecimalMembers {
+        internal static readonly field Zero: FieldInfo = typeof(decimal).GetField("Zero")
+            ?? throw MissingFieldException("System.Decimal", "Zero")
+
+        internal static readonly field Compare: MethodInfo = typeof(decimal).GetMethod("Compare", [typeof(decimal), typeof(decimal)])
+            ?? throw MissingMethodException("System.Decimal", "Compare")
+    }
+
+    private static func EmitEnumerator(scope: Scope, statement: BoundForStatement, begin: ILLabel, next: ILLabel, end: ILLabel,
+        labels: ImmutableArray<LabelSymbol>) {
+        let iteration = statement.Iteration
+        let factory = iteration.GetEnumeratorMethod ?? throw InvalidOperationException("Missing GetEnumerator method.")
+        let advance = iteration.MoveNextMethod ?? throw InvalidOperationException("Missing MoveNext method.")
+        let getter = iteration.CurrentGetter ?? throw InvalidOperationException("Missing Current getter.")
+        let collection = statement.Collection
+        let invocation = if factory.IsExtensionMethod {
+            BoundInvocationExpression(factory, [collection])
+        } else {
+            BoundInvocationExpression(factory, [], collection)
+        }
+        ExpressionGenerator(scope, collection).EmitInvocationExpressionBase(invocation)
+
+        let il = scope.ILGenerator
+        let type = factory.ReturnType
+        let clr = scope.ResolveClrType(type)
+        let cursor = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, cursor)
+
+        // A failed acquisition must never dispose an uninitialized enumerator.
+        let compilation = scope.Compilation
+        let contract = compilation.Options.RuntimeDisposalContract
+        var dispose: MethodSymbol? = null
+        var runtimeCheck = false
+        if contract is not { UseExceptionHandling: false } {
+            UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, type, false, out dispose, out _)
+            if dispose is null && contract is null && !type.IsValueType &&
+                type is not NamedTypeSymbol { IsClosed: true } &&
+                compilation.GetTypeByMetadataName("System.IDisposable") is NamedTypeSymbol disposable {
+                runtimeCheck = UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, disposable, false, out dispose, out _)
+            }
+        }
+
+        var loopScope = scope
+        var exhausted = end
+        if dispose is not null {
+            il.BeginExceptionBlock()
+            loopScope = Scope(scope)
+            loopScope.EnterExceptionRegion(scope.MethodBodyGenerator.GetOrCreateReturnLabel())
+            exhausted = il.DefineLabel()
+            loopScope.SetLoopTargets(exhausted, next, labels)
+        }
+
+        il.MarkLabel(begin)
+        EmitCall(scope, cursor, type, advance)
+        il.Emit(OpCodes.Brfalse, exhausted)
+        EmitCall(scope, cursor, type, getter)
+        EmitElement(scope, statement.Local, getter.ReturnType, statement.Local?.Type ?? iteration.ElementType)
+        StatementGenerator(loopScope, statement.Body).Emit()
+        il.MarkLabel(next)
+        il.Emit(OpCodes.Br, begin)
+
+        if let cleanup: MethodSymbol = dispose {
+            il.MarkLabel(exhausted)
+            il.BeginFinallyBlock()
+            let method = scope.GetMethodInfo(cleanup)
+            if type.IsValueType {
+                il.Emit(OpCodes.Ldloca, cursor)
+                il.Emit(OpCodes.Constrained, clr)
+                il.Emit(OpCodes.Callvirt, method)
+            } else {
+                var resource = cursor
+                if runtimeCheck {
+                    let owner = scope.ResolveClrType(cleanup.ContainingType ?? throw InvalidOperationException("Missing disposal owner."))
+                    resource = il.DeclareLocal(owner)
+                    il.Emit(OpCodes.Ldloc, cursor)
+                    il.Emit(OpCodes.Isinst, owner)
+                    il.Emit(OpCodes.Stloc, resource)
+                }
+
+                let skip = il.DefineLabel()
+                il.Emit(OpCodes.Ldloc, resource)
+                il.Emit(OpCodes.Brfalse, skip)
+                il.Emit(OpCodes.Ldloc, resource)
+                il.Emit(OpCodes.Callvirt, method)
+                il.MarkLabel(skip)
+            }
+            il.EndExceptionBlock()
+        }
+        il.MarkLabel(end)
+    }
+
+    private static func EmitCall(scope: Scope, cursor: IILocal, type: TypeSymbol, method: MethodSymbol) {
+        let il = scope.ILGenerator
+        let virtualCall = !type.IsValueType && (method.IsVirtual || method.ContainingType?.TypeKind == TypeKind.Interface)
+        il.Emit(if type.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, cursor)
+        il.Emit(if virtualCall then OpCodes.Callvirt else OpCodes.Call, scope.GetMethodInfo(method))
+    }
+}

@@ -248,7 +248,7 @@ internal abstract class Generator(parent: Generator? = null) {
         }
     }
 
-    protected func EmitRangeLoopIncrement(elementType: TypeSymbol, currentLocal: IILocal, stepLocal: IILocal, endLabel: ILLabel) {
+    internal func EmitRangeLoopIncrement(elementType: TypeSymbol, currentLocal: IILocal, stepLocal: IILocal, endLabel: ILLabel) {
         let il = ILGenerator
         let specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType
 

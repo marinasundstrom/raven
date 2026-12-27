@@ -3269,13 +3269,8 @@ internal partial class ExpressionGenerator : Generator
         var startExpr = rangeSource.Left?.Value ?? throw new InvalidOperationException("Range comprehension requires a start value.");
         var endExpr = rangeSource.Right?.Value ?? throw new InvalidOperationException("Range comprehension requires an end value.");
 
-        var startLocal = ILGenerator.DeclareLocal(elementClrType);
-        new ExpressionGenerator(scope, startExpr, EmitContext.None).Emit2();
-        ILGenerator.Emit(OpCodes.Stloc, startLocal);
-
-        var endLocal = ILGenerator.DeclareLocal(elementClrType);
-        new ExpressionGenerator(scope, endExpr, EmitContext.None).Emit2();
-        ILGenerator.Emit(OpCodes.Stloc, endLocal);
+        var startLocal = ForLoopEmission.EmitBound(scope, elementClrType, startExpr);
+        var endLocal = ForLoopEmission.EmitBound(scope, elementClrType, endExpr);
 
         var stepLocal = ILGenerator.DeclareLocal(elementClrType);
         EmitNumericOne(elementType);
@@ -3284,24 +3279,11 @@ internal partial class ExpressionGenerator : Generator
         var loopStart = ILGenerator.DefineLabel();
         var loopNext = ILGenerator.DefineLabel();
         var loopEnd = ILGenerator.DefineLabel();
-        var positiveStepLabel = ILGenerator.DefineLabel();
-        var negativeStepLabel = ILGenerator.DefineLabel();
-        var bodyLabel = ILGenerator.DefineLabel();
-
-        ILGenerator.MarkLabel(loopStart);
-        EmitBranchIfGreaterThanZero(elementType, stepLocal, positiveStepLabel);
-        EmitBranchIfLessThanZero(elementType, stepLocal, negativeStepLabel);
-        ILGenerator.Emit(OpCodes.Br, loopEnd);
-
-        ILGenerator.MarkLabel(positiveStepLabel);
         var upperExclusive = rangeSource.IsUpperExclusive;
-        EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: true, upperExclusive);
-        ILGenerator.Emit(OpCodes.Br, bodyLabel);
 
-        ILGenerator.MarkLabel(negativeStepLabel);
-        EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: false, upperExclusive);
-
-        ILGenerator.MarkLabel(bodyLabel);
+        // A comprehension always advances by one.
+        ILGenerator.MarkLabel(loopStart);
+        ForLoopEmission.EmitRangeExit(ILGenerator, elementType.SpecialType, startLocal, endLocal, loopEnd, positive: true, upperExclusive);
         ILGenerator.Emit(OpCodes.Ldloc, startLocal);
         ILGenerator.Emit(OpCodes.Stloc, iterationLocalBuilder);
 
@@ -3317,7 +3299,7 @@ internal partial class ExpressionGenerator : Generator
         // Comprehensions use the default positive unit step. An inclusive
         // endpoint must terminate before incrementing (including MaxValue).
         if (!upperExclusive)
-            EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: true, upperExclusive: true);
+            ForLoopEmission.EmitRangeExit(ILGenerator, elementType.SpecialType, startLocal, endLocal, loopEnd, positive: true, upperExclusive: true);
         EmitRangeLoopIncrement(elementType, startLocal, stepLocal, loopEnd);
         ILGenerator.Emit(OpCodes.Br, loopStart);
         ILGenerator.MarkLabel(loopEnd);
@@ -3758,13 +3740,8 @@ internal partial class ExpressionGenerator : Generator
         var startExpr = rangeSource.Left?.Value ?? throw new InvalidOperationException("Range comprehension requires a start value.");
         var endExpr = rangeSource.Right?.Value ?? throw new InvalidOperationException("Range comprehension requires an end value.");
 
-        var startLocal = ILGenerator.DeclareLocal(elementClrType);
-        new ExpressionGenerator(scope, startExpr, EmitContext.Value).Emit2();
-        ILGenerator.Emit(OpCodes.Stloc, startLocal);
-
-        var endLocal = ILGenerator.DeclareLocal(elementClrType);
-        new ExpressionGenerator(scope, endExpr, EmitContext.Value).Emit2();
-        ILGenerator.Emit(OpCodes.Stloc, endLocal);
+        var startLocal = ForLoopEmission.EmitBound(scope, elementClrType, startExpr);
+        var endLocal = ForLoopEmission.EmitBound(scope, elementClrType, endExpr);
 
         var stepLocal = ILGenerator.DeclareLocal(elementClrType);
         EmitNumericOne(elementType);
@@ -3773,25 +3750,11 @@ internal partial class ExpressionGenerator : Generator
         var loopStart = ILGenerator.DefineLabel();
         var loopNext = ILGenerator.DefineLabel();
         var loopEnd = ILGenerator.DefineLabel();
-        var positiveStepLabel = ILGenerator.DefineLabel();
-        var negativeStepLabel = ILGenerator.DefineLabel();
-        var bodyLabel = ILGenerator.DefineLabel();
-
-        ILGenerator.MarkLabel(loopStart);
-        EmitBranchIfGreaterThanZero(elementType, stepLocal, positiveStepLabel);
-        EmitBranchIfLessThanZero(elementType, stepLocal, negativeStepLabel);
-        ILGenerator.Emit(OpCodes.Br, loopEnd);
-
-        ILGenerator.MarkLabel(positiveStepLabel);
         var upperExclusive = rangeSource.IsUpperExclusive;
 
-        EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: true, upperExclusive);
-        ILGenerator.Emit(OpCodes.Br, bodyLabel);
-
-        ILGenerator.MarkLabel(negativeStepLabel);
-        EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: false, upperExclusive);
-
-        ILGenerator.MarkLabel(bodyLabel);
+        // A comprehension always advances by one.
+        ILGenerator.MarkLabel(loopStart);
+        ForLoopEmission.EmitRangeExit(ILGenerator, elementType.SpecialType, startLocal, endLocal, loopEnd, positive: true, upperExclusive);
         ILGenerator.Emit(OpCodes.Ldloc, startLocal);
         ILGenerator.Emit(OpCodes.Stloc, iterationLocalBuilder);
 
@@ -3814,136 +3777,10 @@ internal partial class ExpressionGenerator : Generator
         // Comprehensions use the default positive unit step. An inclusive
         // endpoint must terminate before incrementing (including MaxValue).
         if (!upperExclusive)
-            EmitRangeLoopBreakCondition(elementType, startLocal, endLocal, loopEnd, positiveStep: true, upperExclusive: true);
+            ForLoopEmission.EmitRangeExit(ILGenerator, elementType.SpecialType, startLocal, endLocal, loopEnd, positive: true, upperExclusive: true);
         EmitRangeLoopIncrement(elementType, startLocal, stepLocal, loopEnd);
         ILGenerator.Emit(OpCodes.Br, loopStart);
         ILGenerator.MarkLabel(loopEnd);
-    }
-
-    private void EmitRangeLoopBreakCondition(TypeSymbol elementType, IILocal currentLocal, IILocal endLocal, ILLabel endLabel, bool positiveStep, bool upperExclusive = false)
-    {
-        var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;
-
-        if (specialType == SpecialType.System_Decimal)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-            ILGenerator.Emit(OpCodes.Ldloc, endLocal);
-
-            var compareMethod = typeof(decimal).GetMethod(
-                nameof(decimal.Compare),
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                [typeof(decimal), typeof(decimal)],
-                modifiers: null)
-                ?? throw new InvalidOperationException("Failed to resolve decimal.Compare(decimal, decimal).");
-
-            ILGenerator.Emit(OpCodes.Call, compareMethod);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            ILGenerator.Emit(
-                positiveStep
-                    ? (upperExclusive ? OpCodes.Bge : OpCodes.Bgt)
-                    : (upperExclusive ? OpCodes.Ble : OpCodes.Blt),
-                endLabel);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, endLocal);
-        if (positiveStep)
-        {
-            ILGenerator.Emit(
-                IsUnsignedIntegralType(specialType)
-                    ? (upperExclusive ? OpCodes.Bge_Un : OpCodes.Bgt_Un)
-                    : (upperExclusive ? OpCodes.Bge : OpCodes.Bgt),
-                endLabel);
-        }
-        else
-        {
-            ILGenerator.Emit(
-                IsUnsignedIntegralType(specialType)
-                    ? (upperExclusive ? OpCodes.Ble_Un : OpCodes.Blt_Un)
-                    : (upperExclusive ? OpCodes.Ble : OpCodes.Blt),
-                endLabel);
-        }
-    }
-
-    private void EmitBranchIfGreaterThanZero(TypeSymbol elementType, IILocal valueLocal, ILLabel target)
-    {
-        var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;
-
-        if (specialType == SpecialType.System_Decimal)
-        {
-            EmitDecimalCompareWithZero(valueLocal);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            ILGenerator.Emit(OpCodes.Bgt, target);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-        EmitNumericZero(elementType);
-        ILGenerator.Emit(IsUnsignedIntegralType(specialType) ? OpCodes.Bgt_Un : OpCodes.Bgt, target);
-    }
-
-    private void EmitBranchIfLessThanZero(TypeSymbol elementType, IILocal valueLocal, ILLabel target)
-    {
-        var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;
-
-        if (specialType == SpecialType.System_Decimal)
-        {
-            EmitDecimalCompareWithZero(valueLocal);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            ILGenerator.Emit(OpCodes.Blt, target);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-        EmitNumericZero(elementType);
-        ILGenerator.Emit(IsUnsignedIntegralType(specialType) ? OpCodes.Blt_Un : OpCodes.Blt, target);
-    }
-
-    private void EmitDecimalCompareWithZero(IILocal valueLocal)
-    {
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-
-        var zeroField = typeof(decimal).GetField(nameof(decimal.Zero), BindingFlags.Public | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Failed to resolve decimal.Zero.");
-        ILGenerator.Emit(OpCodes.Ldsfld, zeroField);
-
-        var compareMethod = typeof(decimal).GetMethod(
-            nameof(decimal.Compare),
-            BindingFlags.Public | BindingFlags.Static,
-            binder: null,
-            [typeof(decimal), typeof(decimal)],
-            modifiers: null)
-            ?? throw new InvalidOperationException("Failed to resolve decimal.Compare(decimal, decimal).");
-
-        ILGenerator.Emit(OpCodes.Call, compareMethod);
-    }
-
-    private void EmitNumericZero(TypeSymbol elementType)
-    {
-        var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;
-        switch (specialType)
-        {
-            case SpecialType.System_Int64:
-            case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Ldc_I8, 0L);
-                break;
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Ldc_R4, 0f);
-                break;
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Ldc_R8, 0d);
-                break;
-            case SpecialType.System_Decimal:
-                var zeroField = typeof(decimal).GetField(nameof(decimal.Zero), BindingFlags.Public | BindingFlags.Static)
-                    ?? throw new InvalidOperationException("Failed to resolve decimal.Zero.");
-                ILGenerator.Emit(OpCodes.Ldsfld, zeroField);
-                break;
-            default:
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                break;
-        }
     }
 
     private void EmitNumericOne(TypeSymbol elementType)
@@ -3974,16 +3811,6 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Ldc_I4_1);
                 break;
         }
-    }
-
-    private static bool IsUnsignedIntegralType(SpecialType specialType)
-    {
-        return specialType is
-            SpecialType.System_Byte or
-            SpecialType.System_UInt16 or
-            SpecialType.System_Char or
-            SpecialType.System_UInt32 or
-            SpecialType.System_UInt64;
     }
 
     private void EmitEmptyCollectionExpression(BoundEmptyCollectionExpression emptyCollectionExpression)
