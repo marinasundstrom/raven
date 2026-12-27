@@ -28,18 +28,85 @@ internal static class UnionPatternEmission
         TypeSymbol inputType, Generator scope, IILocal? existingLocal)
     {
         var il = host.ILGenerator;
-        var carrier = Generator.InstantiateType(host.ResolveClrType(pattern.UnionType));
-        var method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(pattern.TryGetMethod));
+        var failed = il.DefineLabel();
+        var value = Extract(host, pattern.UnionType, pattern.MemberType, pattern.TryGetMethod, inputType, existingLocal, failed);
+        il.Emit(OpCodes.Ldloc, value);
+        host.EmitPatternTestBranchFalse(pattern.Pattern, pattern.MemberType, scope, failed, value);
+        Complete(il, failed);
+    }
+
+    internal static bool TryEmitDeclaration(ExpressionGenerator host, BoundDeclarationPattern pattern,
+        NamedTypeSymbol carrier, TypeKind kind, Generator scope, IILocal? existingLocal)
+    {
+        foreach (var member in carrier.GetMembers("TryGetValue"))
+        {
+            if (member is not MethodSymbol method || method.IsStatic ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+                method.Parameters is not [{ RefKind: RefKind.Out } output])
+                continue;
+
+            var type = output.GetByRefElementType();
+            if (!UnionPatternTargets.SameMember(type, pattern.DeclaredType))
+                continue;
+
+            var failed = host.ILGenerator.DefineLabel();
+            var value = Extract(host, carrier, type, method, carrier, existingLocal, failed);
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, value, scope);
+            Complete(host.ILGenerator, failed);
+            return true;
+        }
+
+        if (kind != TypeKind.Class)
+            return false;
+
+        var done = LoadClassValue(host, carrier);
+        host.EmitPattern(pattern, host.Compilation.GetSpecialType(SpecialType.System_Object), scope);
+        host.ILGenerator.MarkLabel(done);
+        return true;
+    }
+
+    internal static ILLabel LoadClassValue(Generator host, NamedTypeSymbol carrier)
+    {
+        MethodSymbol? getter = null;
+        foreach (var member in carrier.GetMembers("Value"))
+        {
+            if (member is not PropertySymbol { GetMethod: { } candidate })
+                continue;
+            getter ??= candidate;
+            if (SymbolEqualityComparer.Default.Equals(candidate.ContainingType, carrier))
+            {
+                getter = candidate;
+                break;
+            }
+        }
+
+        var il = host.ILGenerator;
+        var present = il.DefineLabel();
+        var done = il.DefineLabel();
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Brtrue, present);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Br, done);
+        il.MarkLabel(present);
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getter ?? throw new InvalidOperationException("Missing union Value getter.")));
+        return done;
+    }
+
+    private static IILocal Extract(Generator host, TypeSymbol owner, TypeSymbol memberType, MethodSymbol extractor,
+        TypeSymbol inputType, IILocal? existingLocal, ILLabel failed)
+    {
+        var il = host.ILGenerator;
+        var carrier = Generator.InstantiateType(host.ResolveClrType(owner));
+        var method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(extractor));
         var projected = host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
             ? null
             : RuntimeCarrierProjection.TryGetOutLocalElementType(method);
-        var payload = projected ?? Generator.InstantiateType(host.ResolveClrType(pattern.MemberType));
+        var payload = projected ?? Generator.InstantiateType(host.ResolveClrType(memberType));
         var isStruct = carrier.IsValueType;
-        var failed = il.DefineLabel();
-        var done = il.DefineLabel();
 
         if (isStruct && inputType.TypeKind != TypeKind.Error &&
-            ExpressionGenerator.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier))
+            (ReferenceEquals(inputType, owner) || ExpressionGenerator.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)))
         {
             var receiver = existingLocal ?? il.DeclareLocal(carrier);
             if (existingLocal is null)
@@ -76,8 +143,12 @@ internal static class UnionPatternEmission
         il.Emit(OpCodes.Ldloca, value);
         il.Emit(isStruct ? OpCodes.Call : OpCodes.Callvirt, method);
         il.Emit(OpCodes.Brfalse, failed);
-        il.Emit(OpCodes.Ldloc, value);
-        host.EmitPatternTestBranchFalse(pattern.Pattern, pattern.MemberType, scope, failed, value);
+        return value;
+    }
+
+    private static void Complete(IILBuilder il, ILLabel failed)
+    {
+        var done = il.DefineLabel();
         il.Emit(OpCodes.Ldc_I4_1);
         il.Emit(OpCodes.Br, done);
         il.MarkLabel(failed);

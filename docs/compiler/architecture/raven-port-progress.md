@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET declaration patterns and capture storage (2026-12-27)
+
+`DeclarationPatternEmission` handles exact and runtime type tests.
+`PatternCaptureEmission` stores matched values from the stack or a local.
+Declaration and member patterns now share union extraction, including
+the closed member comparison used by lowering. Class union fallbacks
+scan the available getters once and avoid callback allocations.
+
+A loop that saved a closure over a matched string returned null after a
+later integer failed the test. The reference path had stored the failed
+test result before checking it. Both implementations now assign the
+capture only on success. A shared C# runtime test covers an integer or
+null following a match, two successes and two failures. The portable
+receiver already branches on failure before binding. Native neoCLR
+execution was outside this slice.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched 392 primary
+and 86 adjacent cases (two shared by both filters) and 7,658 compiler
+parity cases by name and count. The new regression ran in the adjacent
+suite. Both Raven builds passed IL verification. The C# expression
+generator called the Raven declaration and capture helpers alongside the
+union emitters, carrier projection and runtime member mapping. The two
+existing RAV0403 warnings remain on the union case owner and provider getter.
+
 ## Port .NET union member matching and case resolution (2026-12-27)
 
 `UnionPatternEmission` resolves case extractors and emits member patterns.

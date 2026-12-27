@@ -8668,6 +8668,25 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET declaration patterns and captures
+
+`DeclarationPatternEmission` checks the tested value before assigning a
+capture. A failed reference type test must leave the capture untouched.
+For example, if a loop saves a closure over a matched string and the next
+iteration receives an integer, the closure still reads the string.
+Even an exact reference type can receive null across a CLI boundary.
+A generic capture uses storage of the declared type after a successful test.
+
+`PatternCaptureEmission` stores a successful value in a scoped local or a
+closure field. It reuses an existing source local when loading the closure
+owner. A discarded stack value is consumed without creating a local.
+
+Declaration and member patterns share the union extraction path. Accessor
+selection checks the output type with `UnionPatternTargets.SameMember` so
+two closed types sharing a generic definition stay distinct. Class union
+fallbacks for declarations and constants read the carrier's `Value` without
+allocating an emitter callback. A null carrier skips the getter.
+
 ## .NET patterns on imported unions with member providers
 
 When an imported union supplies an `IUnionMembers` contract, pattern

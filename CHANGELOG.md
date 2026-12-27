@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET declaration pattern overwriting a value captured by a
+  closure when a later loop iteration failed the type test.
+
 - Fixed .NET union matching and propagation retaining an open extractor
   method when the runtime carrier has concrete generic arguments.
 

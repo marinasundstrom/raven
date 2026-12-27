@@ -3534,7 +3534,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
 
         if (pattern.Designator is not null)
-            EmitPatternDesignator(pattern.Designator, receiverLocal, this);
+            PatternCaptureEmission.FromLocal(this, pattern.Designator, receiverLocal, this);
 
         foreach (var member in pattern.Properties)
         {

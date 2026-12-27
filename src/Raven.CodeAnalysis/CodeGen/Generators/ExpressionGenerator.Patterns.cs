@@ -222,7 +222,7 @@ internal partial class ExpressionGenerator
                 var labelDone = ILGenerator.DefineLabel();
                 ILGenerator.Emit(OpCodes.Dup);
                 ILGenerator.Emit(OpCodes.Brfalse, labelDone);
-                EmitPatternDesignator(constantPattern.Designator, matchedLocal, scope);
+                PatternCaptureEmission.FromLocal(this, constantPattern.Designator, matchedLocal, scope);
                 ILGenerator.MarkLabel(labelDone);
             }
 
@@ -237,194 +237,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundDeclarationPattern declarationPattern)
         {
-            var typeSymbol = declarationPattern.Type;
-
-            if (typeSymbol.TypeKind == TypeKind.Null)
-            {
-                EmitNullConstantPattern(inputType, ResolveClrType(inputType), scrutineeLocal2);
-                return;
-            }
-
-            var clrType = ResolveClrType(typeSymbol);
-
-            if (inputType.TryGetUnion() is NamedTypeSymbol unionType &&
-                inputType is NamedTypeSymbol inputNamedType)
-            {
-                var tryGetSymbol = inputNamedType
-                    .GetMembers("TryGetValue")
-                    .OfType<MethodSymbol>()
-                    .FirstOrDefault(m =>
-                        !m.IsStatic &&
-                        m.Parameters.Length == 1 &&
-                        m.Parameters[0].RefKind == RefKind.Out &&
-                        TypesMatch(m.Parameters[0].GetByRefElementType(), typeSymbol));
-
-                if (tryGetSymbol is not null)
-                {
-                    var unionClrType = Generator.InstantiateType(ResolveClrType(inputType));
-                    var tryGetMethod = RuntimeCarrierProjection.CloseMethod(unionClrType, GetMethodInfo(tryGetSymbol));
-                    var outParameter = MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
-                        ? Generator.InstantiateType(ResolveClrType(tryGetSymbol.Parameters[0].GetByRefElementType()))
-                        : RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod) ?? Generator.InstantiateType(clrType);
-
-                    if (inputType.TypeKind != TypeKind.Error)
-                    {
-                        var inputClr = Generator.InstantiateType(ResolveClrType(inputType));
-                        if (unionClrType.IsValueType && ClrTypesMatch(inputClr, unionClrType))
-                        {
-                            IILocal unionLocal;
-                            if (scrutineeLocal2 is not null)
-                            {
-                                unionLocal = scrutineeLocal2;
-                                ILGenerator.Emit(OpCodes.Pop);
-                            }
-                            else
-                            {
-                                unionLocal = ILGenerator.DeclareLocal(unionClrType);
-                                ILGenerator.Emit(OpCodes.Stloc, unionLocal);
-                            }
-
-                            var valueLocal = ILGenerator.DeclareLocal(outParameter);
-                            var labelFail = ILGenerator.DefineLabel();
-                            var labelDone = ILGenerator.DefineLabel();
-
-                            ILGenerator.Emit(OpCodes.Ldloca, unionLocal);
-                            ILGenerator.Emit(OpCodes.Ldloca, valueLocal);
-                            ILGenerator.Emit(OpCodes.Call, tryGetMethod);
-                            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-                            EmitPatternDesignator(declarationPattern.Designator, valueLocal, scope);
-                            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                            ILGenerator.Emit(OpCodes.Br, labelDone);
-
-                            ILGenerator.MarkLabel(labelFail);
-                            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                            ILGenerator.MarkLabel(labelDone);
-                            return;
-                        }
-                    }
-
-                    EnsureObjectOnStack(ref inputType);
-
-                    var unionCarrierLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(unionClrType);
-                    var valueLocal2 = ILGenerator.DeclareLocal(outParameter);
-                    var labelSuccess = ILGenerator.DefineLabel();
-                    var labelTryGetFail = ILGenerator.DefineLabel();
-                    var labelTryGetDone = ILGenerator.DefineLabel();
-
-                    ILGenerator.Emit(OpCodes.Isinst, unionClrType);
-                    ILGenerator.Emit(OpCodes.Dup);
-                    ILGenerator.Emit(OpCodes.Brtrue, labelSuccess);
-                    ILGenerator.Emit(OpCodes.Pop);
-                    ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                    ILGenerator.Emit(OpCodes.Br, labelTryGetDone);
-
-                    ILGenerator.MarkLabel(labelSuccess);
-                    ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, unionClrType);
-                    ILGenerator.Emit(OpCodes.Stloc, unionCarrierLocal);
-
-                    ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, unionCarrierLocal);
-                    ILGenerator.Emit(OpCodes.Ldloca, valueLocal2);
-                    ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, tryGetMethod);
-                    ILGenerator.Emit(OpCodes.Brfalse, labelTryGetFail);
-
-                    EmitPatternDesignator(declarationPattern.Designator, valueLocal2, scope);
-                    ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                    ILGenerator.Emit(OpCodes.Br, labelTryGetDone);
-
-                    ILGenerator.MarkLabel(labelTryGetFail);
-                    ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                    ILGenerator.MarkLabel(labelTryGetDone);
-                    return;
-                }
-
-                if (unionType.TypeKind == TypeKind.Class)
-                {
-                    EmitClassUnionValuePattern(inputNamedType, ResolveClrType(inputType), scrutineeLocal2, () => EmitPattern(
-                        declarationPattern,
-                        Compilation.GetSpecialType(SpecialType.System_Object)!,
-                        scope,
-                        scrutineeLocal2: null));
-                    return;
-                }
-            }
-
-            // Fast path: if the scrutinee is already exactly the declared type, bind directly
-            // without boxing or isinst/unbox.any.
-            if (inputType.TypeKind != TypeKind.Error)
-            {
-                var inputClr = ResolveClrType(inputType);
-                inputClr = Generator.InstantiateType(inputClr);
-                var declaredClr = Generator.InstantiateType(clrType);
-
-                if (ClrTypesMatch(inputClr, declaredClr))
-                {
-                    if (typeSymbol.IsNullable || inputClr.IsValueType)
-                    {
-                        EmitDesignationFromStack(declarationPattern.Designator, scope);
-                        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                        return;
-                    }
-
-                    // Reference annotations cannot prevent null from crossing a CLI
-                    // boundary. Test the value before assigning the capture.
-                    var labelNull = ILGenerator.DefineLabel();
-                    var labelDone = ILGenerator.DefineLabel();
-
-                    ILGenerator.Emit(OpCodes.Dup);
-                    if (inputClr.IsGenericParameter)
-                        ILGenerator.Emit(OpCodes.Box, inputClr);
-                    ILGenerator.Emit(OpCodes.Brfalse, labelNull);
-                    EmitDesignationFromStack(declarationPattern.Designator, scope);
-                    ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                    ILGenerator.Emit(OpCodes.Br, labelDone);
-
-                    ILGenerator.MarkLabel(labelNull);
-                    ILGenerator.Emit(OpCodes.Pop);
-                    ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                    ILGenerator.MarkLabel(labelDone);
-                    return;
-                }
-            }
-
-            // General case: use object semantics
-            EnsureObjectOnStack(ref inputType);
-
-            // isinst produces an object reference even for class-constrained T.
-            // Materialize T before storing a successful capture in generic storage.
-            if (clrType.IsGenericParameter || !IsKnownReferenceType(typeSymbol))
-            {
-                var labelSuccess = ILGenerator.DefineLabel();
-                var labelDone = ILGenerator.DefineLabel();
-                var requiresUnbox = clrType.IsValueType || clrType.IsGenericParameter;
-
-                ILGenerator.Emit(OpCodes.Isinst, clrType);
-                ILGenerator.Emit(OpCodes.Dup);
-                ILGenerator.Emit(OpCodes.Brtrue, labelSuccess);
-                ILGenerator.Emit(OpCodes.Pop);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Br, labelDone);
-
-                ILGenerator.MarkLabel(labelSuccess);
-                ILGenerator.Emit(requiresUnbox ? OpCodes.Unbox_Any : OpCodes.Castclass, clrType);
-
-                EmitDesignationFromStack(declarationPattern.Designator, scope);
-
-                ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                ILGenerator.MarkLabel(labelDone);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Isinst, clrType); // cast or null
-                if (declarationPattern.Designator is not BoundDiscardDesignator)
-                {
-                    ILGenerator.Emit(OpCodes.Dup);
-                    EmitDesignationFromStack(declarationPattern.Designator, scope);
-                }
-                ILGenerator.Emit(OpCodes.Ldnull);
-                ILGenerator.Emit(OpCodes.Cgt_Un); // not-null
-            }
-
+            DeclarationPatternEmission.Emit(this, declarationPattern, inputType, scope, scrutineeLocal2);
             return;
         }
 
@@ -490,7 +303,7 @@ internal partial class ExpressionGenerator
                         EmitPatternTestBranchFalse(casePattern.Arguments[i], propertySymbol.Type, scope, labelFail2, null);
                     }
 
-                    EmitPatternDesignator(casePattern.Designator, caseLocal2, scope);
+                    PatternCaptureEmission.FromLocal(this, casePattern.Designator, caseLocal2, scope);
                     ILGenerator.Emit(OpCodes.Ldc_I4_1);
                     ILGenerator.Emit(OpCodes.Br, labelDone2);
 
@@ -558,7 +371,7 @@ internal partial class ExpressionGenerator
                 EmitPatternTestBranchFalse(casePattern.Arguments[i], propertySymbol.Type, scope, labelFail, null);
             }
 
-            EmitPatternDesignator(casePattern.Designator, caseLocal, scope);
+            PatternCaptureEmission.FromLocal(this, casePattern.Designator, caseLocal, scope);
             ILGenerator.Emit(OpCodes.Ldc_I4_1);
             ILGenerator.Emit(OpCodes.Br, labelDone);
 
@@ -748,7 +561,7 @@ internal partial class ExpressionGenerator
             }
 
             if (matchedInputLocal is not null)
-                EmitPatternDesignator(tuplePattern.Designator, matchedInputLocal, scope);
+                PatternCaptureEmission.FromLocal(this, tuplePattern.Designator, matchedInputLocal, scope);
 
             ILGenerator.Emit(OpCodes.Ldc_I4_1);
             ILGenerator.Emit(OpCodes.Br, labelDone);
@@ -860,7 +673,7 @@ internal partial class ExpressionGenerator
             EmitPatternTestBranchFalse(elementPattern, elementType, scope, labelFail);
         }
 
-        EmitPatternDesignator(pattern.Designator, arrayLocal, scope);
+        PatternCaptureEmission.FromLocal(this, pattern.Designator, arrayLocal, scope);
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
         ILGenerator.Emit(OpCodes.Br, labelDone);
 
@@ -953,7 +766,7 @@ internal partial class ExpressionGenerator
             ILGenerator.Emit(OpCodes.Dup);
             ILGenerator.Emit(OpCodes.Brfalse, doneLabel);
             ILGenerator.Emit(OpCodes.Pop);
-            EmitPatternDesignator(pattern.Designator, matchedInputLocal ?? collectionLocal, scope);
+            PatternCaptureEmission.FromLocal(this, pattern.Designator, matchedInputLocal ?? collectionLocal, scope);
             ILGenerator.Emit(OpCodes.Ldc_I4_1);
         }
 
@@ -1024,7 +837,7 @@ internal partial class ExpressionGenerator
             EmitPatternTestBranchFalse(elementPattern, charType, scope, labelFail);
         }
 
-        EmitPatternDesignator(pattern.Designator, stringLocal, scope);
+        PatternCaptureEmission.FromLocal(this, pattern.Designator, stringLocal, scope);
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
         ILGenerator.Emit(OpCodes.Br, labelDone);
 
@@ -1184,7 +997,7 @@ internal partial class ExpressionGenerator
 
                 if ((declared.IsNullable || inputClr.IsValueType) && ClrTypesMatch(inputClr, declaredClr))
                 {
-                    EmitDesignationFromStack(dp.Designator, scope);
+                    PatternCaptureEmission.FromStack(this, dp.Designator, scope);
 
                     return;
                 }
@@ -1626,7 +1439,7 @@ internal partial class ExpressionGenerator
                 scrutineeLocal2: null);
         }
 
-        EmitPatternDesignator(deconstructPattern.Designator, receiverLocal, scope);
+        PatternCaptureEmission.FromLocal(this, deconstructPattern.Designator, receiverLocal, scope);
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
         ILGenerator.Emit(OpCodes.Br, labelDone);
 
@@ -1734,7 +1547,7 @@ internal partial class ExpressionGenerator
         // If the property pattern has a top-level designation (e.g. `Type { ... } name`),
         // bind it to the (possibly cast) receiver value.
         if (propertyPattern.Designator is not null)
-            EmitPatternDesignator(propertyPattern.Designator, typedLocal, scope);
+            PatternCaptureEmission.FromLocal(this, propertyPattern.Designator, typedLocal, scope);
 
         foreach (var sub in propertyPattern.Properties)
         {
@@ -1882,7 +1695,7 @@ internal partial class ExpressionGenerator
         }
 
         if (dictionaryPattern.Designator is not null)
-            EmitPatternDesignator(dictionaryPattern.Designator, inputLocal, scope);
+            PatternCaptureEmission.FromLocal(this, dictionaryPattern.Designator, inputLocal, scope);
 
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
         ILGenerator.Emit(OpCodes.Br, labelDone);
@@ -1911,11 +1724,9 @@ internal partial class ExpressionGenerator
             inputType.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Class } &&
             inputType is NamedTypeSymbol classUnionType)
         {
-            EmitClassUnionValuePattern(classUnionType, ResolveClrType(inputType), scrutineeLocal2, () =>
-                EmitConstantPattern(
-                    constantPattern,
-                    Compilation.GetSpecialType(SpecialType.System_Object)!,
-                    scrutineeLocal2: null));
+            var done = UnionPatternEmission.LoadClassValue(this, classUnionType);
+            EmitConstantPattern(constantPattern, Compilation.GetSpecialType(SpecialType.System_Object), null);
+            ILGenerator.MarkLabel(done);
             return;
         }
 
@@ -2068,7 +1879,7 @@ internal partial class ExpressionGenerator
     private static bool IsCompileTimeConstantField(FieldSymbol field)
         => field.IsConst || field.ContainingType?.TypeKind == TypeKind.Enum;
 
-    private void EmitNullConstantPattern(TypeSymbol scrutineeType, Type scrutineeClr, IILocal? scrutineeLocal2)
+    internal void EmitNullConstantPattern(TypeSymbol scrutineeType, Type scrutineeClr, IILocal? scrutineeLocal2)
     {
         if (scrutineeClr.IsGenericParameter)
         {
@@ -2402,7 +2213,7 @@ internal partial class ExpressionGenerator
             if (dpClr != unionClrType)
                 return false;
 
-            EmitPatternDesignator(dp.Designator, unionLocal, scope);
+            PatternCaptureEmission.FromLocal(this, dp.Designator, unionLocal, scope);
 
             ILGenerator.Emit(OpCodes.Ldc_I4_1);
             return true;
@@ -2456,48 +2267,6 @@ internal partial class ExpressionGenerator
     private static bool IsNullConstantExpression(BoundExpression expression)
         => expression is BoundTypeExpression { Type: NullTypeSymbol }
             or BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral };
-
-    private void EmitClassUnionValuePattern(NamedTypeSymbol classUnionType, Type unionClrType, IILocal? scrutineeLocal2, Action emitValuePattern)
-    {
-        var valueGetter = classUnionType
-            .GetMembers("Value")
-            .OfType<PropertySymbol>()
-            .Where(static property => property.GetMethod is not null)
-            .Select(property => property.GetMethod!)
-            .FirstOrDefault(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, classUnionType))
-            ?? classUnionType
-                .GetMembers("Value")
-                .OfType<PropertySymbol>()
-                .Where(static property => property.GetMethod is not null)
-                .Select(property => property.GetMethod!)
-                .First();
-
-        unionClrType = Generator.InstantiateType(unionClrType);
-        var unionCarrierLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(unionClrType);
-        var labelCarrierPresent = ILGenerator.DefineLabel();
-        var labelDone = ILGenerator.DefineLabel();
-
-        if (scrutineeLocal2 is null)
-        {
-            ILGenerator.Emit(OpCodes.Stloc, unionCarrierLocal);
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, unionCarrierLocal);
-        ILGenerator.Emit(OpCodes.Brtrue, labelCarrierPresent);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Br, labelDone);
-
-        ILGenerator.MarkLabel(labelCarrierPresent);
-        ILGenerator.Emit(OpCodes.Ldloc, unionCarrierLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(valueGetter));
-        emitValuePattern();
-
-        ILGenerator.MarkLabel(labelDone);
-    }
 
     private bool TryEmitAnd_UnboxedDU(
         BoundPattern left,
@@ -2659,14 +2428,6 @@ internal partial class ExpressionGenerator
         return typeSymbol.IsValueType || typeSymbol is TypeParameterSymbol { IsReferenceType: false };
     }
 
-    private static bool IsKnownReferenceType(TypeSymbol typeSymbol)
-    {
-        if (typeSymbol is TypeParameterSymbol typeParameter)
-            return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0;
-
-        return typeSymbol.IsReferenceType == true;
-    }
-
     internal static bool ClrTypesMatch(Type? left, Type? right)
     {
         if (ReferenceEquals(left, right))
@@ -2733,70 +2494,6 @@ internal partial class ExpressionGenerator
 
         return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
                Equals(left.Assembly, right.Assembly);
-    }
-
-    private IILocal? EmitDesignation(BoundDesignator designation, Generator scope)
-    {
-        if (designation is BoundSingleVariableDesignator single)
-        {
-            var symbol = single.Local;
-            var existingLocal = scope.GetLocal(symbol);
-            if (existingLocal is not null)
-                return existingLocal;
-
-            var local = ILGenerator.DeclareLocal(ResolveClrType(symbol.Type));
-            local.SetLocalSymInfo(single.Local.Name);
-
-            scope.AddLocal(symbol, local);
-            return local;
-        }
-
-        if (designation is BoundDiscardDesignator)
-            return null;
-
-        throw new InvalidOperationException($"Unexpected bound designation type '{designation.GetType().Name}'.");
-    }
-
-    private void EmitDesignationFromStack(BoundDesignator designation, Generator scope)
-    {
-        if (designation is BoundSingleVariableDesignator single &&
-            MethodBodyGenerator.GetCapturedField(single.Local) is { } capture)
-        {
-            var valueLocal = ILGenerator.DeclareLocal(ResolveClrType(single.Local.Type));
-            ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-            ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
-            return;
-        }
-
-        var local = EmitDesignation(designation, scope);
-        if (local is not null)
-            ILGenerator.Emit(OpCodes.Stloc, local);
-        else
-            ILGenerator.Emit(OpCodes.Pop);
-    }
-
-    private void EmitPatternDesignator(BoundDesignator? designator, IILocal sourceLocal, Generator scope)
-    {
-        if (designator is null)
-            return;
-
-        if (designator is BoundSingleVariableDesignator single &&
-            MethodBodyGenerator.GetCapturedField(single.Local) is { } capture)
-        {
-            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-            ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
-            return;
-        }
-
-        var boundLocal = EmitDesignation(designator, scope);
-        if (boundLocal is null)
-            return;
-
-        ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-        ILGenerator.Emit(OpCodes.Stloc, boundLocal);
     }
 
     // Helpers
@@ -2993,7 +2690,7 @@ internal partial class ExpressionGenerator
             if (!ClrTypesMatch(dpClr, unionClrType))
                 return false;
 
-            EmitPatternDesignator(dp.Designator, unionLocal, scope);
+            PatternCaptureEmission.FromLocal(this, dp.Designator, unionLocal, scope);
 
             return true;
         }
@@ -3095,7 +2792,7 @@ internal partial class ExpressionGenerator
             EmitPatternBranchFalse(casePattern.Arguments[i], propertySymbol.Type, scope, labelFail, null);
         }
 
-        EmitPatternDesignator(casePattern.Designator, caseLocal, scope);
+        PatternCaptureEmission.FromLocal(this, casePattern.Designator, caseLocal, scope);
     }
 
     // Preferred match-arm pattern emission: branch to labelFail when pattern does NOT match.
@@ -3168,7 +2865,7 @@ internal partial class ExpressionGenerator
 
                 if (inputClr == declaredClr)
                 {
-                    EmitDesignationFromStack(dp.Designator, scope);
+                    PatternCaptureEmission.FromStack(this, dp.Designator, scope);
 
                     return;
                 }
