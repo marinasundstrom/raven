@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed the getter name for the embedded .NET `FixedLengthArrayAttribute.Length`
+  property. Reflection now reports `get_Length` instead of `get_Size`.
+
 - Fixed .NET reflection failing to load generic iterator state machine
   attributes when a source type parameter appeared in the type name.
 

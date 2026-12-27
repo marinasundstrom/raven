@@ -292,61 +292,10 @@ internal class CodeGenerator
         if (NullableAttributeType is not null)
             return;
 
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.NullableAttribute",
-            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
-            typeof(Attribute));
-
-        var flagsField = attrBuilder.DefineField(
-            "NullableFlags",
-            typeof(byte[]),
-            FieldAttributes.Public | FieldAttributes.InitOnly);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { typeof(byte) });
-
-        var arrayCtorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { typeof(byte[]) });
-
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = typeof(Attribute).GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            null,
-            Type.EmptyTypes,
-            null);
-        if (baseCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldc_I4_1);
-        il.Emit(OpCodes.Newarr, typeof(byte));
-        il.Emit(OpCodes.Dup);
-        il.Emit(OpCodes.Ldc_I4_0);
-        il.Emit(OpCodes.Ldarg_1);
-        il.Emit(OpCodes.Stelem_I1);
-        il.Emit(OpCodes.Stfld, flagsField);
-        il.Emit(OpCodes.Ret);
-
-        var arrayIl = arrayCtorBuilder.GetILGenerator();
-        arrayIl.Emit(OpCodes.Ldarg_0);
-        arrayIl.Emit(OpCodes.Call, baseCtor);
-        arrayIl.Emit(OpCodes.Ldarg_0);
-        arrayIl.Emit(OpCodes.Ldarg_1);
-        arrayIl.Emit(OpCodes.Stfld, flagsField);
-        arrayIl.Emit(OpCodes.Ret);
-
-        // Keep the builder-backed constructor. Looking the constructor up again
-        // through the emitted runtime type asks Reflection.Emit for parameter
-        // metadata, which is not implemented by browser WebAssembly.
-        _nullableCtor = ctorBuilder;
-        _nullableArrayCtor = arrayCtorBuilder;
-        NullableAttributeType = attrBuilder.CreateType();
+        var embedded = EmbeddedAttributes.Nullable(ModuleBuilder);
+        NullableAttributeType = embedded.RuntimeType;
+        _nullableCtor = embedded.Constructor;
+        _nullableArrayCtor = embedded.ArrayConstructor;
     }
 
     void EnsureNullableContextAttributeType()
@@ -354,51 +303,9 @@ internal class CodeGenerator
         if (NullableContextAttributeType is not null)
             return;
 
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.NullableContextAttribute",
-            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
-            typeof(Attribute));
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)]);
-        var attrUsageBuilder = new CustomAttributeBuilder(
-            attrUsageCtor!,
-            [AttributeTargets.Class |
-             AttributeTargets.Struct |
-             AttributeTargets.Method |
-             AttributeTargets.Interface |
-             AttributeTargets.Delegate],
-            [typeof(AttributeUsageAttribute).GetProperty(nameof(AttributeUsageAttribute.Inherited))!],
-            [false]);
-        attrBuilder.SetCustomAttribute(attrUsageBuilder);
-
-        var flagField = attrBuilder.DefineField(
-            "Flag",
-            typeof(byte),
-            FieldAttributes.Public | FieldAttributes.InitOnly);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            [typeof(byte)]);
-
-        var baseCtor = typeof(Attribute).GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            null,
-            Type.EmptyTypes,
-            null);
-        if (baseCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        var il = ctorBuilder.GetILGenerator();
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_1);
-        il.Emit(OpCodes.Stfld, flagField);
-        il.Emit(OpCodes.Ret);
-
-        _nullableContextCtor = ctorBuilder;
-        NullableContextAttributeType = attrBuilder.CreateType();
+        var embedded = EmbeddedAttributes.NullableContext(ModuleBuilder);
+        NullableContextAttributeType = embedded.RuntimeType;
+        _nullableContextCtor = embedded.Constructor;
     }
 
     void EnsureTupleElementNamesAttributeType()
@@ -431,34 +338,9 @@ internal class CodeGenerator
             throw new InvalidOperationException("Type 'System.Runtime.CompilerServices.UnionAttribute' not found in runtime assemblies.");
         }
 
-        var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Attribute"), this);
-
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.UnionAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            attributeType);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            Type.EmptyTypes);
-
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = attributeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: Type.EmptyTypes,
-            modifiers: null);
-        if (baseCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ret);
-
-        DiscriminatedUnionAttributeType = attrBuilder.CreateType();
-        _discriminatedUnionCtor = DiscriminatedUnionAttributeType.GetConstructor(Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing UnionAttribute() constructor.");
+        var embedded = EmbeddedAttributes.Union(this);
+        DiscriminatedUnionAttributeType = embedded.RuntimeType;
+        _discriminatedUnionCtor = embedded.Constructor;
     }
 
     void EnsureUnionInterfaceType()
@@ -524,65 +406,9 @@ internal class CodeGenerator
                 return;
         }
 
-        var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Attribute"), this);
-        var stringType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_String), this);
-        var intType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Int32), this);
-
-        var attrBuilder = ModuleBuilder.DefineType(
-            "Raven.Runtime.CompilerServices.RavenUnionCaseAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            attributeType);
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)])
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute(AttributeTargets) constructor.");
-        var allowMultipleProperty = typeof(AttributeUsageAttribute).GetProperty(nameof(AttributeUsageAttribute.AllowMultiple))
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute.AllowMultiple property.");
-        var inheritedProperty = typeof(AttributeUsageAttribute).GetProperty(nameof(AttributeUsageAttribute.Inherited))
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute.Inherited property.");
-        attrBuilder.SetCustomAttribute(new CustomAttributeBuilder(
-            attrUsageCtor,
-            [AttributeTargets.Class | AttributeTargets.Struct],
-            [allowMultipleProperty, inheritedProperty],
-            [true, false]));
-
-        var caseTypeMetadataNameField = DefineReadOnlyBackingField(attrBuilder, "CaseTypeMetadataName", stringType);
-        var nameField = DefineReadOnlyBackingField(attrBuilder, "Name", stringType);
-        var ordinalField = DefineReadOnlyBackingField(attrBuilder, "Ordinal", intType);
-
-        DefineReadOnlyProperty(attrBuilder, "CaseTypeMetadataName", stringType, caseTypeMetadataNameField);
-        DefineReadOnlyProperty(attrBuilder, "Name", stringType, nameField);
-        DefineReadOnlyProperty(attrBuilder, "Ordinal", intType, ordinalField);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { stringType, stringType, intType });
-
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = attributeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: Type.EmptyTypes,
-            modifiers: null);
-        if (baseCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_1);
-        il.Emit(OpCodes.Stfld, caseTypeMetadataNameField);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_2);
-        il.Emit(OpCodes.Stfld, nameField);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_3);
-        il.Emit(OpCodes.Stfld, ordinalField);
-        il.Emit(OpCodes.Ret);
-
-        RavenUnionCaseAttributeType = attrBuilder.CreateType();
-        _ravenUnionCaseCtor = RavenUnionCaseAttributeType.GetConstructor(new[] { stringType, stringType, intType })
-            ?? throw new InvalidOperationException("Missing RavenUnionCaseAttribute(string, string, int) constructor.");
+        var embedded = EmbeddedAttributes.UnionCase(this);
+        RavenUnionCaseAttributeType = embedded.RuntimeType;
+        _ravenUnionCaseCtor = embedded.Constructor;
     }
 
     void EnsureRavenUnionCompanionAttributeType()
@@ -600,50 +426,9 @@ internal class CodeGenerator
                 return;
         }
 
-        var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Attribute"), this);
-        var stringType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_String), this);
-
-        var attrBuilder = ModuleBuilder.DefineType(
-            "Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            attributeType);
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)])
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute(AttributeTargets) constructor.");
-        var inheritedProperty = typeof(AttributeUsageAttribute).GetProperty(nameof(AttributeUsageAttribute.Inherited))
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute.Inherited property.");
-        attrBuilder.SetCustomAttribute(new CustomAttributeBuilder(
-            attrUsageCtor,
-            [AttributeTargets.Class],
-            [inheritedProperty],
-            [false]));
-
-        var unionTypeMetadataNameField = DefineReadOnlyBackingField(attrBuilder, "UnionTypeMetadataName", stringType);
-        DefineReadOnlyProperty(attrBuilder, "UnionTypeMetadataName", stringType, unionTypeMetadataNameField);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            [stringType]);
-
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = attributeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: Type.EmptyTypes,
-            modifiers: null)
-            ?? throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_1);
-        il.Emit(OpCodes.Stfld, unionTypeMetadataNameField);
-        il.Emit(OpCodes.Ret);
-
-        RavenUnionCompanionAttributeType = attrBuilder.CreateType();
-        _ravenUnionCompanionCtor = RavenUnionCompanionAttributeType.GetConstructor([stringType])
-            ?? throw new InvalidOperationException("Missing RavenUnionCompanionAttribute(string) constructor.");
+        var embedded = EmbeddedAttributes.UnionCompanion(this);
+        RavenUnionCompanionAttributeType = embedded.RuntimeType;
+        _ravenUnionCompanionCtor = embedded.Constructor;
     }
 
     void EnsureRavenOptionNoneDefaultValueAttributeType()
@@ -664,44 +449,9 @@ internal class CodeGenerator
                 return;
         }
 
-        var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(
-            Compilation.GetTypeByMetadataName("System.Attribute"),
-            this);
-        var attrBuilder = ModuleBuilder.DefineType(
-            metadataName,
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            attributeType);
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)])
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute(AttributeTargets) constructor.");
-        var inheritedProperty = typeof(AttributeUsageAttribute).GetProperty(nameof(AttributeUsageAttribute.Inherited))
-            ?? throw new InvalidOperationException("Missing AttributeUsageAttribute.Inherited property.");
-        attrBuilder.SetCustomAttribute(new CustomAttributeBuilder(
-            attrUsageCtor,
-            [AttributeTargets.Parameter],
-            [inheritedProperty],
-            [false]));
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            Type.EmptyTypes);
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = attributeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: Type.EmptyTypes,
-            modifiers: null)
-            ?? throw new InvalidOperationException("Missing Attribute base constructor.");
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ret);
-
-        RavenOptionNoneDefaultValueAttributeType = attrBuilder.CreateType();
-        _ravenOptionNoneDefaultValueCtor =
-            RavenOptionNoneDefaultValueAttributeType.GetConstructor(Type.EmptyTypes)
-            ?? throw new InvalidOperationException(
-                "Missing RavenOptionNoneDefaultValueAttribute() constructor.");
+        var embedded = EmbeddedAttributes.OptionNone(this, metadataName);
+        RavenOptionNoneDefaultValueAttributeType = embedded.RuntimeType;
+        _ravenOptionNoneDefaultValueCtor = embedded.Constructor;
     }
 
     private ConstructorInfo? _patternParameterAttributeConstructor;
@@ -717,67 +467,11 @@ internal class CodeGenerator
                 ? Compilation.DotNetHostRuntime.ResolveRuntimeType(ParameterPatternFacts.AttributeMetadataName)
                 : null;
             _patternParameterAttributeConstructor = existingType?.GetConstructor([typeof(int), typeof(string)]);
-            if (_patternParameterAttributeConstructor is null)
-            {
-                var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(
-                    Compilation.GetTypeByMetadataName("System.Attribute"), this);
-                var builder = ModuleBuilder.DefineType(ParameterPatternFacts.AttributeMetadataName,
-                    TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed, attributeType);
-                var usageConstructor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)])!;
-                builder.SetCustomAttribute(new CustomAttributeBuilder(usageConstructor, [AttributeTargets.Parameter]));
-                var versionField = DefineReadOnlyBackingField(builder, "Version", typeof(int));
-                var patternField = DefineReadOnlyBackingField(builder, "Pattern", typeof(string));
-                DefineReadOnlyProperty(builder, "Version", typeof(int), versionField);
-                DefineReadOnlyProperty(builder, "Pattern", typeof(string), patternField);
-                var constructor = builder.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard,
-                    [typeof(int), typeof(string)]);
-                var baseConstructor = attributeType.GetConstructor(
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                    binder: null, types: Type.EmptyTypes, modifiers: null)!;
-                var il = constructor.GetILGenerator();
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Call, baseConstructor);
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Stfld, versionField);
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Ldarg_2);
-                il.Emit(OpCodes.Stfld, patternField);
-                il.Emit(OpCodes.Ret);
-                _patternParameterAttributeConstructor = builder.CreateType()!.GetConstructor([typeof(int), typeof(string)]);
-            }
+            _patternParameterAttributeConstructor ??= EmbeddedAttributes.Pattern(this).Constructor;
         }
 
         return new CustomAttributeBuilder(_patternParameterAttributeConstructor!,
             [ParameterPatternFacts.MetadataVersion, ParameterPatternFacts.GetDisplayText(pattern)]);
-    }
-
-    private static FieldBuilder DefineReadOnlyBackingField(TypeBuilder typeBuilder, string propertyName, Type propertyType)
-        => typeBuilder.DefineField(
-            $"<{propertyName}>k__BackingField",
-            propertyType,
-            FieldAttributes.Private | FieldAttributes.InitOnly);
-
-    private static void DefineReadOnlyProperty(TypeBuilder typeBuilder, string propertyName, Type propertyType, FieldBuilder field)
-    {
-        var propertyBuilder = typeBuilder.DefineProperty(
-            propertyName,
-            PropertyAttributes.None,
-            propertyType,
-            null);
-
-        var getterMethod = typeBuilder.DefineMethod(
-            "get_" + propertyName,
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-            propertyType,
-            Type.EmptyTypes);
-
-        var getterIl = getterMethod.GetILGenerator();
-        getterIl.Emit(OpCodes.Ldarg_0);
-        getterIl.Emit(OpCodes.Ldfld, field);
-        getterIl.Emit(OpCodes.Ret);
-
-        propertyBuilder.SetGetMethod(getterMethod);
     }
 
     void EnsureClosedHierarchyAttributeType()
@@ -785,62 +479,9 @@ internal class CodeGenerator
         if (ClosedHierarchyAttributeType is not null)
             return;
 
-        var attributeType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetTypeByMetadataName("System.Attribute"), this);
-        var typeType = TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Type), this);
-
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.ClosedHierarchyAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            attributeType);
-
-        var permittedTypesField = attrBuilder.DefineField(
-            "_permittedTypes",
-            typeType.MakeArrayType(),
-            FieldAttributes.Private | FieldAttributes.InitOnly);
-
-        var propertyBuilder = attrBuilder.DefineProperty(
-            "PermittedTypes",
-            PropertyAttributes.None,
-            typeType.MakeArrayType(),
-            null);
-
-        var getterMethod = attrBuilder.DefineMethod(
-            "get_PermittedTypes",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-            typeType.MakeArrayType(),
-            Type.EmptyTypes);
-
-        var getterIl = getterMethod.GetILGenerator();
-        getterIl.Emit(OpCodes.Ldarg_0);
-        getterIl.Emit(OpCodes.Ldfld, permittedTypesField);
-        getterIl.Emit(OpCodes.Ret);
-
-        propertyBuilder.SetGetMethod(getterMethod);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { typeType.MakeArrayType() });
-
-        var il = ctorBuilder.GetILGenerator();
-        var baseCtor = attributeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: Type.EmptyTypes,
-            modifiers: null);
-        if (baseCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Call, baseCtor);
-        il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldarg_1);
-        il.Emit(OpCodes.Stfld, permittedTypesField);
-        il.Emit(OpCodes.Ret);
-
-        ClosedHierarchyAttributeType = attrBuilder.CreateType();
-        _closedHierarchyCtor = ClosedHierarchyAttributeType.GetConstructor(new[] { typeType.MakeArrayType() })
-            ?? throw new InvalidOperationException("Missing ClosedHierarchyAttribute(Type[]) constructor.");
+        var embedded = EmbeddedAttributes.ClosedHierarchy(this);
+        ClosedHierarchyAttributeType = embedded.RuntimeType;
+        _closedHierarchyCtor = embedded.Constructor;
     }
 
     public CodeGenerator(Compilation compilation, EmitOptions? emitOptions = null)
@@ -1521,60 +1162,9 @@ internal class CodeGenerator
         if (ExtensionMarkerNameAttributeType is not null)
             return;
 
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            typeof(Attribute));
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)]);
-        var attrUsageBuilder = new CustomAttributeBuilder(
-            attrUsageCtor,
-            [AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event | AttributeTargets.Interface | AttributeTargets.Delegate]);
-        attrBuilder.SetCustomAttribute(attrUsageBuilder);
-
-        var nameField = attrBuilder.DefineField(
-            "<Name>k__BackingField",
-            typeof(string),
-            FieldAttributes.Private | FieldAttributes.InitOnly);
-
-        var propBuilder = attrBuilder.DefineProperty(
-            "Name",
-            PropertyAttributes.None,
-            typeof(string),
-            null);
-
-        var getterMethod = attrBuilder.DefineMethod(
-            "get_Name",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-            typeof(string),
-            Type.EmptyTypes);
-
-        var ilGet = getterMethod.GetILGenerator();
-        ilGet.Emit(OpCodes.Ldarg_0);
-        ilGet.Emit(OpCodes.Ldfld, nameField);
-        ilGet.Emit(OpCodes.Ret);
-
-        propBuilder.SetGetMethod(getterMethod);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { typeof(string) });
-
-        var ilCtor = ctorBuilder.GetILGenerator();
-        var attributeCtor = typeof(Attribute).GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-        if (attributeCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        ilCtor.Emit(OpCodes.Ldarg_0);
-        ilCtor.Emit(OpCodes.Call, attributeCtor);
-        ilCtor.Emit(OpCodes.Ldarg_0);
-        ilCtor.Emit(OpCodes.Ldarg_1);
-        ilCtor.Emit(OpCodes.Stfld, nameField);
-        ilCtor.Emit(OpCodes.Ret);
-
-        ExtensionMarkerNameAttributeType = attrBuilder.CreateType();
-        _extensionMarkerNameCtor = ExtensionMarkerNameAttributeType.GetConstructor(new[] { typeof(string) });
+        var embedded = EmbeddedAttributes.ExtensionMarker(ModuleBuilder);
+        ExtensionMarkerNameAttributeType = embedded.RuntimeType;
+        _extensionMarkerNameCtor = embedded.Constructor;
     }
 
     private void CreateFixedLengthArrayAttributeType()
@@ -1582,60 +1172,9 @@ internal class CodeGenerator
         if (FixedLengthArrayAttributeType is not null)
             return;
 
-        var attrBuilder = ModuleBuilder.DefineType(
-            "System.Runtime.CompilerServices.FixedLengthArrayAttribute",
-            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
-            typeof(Attribute));
-
-        var attrUsageCtor = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)]);
-        var attrUsageBuilder = new CustomAttributeBuilder(
-            attrUsageCtor,
-            [AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Parameter | AttributeTargets.ReturnValue]);
-        attrBuilder.SetCustomAttribute(attrUsageBuilder);
-
-        var lengthField = attrBuilder.DefineField(
-            "<Length>k__BackingField",
-            typeof(int),
-            FieldAttributes.Private | FieldAttributes.InitOnly);
-
-        var propBuilder = attrBuilder.DefineProperty(
-            "Length",
-            PropertyAttributes.None,
-            typeof(int),
-            null);
-
-        var getterMethod = attrBuilder.DefineMethod(
-            "get_Size",
-            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-            typeof(int),
-            Type.EmptyTypes);
-
-        var ilGet = getterMethod.GetILGenerator();
-        ilGet.Emit(OpCodes.Ldarg_0);
-        ilGet.Emit(OpCodes.Ldfld, lengthField);
-        ilGet.Emit(OpCodes.Ret);
-
-        propBuilder.SetGetMethod(getterMethod);
-
-        var ctorBuilder = attrBuilder.DefineConstructor(
-            MethodAttributes.Public,
-            CallingConventions.Standard,
-            new[] { typeof(int) });
-
-        var ilCtor = ctorBuilder.GetILGenerator();
-        var attributeCtor = typeof(Attribute).GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-        if (attributeCtor is null)
-            throw new InvalidOperationException("Missing Attribute base constructor.");
-
-        ilCtor.Emit(OpCodes.Ldarg_0);
-        ilCtor.Emit(OpCodes.Call, attributeCtor);
-        ilCtor.Emit(OpCodes.Ldarg_0);
-        ilCtor.Emit(OpCodes.Ldarg_1);
-        ilCtor.Emit(OpCodes.Stfld, lengthField);
-        ilCtor.Emit(OpCodes.Ret);
-
-        FixedLengthArrayAttributeType = attrBuilder.CreateType();
-        _fixedLengthArrayCtor = FixedLengthArrayAttributeType.GetConstructor(new[] { typeof(int) });
+        var embedded = EmbeddedAttributes.FixedLength(ModuleBuilder);
+        FixedLengthArrayAttributeType = embedded.RuntimeType;
+        _fixedLengthArrayCtor = embedded.Constructor;
     }
 
     internal CustomAttributeBuilder? CreateExtensionMarkerNameAttribute(string markerName)

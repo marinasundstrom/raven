@@ -35,6 +35,34 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void EmbeddedFixedLengthAttributeExposesReadOnlyLengthOnParameterAndReturn()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class Reader {
+                public static func Echo(values: int[3]) -> int[3] => values
+            }
+            """);
+        var compilation = Compilation.Create("FixedLengthMetadata", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var assembly = System.Reflection.Assembly.Load(image.ToArray());
+        var method = assembly.GetType("Reader")!.GetMethod("Echo")!;
+        foreach (var parameter in new[] { Assert.Single(method.GetParameters()), method.ReturnParameter })
+        {
+            var attribute = Assert.Single(parameter.GetCustomAttributes(false),
+                a => a.GetType().FullName == "System.Runtime.CompilerServices.FixedLengthArrayAttribute");
+            Assert.Same(assembly, attribute.GetType().Assembly);
+            var length = attribute.GetType().GetProperty("Length")!;
+            Assert.Equal(3, length.GetValue(attribute));
+            Assert.False(length.CanWrite);
+            Assert.Equal("get_Length", length.GetMethod!.Name);
+        }
+    }
+
+    [Fact]
     public void IteratorMetadataReferencesTheGeneratedGenericTypeDefinition()
     {
         var tree = SyntaxTree.ParseText("""

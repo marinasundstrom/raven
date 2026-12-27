@@ -3948,6 +3948,12 @@ the enum value or select the array element type even for an empty array.
 The declared constructor signature still selects the overload. Conditional
 attributes omitted by the compilation are skipped before constructor lookup.
 
+On .NET, `EmbeddedAttributes` defines fallback attributes when selected by
+`CodeGenerator`. It retains constructor builders so emission does not need
+to inspect parameters on a newly completed type. Read-only property getters
+use the property name, including `get_Length` for fixed-length arrays on
+parameters and return values.
+
 On .NET, `StateMachineMetadata` emits attributes for async methods,
 iterators and async iterators. An open generated state machine is named
 by its generic type definition. A source parameter such as `T` cannot

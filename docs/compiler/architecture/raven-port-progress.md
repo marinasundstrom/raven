@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET embedded attribute definitions (2026-12-27)
+
+Moved fallback attribute definitions into matching C# and Raven helpers.
+Kept selection in CodeGenerator and retained constructor builders. A reflection
+regression covers the corrected Length getter on parameters and return values.
+
+Verified Raven IL and matched 7,638 parity cases and 714 focused cases on .NET 11
+using C# and a hybrid host. One C# generic constraint case failed with a bad
+image during assembly lookup and passed on isolated rerun. WebAssembly and
+native neoCLR were not exercised.
+
 ## Port .NET state machine metadata and attribute encoding (2026-12-27)
 
 Ported async and iterator marker emission and consolidated duplicate
