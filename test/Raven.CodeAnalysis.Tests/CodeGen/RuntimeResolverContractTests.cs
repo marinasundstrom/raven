@@ -7,6 +7,92 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Fact]
+    public void MemberMappingPreservesByRefOverloadsOnConstructedOwners()
+    {
+        var source = typeof(Overloads<string>);
+        var owner = typeof(Overloads<int>);
+        var byRef = typeof(long).MakeByRefType();
+        var constructor = RuntimeMemberMapping.TryMapConstructor(owner, source.GetConstructor([byRef])!);
+        var method = RuntimeMemberMapping.TryMapMethod(owner, source.GetMethod("Set", [byRef])!);
+
+        Assert.NotNull(constructor);
+        Assert.NotNull(method);
+        Assert.Equal(owner.GetConstructor([byRef]), constructor);
+        Assert.Equal(owner.GetMethod("Set", [byRef]), method);
+        object?[] arguments = [12L];
+        var instance = constructor.Invoke(arguments);
+        Assert.Equal(13L, arguments[0]);
+        method.Invoke(instance, arguments);
+        Assert.Equal(14L, arguments[0]);
+    }
+
+    [Fact]
+    public void MemberMappingChangesOwnerSlotsAndPreservesMethodArguments()
+    {
+        var source = typeof(Overloads<string>);
+        var owner = typeof(Overloads<int>);
+        var selected = source.GetMethod("Project")!.MakeGenericMethod(typeof(double));
+        var projected = RuntimeMemberMapping.TryMapMethod(owner, selected);
+
+        Assert.NotNull(projected);
+        Assert.Equal(owner, projected.DeclaringType);
+        Assert.Equal(typeof(double), Assert.Single(projected.GetGenericArguments()));
+        Assert.Equal(3.5, projected.Invoke(null, [42, 3.5]));
+        Assert.Same(projected, RuntimeMemberMapping.TryMapMethod(owner, projected));
+        Assert.Null(RuntimeMemberMapping.TryMapMethod(null, selected));
+        Assert.Null(RuntimeMemberMapping.TryMapMethod(typeof(List<int>), selected));
+    }
+
+    [Fact]
+    public void MemberMappingProjectsOpenMembersOntoUnfinishedTypes()
+    {
+        var assembly = new System.Reflection.Emit.PersistedAssemblyBuilder(
+            new System.Reflection.AssemblyName("MemberMapping"), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("MemberMapping");
+        var builder = module.DefineType("Owner");
+        var slot = Assert.Single(builder.DefineGenericParameters("T"));
+        var owner = typeof(List<>).MakeGenericType(slot);
+
+        var method = RuntimeMemberMapping.TryMapMethod(owner, typeof(List<>).GetMethod("Add")!);
+        var constructor = RuntimeMemberMapping.TryMapConstructor(owner, typeof(List<>).GetConstructor(Type.EmptyTypes)!);
+
+        Assert.NotNull(method);
+        Assert.NotNull(constructor);
+        Assert.Equal(owner, method.DeclaringType);
+        Assert.Equal(owner, constructor.DeclaringType);
+    }
+
+    [Fact]
+    public void MemberMappingMatchesDefinitionsAcrossMetadataContexts()
+    {
+        var generator = CreateGenerator();
+        var symbol = generator.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var assembly = Assert.IsType<PEAssemblySymbol>(symbol.ContainingAssembly).GetAssemblyInfo();
+        var definition = assembly.GetType("System.Collections.Generic.List`1")!;
+        var owner = typeof(List<int>);
+
+        var add = RuntimeMemberMapping.TryMapMethod(owner, definition.GetMethod("Add")!);
+        var constructor = RuntimeMemberMapping.TryMapConstructor(owner,
+            definition.GetConstructor([assembly.GetType("System.Int32")!])!);
+
+        Assert.Equal(owner.GetMethod("Add"), add);
+        Assert.Equal(owner.GetConstructor([typeof(int)]), constructor);
+    }
+
+    private sealed class Overloads<T>
+    {
+        public Overloads(ref int value) => value--;
+
+        public Overloads(ref long value) => value++;
+
+        public void Set(ref int value) => value--;
+
+        public void Set(ref long value) => value++;
+
+        public static U Project<U>(T input, U value) => value;
+    }
+
+    [Fact]
     public void CarrierProjectionLeavesMethodPlaceholdersAndUnchangedConstructionsIntact()
     {
         var owner = typeof(List<int>);

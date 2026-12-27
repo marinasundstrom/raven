@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic member remapping (2026-12-27)
+
+RuntimeMemberMapping replaces the repeated method and constructor shape
+searches with metadata identity on a constructed owner. The old lookup
+selected a ref int overload for ref long and missed methods when their
+owner argument changed. Both implementations retain constructed method
+arguments, compare open signatures across reflection contexts and use
+TypeBuilder projection for unfinished constructed types.
+
+The .NET 11 baseline passed 225 focused cases. Both hosts matched 229
+focused and 7,605 shared passing tests by name, including invocation of
+the selected by-reference overloads. The Raven component passed IL
+verification. Native neoCLR was outside this reflection change.
+
 ## Port .NET carrier case projection (2026-12-27)
 
 Replaced the duplicate method-body and expression helpers with

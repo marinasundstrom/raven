@@ -79,7 +79,7 @@ internal static class MethodSymbolCodeGenResolver
                         if (!argument.IsGenericParameter)
                             return $"{argument} [owner=n/a]";
 
-                        var owner = argument.DeclaringMethod is null ? "type" : "method";
+                        var owner = argument.IsGenericMethodParameter ? "method" : "type";
                         return $"{argument} [owner={owner}, pos={argument.GenericParameterPosition}]";
                     }));
 
@@ -105,9 +105,7 @@ internal static class MethodSymbolCodeGenResolver
         }
 
         var constructedDeclaringType = codeGen.RuntimeSymbolResolver.GetType(containingType, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-        return TryMapToConstructedDeclaringType(constructedDeclaringType, builder)
-            ?? TryMapByGenericDefinitionSearch(constructedDeclaringType, builder)
-            ?? builder;
+        return RuntimeMemberMapping.TryMapMethod(constructedDeclaringType, builder) ?? builder;
     }
 
     private static bool CanUseStableMethodCache(MethodSymbol methodSymbol)
@@ -157,20 +155,8 @@ internal static class MethodSymbolCodeGenResolver
         {
             try
             {
-                var definitionMethod = resolvedUnderlying;
-                if (definitionMethod.DeclaringType is not null &&
-                    definitionMethod.DeclaringType.IsGenericType &&
-                    !definitionMethod.DeclaringType.IsGenericTypeDefinition)
-                {
-                    var definitionType = definitionMethod.DeclaringType.GetGenericTypeDefinition();
-                    definitionMethod = definitionType
-                        .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                        .FirstOrDefault(candidate => MethodShapeEquals(candidate, resolvedUnderlying))
-                        ?? definitionMethod;
-                }
-
                 var projectedDeclaringType = containingClrType;
-                if (definitionMethod.DeclaringType is { IsGenericType: true } declaringType)
+                if (resolvedUnderlying.DeclaringType is { IsGenericType: true } declaringType)
                 {
                     var declaringTypeDefinition = declaringType.IsGenericTypeDefinition
                         ? declaringType
@@ -197,15 +183,9 @@ internal static class MethodSymbolCodeGenResolver
                         projectedDeclaringType = declaringTypeDefinition.MakeGenericType(projectedArguments);
                 }
 
-                var directMatch = projectedDeclaringType
-                    .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                    .FirstOrDefault(candidate => MethodShapeEquals(candidate, definitionMethod));
-                if (directMatch is not null)
-                    return directMatch;
-
-                var methodProjectedToWrapperType = TypeBuilder.GetMethod(projectedDeclaringType, definitionMethod);
-                if (methodProjectedToWrapperType is not null)
-                    return methodProjectedToWrapperType;
+                var projected = RuntimeMemberMapping.TryMapMethod(projectedDeclaringType, resolvedUnderlying);
+                if (projected is not null)
+                    return projected;
             }
             catch (NotSupportedException)
             {
@@ -218,8 +198,7 @@ internal static class MethodSymbolCodeGenResolver
             }
         }
 
-        var mapped = TryMapToConstructedDeclaringType(containingClrType, resolvedUnderlying)
-            ?? TryMapByGenericDefinitionSearch(containingClrType, resolvedUnderlying)
+        var mapped = RuntimeMemberMapping.TryMapMethod(containingClrType, resolvedUnderlying)
             ?? resolvedUnderlying;
 
         if (wrapper.IsGenericMethod && wrapper.TypeArguments.Length > 0 && mapped.IsGenericMethodDefinition)
@@ -301,8 +280,7 @@ internal static class MethodSymbolCodeGenResolver
             ? null
             : TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(methodSymbol.ContainingType, codeGen);
 
-        var mapped = TryMapToConstructedDeclaringType(constructedDeclaringType, resolved)
-            ?? TryMapByGenericDefinitionSearch(constructedDeclaringType, resolved);
+        var mapped = RuntimeMemberMapping.TryMapMethod(constructedDeclaringType, resolved);
 
         if (mapped is not null && !RuntimeGenericScope.NeedsClosureFix(mapped))
         {
@@ -319,263 +297,6 @@ internal static class MethodSymbolCodeGenResolver
             PrintDebug($"[CodeGen:Method] Generic closure fix failed for {methodSymbol}, using original MethodInfo");
 
         return resolved;
-    }
-
-    private static MethodInfo? TryMapToConstructedDeclaringType(Type? constructedDeclaringType, MethodInfo resolved)
-    {
-        if (constructedDeclaringType is null)
-            return null;
-
-        // If already mapped to the constructed declaring type, nothing to do.
-        if (resolved.DeclaringType == constructedDeclaringType)
-            return resolved;
-
-        if (constructedDeclaringType.IsGenericType)
-        {
-            try
-            {
-                var definitionMethod = resolved;
-                if (definitionMethod.DeclaringType is not null &&
-                    definitionMethod.DeclaringType.IsGenericType &&
-                    !definitionMethod.DeclaringType.IsGenericTypeDefinition)
-                {
-                    var definitionType = definitionMethod.DeclaringType.GetGenericTypeDefinition();
-                    definitionMethod = definitionType
-                        .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                        .FirstOrDefault(candidate => MethodShapeEquals(candidate, resolved))
-                        ?? definitionMethod;
-                }
-
-                var mapped = TypeBuilder.GetMethod(constructedDeclaringType, definitionMethod);
-                if (mapped is not null)
-                    return mapped;
-            }
-            catch
-            {
-                // Fall through to the existing mapping strategies.
-            }
-        }
-
-        // The problematic cases are typically TypeBuilderInstantiation (constructed generic types
-        // in a dynamic module). Prefer mapping the method from the generic type definition onto
-        // the constructed runtime type.
-        static bool IsDynamicAssembly(Type type)
-        {
-            try
-            {
-                return type.Assembly.IsDynamic;
-            }
-            catch (NotSupportedException)
-            {
-                // Signature placeholder types (e.g., Type.MakeGenericMethodParameter)
-                // do not expose Assembly metadata.
-                return false;
-            }
-        }
-
-        if (IsDynamicAssembly(constructedDeclaringType))
-        {
-            try
-            {
-                // TypeBuilder.GetMethod expects a MethodInfo from the generic type definition.
-                var def = resolved;
-
-                if (def.DeclaringType is not null &&
-                    def.DeclaringType.IsGenericType &&
-                    !def.DeclaringType.IsGenericTypeDefinition)
-                {
-                    var defType = def.DeclaringType.GetGenericTypeDefinition();
-                    def = defType
-                        .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                        .FirstOrDefault(m => MethodShapeEquals(m, resolved))
-                        ?? def;
-                }
-
-                // IMPORTANT: Use the overload that takes `Type` (works for TypeBuilderInstantiation).
-                var mapped = TypeBuilder.GetMethod(constructedDeclaringType, def);
-                if (CodeGenFlags.PrintDebug)
-                {
-                    PrintDebug(
-                        $"[CodeGen:Method] TryMapToConstructedDeclaringType(dynamic) {resolved.DeclaringType?.FullName}::{resolved.Name} -> " +
-                        $"{mapped?.DeclaringType?.FullName}::{mapped?.Name} (null={mapped is null})");
-                }
-                return mapped;
-            }
-            catch
-            {
-                if (CodeGenFlags.PrintDebug)
-                {
-                    PrintDebug(
-                        $"[CodeGen:Method] TryMapToConstructedDeclaringType(dynamic) threw for {resolved.DeclaringType?.FullName}::{resolved.Name}");
-                }
-                return null;
-            }
-        }
-
-        // Runtime generic types that still contain generic parameters (e.g. framework generic types
-        // constructed with GenericTypeParameterBuilder arguments) can surface method signatures that
-        // incorrectly use method-scoped generic slots. TypeBuilder.GetMethod can still project the
-        // definition method onto the constructed runtime type in these cases.
-        if (constructedDeclaringType.IsGenericType && constructedDeclaringType.ContainsGenericParameters)
-        {
-            try
-            {
-                var def = resolved;
-                if (def.DeclaringType is not null &&
-                    def.DeclaringType.IsGenericType &&
-                    !def.DeclaringType.IsGenericTypeDefinition)
-                {
-                    var defType = def.DeclaringType.GetGenericTypeDefinition();
-                    def = defType
-                        .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                        .FirstOrDefault(m => MethodShapeEquals(m, resolved))
-                        ?? def;
-                }
-
-                return TypeBuilder.GetMethod(constructedDeclaringType, def);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        // For regular runtime constructed types, try to re-resolve directly.
-        if (constructedDeclaringType.IsGenericType && !constructedDeclaringType.ContainsGenericParameters)
-        {
-            try
-            {
-                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-                var candidates = constructedDeclaringType.GetMethods(flags).Where(m => MethodShapeEquals(m, resolved));
-                var mapped = candidates.FirstOrDefault();
-                if (CodeGenFlags.PrintDebug)
-                {
-                    PrintDebug(
-                        $"[CodeGen:Method] TryMapToConstructedDeclaringType(runtime-closed) {resolved.DeclaringType?.FullName}::{resolved.Name} -> " +
-                        $"{mapped?.DeclaringType?.FullName}::{mapped?.Name} (null={mapped is null})");
-                }
-                return mapped;
-            }
-            catch
-            {
-                if (CodeGenFlags.PrintDebug)
-                {
-                    PrintDebug(
-                        $"[CodeGen:Method] TryMapToConstructedDeclaringType(runtime-closed) threw for {resolved.DeclaringType?.FullName}::{resolved.Name}");
-                }
-                return null;
-            }
-        }
-
-        return null;
-    }
-
-    private static MethodInfo? TryMapByGenericDefinitionSearch(Type? constructedDeclaringType, MethodInfo resolved)
-    {
-        if (constructedDeclaringType is null)
-            return null;
-
-        if (!constructedDeclaringType.IsGenericType)
-            return null;
-
-        Type defType;
-        try
-        {
-            defType = constructedDeclaringType.IsGenericTypeDefinition
-                ? constructedDeclaringType
-                : constructedDeclaringType.GetGenericTypeDefinition();
-        }
-        catch
-        {
-            return null;
-        }
-
-        var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-
-        MethodInfo? defMethod = null;
-        foreach (var m in defType.GetMethods(flags))
-        {
-            if (MethodShapeEquals(m, resolved))
-            {
-                defMethod = m;
-                break;
-            }
-        }
-
-        if (defMethod is null)
-            return null;
-
-        // Map definition method onto constructed type.
-        static bool IsDynamicAssembly(Type type)
-        {
-            try
-            {
-                return type.Assembly.IsDynamic;
-            }
-            catch (NotSupportedException)
-            {
-                return false;
-            }
-        }
-
-        if (IsDynamicAssembly(constructedDeclaringType))
-        {
-            try { return TypeBuilder.GetMethod(constructedDeclaringType, defMethod); }
-            catch { return null; }
-        }
-
-        try
-        {
-            // On normal runtime types, reflection should already return closed signatures, but try anyway.
-            return constructedDeclaringType.GetMethods(flags).FirstOrDefault(m => MethodShapeEquals(m, resolved));
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static bool MethodShapeEquals(MethodInfo candidate, MethodInfo reference)
-    {
-        if (!string.Equals(candidate.Name, reference.Name, StringComparison.Ordinal))
-            return false;
-
-        if (candidate.IsStatic != reference.IsStatic)
-            return false;
-
-        // Treat "generic" as shape, regardless of whether we're looking at the definition or a constructed method.
-        if (candidate.IsGenericMethod != reference.IsGenericMethod)
-            return false;
-
-        if (candidate.IsGenericMethod)
-        {
-            if (candidate.GetGenericArguments().Length != reference.GetGenericArguments().Length)
-                return false;
-        }
-
-        var cp = candidate.GetParameters();
-        var rp = reference.GetParameters();
-        if (cp.Length != rp.Length)
-            return false;
-
-        for (var i = 0; i < cp.Length; i++)
-        {
-            // Compare ByRef-ness and Out-ness (this is what matters for the !0 bug)
-            if (cp[i].ParameterType.IsByRef != rp[i].ParameterType.IsByRef)
-                return false;
-
-            if (cp[i].IsOut != rp[i].IsOut)
-                return false;
-
-            // If both are non-byref, also compare the raw parameter type name as a weak tie-breaker.
-            if (!cp[i].ParameterType.IsByRef &&
-                !string.Equals(cp[i].ParameterType.Name, rp[i].ParameterType.Name, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     internal static ConstructorInfo GetClrConstructorInfo(MethodSymbol constructorSymbol, CodeGenerator codeGen)
@@ -622,7 +343,7 @@ internal static class MethodSymbolCodeGenResolver
                         if (!argument.IsGenericParameter)
                             return $"{argument} [owner=n/a]";
 
-                        var owner = argument.DeclaringMethod is null ? "type" : "method";
+                        var owner = argument.IsGenericMethodParameter ? "method" : "type";
                         return $"{argument} [owner={owner}, pos={argument.GenericParameterPosition}]";
                     }));
 
@@ -798,51 +519,21 @@ internal static class MethodSymbolCodeGenResolver
         if (resolved.DeclaringType == targetDeclaringType)
             return resolved;
 
-        var definitionConstructor = resolved;
-        if (resolved.DeclaringType is { IsGenericType: true, IsGenericTypeDefinition: false } resolvedDeclaringType)
+        var original = resolved;
+        if (resolved.DeclaringType is { IsConstructedGenericType: true } declaring &&
+            declaring.GetGenericTypeDefinition() is TypeBuilder builder && !builder.IsCreated())
         {
-            var definitionType = resolvedDeclaringType.GetGenericTypeDefinition();
-            if (definitionType is TypeBuilder builder && !builder.IsCreated())
-            {
-                // Iterator and async carriers can still be under construction.
-                // Their source builder is available before reflection can enumerate members.
-                if (constructorSymbol.OriginalDefinition is not SourceMethodSymbol source ||
-                    !codeGen.TryGetMemberBuilder(source, out var member) ||
-                    member is not ConstructorInfo sourceConstructor)
-                    return resolved;
+            // Generated carriers cannot enumerate their constructors before completion.
+            if (constructorSymbol.OriginalDefinition is not SourceMethodSymbol source ||
+                !codeGen.TryGetMemberBuilder(source, out var member) ||
+                member is not ConstructorInfo sourceConstructor)
+                return resolved;
 
-                definitionConstructor = sourceConstructor;
-            }
-            else
-            {
-                definitionConstructor = definitionType
-                    .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                    .FirstOrDefault(candidate => ConstructorShapeEquals(candidate, resolved))
-                    ?? definitionConstructor;
-            }
+            original = sourceConstructor;
         }
 
-        try
-        {
-            if (targetDeclaringType.IsGenericType)
-            {
-                var projected = TypeBuilder.GetConstructor(targetDeclaringType, definitionConstructor);
-                if (projected is not null)
-                    return projected;
-            }
-
-            if (targetDeclaringType.GetType().FullName == "System.Reflection.Emit.TypeBuilderInstantiation" ||
-                (targetDeclaringType.IsGenericType && targetDeclaringType.ContainsGenericParameters))
-            {
-                var mapped = TypeBuilder.GetConstructor(targetDeclaringType, definitionConstructor);
-                if (mapped is not null)
-                    return mapped;
-            }
-        }
-        catch
-        {
-            // Fall through to direct resolution.
-        }
+        if (RuntimeMemberMapping.TryMapConstructor(targetDeclaringType, original) is { } mapped)
+            return mapped;
 
         try
         {
@@ -865,49 +556,10 @@ internal static class MethodSymbolCodeGenResolver
         }
         catch (ArgumentException)
         {
-            // Generic placeholder mismatch - try shape-based fallback.
-        }
-
-        try
-        {
-            var fallback = targetDeclaringType
-                .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .FirstOrDefault(candidate => ConstructorShapeEquals(candidate, definitionConstructor));
-
-            if (fallback is not null)
-                return fallback;
-        }
-        catch
-        {
-            // Keep original constructor info as a last resort.
+            // A signature placeholder may not be usable for direct lookup.
         }
 
         return resolved;
-    }
-
-    private static bool ConstructorShapeEquals(ConstructorInfo candidate, ConstructorInfo reference)
-    {
-        var candidateParameters = candidate.GetParameters();
-        var referenceParameters = reference.GetParameters();
-        if (candidateParameters.Length != referenceParameters.Length)
-            return false;
-
-        for (var i = 0; i < candidateParameters.Length; i++)
-        {
-            if (candidateParameters[i].ParameterType.IsByRef != referenceParameters[i].ParameterType.IsByRef)
-                return false;
-
-            if (candidateParameters[i].IsOut != referenceParameters[i].IsOut)
-                return false;
-
-            if (!candidateParameters[i].ParameterType.IsByRef &&
-                !string.Equals(candidateParameters[i].ParameterType.Name, referenceParameters[i].ParameterType.Name, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static Type ResolveRuntimeConstructorParameterType(ParameterSymbol parameter, CodeGenerator codeGen)

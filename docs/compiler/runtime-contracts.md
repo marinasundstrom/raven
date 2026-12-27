@@ -3920,6 +3920,19 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
+`RuntimeMemberMapping` projects a selected .NET method or constructor
+onto another construction of its declaring type. Within a reflection
+context it uses `GetMemberWithSameMetadataDefinitionAs`, so changing an
+owner argument preserves overload identity even when a parameter type
+changes. Constructed methods retain their method arguments. Unfinished
+constructed types use `TypeBuilder` with the member on the open definition.
+
+Across reference and runtime contexts, the mapper compares the declaring
+definitions and open signatures before projection. A by-reference
+parameter includes its element type. Missing or unsupported mappings
+return no match so the caller can retain its original member or resolve
+a constructor from the symbol signature.
+
 When projecting .NET methods and constructors, `RuntimeGenericScope`
 checks for method slots anywhere in the declaring type, including nested
 generic arguments and array elements. A parameterless member can still
