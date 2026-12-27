@@ -25658,23 +25658,22 @@ prevents emission. This requires no new Runtime Contract fields or metadata
 encoding. Returning the carrier, explicitly discarding it, or propagating it
 to a unit expression fulfills the handling obligation on both targets.
 
-## Experiment: interface struct receiver requirement
+## Interface struct receiver requirement
 
 With the native Self contract enabled, an interface can declare
-`where Self: struct`. The prototype encodes this as an embedded, parameterless
-`System.Runtime.CompilerServices.RequiresStructReceiverAttribute` on the interface.
+`where Self: struct`. The native backend encodes this as an embedded, parameterless
+`System.Runtime.CompilerServices.RequiresStructReceiverAttribute` on the interface in the native image.
 Raven recognizes it on native metadata import, rejects a class declaring that
 conformance, and adds the ordinary value-type constraint to generic parameters
 bounded by the interface. No extra receiver type parameter enters the public
 signature. A derived interface carries the requirement through its base interfaces.
 
-The compiler is the enforcement boundary for the marker. Engines execute the
-existing generic value-type encoding. A production design needs a native
-interface-owned requirement and verification of foreign or older producers.
-This experiment has no .NET projection. Validation lives in neoCLR's
-`docs/experiments/self-struct` on the matching experiment branch.
+The linked neoCLR loader checks the interface closure and rejects an invalid
+implementer even when it came from an older compiler. Both engines use this
+validation before execution. The receiver requirement has no .NET projection.
+The cross-assembly fixture lives in neoCLR's `docs/experiments/self-struct`.
 
-On the experiment branch, a native generic method can constrain its parameter
+A native generic method can constrain its parameter
 to an imported unary interface with a concrete primitive argument, such as
 `ValueContract<int>`. The existing constructed bound signature retains its
 argument across import. The three-assembly fixture exercises the inherited
