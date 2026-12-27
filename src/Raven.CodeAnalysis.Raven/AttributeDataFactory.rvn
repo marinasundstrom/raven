@@ -32,11 +32,11 @@ internal static class AttributeDataFactory {
                 }
                 match assignment.Member {
                     PropertySymbol property => {
-                        let constant = CreateTypedConstant(assignment.Value).WithType(property.Type)
+                        let constant = Retarget(CreateTypedConstant(assignment.Value), property.Type)
                         namedArguments.Add(KeyValuePair<string, TypedConstant>(property.Name, constant))
                     }
                     FieldSymbol @field => {
-                        let constant = CreateTypedConstant(assignment.Value).WithType(@field.Type)
+                        let constant = Retarget(CreateTypedConstant(assignment.Value), @field.Type)
                         namedArguments.Add(KeyValuePair<string, TypedConstant>(@field.Name, constant))
                     }
                     _ => {
@@ -55,6 +55,14 @@ internal static class AttributeDataFactory {
         return TypedConstant.CreateError(expression.Type)
     }
 
+    private static func Retarget(constant: TypedConstant, target: TypeSymbol?) -> TypedConstant {
+        if target?.SpecialType == SpecialType.System_Object && constant.Kind is TypedConstantKind.Array or TypedConstantKind.Enum {
+            return constant
+        }
+
+        return constant.WithType(target)
+    }
+
     private static func TryCreateTypedConstantCore(expression: BoundExpression, out constant: TypedConstant) -> bool {
         match expression {
             BoundLiteralExpression literal => {
@@ -68,7 +76,7 @@ internal static class AttributeDataFactory {
             }
             BoundConversionExpression conversion => {
                 if TryCreateTypedConstantCore(conversion.Expression, out let converted) {
-                    constant = converted.WithType(conversion.Type)
+                    constant = Retarget(converted, conversion.Type)
                     return true
                 }
             }

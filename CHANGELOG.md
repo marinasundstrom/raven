@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET attribute arguments declared as `object` losing their enum
+  type or the element type of an empty array.
+
 - Fixed unverifiable .NET code for `System.Array.Length` and implicit
   property access on user types named `Array`.
 

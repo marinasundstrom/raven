@@ -12,6 +12,39 @@ public sealed class RuntimeResolverContractTests
         public static void Check<U>() where U : struct { }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ObjectAttributeArgumentsPreserveEnumAndArrayTypes(bool empty)
+    {
+        var compilation = Compilation.Create("AttributeArguments", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(BoxedArgumentsAttribute).Assembly.Location));
+        var owner = compilation.GetTypeByMetadataName(typeof(BoxedArgumentsAttribute).FullName!)!;
+        var constructor = Assert.Single(owner.InstanceConstructors);
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+        var day = compilation.GetTypeByMetadataName("System.DayOfWeek")!;
+        var arrayType = compilation.CreateArrayTypeSymbol(number);
+        var array = Box(empty ? new BoundEmptyCollectionExpression(arrayType)
+            : new BoundCollectionExpression(arrayType, [new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 42, number)]));
+        var weekday = Box(new BoundFieldAccess(Assert.Single(day.GetMembers("Friday").OfType<FieldSymbol>())));
+        TypedConstant Box(BoundExpression expression) => AttributeDataFactory.CreateTypedConstant(
+            new BoundConversionExpression(expression, compilation.GetSpecialType(SpecialType.System_Object), new Conversion(isImplicit: true)));
+
+        var data = new AttributeData(owner, constructor, [array],
+            [new("Day", weekday), new("Numbers", array)], null);
+        var generator = new CodeGenerator(compilation);
+        var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new System.Reflection.AssemblyName("BoxedAttributeTest"), System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+        generator.ApplyCustomAttributes([data], assembly.SetCustomAttribute);
+
+        var attribute = Assert.IsType<BoxedArgumentsAttribute>(Assert.Single(assembly.GetCustomAttributes(typeof(BoxedArgumentsAttribute), false)));
+        int[] expected = empty ? [] : [42];
+        Assert.Equal(expected, Assert.IsType<int[]>(attribute.Value));
+        Assert.Equal(expected, Assert.IsType<int[]>(attribute.Numbers));
+        Assert.Equal(DayOfWeek.Friday, Assert.IsType<DayOfWeek>(attribute.Day));
+    }
+
     [Fact]
     public void ValueTypeBoundsMatchCSharpOnOwnersAndMethods()
     {
@@ -1002,4 +1035,11 @@ public static class ConstructedOverloads
     public static string Select<T>(T[] values) where T : struct => "array";
 
     public static string Select<T>(T value) where T : class => "scalar";
+}
+
+public sealed class BoxedArgumentsAttribute(object value) : Attribute
+{
+    public object Value { get; } = value;
+    public object? Day { get; set; }
+    public object? Numbers;
 }

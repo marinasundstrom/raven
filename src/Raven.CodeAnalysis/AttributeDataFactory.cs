@@ -42,10 +42,10 @@ internal static class AttributeDataFactory
                 switch (assignment.Member)
                 {
                     case PropertySymbol property:
-                        namedArguments.Add(new(property.Name, CreateTypedConstant(assignment.Value).WithType(property.Type)));
+                        namedArguments.Add(new(property.Name, Retarget(CreateTypedConstant(assignment.Value), property.Type)));
                         break;
                     case FieldSymbol field:
-                        namedArguments.Add(new(field.Name, CreateTypedConstant(assignment.Value).WithType(field.Type)));
+                        namedArguments.Add(new(field.Name, Retarget(CreateTypedConstant(assignment.Value), field.Type)));
                         break;
                 }
             }
@@ -66,6 +66,11 @@ internal static class AttributeDataFactory
 
         return TypedConstant.CreateError(expression.Type);
     }
+
+    private static TypedConstant Retarget(TypedConstant constant, TypeSymbol? target)
+        => target?.SpecialType == SpecialType.System_Object && constant.Kind is TypedConstantKind.Array or TypedConstantKind.Enum
+            ? constant
+            : constant.WithType(target);
 
     private static bool TryCreateTypedConstantCore(BoundExpression expression, out TypedConstant constant)
     {
@@ -88,7 +93,7 @@ internal static class AttributeDataFactory
             case BoundConversionExpression conversion:
                 if (TryCreateTypedConstantCore(conversion.Expression, out var converted))
                 {
-                    constant = converted.WithType(conversion.Type);
+                    constant = Retarget(converted, conversion.Type);
                     return true;
                 }
                 break;

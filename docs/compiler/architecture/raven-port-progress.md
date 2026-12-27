@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET custom attribute emission (2026-12-27)
+
+Moved conditional attribute filtering, constructor and named member
+resolution, and constant encoding into matching C# and Raven emitters.
+The shared attribute factory keeps enum and array types during conversion
+to object. Reflection regressions exposed boxed enums becoming integers
+and empty typed arrays becoming object arrays. Both implementations now
+preserve those types for constructor and named arguments.
+
+The C# and Raven-backed .NET hosts passed identical sets of 54 array and
+factory tests, 505 focused tests and 7,631 parity tests. The Raven
+assembly passed IL verification. These runs did not exercise native
+neoCLR or standalone self-hosting.
+
 ## Verify .NET array length access during the attribute port (2026-12-27)
 
 IL verification of the Raven custom attribute emitter exposed invalid

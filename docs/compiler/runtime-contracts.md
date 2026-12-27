@@ -3941,6 +3941,13 @@ and a miss never falls back to the definition.
 The resolver and the async method builder check use
 the same cycle-safe traversal of type arguments and element types.
 
+`AttributeDataFactory` preserves enum and array constant types when
+the destination is `object`, including named field and property arguments.
+On .NET, `CustomAttributeEmission` uses that information to reconstruct
+the enum value or select the array element type even for an empty array.
+The declared constructor signature still selects the overload. Conditional
+attributes omitted by the compilation are skipped before constructor lookup.
+
 On .NET, `GenericParameterEmission` writes variance, special constraint
 flags, custom attributes, nullability and named bounds for both type and
 method parameters. A `struct` constraint carries the non-nullable value

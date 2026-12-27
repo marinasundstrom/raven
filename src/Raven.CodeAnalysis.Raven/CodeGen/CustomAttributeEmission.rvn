@@ -1,0 +1,203 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class CustomAttributeEmission {
+    internal static func Apply(generator: CodeGenerator, attributes: ImmutableArray<AttributeData>,
+        apply: (CustomAttributeBuilder) -> unit) {
+        if attributes.IsDefaultOrEmpty {
+            return
+        }
+
+        for attribute in attributes {
+            if let builder: CustomAttributeBuilder = Create(generator, attribute) {
+                apply(builder)
+            }
+        }
+    }
+
+    private static func Create(generator: CodeGenerator, data: AttributeData?) -> CustomAttributeBuilder? {
+        let attribute: AttributeData = data else {
+            return null
+        }
+        if ConditionalAttributeFacts.IsAttributeOmitted(attribute) {
+            return null
+        }
+
+        let constructor: ConstructorInfo = ResolveConstructor(generator, attribute.AttributeClass, attribute.AttributeConstructor) else {
+            return null
+        }
+
+        let parameters = attribute.AttributeConstructor.Parameters
+        let arguments = attribute.ConstructorArguments
+        let args = if arguments.IsEmpty { Array.Empty<object?>() } else { object?[](arguments.Length) }
+        var i = 0
+        while i < arguments.Length {
+            let parameterType: TypeSymbol? = if i < parameters.Length { parameters[i].Type } else { null }
+            let runtime: Type? = if let symbol: TypeSymbol = parameterType {
+                generator.RuntimeSymbolResolver.GetType(symbol, usage: RuntimeTypeUsage.CustomAttribute)
+            } else {
+                null
+            }
+            args[i] = GetAttributeValue(generator, arguments[i], runtime, parameterType)
+            i += 1
+        }
+
+        if attribute.NamedArguments.IsDefaultOrEmpty {
+            return CustomAttributeBuilder(constructor, args)
+        }
+
+        let attributeType = constructor.DeclaringType ??
+            generator.RuntimeSymbolResolver.GetType(attribute.AttributeClass, usage: RuntimeTypeUsage.CustomAttribute)
+        var properties: List<PropertyInfo>? = null
+        var propertyValues: List<object?>? = null
+        var fields: List<FieldInfo>? = null
+        var fieldValues: List<object?>? = null
+        for pair in attribute.NamedArguments {
+            let name = pair.Key
+            let value = pair.Value
+            let source = ResolveSourceMember(generator, attribute.AttributeClass, name)
+            if let property: PropertyInfo = (source as PropertyInfo) ?? GetAttributeProperty(attributeType, name) {
+                let members = properties ?? List<PropertyInfo>()
+                let values = propertyValues ?? List<object?>()
+                members.Add(property)
+                values.Add(GetAttributeValue(generator, value, property.PropertyType, value.Type))
+                properties = members
+                propertyValues = values
+                continue
+            }
+
+            if let member: FieldInfo = (source as FieldInfo) ?? GetAttributeField(attributeType, name) {
+                let members = fields ?? List<FieldInfo>()
+                let values = fieldValues ?? List<object?>()
+                members.Add(member)
+                values.Add(GetAttributeValue(generator, value, member.FieldType, value.Type))
+                fields = members
+                fieldValues = values
+            }
+        }
+
+        return CustomAttributeBuilder(constructor, args,
+            properties?.ToArray() ?? Array.Empty<PropertyInfo>(),
+            propertyValues?.ToArray() ?? Array.Empty<object?>(),
+            fields?.ToArray() ?? Array.Empty<FieldInfo>(),
+            fieldValues?.ToArray() ?? Array.Empty<object?>())
+    }
+
+    private static func ResolveSourceMember(generator: CodeGenerator, attributeClass: NamedTypeSymbol, name: string) -> MemberInfo? {
+        for member in attributeClass.GetMembers(name) {
+            if member is not SourcePropertySymbol and not SourceFieldSymbol {
+                continue
+            }
+
+            if member is SourceSymbol source && generator.TryGetMemberBuilder(source, out let builder) {
+                return builder
+            }
+        }
+
+        return null
+    }
+
+    private static func GetAttributeProperty(attributeType: Type, name: string) -> PropertyInfo? {
+        try {
+            return attributeType.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    private static func GetAttributeField(attributeType: Type, name: string) -> FieldInfo? {
+        try {
+            return attributeType.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    internal static func ResolveConstructor(generator: CodeGenerator, attributeClass: NamedTypeSymbol,
+        constructorSymbol: MethodSymbol) -> ConstructorInfo? {
+        if let source: SourceMethodSymbol = constructorSymbol {
+            if generator.TryGetMemberBuilder(source, out let existing) && existing is ConstructorInfo existingCtor {
+                return existingCtor
+            }
+
+            if let containing: NamedTypeSymbol = source.ContainingType {
+                let typeGenerator = generator.GetOrCreateTypeGenerator(containing)
+                if typeGenerator.TypeBuilder is null && typeGenerator.Type is null {
+                    typeGenerator.DefineTypeBuilder()
+                }
+
+                typeGenerator.DefineMemberBuilders()
+            }
+
+            if generator.TryGetMemberBuilder(source, out let member) && member is ConstructorInfo ctor {
+                return ctor
+            }
+        }
+
+        let attributeType = generator.RuntimeSymbolResolver.GetType(attributeClass, usage: RuntimeTypeUsage.CustomAttribute)
+        let parameters = constructorSymbol.Parameters
+        let types = if parameters.IsEmpty { Type.EmptyTypes } else { Type[](parameters.Length) }
+        var i = 0
+        while i < parameters.Length {
+            types[i] = generator.RuntimeSymbolResolver.GetType(parameters[i].Type, usage: RuntimeTypeUsage.CustomAttribute)
+            i += 1
+        }
+
+        return attributeType.GetConstructor(types)
+    }
+
+    private static func GetAttributeValue(generator: CodeGenerator, constant: TypedConstant,
+        targetClrType: Type?, targetSymbol: TypeSymbol?) -> object? {
+        match constant.Kind {
+            TypedConstantKind.Type => {
+                return constant.Value match {
+                    TypeSymbol symbol => generator.RuntimeSymbolResolver.GetType(symbol, usage: RuntimeTypeUsage.CustomAttribute)
+                    Type runtime => runtime
+                    _ => null
+                }
+            }
+            TypedConstantKind.Array => {
+                let values = constant.Values
+                let arraySymbol = (targetSymbol as ArrayTypeSymbol) ?? (constant.Type as ArrayTypeSymbol)
+                let elementSymbol = arraySymbol?.ElementType
+                let elementType = targetClrType?.GetElementType() ?? if let element: TypeSymbol = elementSymbol {
+                    generator.RuntimeSymbolResolver.GetType(element, usage: RuntimeTypeUsage.CustomAttribute)
+                } else {
+                    typeof(object)
+                }
+
+                let array = Array.CreateInstance(elementType, if values.IsDefault { 0 } else { values.Length })
+                var i = 0
+                while i < array.Length {
+                    array.SetValue(GetAttributeValue(generator, values[i], elementType, elementSymbol), i)
+                    i += 1
+                }
+
+                return array
+            }
+            TypedConstantKind.Enum => {
+                let value: object = constant.Value else {
+                    return null
+                }
+                var enumType = targetClrType
+                if (enumType is null || enumType == typeof(object)) && constant.Type is NamedTypeSymbol symbol {
+                    enumType = generator.RuntimeSymbolResolver.GetType(symbol, usage: RuntimeTypeUsage.CustomAttribute)
+                }
+
+                return if enumType is Type { IsEnum: true } runtime { Enum.ToObject(runtime, value) } else { value }
+            }
+            TypedConstantKind.Primitive => {
+                return constant.Value
+            }
+            _ => {
+                return null
+            }
+        }
+    }
+}
