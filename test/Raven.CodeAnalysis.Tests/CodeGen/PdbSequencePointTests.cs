@@ -976,10 +976,14 @@ class C {
         peReader.Dispose();
     }
 
-    [Fact]
-    public void AspNetMinimalApiProject_EmitsNonOverlappingSequencePointsForMainSource()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_AspNetMinimalApiProject_EmitsNonOverlappingSequencePointsForMainSource()
     {
-        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "Raven.sln")))
+            repository = repository.Parent;
+
+        var repoRoot = repository?.FullName ?? throw new DirectoryNotFoundException("Could not locate Raven.sln from the test directory.");
         var projectPath = Path.Combine(repoRoot, "samples", "projects", "aspnet-minimal-api", "AspNetMinimalApi.rvnproj");
         var sourcePath = Path.Combine(repoRoot, "samples", "projects", "aspnet-minimal-api", "src", "Program.rvn");
         var outputDirectory = Path.Combine(Path.GetTempPath(), "raven-sequence-point-integration", Guid.NewGuid().ToString("N"));
@@ -1362,13 +1366,16 @@ class C {
         string outputDirectory,
         string targetFramework)
     {
-        var compilerProjectPath = Path.Combine(repoRoot, "src", "Raven.Compiler", "Raven.Compiler.csproj");
-        var args =
-            $"run --no-build --no-restore --framework {targetFramework} --project \"{compilerProjectPath}\" --property WarningLevel=0 -- " +
-            $"\"{projectPath}\" -o \"{outputDirectory}\" --framework {targetFramework}";
-
-        var startInfo = new ProcessStartInfo("dotnet", args)
+        // Use the compiler and dependencies of this test build, including isolated port builds.
+        var compiler = Path.Combine(AppContext.BaseDirectory, "rvnc.dll");
+        var dependencies = Path.ChangeExtension(typeof(PdbSequencePointTests).Assembly.Location, ".deps.json");
+        var startInfo = new ProcessStartInfo("dotnet")
         {
+            ArgumentList =
+            {
+                "exec", "--depsfile", dependencies, compiler, projectPath,
+                "-o", outputDirectory, "--framework", targetFramework
+            },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
