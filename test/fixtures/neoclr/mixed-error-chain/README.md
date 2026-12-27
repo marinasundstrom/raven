@@ -1,6 +1,6 @@
 # Mixed-error Result member chaining
 
-This neoCLR compiler experiment uses a small endpoint builder. Its setup contract
+This neoCLR fixture uses a small endpoint builder. Its setup contract
 is `WebApplicationError : System.Error`. A standalone `MapGet` exposes
 `RouteError`, and `WithName` exposes `NameError`. The unannotated local in
 `Configure` shows where the error types meet.
@@ -24,10 +24,16 @@ verify that the reported cause is the original error instance.
 The binder considers interfaces in the `System.Error` hierarchy and chooses a
 shared interface only if it specializes every other shared error interface.
 Identical error types keep their existing composition. With no unique shared
-error interface the existing nesting rule applies. This prototype targets the
+error interface the existing nesting rule applies. Composition targets the
 canonical native `System.Result` and uses its output and residual accessors.
 The expression produces a local result. A trailing standalone `?` can
 propagate it at a later boundary.
 
+The fixture also calls a function returning `Result<Registration, RouteError | NameError>`.
+A standalone `?` propagates either alternative to `WebApplicationError`; both retain
+object identity. Common-interface inference for a fluent call whose receiver
+already carries a structural union is a separate case. That expression currently
+retains a nested Result. Use a standalone propagation at that boundary.
+
 Set `NeoClrBundleRoot` to a development neoCLR SDK and `RAVEN_COMPILER` to the
-experimental compiler’s `rvnc.dll`, then run `./verify.sh` from this directory.
+compiler’s `rvnc.dll`, then run `./verify.sh` from this directory.

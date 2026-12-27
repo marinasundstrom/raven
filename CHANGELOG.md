@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- Experimental neoCLR builds compose mixed-error Result member chains when the error types share a unique most-specific interface in the System.Error hierarchy. Both failure paths retain their original payload.
+- neoCLR builds compose mixed-error Result member chains when the error types share a unique most-specific interface in the System.Error hierarchy. Both failure paths retain their original payload. The cross-boundary fixture also checks propagation of both alternatives in a structural error union.
 
 - 2026-12-27: On neoCLR, named methods bind directly to nominal callable parameters, including bound instance receivers. Closures and async methods can retain nominal callables by value.
 

@@ -63,8 +63,21 @@ func Start(app: Registration, name: string) -> Result<(), Error> {
     return Ok(())
 }
 
+func Choose(app: Registration, route: bool) -> Result<Registration, RouteError | NameError> {
+    if route { return Failure(app.RouteFailure) }
+    return Failure(app.NameFailure)
+}
+
+func Forward(app: Registration, route: bool) -> Result<Registration, WebApplicationError> {
+    let value = Choose(app, route)?
+    return Ok(value)
+}
+
 func Main() -> Result<(), Error> {
     let app = Registration()
+    let Failure(first) = Forward(app, true) else { Panic("Expected route") }
+    let Failure(second) = Forward(app, false) else { Panic("Expected name") }
+    if !Object.ReferenceEquals(first, app.RouteFailure) || !Object.ReferenceEquals(second, app.NameFailure) { Panic("Lost union alternative") }
     let Failure(route) = Configure(app, true, "skipped") else { Panic("Expected route failure") }
     if !Object.ReferenceEquals(route, app.RouteFailure) || app.Arguments != 0 || app.Calls != 0 {
         Panic("Route failure must skip the name and its argument")
