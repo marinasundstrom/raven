@@ -20,6 +20,8 @@ internal static class RuntimeSelfTypes
             return false;
         if (definition is IImportedSelfConstraint imported)
             return imported.RequiresStructReceiver;
+        if (definition.TypeParameters.Any(parameter => parameter.Name == "Self"))
+            return false;
         return definition.DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax() is InterfaceDeclarationSyntax declaration &&
             declaration.ConstraintClauses.Any(clause => clause.TypeParameter.Identifier.ValueText == "Self"
