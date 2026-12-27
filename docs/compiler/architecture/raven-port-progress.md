@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method local allocation and shared closure setup (2026-12-27)
+
+MethodLocalEmission declares local slots, reuses nested scope storage and
+selects source debug names. Ordinary methods and state machines share capture
+discovery and closure registration. The C# host still supplies the mapping
+from captured symbols to async and iterator fields. The ordinary method path
+initializes parent links, parameters and receivers at entry.
+
+Verified the Raven helper IL together with both collectors and the persistent
+closure emitter. Matched 554 focused cases and 7,638 parity cases by name on
+the C# and hybrid .NET 11 hosts. The separate ASP.NET minimal API PDB test
+passed using the rebuilt C# CLI. Native neoCLR was not exercised.
+
 ## Port method local and capture discovery (2026-12-27)
 
 Extracted LocalCollector and HoistedLocalsCollector from MethodBodyGenerator.

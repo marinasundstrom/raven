@@ -960,23 +960,6 @@ internal partial class MethodBodyGenerator
         }
     }
 
-    private bool TryEmitLoadEnclosingCapture(Symbol symbol)
-    {
-        // A lambda activation's incoming receiver is a closure, not the original
-        // source instance. Read existing captures before initializing its child.
-        for (var frame = _lambdaClosure; frame is not null; frame = frame.Parent)
-        {
-            if (!frame.TryGetField(symbol, out var field))
-                continue;
-
-            TryEmitLoadClosure(frame);
-            ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(field, MethodGenerator.TypeGenerator.CodeGen));
-            return true;
-        }
-
-        return false;
-    }
-
     internal bool TryEmitLoadClosure(TypeGenerator.LambdaClosure target)
     {
         if (ReferenceEquals(target, _outerMethodClosure) && _outerMethodClosureLocal is not null)
@@ -2422,132 +2405,16 @@ internal partial class MethodBodyGenerator
     }
 
     private void DeclareLocals(Scope targetScope, BoundBlockStatement block)
+        => MethodLocalEmission.Declare(this, targetScope, block);
+
+    internal bool IsHoisted(LocalSymbol local) => _hoistedSymbols?.Contains(local) == true;
+
+    internal IILocal RegisterSharedClosure(TypeGenerator.LambdaClosure closure, Type runtimeType, HashSet<Symbol> captures)
     {
-        var collector = new LocalCollector();
-        collector.Visit(block);
-
-        // === SHARED CLOSURE HOISTING (reference-based capture) ===
-        // On the first call for a method or lambda activation (excluding state machines),
-        // scan for nested functions that capture its locals and build a shared closure so
-        // that both the outer method and its lambdas read/write the same heap field.
-        if (_outerMethodClosure is null &&
-            MethodSymbol.ContainingType is not SynthesizedAsyncStateMachineTypeSymbol &&
-            MethodSymbol.ContainingType is not SynthesizedIteratorTypeSymbol)
-        {
-            var hoistCollector = new HoistedLocalsCollector(MethodSymbol);
-            hoistCollector.Visit(block);
-
-            if (hoistCollector.CapturedSymbols.Count > 0)
-            {
-                _hoistedSymbols = hoistCollector.CapturedSymbols;
-                var allCaptured = hoistCollector.CapturedSymbols.ToImmutableArray();
-
-                _outerMethodClosure = MethodGenerator.TypeGenerator.EnsureSharedMethodClosure(
-                    MethodSymbol, allCaptured, hoistCollector.LambdaSymbols, hoistCollector.LocalFunctionSymbols);
-
-                var runtimeClosureType = _outerMethodClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen);
-                var runtimeClosureCtor = runtimeClosureType == _outerMethodClosure.TypeBuilder
-                    ? _outerMethodClosure.Constructor
-                    : TypeBuilder.GetConstructor(runtimeClosureType, _outerMethodClosure.Constructor);
-
-                // Allocate the shared closure at the very start of the method body.
-                _outerMethodClosureLocal = ILGenerator.DeclareLocal(runtimeClosureType);
-                ILGenerator.Emit(OpCodes.Newobj, runtimeClosureCtor);
-                ILGenerator.Emit(OpCodes.Stloc, _outerMethodClosureLocal);
-
-                if (_lambdaClosure is not null && !ReferenceEquals(_lambdaClosure, _outerMethodClosure))
-                {
-                    _outerMethodClosure.SetParent(_lambdaClosure, MethodGenerator.TypeGenerator.CodeGen);
-                    ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-                    EmitLoadClosure();
-                    ILGenerator.Emit(OpCodes.Stfld, _outerMethodClosure.ResolveField(_outerMethodClosure.ParentField!, MethodGenerator.TypeGenerator.CodeGen));
-                }
-
-                // Eagerly copy non-local captures (parameters, self/'this') into the
-                // closure so the lambda can read them even before any outer-method code runs.
-                foreach (var captured in hoistCollector.CapturedSymbols)
-                {
-                    if (captured is LocalSymbol)
-                        continue; // initialized lazily by the hoisted assignment
-
-                    if (!_outerMethodClosure.TryGetField(captured, out var initField))
-                        continue;
-
-                    ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-                    if (!TryEmitLoadEnclosingCapture(captured))
-                    {
-                        switch (captured)
-                        {
-                            case ParameterSymbol paramSymbol:
-                                var paramBuilder = MethodGenerator.GetParameterBuilder(paramSymbol);
-                                var position = paramBuilder.Position;
-                                if (MethodSymbol.IsStatic)
-                                    position -= 1;
-                                ILGenerator.Emit(OpCodes.Ldarg, position);
-                                break;
-                            case TypeSymbol: // self / this
-                                if (MethodSymbol.IsStatic)
-                                    ILGenerator.Emit(OpCodes.Ldnull);
-                                else
-                                    ILGenerator.Emit(OpCodes.Ldarg_0);
-                                break;
-                        }
-                    }
-                    var runtimeField = runtimeClosureType == _outerMethodClosure.TypeBuilder
-                        ? initField
-                        : TypeBuilder.GetField(runtimeClosureType, initField);
-                    ILGenerator.Emit(OpCodes.Stfld, runtimeField);
-                }
-            }
-        }
-        // === END SHARED CLOSURE HOISTING ===
-
-        foreach (var (localSymbol, isPinned) in collector.Locals)
-        {
-            if (localSymbol is SourceFunctionValueSymbol)
-                continue;
-
-            // Skip locals without a type. This can occur when the initializer
-            // contains an early return, making the declaration unreachable.
-            if (localSymbol.Type is null)
-                continue;
-
-            // Skip locals that have been hoisted into the shared closure: they are stored
-            // as fields on the closure object, not as IL stack locals.
-            if (_hoistedSymbols?.Contains(localSymbol) == true)
-                continue;
-
-            // Locals are declared once at the method scope. When the block is emitted
-            // we may revisit the same locals to populate nested scopes with the
-            // existing builders. Ensure we reuse the builder instead of declaring a
-            // duplicate slot.
-            var existingBuilder = targetScope.GetLocal(localSymbol);
-            if (existingBuilder is not null)
-            {
-                targetScope.AddLocal(localSymbol, existingBuilder);
-                continue;
-            }
-
-            var clrType = ResolveClrType(localSymbol.Type);
-            if (clrType is null)
-            {
-                var typeDisplay = localSymbol.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                throw new InvalidOperationException($"Failed to resolve CLR type for local '{localSymbol.Name}' of type '{typeDisplay}' in method '{MethodSymbol}'.");
-            }
-
-            var builder = ILGenerator.DeclareLocal(clrType, isPinned);
-            if (ShouldEmitDebugLocalName(localSymbol))
-                builder.SetLocalSymInfo(localSymbol.Name);
-            targetScope.AddLocal(localSymbol, builder);
-        }
-    }
-
-    private static bool ShouldEmitDebugLocalName(LocalSymbol localSymbol)
-    {
-        if (localSymbol.Name.StartsWith("<", StringComparison.Ordinal))
-            return false;
-
-        return localSymbol.Locations.Any(static location => location?.IsInSource == true);
+        _hoistedSymbols = captures;
+        _outerMethodClosure = closure;
+        _outerMethodClosureLocal = ILGenerator.DeclareLocal(runtimeType);
+        return _outerMethodClosureLocal;
     }
 
     private void EmitMethodBlock(BoundBlockStatement block, bool includeImplicitReturn = true)

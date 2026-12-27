@@ -7542,8 +7542,16 @@ neoCLR closure execution or parity for all iterator/callback lifetime combinatio
 The C# and Raven implementations of `StateMachineClosure` emit the persistent
 closure and redirect hoisted local accesses. When there are no hoisted locals
 to redirect, they keep the existing body and skip allocating a field map and
-rewriter. The method body generator selects the
-async or iterator storage mapping.
+rewriter. The method body generator selects the async or iterator storage
+mapping.
+
+`MethodLocalEmission` uses the original method body to discover captures.
+For ordinary methods it initializes a new closure at entry and reads existing
+captures from the enclosing closure before falling back to arguments or
+`self`. For state machines the source method owns the closure, while
+`MoveNext` uses the persistent storage above. Nested scopes reuse existing
+local slots. Only locals declared in source with non-generated names receive
+debug names.
 
 On .NET, `HoistedLocalsCollector` follows nested lambdas but reads local
 function captures from their method symbols. Compiler-generated iteration

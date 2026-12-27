@@ -1,0 +1,147 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodLocalEmission {
+    internal static func Declare(host: MethodBodyGenerator, scope: Scope, block: BoundBlockStatement) {
+        let locals = LocalCollector()
+        locals.Visit(block)
+
+        let method = host.MethodSymbol
+        if host.OuterMethodClosure is null &&
+            method.ContainingType is not (SynthesizedAsyncStateMachineTypeSymbol or SynthesizedIteratorTypeSymbol) {
+            PrepareClosure(host, method, block, block, null)
+        }
+
+        for entry in locals.Locals {
+            let local = entry.Key
+            if local is SourceFunctionValueSymbol || host.IsHoisted(local) {
+                continue
+            }
+            // An early return in an initializer can leave an unreachable declaration untyped.
+            let localType: TypeSymbol = local.Type else {
+                continue
+            }
+
+            // Nested scopes reuse the slot declared by the method.
+            if let existing: IILocal = scope.GetLocal(local) {
+                scope.AddLocal(local, existing)
+                continue
+            }
+
+            let runtimeType: Type = host.ResolveClrType(localType) else {
+                let display = localType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                throw InvalidOperationException("Failed to resolve CLR type for local '${local.Name}' of type '${display}' in method '${method}'.")
+            }
+            let builder = host.ILGenerator.DeclareLocal(runtimeType, entry.Value)
+            if ShouldEmitDebugName(local) {
+                builder.SetLocalSymInfo(local.Name)
+            }
+            scope.AddLocal(local, builder)
+        }
+    }
+
+    private static func ShouldEmitDebugName(local: LocalSymbol) -> bool {
+        if local.Name.StartsWith("<", StringComparison.Ordinal) {
+            return false
+        }
+
+        for location in local.Locations {
+            if location is { IsInSource: true } {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    internal static func PrepareStateMachine(host: MethodBodyGenerator, method: MethodSymbol,
+        originalBody: BoundBlockStatement?, body: BoundBlockStatement, getStorage: (Symbol) -> FieldSymbol?) -> BoundBlockStatement {
+        if host.LambdaClosure is not null || method is not SourceMethodSymbol {
+            return body
+        }
+        let source: BoundBlockStatement = originalBody else {
+            return body
+        }
+
+        return PrepareClosure(host, method, source, body, getStorage)
+    }
+
+    private static func PrepareClosure(host: MethodBodyGenerator, method: MethodSymbol,
+        originalBody: BoundBlockStatement, body: BoundBlockStatement, getStorage: ((Symbol) -> FieldSymbol?)?) -> BoundBlockStatement {
+        let captures = HoistedLocalsCollector(method)
+        captures.Visit(originalBody)
+        if captures.CapturedSymbols.Count == 0 {
+            return body
+        }
+
+        let generator = host.MethodGenerator.TypeGenerator
+        let codeGen = generator.CodeGen
+        // MoveNext belongs to a generated type. The source method owns the closure.
+        let owner = if getStorage is null then generator else codeGen.GetOrCreateTypeGenerator(method.ContainingType!)
+        let closure = owner.EnsureSharedMethodClosure(method, captures.CapturedSymbols.ToImmutableArray(),
+            captures.LambdaSymbols, captures.LocalFunctionSymbols)
+        let runtimeType = closure.GetRuntimeType(codeGen)
+        let storage = host.RegisterSharedClosure(closure, runtimeType, captures.CapturedSymbols)
+        if let lookup: (Symbol) -> FieldSymbol? = getStorage {
+            return StateMachineClosure.Emit(host, closure, runtimeType, storage, captures.CapturedSymbols, body, lookup)
+        }
+
+        let il = host.ILGenerator
+        let isDefinition = runtimeType == closure.TypeBuilder
+        let constructor: ConstructorInfo = if isDefinition then closure.Constructor else TypeBuilder.GetConstructor(runtimeType, closure.Constructor)
+        il.Emit(OpCodes.Newobj, constructor)
+        il.Emit(OpCodes.Stloc, storage)
+
+        if host.LambdaClosure is TypeGenerator.LambdaClosure parent && !ReferenceEquals(parent, closure) {
+            closure.SetParent(parent, codeGen)
+            il.Emit(OpCodes.Ldloc, storage)
+            host.EmitLoadClosure()
+            il.Emit(OpCodes.Stfld, closure.ResolveField(closure.ParentField!, codeGen))
+        }
+
+        // Local assignments initialize their own fields. Copy parameters and self at entry.
+        for captured in captures.CapturedSymbols {
+            if captured is LocalSymbol || !closure.TryGetField(captured, out let target) {
+                continue
+            }
+
+            il.Emit(OpCodes.Ldloc, storage)
+            if !TryLoadEnclosingCapture(host, captured) {
+                match captured {
+                    ParameterSymbol parameter => {
+                        let position = host.MethodGenerator.GetParameterBuilder(parameter).Position
+                        il.Emit(OpCodes.Ldarg, if method.IsStatic then position - 1 else position)
+                    }
+                    TypeSymbol => il.Emit(if method.IsStatic then OpCodes.Ldnull else OpCodes.Ldarg_0)
+                    _ => {}
+                }
+            }
+
+            let destination: FieldInfo = if isDefinition then target else TypeBuilder.GetField(runtimeType, target)
+            il.Emit(OpCodes.Stfld, destination)
+        }
+
+        return body
+    }
+
+    private static func TryLoadEnclosingCapture(host: MethodBodyGenerator, symbol: Symbol) -> bool {
+        // The incoming receiver of a lambda is its closure, not the source instance.
+        var current = host.LambdaClosure
+        while let frame: TypeGenerator.LambdaClosure = current {
+            if frame.TryGetField(symbol, out let source) {
+                host.TryEmitLoadClosure(frame)
+                host.ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(source, host.MethodGenerator.TypeGenerator.CodeGen))
+                return true
+            }
+            current = frame.Parent
+        }
+
+        return false
+    }
+}
