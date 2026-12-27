@@ -35,27 +35,6 @@ internal class Scope(parent: Generator, localsToDispose: ImmutableArray<LocalSym
         return base.GetLocal(localSymbol)
     }
 
-    override func EnumerateLocalsToDispose() -> IEnumerable<LocalSymbol> {
-        if LocalsToDispose.IsEmpty {
-            return base.EnumerateLocalsToDispose()
-        }
-        return EnumerateOwnedAndParentLocals()
-    }
-
-    private func EnumerateOwnedAndParentLocals() -> IEnumerable<LocalSymbol> {
-        var i = LocalsToDispose.Length
-        while i > 0 {
-            i -= 1
-            yield LocalsToDispose[i]
-        }
-
-        if let outer: Generator = Parent {
-            for local in outer.EnumerateLocalsToDispose() {
-                yield local
-            }
-        }
-    }
-
     // Stacked labels all name the same loop and share its two destinations.
     func SetLoopTargets(breakLabel: ILLabel, continueLabel: ILLabel, labels: ImmutableArray<LabelSymbol>) {
         _breakLabel = breakLabel

@@ -721,7 +721,7 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitThrowExpression(BoundThrowExpression throwExpression)
     {
-        var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
+        var cleanup = DisposalEmission.FindFirst(this);
         var expression = throwExpression.Expression;
         var expressionType = expression.Type;
         IILocal? resultTemp = null;
@@ -729,19 +729,19 @@ internal partial class ExpressionGenerator : Generator
 
         var info = EmitExpression(expression);
 
-        if (localsToDispose.Length > 0 && expressionType is { TypeKind: not TypeKind.Error })
+        if (cleanup is not null && expressionType is { TypeKind: not TypeKind.Error })
         {
             var clrType = ResolveClrType(expressionType);
             resultTemp = SpillValueToLocalIfNeeded(clrType, info, keepValueOnStack: false);
             hasValueOnStack = false;
         }
-        else if (localsToDispose.Length > 0)
+        else if (cleanup is not null)
         {
             ILGenerator.Emit(OpCodes.Pop);
             hasValueOnStack = false;
         }
 
-        EmitDispose(localsToDispose);
+        DisposalEmission.EmitExit(cleanup);
 
         if (resultTemp is not null)
         {
@@ -8783,7 +8783,7 @@ internal partial class ExpressionGenerator : Generator
                 }
             }
 
-            EmitDispose(block.LocalsToDispose);
+            DisposalEmission.EmitLocals(scope, block.LocalsToDispose);
 
             if (_preserveResult)
             {
@@ -8992,7 +8992,7 @@ internal partial class ExpressionGenerator : Generator
             }
         }
 
-        EmitDispose(blockExpression.LocalsToDispose);
+        DisposalEmission.EmitLocals(blockScope, blockExpression.LocalsToDispose);
 
         if (resultTemp is not null)
             ILGenerator.Emit(OpCodes.Ldloc, resultTemp);

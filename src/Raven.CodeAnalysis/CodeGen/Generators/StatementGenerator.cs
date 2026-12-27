@@ -149,7 +149,7 @@ internal class StatementGenerator : Generator
             if (scope.GetLoopTarget(targetLabel, isContinue) is not { } label)
                 continue;
 
-            EmitScopeDisposals(sourceScope, scope);
+            DisposalEmission.EmitExit(sourceScope, scope);
             ILGenerator.Emit(ReferenceEquals(sourceScope.ExceptionRegion, scope.ExceptionRegion)
                 ? OpCodes.Br : OpCodes.Leave, label);
             return;
@@ -180,7 +180,7 @@ internal class StatementGenerator : Generator
             return;
         }
 
-        var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
+        var cleanup = DisposalEmission.FindFirst(this);
         var returnType = MethodBodyGenerator.GetEffectiveReturnTypeForEmission();
         var expression = returnStatement.Expression;
         TypeSymbol? expressionType = expression?.Type;
@@ -215,14 +215,14 @@ internal class StatementGenerator : Generator
             var preserveResult = !isVoidLikeReturn;
             expressionEmitInfo = new ExpressionGenerator(this, expression, preserveResult).Emit2();
 
-            if (preserveResult && localsToDispose.Length > 0 && expressionType is not null)
+            if (preserveResult && cleanup is not null && expressionType is not null)
             {
                 var clrType = ResolveClrType(expressionType);
                 resultTemp = SpillValueToLocalIfNeeded(clrType, expressionEmitInfo);
             }
         }
 
-        EmitDispose(localsToDispose);
+        DisposalEmission.EmitExit(cleanup);
 
         if (expression is not null && !isVoidLikeReturn)
         {
@@ -283,7 +283,7 @@ internal class StatementGenerator : Generator
 
     private void EmitAsyncMoveNextReturn(BoundReturnStatement returnStatement, SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers members)
     {
-        var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
+        var cleanup = DisposalEmission.FindFirst(this);
         var expression = returnStatement.Expression!;
         var expressionType = expression.Type;
         IILocal? resultTemp = null;
@@ -295,7 +295,7 @@ internal class StatementGenerator : Generator
             resultTemp = SpillValueToLocalIfNeeded(clrType, info);
         }
 
-        EmitDispose(localsToDispose);
+        DisposalEmission.EmitExit(cleanup);
 
         ILGenerator.Emit(OpCodes.Ldarg_0);
         ILGenerator.Emit(OpCodes.Ldc_I4, -2);
@@ -357,11 +357,11 @@ internal class StatementGenerator : Generator
 
     private void EmitThrowStatement(BoundThrowStatement throwStatement)
     {
-        var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
+        var cleanup = DisposalEmission.FindFirst(this);
         var expression = throwStatement.Expression;
         if (expression is null)
         {
-            EmitDispose(localsToDispose);
+            DisposalEmission.EmitExit(cleanup);
             ILGenerator.Emit(OpCodes.Rethrow);
             return;
         }
@@ -372,19 +372,19 @@ internal class StatementGenerator : Generator
 
         var info = new ExpressionGenerator(this, expression).Emit2();
 
-        if (localsToDispose.Length > 0 && expressionType is { TypeKind: not TypeKind.Error })
+        if (cleanup is not null && expressionType is { TypeKind: not TypeKind.Error })
         {
             var clrType = ResolveClrType(expressionType);
             resultTemp = SpillValueToLocalIfNeeded(clrType, info);
             hasValueOnStack = false;
         }
-        else if (localsToDispose.Length > 0)
+        else if (cleanup is not null)
         {
             ILGenerator.Emit(OpCodes.Pop);
             hasValueOnStack = false;
         }
 
-        EmitDispose(localsToDispose);
+        DisposalEmission.EmitExit(cleanup);
 
         if (resultTemp is not null)
         {
@@ -1242,7 +1242,7 @@ internal class StatementGenerator : Generator
             foreach (var s in blockStatement.Statements)
                 new StatementGenerator(scope, s).Emit();
 
-            EmitDispose(blockStatement.LocalsToDispose);
+            DisposalEmission.EmitLocals(scope, blockStatement.LocalsToDispose);
         }
         finally
         {
@@ -1283,7 +1283,7 @@ internal class StatementGenerator : Generator
             throw new InvalidOperationException("Goto statements require an enclosing scope.");
 
         var targetScope = MethodBodyGenerator.GetLabelScope(gotoStatement.Target);
-        EmitScopeDisposals(scope, targetScope);
+        DisposalEmission.EmitExit(scope, targetScope);
 
         var ilLabel = MethodBodyGenerator.GetOrCreateLabel(gotoStatement.Target);
         ILGenerator.Emit(
@@ -1307,7 +1307,7 @@ internal class StatementGenerator : Generator
             ILGenerator.Emit(OpCodes.Brtrue, skipLabel);
 
         var targetScope = MethodBodyGenerator.GetLabelScope(conditionalGotoStatement.Target);
-        EmitScopeDisposals(scope, targetScope);
+        DisposalEmission.EmitExit(scope, targetScope);
 
         var targetLabel = MethodBodyGenerator.GetOrCreateLabel(conditionalGotoStatement.Target);
         ILGenerator.Emit(
@@ -1317,17 +1317,6 @@ internal class StatementGenerator : Generator
             targetLabel);
 
         ILGenerator.MarkLabel(skipLabel);
-    }
-
-    private void EmitScopeDisposals(Scope startScope, Scope? targetScope)
-    {
-        var current = startScope;
-
-        while (current is not null && !ReferenceEquals(current, targetScope))
-        {
-            EmitDispose(current.LocalsToDispose);
-            current = current.Parent as Scope;
-        }
     }
 
     private void EmitLoadElement(TypeSymbol elementType)

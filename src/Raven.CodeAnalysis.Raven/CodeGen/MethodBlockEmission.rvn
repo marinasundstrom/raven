@@ -55,7 +55,7 @@ internal static class MethodBlockEmission {
             StatementGenerator(scope, statement).Emit()
         }
 
-        scope.EmitDispose(block.LocalsToDispose)
+        DisposalEmission.EmitLocals(scope, block.LocalsToDispose)
         let il = host.ILGenerator
         if let exit: ILLabel = host.ReturnLabel {
             il.MarkLabel(exit)
@@ -104,7 +104,7 @@ internal static class MethodBlockEmission {
         }
 
         if !empty {
-            scope.EmitDispose(locals)
+            DisposalEmission.EmitLocals(scope, locals)
         }
 
         if empty || host.GetEffectiveReturnTypeForEmission() is null or { SpecialType: SpecialType.System_Void or SpecialType.System_Unit } {

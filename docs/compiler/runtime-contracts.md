@@ -3960,7 +3960,13 @@ when reading the previous value for a compound assignment.
 
 On .NET, `Scope` allocates its local map on first use and checks its parent
 for missing symbols. Resources are disposed in reverse declaration order,
-starting at the innermost scope. All labels attached to a loop share its
+starting at the innermost scope. When lowering leaves explicit cleanup
+locals, `DisposalEmission` walks through intervening expression and statement
+generators to the next owning scope. A branch stops before its destination
+scope. A return or throw preserves its operand before cleanup. Each exit
+resolves the target's `IDisposable.Dispose` once for all its cleanup scopes.
+
+All labels attached to a loop share its
 break and continue destinations. An unlabeled branch uses the nearest
 loop, while a named branch searches outward for its label. Each protected
 scope records its exit label. Branches compare the enclosing regions by

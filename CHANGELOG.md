@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Updated .NET emission for explicit cleanup locals. Exits walk enclosing
+  scopes from the inside out and dispose each scope's locals in reverse
+  declaration order without allocating a temporary array.
+
 - Fixed invalid .NET constructor references in generic method bodies.
   A `try` expression returning `Result<T[], Exception>` could throw
   `BadImageFormatException` when invoked.

@@ -25,18 +25,6 @@ internal sealed class Scope(Generator parent, ImmutableArray<LocalSymbol> locals
     public override IILocal? GetLocal(LocalSymbol localSymbol)
         => _locals is not null && _locals.TryGetValue(localSymbol, out var local) ? local : base.GetLocal(localSymbol);
 
-    public override IEnumerable<LocalSymbol> EnumerateLocalsToDispose()
-        => LocalsToDispose.IsEmpty ? base.EnumerateLocalsToDispose() : EnumerateOwnedAndParentLocals();
-
-    private IEnumerable<LocalSymbol> EnumerateOwnedAndParentLocals()
-    {
-        for (var i = LocalsToDispose.Length - 1; i >= 0; i--)
-            yield return LocalsToDispose[i];
-
-        foreach (var local in base.EnumerateLocalsToDispose())
-            yield return local;
-    }
-
     // Stacked labels all name the same loop and share its two destinations.
     public void SetLoopTargets(ILLabel breakLabel, ILLabel continueLabel, ImmutableArray<LabelSymbol> labels)
     {

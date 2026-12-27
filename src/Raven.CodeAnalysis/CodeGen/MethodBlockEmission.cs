@@ -61,7 +61,7 @@ internal static class MethodBlockEmission
             new StatementGenerator(scope, statement).Emit();
         }
 
-        scope.EmitDispose(block.LocalsToDispose);
+        DisposalEmission.EmitLocals(scope, block.LocalsToDispose);
         var il = host.ILGenerator;
         if (host.ReturnLabel is { } exit)
         {
@@ -113,7 +113,7 @@ internal static class MethodBlockEmission
         }
 
         if (!empty)
-            scope.EmitDispose(locals);
+            DisposalEmission.EmitLocals(scope, locals);
 
         if (empty || host.GetEffectiveReturnTypeForEmission() is null or { SpecialType: SpecialType.System_Void or SpecialType.System_Unit })
             EmitImplicitReturn(host);

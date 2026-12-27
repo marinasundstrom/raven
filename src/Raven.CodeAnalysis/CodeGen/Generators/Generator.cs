@@ -1,25 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-internal abstract class Generator
+internal abstract class Generator(Generator? parent = null)
 {
-    static readonly Dictionary<SyntaxTree, SemanticModel> _semanticModels = new Dictionary<SyntaxTree, SemanticModel>();
-
-    public Generator(Generator? parent = null)
-    {
-        Parent = parent;
-    }
-
-    public Generator? Parent { get; }
+    public Generator? Parent { get; } = parent;
 
     public Compilation Compilation => MethodBodyGenerator.Compilation;
 
@@ -46,60 +37,9 @@ internal abstract class Generator
         return Parent?.GetLocal(localSymbol);
     }
 
-    public virtual IEnumerable<LocalSymbol> EnumerateLocalsToDispose()
-    {
-        return Parent?.EnumerateLocalsToDispose() ?? Enumerable.Empty<LocalSymbol>();
-    }
-
     public bool IsInsideExceptionHandler => ExceptionExitLabel is not null;
 
     public virtual ILLabel? ExceptionExitLabel => Parent?.ExceptionExitLabel;
-
-    public void EmitDispose(ImmutableArray<LocalSymbol> locals)
-    {
-        if (locals.IsDefaultOrEmpty || locals.Length == 0)
-            return;
-
-        var disposableType = Compilation.GetSpecialType(SpecialType.System_IDisposable);
-        if (disposableType.TypeKind == TypeKind.Error)
-            return;
-
-        var disposableClr = ResolveClrType(disposableType);
-        var disposeMethod = disposableClr.GetMethod(nameof(IDisposable.Dispose), Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing IDisposable.Dispose method.");
-
-        for (int i = locals.Length - 1; i >= 0; i--)
-        {
-            EmitDispose(locals[i], disposableClr, disposeMethod);
-        }
-    }
-
-    private void EmitDispose(LocalSymbol local, Type disposableClr, MethodInfo disposeMethod)
-    {
-        if (local.Type is null || local.Type.TypeKind == TypeKind.Error)
-            return;
-
-        var localBuilder = GetLocal(local);
-        if (localBuilder is null)
-            return;
-
-        if (local.Type.IsReferenceType || local.Type.TypeKind == TypeKind.Null)
-        {
-            var skipLabel = ILGenerator.DefineLabel();
-            ILGenerator.Emit(OpCodes.Ldloc, localBuilder);
-            ILGenerator.Emit(OpCodes.Brfalse, skipLabel);
-            ILGenerator.Emit(OpCodes.Ldloc, localBuilder);
-            ILGenerator.Emit(OpCodes.Callvirt, disposeMethod);
-            ILGenerator.MarkLabel(skipLabel);
-        }
-        else
-        {
-            var clrType = ResolveClrType(local.Type);
-            ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
-            ILGenerator.Emit(OpCodes.Constrained, clrType);
-            ILGenerator.Emit(OpCodes.Callvirt, disposeMethod);
-        }
-    }
 
     internal static Type InstantiateType(Type type)
     {
@@ -116,37 +56,6 @@ internal abstract class Generator
         }
 
         return type;
-    }
-
-    protected BoundNode GetBoundNode(SyntaxNode syntaxNode)
-    {
-        SemanticModel semanticModel = ResolveSemanticModel(syntaxNode);
-        return semanticModel.GetBoundNode(syntaxNode);
-    }
-
-    protected BoundExpression GetBoundNode(ExpressionSyntax expression)
-    {
-        SemanticModel semanticModel = ResolveSemanticModel(expression);
-        return semanticModel.GetBoundNode(expression) ?? throw new InvalidCastException("Cannot cast {0} to {2}.");
-    }
-
-    protected SymbolInfo GetSymbolInfo(SyntaxNode syntaxNode)
-    {
-        SemanticModel semanticModel = ResolveSemanticModel(syntaxNode);
-        return semanticModel.GetSymbolInfo(syntaxNode);
-    }
-
-    protected T? GetDeclaredSymbol<T>(SyntaxNode syntaxNode)
-        where T : class, Symbol
-    {
-        SemanticModel semanticModel = ResolveSemanticModel(syntaxNode);
-        return semanticModel.GetDeclaredSymbol(syntaxNode) as T;
-    }
-
-    protected TypeInfo GetTypeInfo(ExpressionSyntax expression)
-    {
-        SemanticModel semanticModel = ResolveSemanticModel(expression);
-        return semanticModel.GetTypeInfo(expression);
     }
 
     public Type ResolveClrType(TypeSymbol typeSymbol)
@@ -206,19 +115,6 @@ internal abstract class Generator
             return ctor;
 
         throw new InvalidOperationException($"Missing Nullable constructor for {nullableType}");
-    }
-
-    private SemanticModel ResolveSemanticModel(SyntaxNode syntaxNode)
-    {
-        var syntaxTree = syntaxNode.SyntaxTree!;
-
-        if (!_semanticModels.TryGetValue(syntaxTree, out var semanticModel))
-        {
-            semanticModel = Compilation.GetSemanticModel(syntaxTree);
-            _semanticModels[syntaxTree] = semanticModel;
-        }
-
-        return semanticModel;
     }
 
     protected void EmitUnexpectedNeverReturn()

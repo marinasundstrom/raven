@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET resource disposal emission (2026-12-27)
+
+Both sources walk lexical scopes directly for explicit cleanup. This removes
+the iterator and temporary array on returns and throws, avoids reversing
+the same list twice, and crosses non-scope generators on branches. Each
+exit looks up Dispose once. The C# generator also drops unused semantic
+lookup methods and their static syntax-tree cache.
+
+The nested return test passed before and after the change. Ordinary use
+declarations can already lower to finally blocks, so a separate test checks
+the emitter's scope search directly, including the exclusive stopping scope.
+The C# and hybrid .NET 11 hosts passed the same 226 distinct focused cases
+and 7,642 parity cases. Both Raven emission passes verified and the hybrid
+forwarded DisposalEmission to Raven. Portable cleanup lowering was unchanged.
+Native neoCLR was not run.
+
 ## Port .NET local scopes and loop targets (2026-12-27)
 
 Both implementations allocate local maps on demand and skip the disposal

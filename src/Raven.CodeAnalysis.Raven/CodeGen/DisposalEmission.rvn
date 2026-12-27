@@ -1,0 +1,89 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DisposalEmission {
+    // Expression and statement generators can separate two lexical scopes.
+    internal static func FindFirst(start: Generator?, stop: Scope? = null) -> Scope? {
+        var current = start
+        while let node: Generator = current {
+            if object.ReferenceEquals(node, stop) {
+                break
+            }
+            if node is Scope scope && !scope.LocalsToDispose.IsEmpty {
+                return scope
+            }
+            current = node.Parent
+        }
+        return null
+    }
+
+    internal static func EmitExit(start: Scope?, stop: Scope? = null) {
+        var current = FindFirst(start, stop)
+        let first: Scope = current else {
+            return
+        }
+        let dispose: MethodInfo = ResolveDispose(first) else {
+            return
+        }
+
+        while let scope: Scope = current {
+            EmitLocals(scope, scope.LocalsToDispose, dispose)
+            current = FindFirst(scope.Parent, stop)
+        }
+    }
+
+    internal static func EmitLocals(scope: Scope, locals: ImmutableArray<LocalSymbol>) {
+        if locals.IsDefaultOrEmpty {
+            return
+        }
+        if let dispose: MethodInfo = ResolveDispose(scope) {
+            EmitLocals(scope, locals, dispose)
+        }
+    }
+
+    private static func ResolveDispose(scope: Scope) -> MethodInfo? {
+        let type = scope.Compilation.GetSpecialType(SpecialType.System_IDisposable)
+        if type.TypeKind == TypeKind.Error {
+            return null
+        }
+        return scope.ResolveClrType(type).GetMethod(nameof(IDisposable.Dispose), Type.EmptyTypes)
+            ?? throw InvalidOperationException("Missing IDisposable.Dispose method.")
+    }
+
+    private static func EmitLocals(scope: Scope, locals: ImmutableArray<LocalSymbol>, dispose: MethodInfo) {
+        let il = scope.ILGenerator
+        var i = locals.Length
+        while i > 0 {
+            i -= 1
+            let local = locals[i]
+            let type: TypeSymbol = local.Type else {
+                continue
+            }
+            if type.TypeKind == TypeKind.Error {
+                continue
+            }
+            let storage: IILocal = scope.GetLocal(local) else {
+                continue
+            }
+
+            if type.IsReferenceType || type.TypeKind == TypeKind.Null {
+                let skip = il.DefineLabel()
+                il.Emit(OpCodes.Ldloc, storage)
+                il.Emit(OpCodes.Brfalse, skip)
+                il.Emit(OpCodes.Ldloc, storage)
+                il.Emit(OpCodes.Callvirt, dispose)
+                il.MarkLabel(skip)
+            } else {
+                il.Emit(OpCodes.Ldloca, storage)
+                il.Emit(OpCodes.Constrained, scope.ResolveClrType(type))
+                il.Emit(OpCodes.Callvirt, dispose)
+            }
+        }
+    }
+}

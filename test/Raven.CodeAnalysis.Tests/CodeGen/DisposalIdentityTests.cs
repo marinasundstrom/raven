@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -5,6 +6,63 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class DisposalIdentityTests
 {
+    private sealed class IntermediateGenerator(Generator? parent = null) : Generator(parent);
+
+    [Fact]
+    public void CleanupSearchCrossesIntermediateGeneratorsAndExcludesTheDestination()
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Run() {
+                use stream = System.IO.MemoryStream()
+            }
+            """);
+        var compilation = Compilation.Create("CleanupSearch", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var declaration = tree.GetRoot().DescendantNodes().OfType<VariableDeclarationSyntax>().Single();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(
+            compilation.GetSemanticModel(tree).GetDeclaredSymbol(Assert.Single(declaration.Declarators)));
+
+        var outer = new Scope(new IntermediateGenerator(), [local]);
+        var inner = new Scope(new IntermediateGenerator(outer));
+        var start = new IntermediateGenerator(inner);
+        Assert.Same(outer, DisposalEmission.FindFirst(start));
+        Assert.Null(DisposalEmission.FindFirst(start, outer));
+        Assert.Null(DisposalEmission.FindFirst(start, inner));
+    }
+
+    [Fact]
+    public void ReturnDisposesNestedResourcesInsideOutAfterEvaluatingResult()
+    {
+        var syntax = SyntaxTree.ParseText("""
+            import System.*
+
+            public class Resource(val Id: int) : IDisposable {
+                public static var Log: int = 0
+
+                func Dispose() -> () {
+                    Log = Log * 10 + Id
+                }
+
+                static func Run() -> int {
+                    use outer = Resource(1)
+                    use middle = Resource(2) in {
+                        use inner = Resource(3)
+                        return Log
+                    }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedDisposal", [syntax], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var resource = loaded.Assembly.GetType("Resource")!;
+        Assert.Equal(0, resource.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(321, resource.GetProperty("Log")!.GetValue(null));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
