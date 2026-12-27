@@ -8668,6 +8668,19 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Dictionary pattern receivers
+
+On .NET, matching checks each key with `TryGetValue` in source order.
+A missing key or failed subpattern stops the match before later lookups
+and before the whole-pattern capture. Deconstruction uses the indexer so
+missing keys retain the dictionary's exception behavior.
+
+`DictionaryPatternEmission` keeps the original typed value for a whole
+capture. Non-nullable structs use constrained interface calls on a working
+copy, avoiding boxing and keeping lookup mutations out of the capture.
+The portable neoCLR emitter already retains the input separately from the
+result of `Map.Find`.
+
 ## Sequence pattern reads
 
 `SequencePatternEmission` shares .NET matching and deconstruction across

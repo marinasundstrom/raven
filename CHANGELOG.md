@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET dictionary patterns capturing an invalid value when the
+  dictionary is a struct. A whole-pattern capture now retains the original
+  value even if a lookup mutates its receiver.
+
 - Sequence patterns check the length before indexing and skip discarded
   positions. .NET matching and deconstruction now read indexable collections
   directly and copy only selected segments. A failed match stops further reads.

@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DictionaryPatternEmission {
+    internal static func Match(host: ExpressionGenerator, pattern: BoundDictionaryPattern, input: TypeSymbol,
+        scope: Generator, failure: ILLabel?) {
+        let il = host.ILGenerator
+        let failed = failure ?? il.DefineLabel()
+        // Keep the original value separate even if a mutable struct changes during lookup.
+        var original: IILocal? = null
+        if pattern.Designator is not null and not BoundDiscardDesignator {
+            let source = il.DeclareLocal(host.ResolveClrType(input))
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Stloc, source)
+            original = source
+        }
+
+        Entries(host, pattern, input, scope, failed)
+        if let source: IILocal = original {
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, source, scope)
+        }
+
+        if failure is not null {
+            return
+        }
+
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+
+    internal static func Assign(host: ExpressionGenerator, pattern: BoundDictionaryPattern, source: IILocal, input: TypeSymbol) {
+        let type = input.UnwrapLiteralType() ?? input
+        if type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ldloc, source)
+        Entries(host, pattern, type, host, null)
+    }
+
+    private static func Entries(host: ExpressionGenerator, pattern: BoundDictionaryPattern, input: TypeSymbol,
+        scope: Generator, failed: ILLabel?) {
+        let il = host.ILGenerator
+        let clr = host.ResolveClrType(input)
+        let address = input.IsValueType && input.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType
+        let receiverType = if address then clr else host.ResolveClrType(pattern.ReceiverType)
+        let receiver = il.DeclareLocal(receiverType)
+        if !address && clr != receiverType {
+            if ExpressionGenerator.RequiresValueTypeHandling(input) {
+                il.Emit(OpCodes.Box, clr)
+            }
+            il.Emit(OpCodes.Castclass, receiverType)
+        }
+        il.Emit(OpCodes.Stloc, receiver)
+        if failed is ILLabel missing && !address {
+            il.Emit(OpCodes.Ldloc, receiver)
+            il.Emit(OpCodes.Brfalse, missing)
+        }
+
+        if pattern.Entries.IsEmpty {
+            return
+        }
+
+        let method = host.GetMethodInfo(Lookup(pattern.ReceiverType, failed is not null))
+        let value = il.DeclareLocal(host.ResolveClrType(pattern.ValueType))
+        for entry in pattern.Entries {
+            il.Emit(if address then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
+            host.EmitExpression(entry.Key)
+            if failed is not null {
+                il.Emit(OpCodes.Ldloca, value)
+            }
+            if address {
+                il.Emit(OpCodes.Constrained, clr)
+            }
+            il.Emit(OpCodes.Callvirt, method)
+
+            if let failure: ILLabel = failed {
+                il.Emit(OpCodes.Brfalse, failure)
+                il.Emit(OpCodes.Ldloc, value)
+                host.EmitPattern(entry.Pattern, pattern.ValueType, scope)
+                il.Emit(OpCodes.Brfalse, failure)
+            } else {
+                il.Emit(OpCodes.Stloc, value)
+                host.EmitPatternAssignment(entry.Pattern, value, pattern.ValueType)
+            }
+        }
+    }
+
+    private static func Lookup(receiver: TypeSymbol, matching: bool) -> MethodSymbol {
+        let name = if matching then "TryGetValue" else "Item"
+        for member in receiver.GetMembers(name) {
+            if matching && member is MethodSymbol { IsStatic: false } method &&
+                method.Parameters.Length == 2 && method.Parameters[1].RefKind == RefKind.Out {
+                return method
+            }
+
+            if !matching && member is PropertySymbol property && property.Parameters.Length == 1 {
+                if let getter: MethodSymbol = property.GetMethod {
+                    return getter
+                }
+            }
+        }
+
+        throw InvalidOperationException("Missing dictionary member '${name}' on '${receiver}'.")
+    }
+}

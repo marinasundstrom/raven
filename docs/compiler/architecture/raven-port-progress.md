@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET dictionary pattern emission (2026-12-27)
+
+`DictionaryPatternEmission` shares receiver preparation and value storage
+across matching and deconstruction. The old emitter could store a boxed
+reference into a struct capture. Both implementations now capture the
+original typed value and call the dictionary interface on a working copy
+for non-nullable structs. Three C# runtime cases cover a mutating lookup,
+short-circuiting on a missing key and indexer deconstruction.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid passed the same 213
+focused and 7,658 parity cases. Both Raven builds passed IL verification.
+Metadata checks confirmed dispatch to the Raven dictionary and capture
+helpers. The portable neoCLR map path was reviewed but not executed.
+
 ## Port sequence matching and deconstruction (2026-12-27)
 
 `SequencePatternEmission` shares length, offset and slice handling across

@@ -571,7 +571,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundDictionaryPattern dictionaryPattern)
         {
-            EmitDictionaryPattern(dictionaryPattern, inputType.GetNonNullableType(), scope, scrutineeLocal2);
+            DictionaryPatternEmission.Match(this, dictionaryPattern, inputType, scope, null);
             return;
         }
 
@@ -1232,92 +1232,6 @@ internal partial class ExpressionGenerator
         var target = ResolveClrType(declaration.DeclaredType);
         ILGenerator.Emit(target.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, target);
         return declaration.DeclaredType;
-    }
-
-    private void EmitDictionaryPattern(BoundDictionaryPattern dictionaryPattern, TypeSymbol inputType, Generator scope, IILocal? local)
-    {
-        var labelFail = ILGenerator.DefineLabel();
-        var labelDone = ILGenerator.DefineLabel();
-
-        var requiresBoxing = RequiresValueTypeHandling(inputType) && inputType.TypeKind != TypeKind.Error;
-        IILocal inputLocal;
-        IILocal? objectLocal = null;
-
-        if (requiresBoxing)
-        {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(inputType));
-            objectLocal = local ?? ILGenerator.DeclareLocal(typeof(object));
-            ILGenerator.Emit(OpCodes.Stloc, objectLocal);
-            inputLocal = objectLocal;
-        }
-        else
-        {
-            var inputClr = ResolveClrType(inputType);
-            inputLocal = local ?? ILGenerator.DeclareLocal(inputClr);
-            ILGenerator.Emit(OpCodes.Stloc, inputLocal);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-        ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-        var receiverClrType = ResolveClrType(dictionaryPattern.ReceiverType);
-        IILocal receiverLocal;
-
-        if (!requiresBoxing && ClrTypesMatch(ResolveClrType(inputType), receiverClrType))
-        {
-            receiverLocal = inputLocal;
-        }
-        else
-        {
-            receiverLocal = ILGenerator.DeclareLocal(receiverClrType);
-
-            if (requiresBoxing)
-                ILGenerator.Emit(OpCodes.Ldloc, objectLocal!);
-            else
-                ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-
-            ILGenerator.Emit(OpCodes.Castclass, receiverClrType);
-            ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
-        }
-
-        var tryGetValueMethod = dictionaryPattern.ReceiverType
-            .GetMembers("TryGetValue")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(static method =>
-                !method.IsStatic &&
-                method.Parameters.Length == 2 &&
-                method.Parameters[1].RefKind == RefKind.Out);
-
-        if (tryGetValueMethod is null)
-            throw new InvalidOperationException($"Missing TryGetValue on '{dictionaryPattern.ReceiverType}'.");
-
-        var tryGetValueMethodInfo = GetMethodInfo(tryGetValueMethod);
-        var valueClrType = ResolveClrType(dictionaryPattern.ValueType);
-
-        foreach (var entry in dictionaryPattern.Entries)
-        {
-            var valueLocal = ILGenerator.DeclareLocal(valueClrType);
-            ILGenerator.Emit(OpCodes.Ldloc, receiverLocal);
-            EmitExpression(entry.Key, EmitContext.Value);
-            ILGenerator.Emit(OpCodes.Ldloca, valueLocal);
-            ILGenerator.Emit(OpCodes.Callvirt, tryGetValueMethodInfo);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-            ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-            EmitPattern(entry.Pattern, dictionaryPattern.ValueType, scope);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-        }
-
-        if (dictionaryPattern.Designator is not null)
-            PatternCaptureEmission.FromLocal(this, dictionaryPattern.Designator, inputLocal, scope);
-
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(OpCodes.Br, labelDone);
-
-        ILGenerator.MarkLabel(labelFail);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-        ILGenerator.MarkLabel(labelDone);
     }
 
     // ============================================
@@ -2461,8 +2375,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundDictionaryPattern dictionaryPattern)
         {
-            EmitDictionaryPattern(dictionaryPattern, inputType, scope, scrutineeLocal2);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
+            DictionaryPatternEmission.Match(this, dictionaryPattern, inputType, scope, labelFail);
             return;
         }
 
