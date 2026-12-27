@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `FunctionBodyEmission` selects a lowered block before requesting
+an expression fallback. Async arrow methods with parameter patterns keep
+their parameter binding statements during lowering. Constructor callers
+retain control of initialization and the final return. Lambda emission
+initializes captured parameters before executing the rewritten body and
+clears the active closure on exit. Both lambda and enclosing-method
+captures use the same static or instance argument positions.
+
 On .NET, `MethodBlockEmission` declares locals introduced by lowering and
 registers labels before emitting forward jumps across cleanup scopes.
 A final expression eligible for an implicit return uses ordinary return

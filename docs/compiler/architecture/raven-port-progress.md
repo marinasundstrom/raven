@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda and expression-body emission (2026-12-27)
+
+FunctionBodyEmission selects blocks and arrow expressions, lowers async
+arrows, initializes captured lambda parameters and defines missing top-level
+local functions. Both implementations skip redundant expression binding
+when a block is available and avoid building a temporary statement list
+for a single-expression lambda. Closure initialization uses one argument
+position calculation, and statement and expression returns share the
+runtime async result lookup.
+
+Verified Raven IL and matched all 334 focused baseline cases and 7,642
+parity cases by name on the C# and hybrid .NET 11 hosts. The rebuilt C#
+CLI passed the separate ASP.NET minimal API PDB case. Native neoCLR was
+not exercised.
+
 ## Port lowered method block emission (2026-12-27)
 
 MethodBlockEmission registers lowering locals and forward labels, handles

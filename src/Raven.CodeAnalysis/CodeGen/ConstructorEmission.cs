@@ -136,7 +136,7 @@ internal static class ConstructorEmission
                 model.GetBoundNode(expression, BoundTreeView.Lowered) is BoundExpression bound)
             {
                 host.EmitSequencePoint(expression);
-                host.EmitExpressionBody(bound, includeReturn: false);
+                FunctionBodyEmission.EmitExpression(host, bound, includeReturn: false);
             }
         }
 

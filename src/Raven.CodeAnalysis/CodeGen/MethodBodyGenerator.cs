@@ -123,31 +123,6 @@ internal class MethodBodyGenerator
     internal ILLabel? ReturnLabel => _returnLabel;
     internal IILocal? ReturnValueLocal => _returnValueLocal;
 
-    private static bool TypeMayRequireBoxing(TypeSymbol type)
-    {
-        if (type.IsValueType)
-            return true;
-
-        if (type is TypeParameterSymbol typeParameter)
-            return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) == 0;
-
-        return false;
-    }
-
-    private static bool IsDefinitelyReferenceTypeForBoxTarget(TypeSymbol type)
-    {
-        if (type.IsValueType)
-            return false;
-
-        if (type is TypeParameterSymbol typeParameter)
-            return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0;
-
-        return true;
-    }
-
-    private static bool ShouldBoxForReferenceTarget(TypeSymbol source, TypeSymbol target)
-        => TypeMayRequireBoxing(source) && IsDefinitelyReferenceTypeForBoxTarget(target);
-
     internal void RegisterLabelScope(LabelSymbol labelSymbol, Scope scope)
     {
         _labelScopes[labelSymbol] = scope;
@@ -910,13 +885,17 @@ internal class MethodBodyGenerator
 
     internal void EmitLoadClosure() => ClosureStorage.LoadReceiver(this);
 
-    public void Emit()
+    private void InitializeEmission(TypeGenerator.LambdaClosure? closure)
     {
         baseGenerator = new BaseGenerator(this);
         scope = new Scope(baseGenerator);
-        LambdaClosure = MethodGenerator.LambdaClosure;
-
+        LambdaClosure = closure;
         ILGenerator = MethodGenerator.ILBuilderFactory.Create(MethodGenerator);
+    }
+
+    public void Emit()
+    {
+        InitializeEmission(MethodGenerator.LambdaClosure);
 
         try
         {
@@ -977,64 +956,9 @@ internal class MethodBodyGenerator
 
         var semanticModel = Compilation.GetSemanticModel(syntax.SyntaxTree);
 
-        BoundBlockStatement? boundBody = syntax switch
-        {
-            MethodDeclarationSyntax m when m.Body != null => semanticModel.GetBoundNode(m.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            MethodDeclarationSyntax m when m.ExpressionBody is not null
-                => GetLoweredArrowExpressionBody(semanticModel, m.ExpressionBody),
-            OperatorDeclarationSyntax o when o.Body != null => semanticModel.GetBoundNode(o.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            OperatorDeclarationSyntax o when o.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, o.ExpressionBody),
-            ConversionOperatorDeclarationSyntax c when c.Body != null => semanticModel.GetBoundNode(c.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            ConversionOperatorDeclarationSyntax c when c.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, c.ExpressionBody),
-            FunctionStatementSyntax l when l.Body != null => semanticModel.GetBoundNode(l.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            FunctionStatementSyntax l when l.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, l.ExpressionBody),
-            BaseConstructorDeclarationSyntax c when c.Body != null => semanticModel.GetBoundNode(c.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            ParameterlessConstructorDeclarationSyntax i when i.Body != null => semanticModel.GetBoundNode(i.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            InitializerBlockDeclarationSyntax i when i.Body != null => semanticModel.GetBoundNode(i.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            FinallyDeclarationSyntax f when f.Body != null => semanticModel.GetBoundNode(f.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            AccessorDeclarationSyntax a when a.Body != null => semanticModel.GetBoundNode(a.Body, BoundTreeView.Lowered) as BoundBlockStatement,
-            AccessorDeclarationSyntax a when a.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, a.ExpressionBody),
-            PropertyDeclarationSyntax p when p.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, p.ExpressionBody),
-            IndexerDeclarationSyntax i when i.ExpressionBody is not null => GetLoweredArrowExpressionBody(semanticModel, i.ExpressionBody),
-            _ => null
-        };
-
-        BoundExpression? expressionBody = syntax switch
-        {
-            MethodDeclarationSyntax m when m.ExpressionBody is not null
-                => semanticModel.GetBoundNode(m.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            OperatorDeclarationSyntax o when o.ExpressionBody is not null
-                => semanticModel.GetBoundNode(o.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            ConversionOperatorDeclarationSyntax c when c.ExpressionBody is not null
-                => semanticModel.GetBoundNode(c.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            BaseConstructorDeclarationSyntax c when c.ExpressionBody is not null
-                => semanticModel.GetBoundNode(c.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            ParameterlessConstructorDeclarationSyntax i when i.ExpressionBody is not null
-                => semanticModel.GetBoundNode(i.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            AccessorDeclarationSyntax a when a.ExpressionBody is not null
-                => semanticModel.GetBoundNode(a.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            PropertyDeclarationSyntax p when p.ExpressionBody is not null
-                => semanticModel.GetBoundNode(p.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            IndexerDeclarationSyntax i when i.ExpressionBody is not null
-                => semanticModel.GetBoundNode(i.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            FunctionStatementSyntax l when l.ExpressionBody is not null
-                => semanticModel.GetBoundNode(l.ExpressionBody.Expression, BoundTreeView.Lowered) as BoundExpression,
-            _ => null
-        };
-
-        ExpressionSyntax? expressionBodySyntax = syntax switch
-        {
-            MethodDeclarationSyntax m when m.ExpressionBody is not null => m.ExpressionBody.Expression,
-            OperatorDeclarationSyntax o when o.ExpressionBody is not null => o.ExpressionBody.Expression,
-            ConversionOperatorDeclarationSyntax c when c.ExpressionBody is not null => c.ExpressionBody.Expression,
-            BaseConstructorDeclarationSyntax c when c.ExpressionBody is not null => c.ExpressionBody.Expression,
-            ParameterlessConstructorDeclarationSyntax i when i.ExpressionBody is not null => i.ExpressionBody.Expression,
-            AccessorDeclarationSyntax a when a.ExpressionBody is not null => a.ExpressionBody.Expression,
-            PropertyDeclarationSyntax p when p.ExpressionBody is not null => p.ExpressionBody.Expression,
-            IndexerDeclarationSyntax i when i.ExpressionBody is not null => i.ExpressionBody.Expression,
-            FunctionStatementSyntax l when l.ExpressionBody is not null => l.ExpressionBody.Expression,
-            _ => null
-        };
+        var boundBody = FunctionBodyEmission.GetBlock(MethodSymbol, semanticModel, syntax, out var expressionBodySyntax);
+        var expressionBody = expressionBodySyntax is null ? null :
+            semanticModel.GetBoundNode(expressionBodySyntax, BoundTreeView.Lowered) as BoundExpression;
 
         // Emit an initial visible point for all source-backed members so debugger
         // step-in can consistently land inside the member body.
@@ -1140,51 +1064,17 @@ internal class MethodBodyGenerator
                     }
                 }
 
-                foreach (var localFunctionStmt in compilationUnit.DescendantNodes().OfType<FunctionStatementSyntax>())
-                {
-                    var methodSymbol = GetDeclaredSymbol<MethodSymbol>(localFunctionStmt);
-                    if (methodSymbol is null)
-                        continue;
-                    if (MethodGenerator.TypeGenerator.HasMethodGenerator(methodSymbol))
-                        continue;
-                    EmitFunction(localFunctionStmt);
-                }
+                foreach (var localFunction in compilationUnit.DescendantNodes().OfType<FunctionStatementSyntax>())
+                    FunctionBodyEmission.DefineLocalFunction(this, semanticModel, localFunction);
 
                 var statements = GetTopLevelStatements(compilationUnit);
                 MethodBlockEmission.EmitTopLevel(this, scope, semanticModel, statements, topLevelDisposables.ToImmutable());
                 break;
 
-            case FunctionStatementSyntax functionStatement:
-                if (boundBody != null)
-                {
-                    EmitMethodBlock(boundBody);
-                }
-                else if (expressionBody is not null)
-                {
-                    if (expressionBodySyntax is not null)
-                        EmitSequencePoint(expressionBodySyntax);
-
-                    EmitExpressionBody(expressionBody);
-                }
-                else
-                {
-                    ILGenerator.Emit(OpCodes.Ret);
-                }
-                break;
-
-            case MethodDeclarationSyntax methodDeclaration:
-                if (boundBody != null)
-                    EmitMethodBlock(boundBody);
-                else if (expressionBody is not null)
-                {
-                    if (expressionBodySyntax is not null)
-                        EmitSequencePoint(expressionBodySyntax);
-
-                    EmitExpressionBody(expressionBody);
-                }
-                else
-                    ILGenerator.Emit(OpCodes.Ret);
-                break;
+            case FunctionStatementSyntax:
+            case MethodDeclarationSyntax:
+            case PropertyDeclarationSyntax:
+            case IndexerDeclarationSyntax:
             case OperatorDeclarationSyntax:
             case ConversionOperatorDeclarationSyntax:
                 if (boundBody != null)
@@ -1194,7 +1084,7 @@ internal class MethodBodyGenerator
                     if (expressionBodySyntax is not null)
                         EmitSequencePoint(expressionBodySyntax);
 
-                    EmitExpressionBody(expressionBody);
+                    FunctionBodyEmission.EmitExpression(this, expressionBody);
                 }
                 else
                 {
@@ -1216,7 +1106,7 @@ internal class MethodBodyGenerator
                     if (expressionBodySyntax is not null)
                         EmitSequencePoint(expressionBodySyntax);
 
-                    EmitExpressionBody(expressionBody, includeReturn: false);
+                    FunctionBodyEmission.EmitExpression(this, expressionBody, includeReturn: false);
                 }
 
                 ILGenerator.Emit(OpCodes.Ret);
@@ -1249,7 +1139,7 @@ internal class MethodBodyGenerator
 
                         if (MethodSymbol.MethodKind == MethodKind.PropertyGet)
                         {
-                            EmitExpressionBody(expressionBody, includeReturn: false);
+                            FunctionBodyEmission.EmitExpression(this, expressionBody, includeReturn: false);
                         }
                         else
                         {
@@ -1273,25 +1163,6 @@ internal class MethodBodyGenerator
                     }
                     break;
                 }
-
-            case PropertyDeclarationSyntax:
-            case IndexerDeclarationSyntax:
-                if (boundBody != null)
-                {
-                    EmitMethodBlock(boundBody);
-                }
-                else if (expressionBody is not null)
-                {
-                    if (expressionBodySyntax is not null)
-                        EmitSequencePoint(expressionBodySyntax);
-
-                    EmitExpressionBody(expressionBody);
-                }
-                else
-                {
-                    ILGenerator.Emit(OpCodes.Ret);
-                }
-                break;
 
             case DelegateDeclarationSyntax:
                 {
@@ -1626,191 +1497,8 @@ internal class MethodBodyGenerator
         TypeGenerator.LambdaClosure? closure,
         BoundBlockStatement? rewrittenBody = null)
     {
-        baseGenerator = new BaseGenerator(this);
-        scope = new Scope(baseGenerator);
-
-        ILGenerator = MethodGenerator.ILBuilderFactory.Create(MethodGenerator);
-
-        LambdaClosure = closure;
-
-        try
-        {
-            if (LambdaClosure is not null)
-                InitializeCapturedParameters();
-
-            var block = rewrittenBody ?? CreateLambdaBody(lambda);
-            EmitLoweredBody(block);
-        }
-        finally
-        {
-            LambdaClosure = null;
-        }
-    }
-
-    private static BoundBlockStatement CreateLambdaBody(BoundFunctionExpression lambda)
-    {
-        if (lambda.Body is BoundBlockExpression blockExpression)
-            return new BoundBlockStatement(blockExpression.Statements, blockExpression.LocalsToDispose);
-
-        var statements = new List<BoundStatement>();
-
-        if (lambda.ReturnType.SpecialType == SpecialType.System_Unit)
-        {
-            statements.Add(new BoundExpressionStatement(lambda.Body));
-        }
-        else
-        {
-            statements.Add(new BoundReturnStatement(lambda.Body));
-        }
-
-        return new BoundBlockStatement(statements);
-    }
-
-    private void InitializeCapturedParameters()
-    {
-        if (LambdaClosure is null)
-            return;
-
-        foreach (var parameter in MethodSymbol.Parameters)
-        {
-            if (!LambdaClosure.TryGetField(parameter, out var fieldBuilder))
-                continue;
-
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-
-            var parameterBuilder = MethodGenerator.GetParameterBuilder(parameter);
-            var position = parameterBuilder.Position;
-            if (MethodSymbol.IsStatic)
-                position -= 1;
-
-            ILGenerator.Emit(OpCodes.Ldarg, position);
-            ILGenerator.Emit(OpCodes.Stfld, fieldBuilder);
-        }
-    }
-
-    internal void EmitExpressionBody(BoundExpression expression, bool includeReturn = true)
-    {
-        var returnType = GetEffectiveReturnTypeForEmission();
-
-        if (returnType is null || returnType.SpecialType == SpecialType.System_Void)
-        {
-            EmitExpressionStatement(expression);
-
-            if (includeReturn)
-                ILGenerator.Emit(OpCodes.Ret);
-
-            return;
-        }
-
-        new ExpressionGenerator(baseGenerator, expression).Emit();
-
-        if (returnType.SpecialType == SpecialType.System_Unit && !RequiresUnitReturnValue)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-        }
-        else if (expression.Type is { IsValueType: true } expressionType &&
-                 returnType.SpecialType is SpecialType.System_Object)
-        {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(expressionType));
-        }
-        else if (expression.Type is { } projectedExpressionType &&
-                 Generator.RequiresNullableProjectionConversion(projectedExpressionType, returnType))
-        {
-            var conversion = _compilation.ClassifyConversion(projectedExpressionType, returnType);
-            if (conversion.Exists)
-                baseGenerator.EmitConversion(projectedExpressionType, returnType, conversion);
-        }
-
-        if (includeReturn)
-            ILGenerator.Emit(OpCodes.Ret);
-    }
-
-    private BoundBlockStatement? GetLoweredArrowExpressionBody(SemanticModel semanticModel, ArrowExpressionClauseSyntax expressionBody)
-    {
-        var originalBody = expressionBody.Parent is MethodDeclarationSyntax method &&
-            !method.ParameterList.Parameters.Any(parameter => parameter.Pattern is not null) &&
-            MethodSymbol is SourceMethodSymbol { IsAsync: true } &&
-            semanticModel.GetBoundNode(expressionBody.Expression, BoundTreeView.Original) is BoundExpression expression
-                ? new BoundBlockStatement([new BoundReturnStatement(expression)])
-                : semanticModel.GetBoundNode(expressionBody, BoundTreeView.Original) as BoundBlockStatement;
-        if (originalBody is null)
-            return null;
-
-        if (MethodSymbol is SourceMethodSymbol sourceMethod &&
-            AsyncLowerer.ShouldRewrite(sourceMethod, originalBody))
-        {
-            return AsyncLowerer.Rewrite(sourceMethod, originalBody);
-        }
-
-        var loweredBody = Lowerer.LowerBlock(MethodSymbol, originalBody);
-        semanticModel.RegisterLoweredSyntaxMappings(loweredBody, expressionBody.Expression);
-        return loweredBody;
-    }
-
-    private void EmitExpressionStatement(BoundExpression expression)
-    {
-        var statement = new BoundExpressionStatement(expression);
-        new StatementGenerator(baseGenerator, statement).Emit();
-    }
-
-    private void EmitFunction(FunctionStatementSyntax localFunctionStmt)
-    {
-        var methodSymbol = GetDeclaredSymbol<MethodSymbol>(localFunctionStmt);
-        if (methodSymbol is null)
-            return;
-
-        var sourceMethod = methodSymbol switch
-        {
-            SourceMethodSymbol direct => direct,
-            _ when methodSymbol.UnderlyingSymbol is SourceMethodSymbol underlying => underlying,
-            _ => null
-        };
-
-        if (MethodGenerator.TypeGenerator.HasMethodGenerator(methodSymbol))
-        {
-            // The MethodGenerator was pre-created by DefineMembers. Closure assignment was
-            // intentionally deferred so that DeclareLocals could create a single shared
-            // DisplayClass. Assign it now if it hasn't been set yet.
-            if (sourceMethod is not null)
-            {
-                var existingGen = MethodGenerator.TypeGenerator.GetMethodGenerator(methodSymbol);
-                if (existingGen is not null && existingGen.LambdaClosure is null)
-                {
-                    var capturedVariables = sourceMethod.CapturedVariables;
-                    if (capturedVariables.IsDefaultOrEmpty)
-                        capturedVariables = Compilation.GetSemanticModel(localFunctionStmt.SyntaxTree).GetCapturedVariables(localFunctionStmt);
-
-                    if (!capturedVariables.IsDefaultOrEmpty &&
-                        !Compilation.IsEntryPointCandidate(sourceMethod) &&
-                        !sourceMethod.IsImplicitlyDeclared)
-                    {
-                        var closure = MethodGenerator.TypeGenerator.EnsureMethodClosure(sourceMethod, capturedVariables);
-                        existingGen.SetLambdaClosure(closure);
-                    }
-                }
-            }
-            return;
-        }
-
-        var methodGenerator = new MethodGenerator(MethodGenerator.TypeGenerator, methodSymbol, MethodGenerator.ILBuilderFactory);
-
-        if (sourceMethod is not null)
-        {
-            var capturedVariables = sourceMethod.CapturedVariables;
-            if (capturedVariables.IsDefaultOrEmpty)
-                capturedVariables = Compilation.GetSemanticModel(localFunctionStmt.SyntaxTree).GetCapturedVariables(localFunctionStmt);
-
-            if (!capturedVariables.IsDefaultOrEmpty &&
-                !Compilation.IsEntryPointCandidate(sourceMethod) &&
-                !sourceMethod.IsImplicitlyDeclared)
-            {
-                var closure = MethodGenerator.TypeGenerator.EnsureMethodClosure(sourceMethod, capturedVariables);
-                methodGenerator.SetLambdaClosure(closure);
-            }
-        }
-
-        MethodGenerator.TypeGenerator.Add(methodSymbol, methodGenerator);
-        methodGenerator.DefineMethodBuilder();
+        InitializeEmission(closure);
+        FunctionBodyEmission.EmitLambda(this, lambda, rewrittenBody);
     }
 
     private void DeclareLocals(BoundBlockStatement block)
@@ -1982,20 +1670,9 @@ internal class MethodBodyGenerator
         }
     }
 
-    private int GetParameterPosition(ParameterSymbol parameterSymbol)
+    internal int GetParameterPosition(ParameterSymbol parameter)
     {
-        var parameterBuilder = MethodGenerator.GetParameterBuilder(parameterSymbol);
-        var position = parameterBuilder.Position;
-
-        if (MethodSymbol.IsStatic)
-            position -= 1;
-
-        return position;
+        var position = MethodGenerator.GetParameterBuilder(parameter).Position;
+        return MethodSymbol.IsStatic ? position - 1 : position;
     }
-
-    private Type ResolveUnionCaseClrType(TypeSymbol caseTypeSymbol)
-    {
-        return Generator.InstantiateType(ResolveClrType(caseTypeSymbol));
-    }
-
 }

@@ -115,8 +115,7 @@ internal static class MethodLocalEmission {
             if !TryLoadEnclosingCapture(host, captured) {
                 match captured {
                     ParameterSymbol parameter => {
-                        let position = host.MethodGenerator.GetParameterBuilder(parameter).Position
-                        il.Emit(OpCodes.Ldarg, if method.IsStatic then position - 1 else position)
+                        il.Emit(OpCodes.Ldarg, host.GetParameterPosition(parameter))
                     }
                     TypeSymbol => il.Emit(if method.IsStatic then OpCodes.Ldnull else OpCodes.Ldarg_0)
                     _ => {}

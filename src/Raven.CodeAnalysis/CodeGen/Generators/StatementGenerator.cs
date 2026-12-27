@@ -185,7 +185,7 @@ internal class StatementGenerator : Generator
         }
 
         var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
-        var returnType = GetEffectiveReturnTypeForEmission();
+        var returnType = MethodBodyGenerator.GetEffectiveReturnTypeForEmission();
         var expression = returnStatement.Expression;
         TypeSymbol? expressionType = expression?.Type;
         var expressionEmitInfo = EmitInfo.None;
@@ -283,15 +283,6 @@ internal class StatementGenerator : Generator
         {
             ILGenerator.Emit(OpCodes.Ret);
         }
-    }
-
-    private TypeSymbol GetEffectiveReturnTypeForEmission()
-    {
-        if (!Compilation.IsRuntimeAsyncEnabled || !MethodSymbol.IsAsync)
-            return MethodSymbol.ReturnType;
-
-        return AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType)
-            ?? MethodSymbol.ReturnType;
     }
 
     private void EmitAsyncMoveNextReturn(BoundReturnStatement returnStatement, SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers members)

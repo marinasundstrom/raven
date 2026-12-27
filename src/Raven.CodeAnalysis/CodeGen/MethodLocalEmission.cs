@@ -115,8 +115,7 @@ internal static class MethodLocalEmission
                 switch (captured)
                 {
                     case ParameterSymbol parameter:
-                        var position = host.MethodGenerator.GetParameterBuilder(parameter).Position;
-                        il.Emit(OpCodes.Ldarg, method.IsStatic ? position - 1 : position);
+                        il.Emit(OpCodes.Ldarg, host.GetParameterPosition(parameter));
                         break;
                     case TypeSymbol:
                         il.Emit(method.IsStatic ? OpCodes.Ldnull : OpCodes.Ldarg_0);
