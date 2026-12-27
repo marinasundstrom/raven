@@ -6595,7 +6595,8 @@ internal partial class ExpressionGenerator : Generator
 
                 var accessorConstraint = EmitPropertyReceiver(receiver, propertySymbol, receiverAlreadyLoaded);
 
-                if (propertySymbol.ContainingType?.SpecialType == SpecialType.System_Array &&
+                if (receiver.Type is ArrayTypeSymbol { IsSZArray: true } &&
+                    propertySymbol.ContainingType?.SpecialType == SpecialType.System_Array &&
                     propertySymbol.Name == "Length")
                 {
                     ILGenerator.Emit(OpCodes.Ldlen);
@@ -8458,34 +8459,23 @@ internal partial class ExpressionGenerator : Generator
         if (propertySymbol.IsExtensionProperty)
             throw new InvalidOperationException($"Extension property '{propertySymbol.Name}' requires an explicit receiver.");
 
-        if (propertySymbol.ContainingType!.Name == "Array") //.SpecialType is SpecialType.System_Array)
+        if (!propertySymbol.IsStatic)
         {
-            if (propertySymbol.Name == "Length")
-            {
-                ILGenerator.Emit(OpCodes.Ldlen);
-                ILGenerator.Emit(OpCodes.Conv_I4);
-            }
+            ILGenerator.Emit(OpCodes.Ldarg_0);
+            if (propertySymbol.ContainingType!.IsValueType)
+                EmitValueTypeAddressIfNeeded(MethodSymbol.ContainingType, propertySymbol.ContainingType);
         }
-        else
-        {
-            if (!propertySymbol.IsStatic)
-            {
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                if (propertySymbol.ContainingType.IsValueType)
-                    EmitValueTypeAddressIfNeeded(MethodSymbol.ContainingType, propertySymbol.ContainingType);
-            }
 
-            if (propertySymbol.GetMethod is null)
-                throw new InvalidOperationException($"Property '{propertySymbol.Name}' does not have a getter.");
+        if (propertySymbol.GetMethod is null)
+            throw new InvalidOperationException($"Property '{propertySymbol.Name}' does not have a getter.");
 
-            MethodInfo getter = GetMethodInfo(propertySymbol.GetMethod);
+        MethodInfo getter = GetMethodInfo(propertySymbol.GetMethod);
 
-            var callOpCode = propertySymbol.IsStatic || propertySymbol.ContainingType!.IsValueType
-                ? OpCodes.Call
-                : OpCodes.Callvirt;
+        var callOpCode = propertySymbol.IsStatic || propertySymbol.ContainingType!.IsValueType
+            ? OpCodes.Call
+            : OpCodes.Callvirt;
 
-            ILGenerator.Emit(callOpCode, getter);
-        }
+        ILGenerator.Emit(callOpCode, getter);
     }
 
     private void EmitLiteralExpression(BoundLiteralExpression literalExpression)

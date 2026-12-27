@@ -1328,6 +1328,11 @@ Successful captures preserve the non-null array type. CLI emission uses array
 length only for an array receiver; a `System.Array` receiver retains property
 access. Recovery branches discard a loaded receiver before failing a pattern.
 
+Ordinary .NET member access also uses the vector length operation only
+when the receiver is statically a single-dimensional zero-based array.
+For `System.Array`, the property getter supports rectangular arrays and
+nonzero lower bounds. A user type named `Array` uses its own getter.
+
 Portable lowering represents array `Length` with its existing `ArrayLength`
 operation and requires that capability. This applies to both target policies;
 there is no new native metadata encoding. The binder and emission implementations

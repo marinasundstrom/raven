@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify .NET array length access during the attribute port (2026-12-27)
+
+IL verification of the Raven custom attribute emitter exposed invalid
+length access through System.Array. Limit the vector operation to known
+vectors and use ordinary getters for implicit properties. The regression
+failed verification before the fix and passed afterward, including runtime
+checks for rectangular arrays, nonzero lower bounds and a user type named
+Array. All 54 focused .NET tests passed and the Raven assembly verified.
+The expression generator itself remains in C#.
+
 ## Port .NET generic parameter emission (2026-12-27)
 
 Extracted and ported variance, special constraints, custom attributes,
