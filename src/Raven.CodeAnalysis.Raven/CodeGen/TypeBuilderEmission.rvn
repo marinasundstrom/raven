@@ -1,0 +1,261 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<TypeSymbol, TypeGenerator>) {
+    internal static func Definition(type: TypeSymbol) -> TypeSymbol {
+        if type is NamedTypeSymbol { IsGenericType: true, ConstructedFrom: NamedTypeSymbol definition } {
+            return definition
+        }
+        return type
+    }
+
+    internal func GetOrCreate(type: TypeSymbol) -> TypeGenerator {
+        let definition = Definition(type)
+        if generators.TryGetValue(definition, out let existing) {
+            return existing
+        }
+        let generator = TypeGenerator(host, definition)
+        generators.Add(definition, generator)
+        return generator
+    }
+
+    internal func DefineTypes() {
+        DebugUtils.PrintDebug("Defining type builders...")
+        let compilation = host.Compilation
+        let roots = List<TypeSymbol>()
+        for type in compilation.Module.GlobalNamespace.GetAllTypesRecursive() {
+            if type.DeclaringSyntaxReferences.Length > 0 {
+                roots.Add(type)
+            }
+        }
+
+        let declaredCount = roots.Count
+        for tree in compilation.SyntaxTrees {
+            let model = compilation.GetSemanticModel(tree)
+            for node in tree.GetRoot().DescendantNodes() {
+                let declaration: ExtensionDeclarationSyntax = node else {
+                    continue
+                }
+                let type: TypeSymbol = model.GetDeclaredSymbol(declaration) else {
+                    continue
+                }
+                if type.DeclaringSyntaxReferences.Length > 0 {
+                    roots.Add(type)
+                }
+            }
+        }
+
+        for i in 0..declaredCount {
+            let carrier: UnionSymbol = roots[i] else {
+                continue
+            }
+            for item in carrier.DeclaredCaseTypes {
+                if item.DeclaringSyntaxReferences.Length > 0 {
+                    roots.Add(item)
+                }
+            }
+        }
+
+        // Register companions between cases and state machines. They are not
+        // independent roots for the dependency walk.
+        for type in roots {
+            GetOrCreate(type)
+        }
+        for i in 0..declaredCount {
+            if roots[i] is SourceUnionSymbol { CompanionType: SynthesizedUnionCompanionTypeSymbol companion } {
+                GetOrCreate(companion)
+            }
+        }
+
+        let firstSynthesized = roots.Count
+        roots.AddRange(compilation.GetSynthesizedAsyncStateMachineTypes())
+        roots.AddRange(compilation.GetSynthesizedDelegateTypes())
+        roots.AddRange(compilation.GetSynthesizedIteratorTypes())
+        for i in firstSynthesized..roots.Count {
+            GetOrCreate(roots[i])
+        }
+
+        // Register all owners before walking edges. Mark on entry so recursive
+        // generic arguments cannot cause a second definition.
+        let seen = HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+        for type in roots {
+            Define(type, seen)
+        }
+    }
+
+    private func Define(type: TypeSymbol, seen: HashSet<TypeSymbol>) {
+        let definition = Definition(type)
+        if !seen.Add(definition) || !generators.TryGetValue(definition, out let generator) {
+            return
+        }
+
+        if generator.TypeBuilder is null && generator.Type is null && type is NamedTypeSymbol named {
+            if let parent: NamedTypeSymbol = named.BaseType {
+                Visit(parent, seen)
+            }
+            for contract in named.Interfaces {
+                Visit(contract, seen)
+            }
+            for argument in named.TypeArguments {
+                Visit(argument, seen)
+            }
+        }
+
+        if generator.TypeBuilder is null {
+            if CodeGenFlags.PrintDebug {
+                DebugUtils.PrintDebug("Defining type builder for ${definition.ToDisplayString()}")
+            }
+            generator.DefineTypeBuilder()
+        }
+    }
+
+    private func Visit(type: TypeSymbol, seen: HashSet<TypeSymbol>) {
+        if type.IsAlias && type is AliasSymbol { UnderlyingSymbol: TypeSymbol alias } {
+            Visit(alias, seen)
+            return
+        }
+
+        match type {
+            TupleTypeSymbol tuple => {
+                for element in tuple.TupleElements {
+                    Visit(element.Type, seen)
+                }
+            }
+            NamedTypeSymbol named => {
+                let definition = Definition(named)
+                if definition.DeclaringSyntaxReferences.Length > 0 {
+                    Define(definition, seen)
+                }
+                let arguments = named.TypeArguments
+                if !arguments.IsDefaultOrEmpty {
+                    for argument in arguments {
+                        Visit(argument, seen)
+                    }
+                }
+            }
+            ArrayTypeSymbol array => Visit(array.ElementType, seen)
+            RefTypeSymbol reference => Visit(reference.ElementType, seen)
+            PointerTypeSymbol pointer => Visit(pointer.PointedAtType, seen)
+            NullableTypeSymbol nullable => Visit(nullable.UnderlyingType, seen)
+            LiteralTypeSymbol literal => Visit(literal.UnderlyingType, seen)
+            _ => {}
+        }
+    }
+
+    internal func ApplyDeferredTypeBuilderAttributes() {
+        for generator in generators.Values.ToArray() {
+            generator.ApplyDeferredTypeBuilderAttributes()
+        }
+    }
+
+    internal func DefineMemberBuilders() {
+        DebugUtils.PrintDebug("Defining member builders for all types.")
+        let owners = generators.Values.ToArray()
+        // A derived interface can require a slot on a non-virtual base member.
+        for owner in owners {
+            owner.PrepareInheritedInterfaceSlots()
+        }
+        for owner in owners {
+            owner.DefineMemberBuilders()
+        }
+
+        DebugUtils.PrintDebug("Completing interface implementations for all types.")
+        for owner in generators.Values.ToArray() {
+            owner.CompleteInterfaceImplementations()
+        }
+    }
+
+    internal func EmitMemberILBodies() {
+        DebugUtils.PrintDebug("Emitting IL bodies for members.")
+        for generator in generators.Values.ToArray() {
+            generator.EmitMemberILBodies()
+        }
+    }
+
+    internal func CreateTypes() {
+        DebugUtils.PrintDebug("Creating runtime types.")
+        for generator in generators.Values.OrderBy(static func(owner: TypeGenerator) => Depth(owner.TypeSymbol)) {
+            generator.CreateType()
+        }
+    }
+
+    private static func Depth(type: TypeSymbol) -> int {
+        var depth = 0
+        var current = (type as NamedTypeSymbol)?.ContainingType
+        while let owner: NamedTypeSymbol = current {
+            depth += 1
+            current = owner.ContainingType
+        }
+        return depth
+    }
+
+    internal func CompleteDeferredTypes() {
+        for machine in host.Compilation.GetSynthesizedAsyncStateMachineTypes().ToArray() {
+            let generator = GetOrCreate(machine)
+            if generator.TypeBuilder is null {
+                generator.DefineTypeBuilder()
+            }
+            if generator.TypeBuilder is TypeBuilder builder && !builder.IsCreated() {
+                generator.CreateType()
+            }
+        }
+
+        // Creating a type may register more owners. Snapshot only unfinished work.
+        var pending: List<TypeGenerator>? = null
+        for generator in generators.Values {
+            if generator.TypeBuilder is TypeBuilder builder && !builder.IsCreated() {
+                let list = pending ?? List<TypeGenerator>()
+                list.Add(generator)
+                pending = list
+            }
+        }
+        if let deferred: List<TypeGenerator> = pending {
+            for generator in deferred {
+                generator.CreateType()
+            }
+        }
+
+        var owners: Dictionary<TypeBuilder, TypeGenerator>? = null
+        var remaining: List<TypeGenerator>? = null
+        for generator in generators.Values {
+            for method in generator.MethodGenerators {
+                let builder: TypeBuilder = method.MethodBase?.DeclaringType else {
+                    continue
+                }
+                if builder.IsCreated() {
+                    continue
+                }
+
+                let index = owners ?? IndexOwners()
+                owners = index
+                if index.Remove(builder, out let found) {
+                    let list = remaining ?? List<TypeGenerator>()
+                    list.Add(found)
+                    remaining = list
+                }
+            }
+        }
+        if let work: List<TypeGenerator> = remaining {
+            for generator in work {
+                generator.CreateType()
+            }
+        }
+    }
+
+    private func IndexOwners() -> Dictionary<TypeBuilder, TypeGenerator> {
+        let index = Dictionary<TypeBuilder, TypeGenerator>(ReferenceEqualityComparer.Instance)
+        for owner in generators.Values {
+            if let key: TypeBuilder = owner.TypeBuilder {
+                index.TryAdd(key, owner)
+            }
+        }
+        return index
+    }
+}

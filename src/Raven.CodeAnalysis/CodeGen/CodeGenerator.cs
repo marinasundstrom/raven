@@ -20,7 +20,8 @@ internal class CodeGenerator
 {
     readonly Stopwatch _stopwatch = new Stopwatch();
 
-    readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new Dictionary<TypeSymbol, TypeGenerator>(SymbolEqualityComparer.Default);
+    private readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new(SymbolEqualityComparer.Default);
+    private readonly TypeBuilderEmission _builders;
     private DelegateConstructorResolver? _delegateConstructors;
     internal DelegateConstructorResolver DelegateConstructors => _delegateConstructors ??= new();
 
@@ -223,6 +224,7 @@ internal class CodeGenerator
     {
         _compilation = compilation;
         _runtimeAttributes = new(this);
+        _builders = new(this, _typeGenerators);
         _emitOptions = emitOptions;
         UsesTargetMetadata = emitOptions?.TargetCoreLibraryIdentity is not null;
         _proxies = new(this, _bindings);
@@ -269,74 +271,29 @@ internal class CodeGenerator
             _runtimeAttributes.PrepareExtensionMarker();
             UnitType ??= EmbeddedCoreTypes.ResolveUnit(this);
 
-            DefineTypeBuilders();
+            EnsureLoweredBoundNodes();
+            _builders.DefineTypes();
             PrintDebug("Type builders defined.");
-            ApplyDeferredTypeBuilderAttributes();
+            _builders.ApplyDeferredTypeBuilderAttributes();
             PrintDebug("Deferred type builder attributes applied.");
 
             // Entry-point bridge synthesis mutates the containing source type by adding a
             // synthesized method (for example <Main>_EntryPoint). Compute the entry point
             // before defining members so TypeGenerator sees the final member set.
             var entryPointSymbol = _compilation.GetEntryPoint();
-            DefineMemberBuilders();
+            _builders.DefineMemberBuilders();
             PrintDebug("Member builders defined.");
             ApplyCustomAttributes(_compilation.Assembly.GetAttributes(), attribute => AssemblyBuilder.SetCustomAttribute(attribute));
 
-            EmitMemberILBodies();
+            _builders.EmitMemberILBodies();
             PrintDebug("Member IL bodies emitted.");
 
-            CreateTypes();
+            _builders.CreateTypes();
             _proxies.CreateTypes();
             PrintDebug("All types created.");
             ApplyCustomAttributes(_compilation.Module.GetAttributes(), attribute => ModuleBuilder.SetCustomAttribute(attribute));
 
-            var asyncStateMachines = Compilation.GetSynthesizedAsyncStateMachineTypes().ToArray();
-            foreach (var asyncStateMachine in asyncStateMachines)
-            {
-                var generator = GetOrCreateTypeGenerator(asyncStateMachine);
-                if (generator.TypeBuilder is null)
-                    generator.DefineTypeBuilder();
-
-                if (generator.TypeBuilder is { } builder && !builder.IsCreated())
-                {
-                    PrintDebug($"Creating async state machine type: {asyncStateMachine.ToDisplayString()}");
-                    generator.CreateType();
-                }
-            }
-
-            var deferredTypes = _typeGenerators.Values
-                .Where(generator => generator.TypeBuilder is { } builder && !builder.IsCreated())
-                .ToArray();
-
-            if (deferredTypes.Length > 0)
-            {
-                PrintDebug($"Found {deferredTypes.Length} type builders not created after CreateTypes.");
-                foreach (var generator in deferredTypes)
-                {
-                    PrintDebug($"Creating deferred type: {generator.TypeSymbol.ToDisplayString()}");
-                    generator.CreateType();
-                }
-            }
-
-            var deferredMethodTypes = _typeGenerators.Values
-                .SelectMany(generator => generator.MethodGenerators)
-                .Select(generator => generator.MethodBase?.DeclaringType)
-                .OfType<TypeBuilder>()
-                .Where(builder => !builder.IsCreated())
-                .Distinct()
-                .ToArray();
-
-            if (deferredMethodTypes.Length > 0)
-            {
-                PrintDebug($"Found {deferredMethodTypes.Length} method declaring types not created after CreateTypes.");
-                foreach (var builder in deferredMethodTypes)
-                {
-                    PrintDebug($"Creating declaring type for method: {builder.FullName ?? builder.Name}");
-                    var owner = _typeGenerators.Values.FirstOrDefault(generator => ReferenceEquals(generator.TypeBuilder, builder));
-                    owner?.CreateType();
-                }
-            }
-
+            _builders.CompleteDeferredTypes();
             var entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _typeGenerators.Values);
             if (entryPoint is not null)
                 PrintDebug($"Selected entry point: {entryPoint.Name}");
@@ -407,110 +364,6 @@ internal class CodeGenerator
 
     internal void ApplyParamsAttribute(ParameterSymbol parameter, Action<CustomAttributeBuilder> apply)
         => _runtimeAttributes.ApplyParams(parameter, apply);
-
-    private void DefineTypeBuilders()
-    {
-        PrintDebug("Defining type builders...");
-
-        EnsureLoweredBoundNodes();
-
-        var declaredTypes = Compilation.Module.GlobalNamespace
-            .GetAllTypesRecursive()
-            .Where(t => t.DeclaringSyntaxReferences.Length > 0)
-            .ToArray();
-
-        var extensionTypes = Compilation.SyntaxTrees
-            .Select(tree => (tree, model: Compilation.GetSemanticModel(tree)))
-            .SelectMany(tuple => tuple.tree.GetRoot()
-                .DescendantNodes()
-                .OfType<ExtensionDeclarationSyntax>()
-                .Select(decl => tuple.model.GetDeclaredSymbol(decl)))
-            .OfType<TypeSymbol>()
-            .Where(t => t.DeclaringSyntaxReferences.Length > 0)
-            .ToArray();
-
-        var allTypes = declaredTypes
-            .Cast<Symbol>()
-            .Concat(extensionTypes)
-            .Distinct(SymbolEqualityComparer.Default)
-            .OfType<TypeSymbol>()
-            .ToArray();
-
-        var unionCaseTypes = declaredTypes
-            .OfType<UnionSymbol>()
-            .SelectMany(union => union.DeclaredCaseTypes)
-            .OfType<TypeSymbol>()
-            .Where(t => t.DeclaringSyntaxReferences.Length > 0)
-            .ToArray();
-
-        var unionCompanionTypes = declaredTypes
-            .OfType<SourceUnionSymbol>()
-            .Select(union => union.CompanionType)
-            .OfType<TypeSymbol>()
-            .ToArray();
-
-        var synthesizedAsyncTypes = Compilation.GetSynthesizedAsyncStateMachineTypes().ToArray();
-        var synthesizedDelegates = Compilation.GetSynthesizedDelegateTypes().ToArray();
-        var synthesizedIterators = Compilation.GetSynthesizedIteratorTypes().ToArray();
-
-        foreach (var typeSymbol in allTypes)
-        {
-            GetOrCreateTypeGenerator(typeSymbol);
-        }
-
-        foreach (var unionCaseType in unionCaseTypes)
-        {
-            GetOrCreateTypeGenerator(unionCaseType);
-        }
-
-        foreach (var unionCompanionType in unionCompanionTypes)
-        {
-            GetOrCreateTypeGenerator(unionCompanionType);
-        }
-
-        foreach (var asyncType in synthesizedAsyncTypes)
-        {
-            GetOrCreateTypeGenerator(asyncType);
-        }
-
-        foreach (var delegateType in synthesizedDelegates)
-        {
-            GetOrCreateTypeGenerator(delegateType);
-        }
-
-        foreach (var iteratorType in synthesizedIterators)
-        {
-            GetOrCreateTypeGenerator(iteratorType);
-        }
-
-        var visited = new HashSet<TypeSymbol>(SymbolEqualityComparer.Default);
-        var visiting = new HashSet<TypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var typeSymbol in allTypes)
-        {
-            EnsureTypeBuilderDefined(typeSymbol, visited, visiting);
-        }
-
-        foreach (var unionCaseType in unionCaseTypes)
-        {
-            EnsureTypeBuilderDefined(unionCaseType, visited, visiting);
-        }
-
-        foreach (var asyncType in synthesizedAsyncTypes)
-        {
-            EnsureTypeBuilderDefined(asyncType, visited, visiting);
-        }
-
-        foreach (var delegateType in synthesizedDelegates)
-        {
-            EnsureTypeBuilderDefined(delegateType, visited, visiting);
-        }
-
-        foreach (var iteratorType in synthesizedIterators)
-        {
-            EnsureTypeBuilderDefined(iteratorType, visited, visiting);
-        }
-    }
 
     private void EnsureLoweredBoundNodes()
     {
@@ -592,169 +445,7 @@ internal class CodeGenerator
             _ = AsyncLowerer.Rewrite(asyncMain, originalTopLevelBody);
     }
 
-    internal TypeGenerator GetOrCreateTypeGenerator(TypeSymbol typeSymbol)
-    {
-        var definitionTypeSymbol = GetDefinitionTypeSymbol(typeSymbol);
-        if (!_typeGenerators.TryGetValue(definitionTypeSymbol, out var generator))
-        {
-            generator = new TypeGenerator(this, definitionTypeSymbol);
-            _typeGenerators[definitionTypeSymbol] = generator;
-        }
-
-        return generator;
-    }
-
-    private void EnsureTypeBuilderDefined(TypeSymbol typeSymbol, HashSet<TypeSymbol> visited, HashSet<TypeSymbol> visiting)
-    {
-        var originalTypeSymbol = typeSymbol;
-        typeSymbol = GetDefinitionTypeSymbol(typeSymbol);
-
-        if (visited.Contains(typeSymbol))
-            return;
-
-        if (!visiting.Add(typeSymbol))
-            return;
-
-        if (!_typeGenerators.TryGetValue(typeSymbol, out var generator))
-        {
-            visiting.Remove(typeSymbol);
-            return;
-        }
-
-        if (generator.TypeBuilder is null && generator.Type is null)
-        {
-            if (originalTypeSymbol is NamedTypeSymbol named)
-            {
-                var baseType = named.BaseType;
-                if (baseType is not null)
-                    EnsureTypeDependencies(baseType, visited, visiting);
-
-                foreach (var interfaceType in named.Interfaces)
-                    EnsureTypeDependencies(interfaceType, visited, visiting);
-
-                foreach (var typeArgument in named.TypeArguments)
-                    EnsureTypeDependencies(typeArgument, visited, visiting);
-            }
-        }
-
-        if (generator.TypeBuilder is null)
-        {
-            PrintDebug($"Defining type builder for {typeSymbol.ToDisplayString()}");
-            generator.DefineTypeBuilder();
-        }
-
-        visiting.Remove(typeSymbol);
-        visited.Add(typeSymbol);
-    }
-
-    private static TypeSymbol GetDefinitionTypeSymbol(TypeSymbol typeSymbol)
-    {
-        if (typeSymbol is NamedTypeSymbol named &&
-            named.IsGenericType &&
-            named.ConstructedFrom is NamedTypeSymbol definition &&
-            !ReferenceEquals(named, definition))
-        {
-            return definition;
-        }
-
-        return typeSymbol;
-    }
-
-    private void EnsureTypeDependencies(TypeSymbol typeSymbol, HashSet<TypeSymbol> visited, HashSet<TypeSymbol> visiting)
-    {
-        if (typeSymbol.IsAlias && typeSymbol is AliasSymbol { UnderlyingSymbol: TypeSymbol aliasType })
-        {
-            EnsureTypeDependencies(aliasType, visited, visiting);
-            return;
-        }
-
-        switch (typeSymbol)
-        {
-            case TupleTypeSymbol tupleType:
-                foreach (var element in tupleType.TupleElements)
-                    EnsureTypeDependencies(element.Type, visited, visiting);
-                break;
-            case NamedTypeSymbol named:
-                {
-                    var definition = GetDefinitionTypeSymbol(named);
-                    if (definition.DeclaringSyntaxReferences.Length > 0)
-                        EnsureTypeBuilderDefined(definition, visited, visiting);
-
-                    if (named.TypeArguments.IsDefaultOrEmpty)
-                        break;
-
-                    foreach (var typeArgument in named.TypeArguments)
-                        EnsureTypeDependencies(typeArgument, visited, visiting);
-
-                    break;
-                }
-            case ArrayTypeSymbol arrayType:
-                EnsureTypeDependencies(arrayType.ElementType, visited, visiting);
-                break;
-            case RefTypeSymbol refTypeType:
-                EnsureTypeDependencies(refTypeType.ElementType, visited, visiting);
-                break;
-            case PointerTypeSymbol pointerType:
-                EnsureTypeDependencies(pointerType.PointedAtType, visited, visiting);
-                break;
-            case NullableTypeSymbol nullableType:
-                EnsureTypeDependencies(nullableType.UnderlyingType, visited, visiting);
-                break;
-            case LiteralTypeSymbol literalType:
-                EnsureTypeDependencies(literalType.UnderlyingType, visited, visiting);
-                break;
-        }
-    }
-
-    private void DefineMemberBuilders()
-    {
-        PrintDebug("Defining member builders for all types.");
-        var generators = _typeGenerators.Values.ToArray();
-        // A derived type can introduce an interface implemented by a non-virtual
-        // base member. Its CLI slot must be known before defining the base method.
-        foreach (var typeGenerator in generators)
-            typeGenerator.PrepareInheritedInterfaceSlots();
-
-        foreach (var typeGenerator in generators)
-        {
-            typeGenerator.DefineMemberBuilders();
-        }
-
-        PrintDebug("Completing interface implementations for all types.");
-        foreach (var typeGenerator in _typeGenerators.Values.ToArray())
-        {
-            typeGenerator.CompleteInterfaceImplementations();
-        }
-    }
-
-    private void ApplyDeferredTypeBuilderAttributes()
-    {
-        foreach (var typeGenerator in _typeGenerators.Values.ToArray())
-            typeGenerator.ApplyDeferredTypeBuilderAttributes();
-    }
-
-    private void CreateTypes()
-    {
-        PrintDebug("Creating runtime types.");
-        foreach (var typeGenerator in _typeGenerators.Values
-            .OrderBy(generator => GetContainingTypeDepth(generator.TypeSymbol)))
-        {
-            typeGenerator.CreateType();
-        }
-    }
-
-    private static int GetContainingTypeDepth(TypeSymbol typeSymbol)
-    {
-        var depth = 0;
-        var current = (typeSymbol as NamedTypeSymbol)?.ContainingType;
-        while (current is not null)
-        {
-            depth++;
-            current = current.ContainingType;
-        }
-
-        return depth;
-    }
+    internal TypeGenerator GetOrCreateTypeGenerator(TypeSymbol typeSymbol) => _builders.GetOrCreate(typeSymbol);
 
     private void PrintUncreatedModuleTypeBuilders()
     {
@@ -810,15 +501,6 @@ internal class CodeGenerator
         }
     }
 
-    private void EmitMemberILBodies()
-    {
-        PrintDebug("Emitting IL bodies for members.");
-        foreach (var typeGenerator in _typeGenerators.Values.ToArray())
-        {
-            typeGenerator.EmitMemberILBodies();
-        }
-    }
-
     private static ModuleBuilder DefineDynamicModuleWithSymbols(PersistedAssemblyBuilder assemblyBuilder, string moduleName)
     {
         var overload = typeof(PersistedAssemblyBuilder).GetMethod(
@@ -862,7 +544,7 @@ internal class CodeGenerator
             }
         }
 
-        var symbolDefinition = (NamedTypeSymbol)GetDefinitionTypeSymbol(symbol);
+        var symbolDefinition = (NamedTypeSymbol)TypeBuilderEmission.Definition(symbol);
         if (_typeGenerators.TryGetValue(symbolDefinition, out var builder))
         {
             if (builder.TypeBuilder is not null)
@@ -909,7 +591,7 @@ internal class CodeGenerator
         if (TryGetRuntimeTypeForSymbol(symbol, out type))
             return true;
 
-        var symbolDefinition = (NamedTypeSymbol)GetDefinitionTypeSymbol(symbol);
+        var symbolDefinition = (NamedTypeSymbol)TypeBuilderEmission.Definition(symbol);
         if (_typeGenerators.TryGetValue(symbolDefinition, out var generator))
         {
             if (generator.TypeBuilder is null && generator.Type is null)

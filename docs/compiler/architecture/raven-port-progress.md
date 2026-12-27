@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type and member creation order (2026-12-27)
+
+TypeBuilderEmission registers source and synthesized owners before walking
+their dependencies. Both sources gather roots in one ordered list and mark
+each definition on entry, replacing the separate active and completed sets.
+Interface slots are prepared before any member definitions. Late creation
+snapshots unfinished work and indexes builders by reference only if a method
+still has an unfinished declaring type. This avoids scanning all generators
+again for each deferred owner. Allocation changes were not benchmarked.
+
+The new shared .NET test verifies a recursive array argument on both a base
+class and an interface across two source trees in either declaration order.
+Both cases also passed on the previous C# compiler.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched all 372 focused
+and 7,648 parity cases by name and count. Both hybrids used IL-verified
+Raven implementations of TypeBuilderEmission, TypeGenerator,
+TypeDefinitionEmission, TypeMemberEmission, InterfaceSlotEmission and
+PeImageEmission. The previously ported type helpers retained ten RAV0403
+assertion warnings. Lowering preparation and the outer CodeGenerator
+remain in C#. Native neoCLR execution was outside this slice.
+
 ## Port .NET PE image serialization (2026-12-27)
 
 PeImageEmission resolves the entry point after member creation, generates

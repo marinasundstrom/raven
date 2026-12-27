@@ -8636,6 +8636,24 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET type builder ordering
+
+`TypeBuilderEmission` coordinates one emission’s type generators. After
+lowering, it registers declarations, extensions, union cases, companions,
+and synthesized state machines and delegates before defining builders.
+Companions can be requested by other generators without becoming independent
+roots. Constructed types share the generator of the generic definition.
+The dependency walk marks definitions on entry so a type can occur in
+its own base or interface arguments. It still visits the arguments of
+each construction, including types reached through arrays and tuples.
+
+The emitter prepares inherited interface slots before defining any members.
+It takes a fresh snapshot for interface completion because member definition
+can register new types. Runtime creation is stable within each nesting depth,
+with enclosing types first. Late async types and unfinished declaring types
+are completed before entry point resolution. This ordering concerns the
+.NET Reflection.Emit backend.
+
 ## .NET metadata proxy emission
 
 `MetadataProxyEmission` owns the temporary field, constructor and method
