@@ -3958,6 +3958,15 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `EntryPointEmission` adapts the selected implementation to the
+synchronous process entry point. For `Task` and `Task<int>` it checks the
+compilation's cached runtime async decision before looking up the exact
+host overload of `HandleAsyncEntryPoint`. Other supported tasks and the
+fallback path use the awaiter. For direct or awaited `Result` values the
+bridge selects case extractors by case identity, even when both cases
+carry the same payload type. It boxes value-type failures for standard
+error and returns exit code 1.
+
 On .NET, `FunctionBodyEmission` selects a lowered block before requesting
 an expression fallback. Async arrow methods with parameter patterns keep
 their parameter binding statements during lowering. Constructor callers

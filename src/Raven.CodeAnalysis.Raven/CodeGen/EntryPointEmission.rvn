@@ -1,0 +1,203 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.IO.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Runtime.CompilerServices.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct EntryPointEmission(private val il: IILBuilder, private val resolver: IRuntimeSymbolResolver) {
+    private static readonly field ConsoleErrorGetter: MethodInfo =
+        typeof(Console).GetProperty(nameof(Console.Error))?.GetMethod
+            ?? throw InvalidOperationException("System.Console.Error getter was not found.")
+
+    private static readonly field TextWriterWriteLineObject: MethodInfo =
+        typeof(TextWriter).GetMethod(nameof(TextWriter.WriteLine), [typeof(object)])
+            ?? throw InvalidOperationException("System.IO.TextWriter.WriteLine(object) was not found.")
+
+    internal static func Emit(host: MethodBodyGenerator, implementation: MethodSymbol) {
+        let emitter = EntryPointEmission(host.ILGenerator, host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver)
+        emitter.EmitBridge(host.Compilation, host.MethodSymbol, implementation)
+    }
+
+    private func EmitBridge(compilation: Compilation, bridge: MethodSymbol, implementation: MethodSymbol) {
+        if bridge.Parameters.Length == 1 {
+            il.Emit(OpCodes.Ldarg_0)
+        }
+        EmitCall(implementation)
+
+        var produced = implementation.ReturnType
+        if let handler: MethodInfo = ResolveRuntimeHandler(compilation, produced) {
+            il.Emit(OpCodes.Call, handler)
+            il.Emit(OpCodes.Ret)
+            return
+        }
+
+        if AwaitablePattern.TryFind(produced, null, out let awaitable, out _, out _) {
+            EmitCall(awaitable.GetAwaiterMethod)
+            let awaiter = StoreResult(resolver.GetType(awaitable.AwaiterType, treatUnitAsVoid: true), "awaiter")
+            il.Emit(OpCodes.Ldloca, awaiter)
+            EmitCall(awaitable.GetResultMethod)
+            produced = awaitable.GetResultMethod.ReturnType
+        }
+
+        let exitType = bridge.ReturnType.SpecialType
+        if produced is NamedTypeSymbol result &&
+            EntryPointSignature.TryGetResultPayloadTypes(result, out let ok, out _, out _) {
+            EmitResult(result, ok is { SpecialType: SpecialType.System_Int32 }, exitType == SpecialType.System_Int32)
+            return
+        }
+
+        if exitType == SpecialType.System_Unit && produced.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) {
+            il.Emit(OpCodes.Pop)
+        }
+        il.Emit(OpCodes.Ret)
+    }
+
+    private static func ResolveRuntimeHandler(compilation: Compilation, returnType: TypeSymbol) -> MethodInfo? {
+        // The cached target contract checks AsyncHelpers before we consult the host.
+        if !compilation.IsRuntimeAsyncEnabled ||
+            !EntryPointSignature.IsRuntimeAsyncEntryPointReturnType(returnType, compilation, out let returnsInt) {
+            return null
+        }
+
+        let helperType = "System.Runtime.CompilerServices.AsyncHelpers"
+        let runtime = typeof(AsyncTaskMethodBuilder).Assembly.GetType(helperType, throwOnError: false)
+            ?? Type.GetType(helperType + ", System.Private.CoreLib", throwOnError: false)
+        let parameter = if returnsInt then typeof(Task<int>) else typeof(Task)
+        return runtime?.GetMethod("HandleAsyncEntryPoint", 0, BindingFlags.Public | BindingFlags.Static | BindingFlags.ExactBinding,
+            null, [parameter], null)
+    }
+
+    private func EmitResult(result: NamedTypeSymbol, useOkValue: bool, returnsInt: bool) {
+        let runtimeType = resolver.GetType(result, treatUnitAsVoid: true)
+        let local = StoreResult(runtimeType, "entryResult")
+        var ok: NamedTypeSymbol? = null
+        if useOkValue {
+            result.TryFindUnionCaseType(ResultFacts.OkCaseName, out ok)
+        }
+        ResultFacts.TryFindFailureCaseType(result, out let failure)
+
+        let okType = ok?.GetNonNullableType()
+        let failureType = failure?.GetNonNullableType()
+        var successMethod: MethodSymbol? = null
+        var failureMethod: MethodSymbol? = null
+        for member in result.GetMembers("TryGetValue") {
+            if member is not MethodSymbol method || method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.Length != 1 || parameters[0].RefKind != RefKind.Out {
+                continue
+            }
+
+            let element = parameters[0].GetByRefElementType().GetNonNullableType()
+            if successMethod is null && okType is not null && element.MetadataIdentityEquals(okType) {
+                successMethod = method
+            }
+            if failureMethod is null && failureType is not null && element.MetadataIdentityEquals(failureType) {
+                failureMethod = method
+            }
+        }
+
+        if let success: MethodSymbol = successMethod {
+            EmitCase(local, runtimeType, success, null, returnsInt)
+        }
+        if let error: MethodSymbol = failureMethod {
+            EmitCase(local, runtimeType, error, failure?.Name ?? ResultFacts.FailureCaseName, returnsInt)
+        }
+
+        if returnsInt {
+            il.Emit(OpCodes.Ldc_I4_0)
+        }
+        il.Emit(OpCodes.Ret)
+    }
+
+    private func EmitCase(result: IILocal, runtimeType: Type, method: MethodSymbol, failureName: string?, returnsInt: bool) {
+        let info = resolver.GetMethodInfo(method)
+        let caseType = RuntimeCarrierProjection.TryGetOutLocalElementType(info, runtimeType) ?? typeof(object)
+        let storage = il.DeclareLocal(caseType)
+        storage.SetLocalSymInfo(if failureName is null then "okCase" else "errorCase")
+        let next = il.DefineLabel()
+        LoadReceiver(result, runtimeType)
+        il.Emit(OpCodes.Ldloca, storage)
+        il.Emit(CallOpCode(method, info), info)
+        il.Emit(OpCodes.Brfalse, next)
+
+        let getter = ResolveGetter(method.Parameters[0].Type, failureName ?? "Value")
+        if failureName is null {
+            let payload = getter ?? throw InvalidOperationException("Could not resolve case payload getter.")
+            LoadReceiver(storage, caseType)
+            il.Emit(OpCodes.Call, resolver.GetMethodInfo(payload))
+        } else {
+            WriteFailure(storage, caseType, getter)
+            if returnsInt {
+                il.Emit(OpCodes.Ldc_I4_1)
+            }
+        }
+        il.Emit(OpCodes.Ret)
+        il.MarkLabel(next)
+    }
+
+    private func WriteFailure(storage: IILocal, caseType: Type, getter: MethodSymbol?) {
+        il.Emit(OpCodes.Call, ConsoleErrorGetter)
+        if let payload: MethodSymbol = getter {
+            LoadReceiver(storage, caseType)
+            il.Emit(OpCodes.Call, resolver.GetMethodInfo(payload))
+            if !payload.ReturnType.IsReferenceType {
+                il.Emit(OpCodes.Box, resolver.GetType(payload.ReturnType, treatUnitAsVoid: true))
+            }
+        } else {
+            il.Emit(OpCodes.Ldloc, storage)
+            if caseType.IsValueType {
+                il.Emit(OpCodes.Box, caseType)
+            }
+        }
+        il.Emit(OpCodes.Callvirt, TextWriterWriteLineObject)
+    }
+
+    private static func ResolveGetter(type: TypeSymbol, name: string) -> MethodSymbol? {
+        var normalized = type.GetNonNullableType()
+        if let reference: RefTypeSymbol = normalized {
+            normalized = reference.ElementType
+        }
+        let named: NamedTypeSymbol = normalized else {
+            return null
+        }
+
+        for member in named.GetMembers(name) {
+            if member is PropertySymbol { GetMethod: { } getter } {
+                return getter
+            }
+        }
+        for member in named.GetMembers() {
+            if member is PropertySymbol { GetMethod: { } getter } {
+                return getter
+            }
+        }
+
+        return null
+    }
+
+    private func StoreResult(type: Type, name: string) -> IILocal {
+        let local = il.DeclareLocal(type)
+        local.SetLocalSymInfo(name)
+        il.Emit(OpCodes.Stloc, local)
+        return local
+    }
+
+    private func LoadReceiver(local: IILocal, type: Type) =>
+        il.Emit(if type.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, local)
+
+    private func EmitCall(method: MethodSymbol) {
+        let info = resolver.GetMethodInfo(method)
+        il.Emit(CallOpCode(method, info), info)
+    }
+
+    private static func CallOpCode(method: MethodSymbol, info: MethodInfo) -> OpCode =>
+        if method.IsStatic || info.DeclaringType is { IsValueType: true } then OpCodes.Call else OpCodes.Callvirt
+}

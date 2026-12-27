@@ -201,28 +201,27 @@ the compilation. When no method qualifies, the compiler reports
 `Main` (including mixing top-level statements with a matching method) causes the
 compiler to emit `RAV1017` *Program has more than one entry point defined*.
 
-When the selected entry point returns `Task`, `Task<int>`, `Result<int, E>`,
-`Result<(), E>`, `Task<Result<int, E>>`, or `Task<Result<(), E>>`, the compiler emits
-an implicit synchronous bridge method in the entry point's containing type. For
-file-scope code the bridge is `Program.Main`, while user-defined async entries
-receive a synthesized `<Main>_EntryPoint` neighbor unless a synchronous `Main`
-already exists. The bridge calls into the async implementation, awaits it via
-`GetAwaiter().GetResult()`, and forwards the resulting value (if any) to the host
-environment. A `Task`-returning entry point produces a bridge whose CLR
-signature omits a return value; the helper awaits the async body, discards the
-awaited `Unit` value, and only returns after the async work (such as console writes)
-completes. Exceptions thrown from the async body bubble through the same
-`GetResult()` call so the process exits with the same failure semantics as a
-purely synchronous entry point.
+Library and script builds skip this search and do not report missing or
+ambiguous entry points.
 
-Entry points that return `Task<int>` produce a bridge that awaits the async body
-and returns the awaited integer as the process exit code. Entry points that
-return `Result<int, E>` or `Task<Result<int, E>>` use `Ok(value)` as the process
-exit code. Entry points that return `Result<(), E>` or `Task<Result<(), E>>`
-map `Ok` to exit code `0`. For every supported `Result` entry point, `Error`
-payload data is printed to standard error and maps to exit code `1`.
-The bridge also leaves console writes intact so the awaited value can be
-observed by both the caller and the host operating system.
+### Synchronous entry-point bridge (.NET only)
 
-Library and script output kinds ignore the entry point search; they never report
-missing or ambiguous entry-point diagnostics.
+For `Task`, `Task<int>`, `Result<int, E>`, `Result<(), E>`,
+`Task<Result<int, E>>`, or `Task<Result<(), E>>`, the compiler emits
+a synchronous bridge in the entry point's containing type. File-scope
+code uses `Program.Main`.
+A user-defined async entry point gets a synthesized `<Main>_EntryPoint`
+unless a synchronous `Main` already exists.
+
+When the implementation returns a task, the bridge waits for it to complete.
+It can use the runtime async helper for `Task` and `Task<int>` when the
+target supports it and runtime async is enabled. Otherwise it calls
+`GetAwaiter().GetResult()`. Exceptions propagate to the host.
+
+- `Task` produces a bridge with no return value.
+- `Task<int>` supplies the process exit code.
+- For a direct or awaited `Result<int, E>`, `Ok(value)` supplies the exit code.
+- For a direct or awaited `Result<(), E>`, `Ok` gives exit code 0.
+- For either result type, `Failure(error)` writes the payload to standard
+  error and gives exit code 1. The bridge also recognizes the legacy
+  `Error` case.

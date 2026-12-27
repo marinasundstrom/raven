@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET entry-point bridge emission (2026-12-27)
+
+EntryPointEmission forwards arguments, awaits tasks and maps result cases to
+process exit codes. Both implementations reuse the cached runtime async
+decision and select the exact host overload. They resolve result payload
+types once and find both extractors in a single pass. The shared C# test
+now checks exact standard error output for string and integer failures,
+including a result whose success and failure payloads are both integers.
+
+Verified Raven IL and matched the 312 focused baseline cases and 7,642
+parity cases by name on C# and hybrid .NET 11 hosts. Target-owned startup
+selection was tested without running native neoCLR.
+
 ## Port lambda and expression-body emission (2026-12-27)
 
 FunctionBodyEmission selects blocks and arrow expressions, lowers async

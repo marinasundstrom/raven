@@ -120,18 +120,21 @@ async func Main(args: string[]) -> Task<int> {
         Assert.Equal(args.Length, Assert.IsType<int>(exitCode));
     }
 
-    [Fact]
-    public void ProgramMain_ReturningResult_ErrorCaseIsStringifiedAndReturnsFailureExitCode()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("string", "\"Wrong args\"", "Wrong args")]
+    [InlineData("int", "42", "42")]
+    public void DotNet_ResultFailure_PrintsPayloadAndReturnsFailureExitCode(string errorType, string payload, string expected)
     {
-        var code = """
-import System.*
+        var code = $$"""
+            import System.*
 
-class Program {
-    static func Main() -> Result<int, string> {
-        return .Failure("Wrong args")
-    }
-}
-""";
+            class Program {
+                static func Main() -> Result<int, {{errorType}}> {
+                    return .Failure({{payload}})
+                }
+            }
+            """;
 
         var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.DefaultWithRavenCore;
@@ -159,7 +162,7 @@ class Program {
                 ? entryPoint.Invoke(null, null)
                 : entryPoint.Invoke(null, new object?[] { Array.Empty<string>() });
             Assert.Equal(1, Assert.IsType<int>(exitCode));
-            Assert.Contains("Wrong args", errorWriter.ToString(), StringComparison.Ordinal);
+            Assert.Equal(expected + Environment.NewLine, errorWriter.ToString());
         }
         finally
         {
