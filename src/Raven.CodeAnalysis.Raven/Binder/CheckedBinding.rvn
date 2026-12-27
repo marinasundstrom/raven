@@ -91,6 +91,6 @@ internal static class CheckedBinding {
             BoundNumericConstantEvaluator.Status.Overflow => DiagnosticBagExtensions.ReportConstantArithmeticOverflow(diagnostics, syntax.GetLocation())
             _ => return expression
         }
-        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.ConstantArithmeticError)
     }
 }

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed enum casts in constant parameter defaults. An out-of-range constant
+  now reports the arithmetic error without a second nonconstant-default error.
+
 - Fixed a .NET compiler crash on unqualified static property reads in
   compound assignments.
 

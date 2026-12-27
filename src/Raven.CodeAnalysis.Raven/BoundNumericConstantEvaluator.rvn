@@ -47,7 +47,7 @@ internal static class BoundNumericConstantEvaluator {
                 if !conversion.Conversion.IsNumeric {
                     return Status.NotConstant
                 }
-                return ConvertNumber(operand, conversion.Type!.SpecialType, isChecked(conversion), out value)
+                return ConvertNumber(operand, NumericStorageType(conversion.Type!), isChecked(conversion), out value)
             }
             BoundUnaryExpression unary => {
                 let unaryStatus = Evaluate(unary.Operand, isChecked, out let unaryValue)
@@ -177,11 +177,14 @@ internal static class BoundNumericConstantEvaluator {
         }
     }
 
-    private static func NumericStorageType(type: TypeSymbol) -> SpecialType => (if type is NamedTypeSymbol { EnumUnderlyingType: { } underlying } {
-        underlying.SpecialType
-    } else {
-        type.SpecialType
-    })
+    private static func NumericStorageType(type: TypeSymbol) -> SpecialType {
+        let specialType = type.SpecialType
+        return if specialType == SpecialType.None && type is NamedTypeSymbol { EnumUnderlyingType: { } underlying } {
+            underlying.SpecialType
+        } else {
+            specialType
+        }
+    }
 
     private static func ConvertNumber(operandInput: object?, target: SpecialType, isChecked: bool, out value: object?) -> Status {
         var operand = operandInput

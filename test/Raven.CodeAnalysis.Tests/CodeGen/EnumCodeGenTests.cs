@@ -13,6 +13,46 @@ namespace Raven.CodeAnalysis.Tests;
 public class EnumCodeGenTests
 {
     [Fact]
+    public void EnumCastDefaultChecksTheUnderlyingRange()
+    {
+        const string code = """
+            enum Mode : byte { Active = 1 }
+            class Reader {
+                static func Read(mode: Mode = (Mode)256) -> Mode => mode
+            }
+            """;
+        var compilation = Compilation.Create("EnumCastOverflow", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code)).AddReferences(TestMetadataReferences.Default);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.Contains(diagnostics, d => d.Id == "RAV0374");
+        Assert.DoesNotContain(diagnostics, d => d.Id == "RAV0318");
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void EnumCastDefaultsRetainTheirUnderlyingMetadataTypes()
+    {
+        const string code = """
+            public enum Mode : byte { Active = 1 }
+            public class Reader {
+                static func Read(target: System.AttributeTargets = (System.AttributeTargets)0, mode: Mode = (Mode)7, wrapped: Mode = unchecked((Mode)256)) -> int => (int)mode + (int)wrapped
+                static func Run() -> int => Read()
+            }
+            """;
+        var compilation = Compilation.Create("EnumCastDefaults", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code)).AddReferences(TestMetadataReferences.Default);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var reader = Assembly.Load(image.ToArray()).GetType("Reader")!;
+        var parameters = reader.GetMethod("Read")!.GetParameters();
+        Assert.Equal(0, parameters[0].RawDefaultValue);
+        Assert.Equal((byte)7, parameters[1].RawDefaultValue);
+        Assert.Equal((byte)0, parameters[2].RawDefaultValue);
+        Assert.Equal(7, reader.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void SourceEnumBackingFieldRetainsRequiredCliFlags()
     {
         const string code = """

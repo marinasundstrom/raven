@@ -65,17 +65,16 @@ internal static class ParameterDefaults
         {
             var binder = new BlockBinder(context.ContainingSymbol ?? parameterType, context);
             var bound = binder.BindExpression(expression);
-            var arithmeticError = false;
             foreach (var diagnostic in binder.Diagnostics.AsEnumerable())
             {
                 if (diagnostic.Id is "RAV0374" or "RAV0375")
                 {
                     diagnostics?.Report(diagnostic);
-                    arithmeticError = true;
                 }
             }
 
-            if (bound is BoundErrorExpression && arithmeticError)
+            // Cached error nodes can outlive the binder that reported the arithmetic diagnostic.
+            if (bound is BoundErrorExpression { Reason: BoundExpressionReason.ConstantArithmeticError })
                 return default;
 
             rawValue = null;

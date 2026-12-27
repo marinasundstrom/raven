@@ -7287,6 +7287,14 @@ checked contexts. RAV0375 rejects integer/decimal constant zero divisors; floati
 division follows IEEE behavior. No Runtime Contract or emitted metadata changes.
 Validation: 80 focused constant-binding/conversion tests pass.
 
+Shared constant evaluation uses the underlying integer type for built-in
+conversions to enums. The parameter retains its enum type. On .NET the
+metadata constant uses the underlying integer width, including for unnamed
+values. Cached arithmetic errors retain their cause so rebinding a default
+does not add RAV0318 to RAV0374 or RAV0375. Public symbol lookup continues
+to report no candidate failure for arithmetic errors. This requires no new
+runtime contract or neoCLR bridge encoding.
+
 Parameter-default completion now uses a scoped BlockBinder and the same typed
 evaluator; syntax-only skeleton declarations remain provisional until completion.
 Existing Optional.None/enum/default special forms retain their handling. Unsupported

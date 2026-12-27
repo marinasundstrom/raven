@@ -62,7 +62,7 @@ static class BoundExpressionExtensions
             BoundExpressionReason.TypeMismatch => CandidateReason.None,
             BoundExpressionReason.MissingType => CandidateReason.NotFound,
             BoundExpressionReason.ConstantExpected => CandidateReason.None,
-            BoundExpressionReason.UnsupportedOperation => CandidateReason.None,
+            BoundExpressionReason.UnsupportedOperation or BoundExpressionReason.ConstantArithmeticError => CandidateReason.None,
             BoundExpressionReason.OtherError => CandidateReason.None,
             BoundExpressionReason.ArgumentBindingFailed => CandidateReason.OverloadResolutionFailure,
             _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null)

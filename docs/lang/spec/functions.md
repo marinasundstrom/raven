@@ -221,7 +221,12 @@ arguments may be omitted.
 Default expressions must be compile-time constants and must be implicitly
 convertible to the parameter type. This includes literals such as numbers,
 strings, and `null`, parenthesized literals, and unary `+` or `-` applied to
-numeric literals. As a deliberately narrow union exception, an `Optional<T>`
+numeric literals. An explicit cast of an integral constant to an enum is
+also valid, for example `mode: Mode = (Mode)0`. The conversion uses the
+range of the enum’s underlying integer type. For a byte-backed enum,
+`(Mode)256` reports RAV0374 and `unchecked((Mode)256)` wraps to zero.
+
+As a deliberately narrow union exception, an `Optional<T>`
 parameter may default to `.None`:
 
 ```raven

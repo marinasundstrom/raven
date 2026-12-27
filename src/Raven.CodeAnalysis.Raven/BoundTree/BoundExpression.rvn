@@ -33,4 +33,5 @@ internal enum BoundExpressionReason {
     UnsupportedOperation,
     OtherError,
     ArgumentBindingFailed,
+    ConstantArithmeticError,
 }

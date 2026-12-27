@@ -32,7 +32,7 @@ internal static class BoundNumericConstantEvaluator
                 if (converted != Status.Constant) return converted;
                 if (conversion.IsIdentity) { value = operand; return Status.Constant; }
                 if (!conversion.Conversion.IsNumeric) return Status.NotConstant;
-                return ConvertNumber(operand, conversion.Type!.SpecialType, isChecked(conversion), out value);
+                return ConvertNumber(operand, NumericStorageType(conversion.Type!), isChecked(conversion), out value);
             case BoundUnaryExpression unary:
                 var unaryStatus = Evaluate(unary.Operand, isChecked, out var unaryValue);
                 if (unaryStatus != Status.Constant) return unaryStatus;
@@ -130,9 +130,12 @@ internal static class BoundNumericConstantEvaluator
     }
 
     private static SpecialType NumericStorageType(TypeSymbol type)
-        => type is NamedTypeSymbol { EnumUnderlyingType: { } underlying }
+    {
+        var specialType = type.SpecialType;
+        return specialType == SpecialType.None && type is NamedTypeSymbol { EnumUnderlyingType: { } underlying }
             ? underlying.SpecialType
-            : type.SpecialType;
+            : specialType;
+    }
 
     private static Status ConvertNumber(object? operand, SpecialType target, bool isChecked, out object? value)
     {

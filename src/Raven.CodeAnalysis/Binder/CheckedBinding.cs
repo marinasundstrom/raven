@@ -90,6 +90,6 @@ internal static class CheckedBinding
             default:
                 return expression;
         }
-        return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.UnsupportedOperation);
+        return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.ConstantArithmeticError);
     }
 }

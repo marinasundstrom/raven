@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Fold enum casts in parameter defaults (2026-12-27)
+
+The embedded attribute port exposed RAV0318 for an explicit enum cast.
+Both evaluators now use the enum storage width while avoiding enum lookup
+for primitives. Arithmetic error nodes retain their cause across binder
+cache hits. Tests cover imported and source enums, checked overflow,
+unchecked wrapping, omitted arguments and .NET metadata widths.
+
+Verified the Raven IL for CheckedBinding, ParameterDefaults and
+BoundNumericConstantEvaluator. Matched 272 focused and 7,638 parity cases
+by name on C# and hybrid .NET 11 hosts. Compile parity tests directly
+against both hybrid assemblies when exercising nested types. Forwarding
+only the containing evaluator failed to resolve its Status enum in 50
+cases. No native neoCLR execution or RavenDoc generation.
+
 ## Preserve receiverless static property reads (2026-12-27)
 
 The existing CheckedConversionTests.OperandIsEvaluatedOnce case exposed a

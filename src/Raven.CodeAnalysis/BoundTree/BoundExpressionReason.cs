@@ -13,5 +13,6 @@ enum BoundExpressionReason
     ConstantExpected,       // Expression is not a constant where one was required.
     UnsupportedOperation,   // Operation is not valid for this expression.
     OtherError,              // Generic catch-all for other binding failures.
-    ArgumentBindingFailed
+    ArgumentBindingFailed,
+    ConstantArithmeticError
 }

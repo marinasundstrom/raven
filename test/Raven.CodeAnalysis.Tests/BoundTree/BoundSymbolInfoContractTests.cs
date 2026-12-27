@@ -15,7 +15,8 @@ public sealed class BoundSymbolInfoContractTests
             CandidateReason.None, CandidateReason.NotFound, CandidateReason.OverloadResolutionFailure,
             CandidateReason.Ambiguous, CandidateReason.Inaccessible, CandidateReason.WrongArity,
             CandidateReason.None, CandidateReason.NotFound, CandidateReason.None,
-            CandidateReason.None, CandidateReason.None, CandidateReason.OverloadResolutionFailure
+            CandidateReason.None, CandidateReason.None, CandidateReason.OverloadResolutionFailure,
+            CandidateReason.None
         };
         var reasons = Enum.GetValues<BoundExpressionReason>();
         Assert.Equal(expected.Length, reasons.Length);
