@@ -136,6 +136,11 @@ func copy<T, TSource>(items: TSource) -> T[]
 }
 ```
 
+Elements and spread sources are evaluated once, from left to right. In
+`[first(), ...read(), last()]`, the spread contributes the values it reads
+before `last()` runs. If two calls to `read()` return the same mutable array,
+each spread copies the values present at that point.
+
 Spreading an array copies its elements into the destination collection. A lone
 array spread does not alias the source array, including when the expected type
 is `IEnumerable<T>`. The source expression is evaluated once. Copying is shallow:

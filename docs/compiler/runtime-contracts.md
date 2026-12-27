@@ -106,6 +106,14 @@
 > Array projections still use the compilation’s configured runtime shape
 > and implicit reference conversions.
 
+> **Array literals and spreads, .NET, 2026-12-27.** Array, span,
+> `IEnumerable<T>`, immutable list and array-backed builder paths share
+> array construction. Bulk copies are safe when sizing does not move
+> observable element evaluations past a spread or allow later expressions
+> to mutate a source before it is copied. Otherwise the emitter builds
+> the result in source order. It can use `List<T>.AddRange` for matching
+> vectors when available and retains element-wise enumeration as a fallback.
+
 > **Array receiver identity, 2026-12-27.** In `values[Replace(ref values)]`,
 > the original array supplies both the length for `Index.GetOffset` and the
 > element storage, even if `Replace` assigns another array to `values`.

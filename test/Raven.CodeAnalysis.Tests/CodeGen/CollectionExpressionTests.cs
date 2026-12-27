@@ -1044,6 +1044,51 @@ class Foo {
 
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("int[]", false)]
+    [InlineData("int[]", true)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", true)]
+    [InlineData("System.Collections.Immutable.ImmutableList<int>", true)]
+    public void DotNet_ArraySpreadsObserveSourceOrder(string targetType, bool mixed)
+    {
+        var items = mixed
+            ? "item(1), ...source(2), item(3), ...source(4)"
+            : "...source(1), ...source(2), ...source(3), ...source(4)";
+        var code = $$"""
+class Foo {
+    static func Copy(item: (int) -> int, source: (int) -> int[]) -> {{targetType}} {
+        return [{{items}}]
+    }
+}
+""";
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var copy = loaded.Assembly.GetType("Foo", true)!.GetMethod("Copy")!;
+        var calls = new List<int>();
+        var buffer = new int[1];
+        Func<int, int> item = n =>
+        {
+            calls.Add(n);
+            return n;
+        };
+        Func<int, int[]> source = n =>
+        {
+            calls.Add(n);
+            buffer[0] = n;
+            return buffer;
+        };
+
+        var result = Assert.IsAssignableFrom<IEnumerable<int>>(copy.Invoke(null, [item, source]));
+        Assert.Equal([1, 2, 3, 4], calls);
+        Assert.Equal([1, 2, 3, 4], result);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("int[]", 0)]
     [InlineData("int[]", 3)]
     [InlineData("System.Collections.Generic.IEnumerable<int>", 0)]

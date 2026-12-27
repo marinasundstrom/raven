@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET collection literals backed by arrays evaluating spreads ahead
+  of ordinary elements and copying later mutations of a shared source array.
+
 - Fixed .NET array reads, writes and element references using the wrong
   length when evaluating a `System.Index` argument replaced the array variable.
 

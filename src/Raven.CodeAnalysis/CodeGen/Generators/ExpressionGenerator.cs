@@ -34,10 +34,6 @@ internal partial class ExpressionGenerator : Generator
         .GetMethod(nameof(string.Format), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(object) })
         ?? throw new InvalidOperationException("Failed to resolve string.Format(string, object).");
 
-    private static readonly MethodInfo ArrayCopyMethod = typeof(Array)
-        .GetMethod(nameof(Array.Copy), BindingFlags.Public | BindingFlags.Static, binder: null, [typeof(Array), typeof(int), typeof(Array), typeof(int), typeof(int)], modifiers: null)
-        ?? throw new InvalidOperationException("Failed to resolve Array.Copy(Array, int, Array, int, int).");
-
     public ExpressionGenerator(Generator parent, BoundExpression expression, bool preserveResult = true)
         : this(parent, expression, preserveResult ? EmitContext.Value : EmitContext.None)
     {
@@ -1184,8 +1180,7 @@ internal partial class ExpressionGenerator : Generator
         if (TryGetSpanCollectionElementType(target, out var spanElementType))
         {
             var arrayType = Compilation.CreateArrayTypeSymbol(spanElementType);
-            var arrayCollection = new BoundCollectionExpression(arrayType, collectionExpression.Elements);
-            EmitCollectionExpression(arrayCollection);
+            ArrayLiteralEmission.Emit(this, spanElementType, collectionExpression.Elements);
 
             var conversion = Compilation.ClassifyConversion(arrayType, target);
             if (!conversion.Exists || !conversion.IsImplicit)
@@ -1201,31 +1196,7 @@ internal partial class ExpressionGenerator : Generator
             if (!arrayTypeSymbol.IsSZArray)
                 throw new NotSupportedException("Collection expressions do not support multidimensional array emission.");
 
-            if (!collectionExpression.Elements.OfType<BoundSpreadElement>().Any())
-            {
-                ILGenerator.Emit(OpCodes.Ldc_I4, collectionExpression.Elements.Count());
-                ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(arrayTypeSymbol.ElementType));
-
-                int index = 0;
-                foreach (var element in collectionExpression.Elements)
-                {
-                    ILGenerator.Emit(OpCodes.Dup);
-                    ILGenerator.Emit(OpCodes.Ldc_I4, index);
-
-                    EmitExpression(element);
-
-                    ArrayAccessEmission.Store(this, arrayTypeSymbol.ElementType);
-
-                    index++;
-                }
-            }
-            else
-            {
-                if (TryEmitArrayWithArraySpreadFastPath(arrayTypeSymbol, collectionExpression))
-                    return;
-
-                EmitArrayWithSpreads(arrayTypeSymbol, collectionExpression);
-            }
+            ArrayLiteralEmission.Emit(this, arrayTypeSymbol.ElementType, collectionExpression.Elements);
         }
         else if (target is NamedTypeSymbol namedType)
         {
@@ -1243,77 +1214,7 @@ internal partial class ExpressionGenerator : Generator
             {
                 var elementType = namedType.TypeArguments[0];
 
-                // If no spreads, emit a simple array literal.
-                if (!collectionExpression.Elements.OfType<BoundSpreadElement>().Any())
-                {
-                    ILGenerator.Emit(OpCodes.Ldc_I4, collectionExpression.Elements.Count());
-                    ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(elementType));
-
-                    int index = 0;
-                    foreach (var element in collectionExpression.Elements)
-                    {
-                        ILGenerator.Emit(OpCodes.Dup);
-                        ILGenerator.Emit(OpCodes.Ldc_I4, index);
-
-                        EmitExpression(element);
-
-                        // Store element into the array using the existing element-store helper.
-                        ArrayAccessEmission.Store(this, elementType);
-
-                        index++;
-                    }
-
-                    return;
-                }
-
-                if (TryEmitArrayWithArraySpreadFastPath(elementType, collectionExpression))
-                    return;
-
-                // With spreads: reuse List<T> + ToArray lowering and return the array as IEnumerable<T>.
-                var listTypeDef = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
-                var listType = (NamedTypeSymbol)listTypeDef.Construct(elementType);
-
-                var minimumCapacity = collectionExpression.Elements.Count(static element => element is not BoundSpreadElement);
-                var ctor2 = listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 1 && c.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
-                    ?? listType.Constructors.First(c => !c.IsStatic && c.Parameters.Length == 0);
-                var ctorInfo2 = GetConstructorInfo(ctor2);
-
-                if (ctor2.Parameters.Length == 1)
-                    ILGenerator.Emit(OpCodes.Ldc_I4, minimumCapacity);
-
-                ILGenerator.Emit(OpCodes.Newobj, ctorInfo2);
-                var listLocal = ILGenerator.DeclareLocal(ResolveClrType(listType));
-                ILGenerator.Emit(OpCodes.Stloc, listLocal);
-
-                var addMethod2 = listType.GetMembers("Add").OfType<MethodSymbol>().First();
-                var addMethodInfo = GetMethodInfo(addMethod2);
-
-                foreach (var element in collectionExpression.Elements)
-                {
-                    if (element is BoundSpreadElement spread)
-                    {
-                        EmitSpreadElement(listLocal, spread, elementType, addMethodInfo);
-                    }
-                    else
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-                        EmitExpression(element);
-
-                        if (element.Type is { } elementRuntimeType &&
-                            ShouldBoxForReferenceTarget(elementRuntimeType, elementType))
-                        {
-                            ILGenerator.Emit(OpCodes.Box, ResolveClrType(elementRuntimeType));
-                        }
-
-                        ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
-                    }
-                }
-
-                ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-                var toArrayMethod = listType.GetMembers("ToArray").OfType<MethodSymbol>().First();
-                var toArrayInfo = GetMethodInfo(toArrayMethod);
-                ILGenerator.Emit(OpCodes.Callvirt, toArrayInfo);
-
+                ArrayLiteralEmission.Emit(this, elementType, collectionExpression.Elements);
                 return;
             }
 
@@ -1507,7 +1408,7 @@ internal partial class ExpressionGenerator : Generator
             return false;
 
         var createRange = createRangeDefinition.Construct(elementType);
-        EmitCollectionExpressionAsArray(elementType, collectionExpression);
+        ArrayLiteralEmission.Emit(this, elementType, collectionExpression.Elements);
         ILGenerator.Emit(OpCodes.Call, GetMethodInfo(createRange));
         return true;
     }
@@ -1689,56 +1590,7 @@ internal partial class ExpressionGenerator : Generator
         if (selectedMethod is null || selectedParameterType is null)
             return false;
 
-        var listTypeDef = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
-        if (listTypeDef is null)
-            return false;
-
-        var listType = (NamedTypeSymbol)listTypeDef.Construct(elementType);
-        var minimumCapacity = elements.Count(static element => element is not BoundSpreadElement);
-        var ctor = listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 1 && c.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
-            ?? listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0);
-        if (ctor is null)
-            return false;
-
-        if (ctor.Parameters.Length == 1)
-            ILGenerator.Emit(OpCodes.Ldc_I4, minimumCapacity);
-
-        ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(ctor));
-        var listLocal = ILGenerator.DeclareLocal(ResolveClrType(listType));
-        ILGenerator.Emit(OpCodes.Stloc, listLocal);
-
-        var addMethod = listType.GetMembers("Add").OfType<MethodSymbol>().FirstOrDefault(static method => method.Parameters.Length == 1);
-        if (addMethod is null)
-            return false;
-
-        var addMethodInfo = GetMethodInfo(addMethod);
-
-        foreach (var element in elements)
-        {
-            if (element is BoundSpreadElement spread)
-            {
-                EmitSpreadElement(listLocal, spread, elementType, addMethodInfo);
-                continue;
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-            EmitExpression(element);
-
-            if (element.Type is { } elementRuntimeType &&
-                ShouldBoxForReferenceTarget(elementRuntimeType, elementType))
-            {
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(elementRuntimeType));
-            }
-
-            ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-        var toArrayMethod = listType.GetMembers("ToArray").OfType<MethodSymbol>().FirstOrDefault();
-        if (toArrayMethod is null)
-            return false;
-
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(toArrayMethod));
+        ArrayLiteralEmission.Emit(this, elementType, elements);
         var arrayLocal = ILGenerator.DeclareLocal(arrayClrType);
         ILGenerator.Emit(OpCodes.Stloc, arrayLocal);
 
@@ -1913,72 +1765,8 @@ internal partial class ExpressionGenerator : Generator
         if (!conversion.Exists)
             return false;
 
-        var minimumCapacity = collectionExpression.Elements.Count(static element => element is not BoundSpreadElement);
-        var ctor = listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 1 && c.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
-            ?? listType.Constructors.First(c => !c.IsStatic && c.Parameters.Length == 0);
-        var ctorInfo = GetConstructorInfo(ctor);
-
-        if (ctor.Parameters.Length == 1)
-            ILGenerator.Emit(OpCodes.Ldc_I4, minimumCapacity);
-
-        ILGenerator.Emit(OpCodes.Newobj, ctorInfo);
-        var listLocal = ILGenerator.DeclareLocal(ResolveClrType(listType));
-        ILGenerator.Emit(OpCodes.Stloc, listLocal);
-
-        var addMethod = listType.GetMembers("Add").OfType<MethodSymbol>().First();
-        var addMethodInfo = GetMethodInfo(addMethod);
-
-        foreach (var element in collectionExpression.Elements)
-        {
-            if (element is BoundSpreadElement spread)
-            {
-                EmitSpreadElement(listLocal, spread, elementType, addMethodInfo);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-                EmitExpression(element);
-
-                if (element.Type is { } elementRuntimeType &&
-                    ShouldBoxForReferenceTarget(elementRuntimeType, elementType))
-                {
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(elementRuntimeType));
-                }
-
-                ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
-            }
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, listLocal);
+        ArrayLiteralEmission.EmitList(this, listType, elementType, collectionExpression.Elements);
         return true;
-    }
-
-    private void EmitCollectionExpressionAsArray(TypeSymbol elementType, BoundCollectionExpression collectionExpression)
-    {
-        var arrayType = (ArrayTypeSymbol)Compilation.CreateArrayTypeSymbol(elementType);
-
-        if (!collectionExpression.Elements.OfType<BoundSpreadElement>().Any())
-        {
-            ILGenerator.Emit(OpCodes.Ldc_I4, collectionExpression.Elements.Count());
-            ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(elementType));
-
-            var index = 0;
-            foreach (var element in collectionExpression.Elements)
-            {
-                ILGenerator.Emit(OpCodes.Dup);
-                ILGenerator.Emit(OpCodes.Ldc_I4, index);
-                EmitExpression(element);
-                ArrayAccessEmission.Store(this, elementType);
-                index++;
-            }
-
-            return;
-        }
-
-        if (TryEmitArrayWithArraySpreadFastPath(elementType, collectionExpression))
-            return;
-
-        EmitArrayWithSpreads(arrayType, collectionExpression);
     }
 
     private void EmitDictionaryExpressionAsKeyValuePairSequence(
@@ -2291,165 +2079,6 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(sourceType));
     }
 
-    private void EmitArrayWithSpreads(ArrayTypeSymbol arrayTypeSymbol, BoundCollectionExpression collectionExpression)
-    {
-        var elementType = arrayTypeSymbol.ElementType;
-        var listTypeDef = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
-        var listType = (NamedTypeSymbol)listTypeDef.Construct(elementType);
-
-        var minimumCapacity = collectionExpression.Elements.Count(static element => element is not BoundSpreadElement);
-        var ctor = listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 1 && c.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
-            ?? listType.Constructors.First(c => !c.IsStatic && c.Parameters.Length == 0);
-        var ctorInfo = GetConstructorInfo(ctor);
-
-        if (ctor.Parameters.Length == 1)
-            ILGenerator.Emit(OpCodes.Ldc_I4, minimumCapacity);
-
-        ILGenerator.Emit(OpCodes.Newobj, ctorInfo);
-        var listLocal = ILGenerator.DeclareLocal(ResolveClrType(listType));
-        ILGenerator.Emit(OpCodes.Stloc, listLocal);
-
-        var addMethod = listType.GetMembers("Add").OfType<MethodSymbol>().First();
-        var addMethodInfo = GetMethodInfo(addMethod);
-
-        foreach (var element in collectionExpression.Elements)
-        {
-            if (element is BoundSpreadElement spread)
-            {
-                EmitSpreadElement(listLocal, spread, elementType, addMethodInfo);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-                EmitExpression(element);
-
-                if (element.Type is { } elementRuntimeType &&
-                    ShouldBoxForReferenceTarget(elementRuntimeType, elementType))
-                {
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(elementRuntimeType));
-                }
-
-                ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
-            }
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, listLocal);
-        var toArrayMethod = listType.GetMembers("ToArray").OfType<MethodSymbol>().First();
-        var toArrayInfo = GetMethodInfo(toArrayMethod);
-        ILGenerator.Emit(OpCodes.Callvirt, toArrayInfo);
-    }
-
-    private bool TryEmitArrayWithArraySpreadFastPath(
-        ArrayTypeSymbol targetArrayType,
-        BoundCollectionExpression collectionExpression)
-        => TryEmitArrayWithArraySpreadFastPath(targetArrayType.ElementType, collectionExpression);
-
-    private bool TryEmitArrayWithArraySpreadFastPath(
-        TypeSymbol targetElementType,
-        BoundCollectionExpression collectionExpression)
-    {
-        // A spread copies elements into the destination; even a lone array
-        // source must not become the destination's mutable backing storage.
-        var spreads = new List<(BoundSpreadElement Spread, ArrayTypeSymbol SourceType)>();
-        foreach (var element in collectionExpression.Elements)
-        {
-            if (element is not BoundSpreadElement spread)
-                continue;
-
-            if (spread.Expression.Type is not ArrayTypeSymbol { IsSZArray: true } sourceArrayType)
-                return false;
-
-            if (!SymbolEqualityComparer.Default.Equals(sourceArrayType.ElementType, targetElementType))
-                return false;
-
-            spreads.Add((spread, sourceArrayType));
-        }
-
-        if (spreads.Count == 0)
-            return false;
-
-        var sourceLocals = new List<IILocal>(spreads.Count);
-        var totalLengthLocal = ILGenerator.DeclareLocal(typeof(int));
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Stloc, totalLengthLocal);
-
-        var spreadIndex = 0;
-        foreach (var element in collectionExpression.Elements)
-        {
-            if (element is BoundSpreadElement spread)
-            {
-                var sourceArrayType = spreads[spreadIndex].SourceType;
-                var sourceLocal = ILGenerator.DeclareLocal(ResolveClrType(sourceArrayType));
-                EmitExpression(spread.Expression);
-                ILGenerator.Emit(OpCodes.Stloc, sourceLocal);
-                sourceLocals.Add(sourceLocal);
-
-                ILGenerator.Emit(OpCodes.Ldloc, totalLengthLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-                ILGenerator.Emit(OpCodes.Ldlen);
-                ILGenerator.Emit(OpCodes.Conv_I4);
-                ILGenerator.Emit(OpCodes.Add);
-                ILGenerator.Emit(OpCodes.Stloc, totalLengthLocal);
-                spreadIndex++;
-                continue;
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, totalLengthLocal);
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            ILGenerator.Emit(OpCodes.Add);
-            ILGenerator.Emit(OpCodes.Stloc, totalLengthLocal);
-        }
-
-        var resultLocal = ILGenerator.DeclareLocal(ResolveClrType(Compilation.CreateArrayTypeSymbol(targetElementType)));
-        ILGenerator.Emit(OpCodes.Ldloc, totalLengthLocal);
-        ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(targetElementType));
-        ILGenerator.Emit(OpCodes.Stloc, resultLocal);
-
-        var offsetLocal = ILGenerator.DeclareLocal(typeof(int));
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Stloc, offsetLocal);
-
-        spreadIndex = 0;
-        foreach (var element in collectionExpression.Elements)
-        {
-            if (element is BoundSpreadElement)
-            {
-                var sourceLocal = sourceLocals[spreadIndex];
-
-                ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-                ILGenerator.Emit(OpCodes.Ldlen);
-                ILGenerator.Emit(OpCodes.Conv_I4);
-                ILGenerator.Emit(OpCodes.Call, ArrayCopyMethod);
-
-                ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-                ILGenerator.Emit(OpCodes.Ldlen);
-                ILGenerator.Emit(OpCodes.Conv_I4);
-                ILGenerator.Emit(OpCodes.Add);
-                ILGenerator.Emit(OpCodes.Stloc, offsetLocal);
-                spreadIndex++;
-                continue;
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
-            ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
-            EmitExpression(element);
-            ArrayAccessEmission.Store(this, targetElementType);
-
-            ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            ILGenerator.Emit(OpCodes.Add);
-            ILGenerator.Emit(OpCodes.Stloc, offsetLocal);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
-        return true;
-    }
-
     private void EmitSpreadElement(
         IILocal collectionLocal,
         BoundSpreadElement spread,
@@ -2526,7 +2155,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Pop);
     }
 
-    private void EmitSpreadElement(IILocal collectionLocal, BoundSpreadElement spread, TypeSymbol elementType, MethodInfo addMethodInfo)
+    internal void EmitSpreadElement(IILocal collectionLocal, BoundSpreadElement spread, TypeSymbol elementType, MethodInfo addMethodInfo)
     {
         var enumerable = EmitNonGenericEnumerable(spread.Expression);
         var getEnumerator = enumerable

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET array literal and spread emission (2026-12-27)
+
+`ArrayLiteralEmission` shares array construction across vector, span,
+enumerable, immutable list and collection builder targets. Interface list
+targets reuse the same insertion logic. The emitter indexes the bound
+elements once and keeps one fixed-size table of source locals for bulk
+copies. It counts ordinary elements during planning and checks the combined
+length for overflow.
+
+The old sizing pass ran spread calls ahead of earlier ordinary items.
+Four spreads returning one mutable buffer also copied the last value four
+times. Both implementations now use ordered insertion when sizing could
+change observable behavior. Exact array sources can use `List<T>.AddRange`.
+Separate probes confirmed the method was selected when available and then
+removed it from a temporary reference assembly. Both paths preserved order
+and values on C# and hybrid hosts.
+
+The .NET 11 reference, hybrid and hybrid recompilation matched 177 collection
+tests, 145 adjacent cases and 7,648 parity cases by name. Both Raven images
+passed IL verification and forwarding checks. Both portable planners
+currently reject general array spreads. Native neoCLR was outside this run.
+
 ## Port .NET array access and preserve receiver identity (2026-12-27)
 
 `ArrayAccessEmission` shares receiver and index evaluation across reads,
