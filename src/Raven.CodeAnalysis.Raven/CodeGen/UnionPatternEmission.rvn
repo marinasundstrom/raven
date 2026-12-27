@@ -66,9 +66,9 @@ internal static class UnionPatternEmission {
         return true
     }
 
-    internal static func LoadClassValue(host: Generator, carrier: NamedTypeSymbol) -> ILLabel {
+    internal static func Getter(carrier: NamedTypeSymbol, name: string) -> MethodSymbol {
         var getter: MethodSymbol? = null
-        for member in carrier.GetMembers("Value") {
+        for member in carrier.GetMembers(name) {
             if member is not PropertySymbol { GetMethod: { } candidate } {
                 continue
             }
@@ -79,16 +79,20 @@ internal static class UnionPatternEmission {
             }
         }
 
+        return getter ?? throw InvalidOperationException("Missing union ${name} getter.")
+    }
+
+    internal static func LoadClassValue(host: Generator, carrier: NamedTypeSymbol, nullMatches: bool = false) -> ILLabel {
         let il = host.ILGenerator
         let present = il.DefineLabel()
         let done = il.DefineLabel()
         il.Emit(OpCodes.Dup)
         il.Emit(OpCodes.Brtrue, present)
         il.Emit(OpCodes.Pop)
-        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(if nullMatches then OpCodes.Ldc_I4_1 else OpCodes.Ldc_I4_0)
         il.Emit(OpCodes.Br, done)
         il.MarkLabel(present)
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getter ?? throw InvalidOperationException("Missing union Value getter.")))
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(Getter(carrier, "Value")))
         return done
     }
 

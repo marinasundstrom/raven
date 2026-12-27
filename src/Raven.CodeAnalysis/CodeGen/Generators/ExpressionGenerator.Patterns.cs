@@ -206,26 +206,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundConstantPattern constantPattern)
         {
-            IILocal? matchedLocal = null;
-            if (constantPattern.Designator is not null && scrutineeLocal2 is null)
-            {
-                matchedLocal = ILGenerator.DeclareLocal(ResolveClrType(inputType));
-                ILGenerator.Emit(OpCodes.Stloc, matchedLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, matchedLocal);
-            }
-
-            matchedLocal ??= scrutineeLocal2;
-            EmitConstantPattern(constantPattern, inputType, scrutineeLocal2);
-
-            if (constantPattern.Designator is not null && matchedLocal is not null)
-            {
-                var labelDone = ILGenerator.DefineLabel();
-                ILGenerator.Emit(OpCodes.Dup);
-                ILGenerator.Emit(OpCodes.Brfalse, labelDone);
-                PatternCaptureEmission.FromLocal(this, constantPattern.Designator, matchedLocal, scope);
-                ILGenerator.MarkLabel(labelDone);
-            }
-
+            ConstantPatternEmission.Match(this, constantPattern, inputType, scope);
             return;
         }
 
@@ -601,7 +582,7 @@ internal partial class ExpressionGenerator
             {
                 if (declared.TypeKind == TypeKind.Null)
                 {
-                    EmitNullConstantPattern(inputType, ResolveClrType(inputType), scrutineeLocal2);
+                    ConstantPatternEmission.Null(this, inputType);
                     ILGenerator.Emit(OpCodes.Brfalse, labelFail);
                     return;
                 }
@@ -642,352 +623,6 @@ internal partial class ExpressionGenerator
     // ============================================
     // Constant patterns (typed, avoid boxing)
     // ============================================
-
-    private void EmitConstantPattern(BoundConstantPattern constantPattern, TypeSymbol inputType, IILocal? scrutineeLocal2)
-    {
-        if (constantPattern.Expression is BoundUnitExpression &&
-            inputType.SpecialType == SpecialType.System_Unit)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            return;
-        }
-
-        if (!IsNullConstantPattern(constantPattern) &&
-            inputType.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Class } &&
-            inputType is NamedTypeSymbol classUnionType)
-        {
-            var done = UnionPatternEmission.LoadClassValue(this, classUnionType);
-            EmitConstantPattern(constantPattern, Compilation.GetSpecialType(SpecialType.System_Object), null);
-            ILGenerator.MarkLabel(done);
-            return;
-        }
-
-        // An Int32 literal is a value constant compatible with an Int64 subject.
-        // Object.Equals would compare different box types and always return false.
-        if (inputType.SpecialType == SpecialType.System_Int64 &&
-            constantPattern.Expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral } integer &&
-            integer.Type.SpecialType == SpecialType.System_Int32)
-        {
-            EmitLiteralInTargetType(integer.Value!, inputType, integer.Type);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return;
-        }
-
-        // Runtime "value pattern" (e.g. identifier/member access) – compare by object.Equals.
-        if (constantPattern.Expression is not null
-            && !IsNullConstantExpression(constantPattern.Expression))
-        {
-            if (TryEmitCompileTimeConstantPattern(constantPattern.Expression, inputType, scrutineeLocal2))
-                return;
-
-            EmitRuntimeValueConstantCompare(constantPattern.Expression, inputType, scrutineeLocal2);
-            return;
-        }
-
-        // Literal-backed constant pattern (fast path)
-        var literal = constantPattern.LiteralType;
-        /*if (literal is null)
-        {
-            // Defensive: binder should always provide either Expression or LiteralType.
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            return;
-        }*/
-
-        var value = literal?.ConstantValue;
-
-        var scrutineeType = inputType;
-        var scrutineeClr = ResolveClrType(scrutineeType);
-
-        // NULL literal
-        if (value is null)
-        {
-            EmitNullConstantPattern(scrutineeType, scrutineeClr, scrutineeLocal2);
-            return;
-        }
-
-        // String fast path: compare directly via string.op_Equality.
-        // This avoids object temp/null/isinst scaffolding for common string cases.
-        if (scrutineeType.SpecialType == SpecialType.System_String && value is string stringValue)
-        {
-            ILGenerator.Emit(OpCodes.Ldstr, stringValue);
-            var opEq = typeof(string).GetMethod("op_Equality", new[] { typeof(string), typeof(string) })!;
-            ILGenerator.Emit(OpCodes.Call, opEq);
-            return;
-        }
-
-        // Nullable<T> value types
-        if (scrutineeType.IsNullable && scrutineeType.GetNullableUnderlyingType()!.IsValueType)
-        {
-            EmitNullableValueConstantCompare(scrutineeType, value, literal);
-            return;
-        }
-
-        // Non-nullable value types: fast typed compare, no boxing
-        if (scrutineeType.IsValueType)
-        {
-            var loc = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-            ILGenerator.Emit(OpCodes.Stloc, loc);
-            ILGenerator.Emit(OpCodes.Ldloc, loc);
-
-            EmitLiteralInTargetType(value, scrutineeType, literal);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return;
-        }
-
-        // Reference types
-        EmitReferenceConstantCompare(value, literal, scrutineeLocal2);
-    }
-
-    private bool TryEmitCompileTimeConstantPattern(BoundExpression expression, TypeSymbol inputType, IILocal? scrutineeLocal2)
-    {
-        if (!TryGetCompileTimeConstantValue(expression, out var value, out var sourceType))
-            return false;
-
-        var scrutineeType = inputType;
-        var scrutineeClr = ResolveClrType(scrutineeType);
-
-        if (value is null)
-        {
-            EmitNullConstantPattern(scrutineeType, scrutineeClr, scrutineeLocal2);
-            return true;
-        }
-
-        if (scrutineeType.SpecialType == SpecialType.System_String && value is string stringValue)
-        {
-            ILGenerator.Emit(OpCodes.Ldstr, stringValue);
-            var opEq = typeof(string).GetMethod("op_Equality", new[] { typeof(string), typeof(string) })!;
-            ILGenerator.Emit(OpCodes.Call, opEq);
-            return true;
-        }
-
-        if (scrutineeType.IsNullable && scrutineeType.GetNullableUnderlyingType()!.IsValueType)
-        {
-            EmitNullableValueConstantCompare(scrutineeType, value, sourceType);
-            return true;
-        }
-
-        if (scrutineeType.IsValueType)
-        {
-            var loc = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-            ILGenerator.Emit(OpCodes.Stloc, loc);
-            ILGenerator.Emit(OpCodes.Ldloc, loc);
-
-            EmitLiteralInTargetType(value, scrutineeType, sourceType);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return true;
-        }
-
-        EmitReferenceConstantCompare(value, sourceType, scrutineeLocal2);
-        return true;
-    }
-
-    private static bool TryGetCompileTimeConstantValue(BoundExpression expression, out object? value, out TypeSymbol sourceType)
-    {
-        switch (expression)
-        {
-            case BoundLiteralExpression { Kind: BoundLiteralExpressionKind.CharLiteral } literal:
-                value = literal.Value;
-                sourceType = literal.Type!;
-                return true;
-
-            case BoundFieldAccess fieldAccess when IsCompileTimeConstantField(fieldAccess.Field):
-                value = fieldAccess.Field.GetConstantValue();
-                sourceType = fieldAccess.Field.Type;
-                return true;
-
-            case BoundMemberAccessExpression { Member: FieldSymbol field } when IsCompileTimeConstantField(field):
-                value = field.GetConstantValue();
-                sourceType = field.Type;
-                return true;
-
-            default:
-                value = null;
-                sourceType = null!;
-                return false;
-        }
-    }
-
-    private static bool IsCompileTimeConstantField(FieldSymbol field)
-        => field.IsConst || field.ContainingType?.TypeKind == TypeKind.Enum;
-
-    internal void EmitNullConstantPattern(TypeSymbol scrutineeType, Type scrutineeClr, IILocal? scrutineeLocal2)
-    {
-        if (scrutineeClr.IsGenericParameter)
-        {
-            // A nullable annotation on a reference-constrained T still emits T.
-            // Box the generic slot for the CLI null test, leaving Nullable<T> to HasValue.
-            ILGenerator.Emit(OpCodes.Box, scrutineeClr);
-            ILGenerator.Emit(OpCodes.Ldnull);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return;
-        }
-
-        if (scrutineeType.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Struct } &&
-            scrutineeType is NamedTypeSymbol scrutineeNamedType)
-        {
-            var hasValueGetter = scrutineeNamedType
-                .GetMembers("HasValue")
-                .OfType<PropertySymbol>()
-                .Where(static property => property.GetMethod is not null)
-                .Select(property => property.GetMethod!)
-                .FirstOrDefault(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, scrutineeNamedType))
-                ?? scrutineeNamedType
-                    .GetMembers("HasValue")
-                    .OfType<PropertySymbol>()
-                    .Where(static property => property.GetMethod is not null)
-                    .Select(property => property.GetMethod!)
-                    .First();
-
-            var unionLocal = scrutineeLocal2;
-            if (unionLocal is null)
-            {
-                unionLocal = ILGenerator.DeclareLocal(scrutineeClr);
-                ILGenerator.Emit(OpCodes.Stloc, unionLocal);
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloca_S, unionLocal);
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(hasValueGetter));
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return;
-        }
-
-        if (scrutineeType.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Class } &&
-            scrutineeType is NamedTypeSymbol classUnionType)
-        {
-            var valueGetter = classUnionType
-                .GetMembers("Value")
-                .OfType<PropertySymbol>()
-                .Where(static property => property.GetMethod is not null)
-                .Select(property => property.GetMethod!)
-                .FirstOrDefault(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, classUnionType))
-                ?? classUnionType
-                    .GetMembers("Value")
-                    .OfType<PropertySymbol>()
-                    .Where(static property => property.GetMethod is not null)
-                    .Select(property => property.GetMethod!)
-                    .First();
-
-            var unionLocal = scrutineeLocal2;
-            if (unionLocal is null)
-            {
-                unionLocal = ILGenerator.DeclareLocal(scrutineeClr);
-                ILGenerator.Emit(OpCodes.Stloc, unionLocal);
-            }
-
-            var isNullLabel = ILGenerator.DefineLabel();
-            var doneLabel = ILGenerator.DefineLabel();
-
-            ILGenerator.Emit(OpCodes.Ldloc, unionLocal);
-            ILGenerator.Emit(OpCodes.Brfalse, isNullLabel);
-            ILGenerator.Emit(OpCodes.Ldloc, unionLocal);
-            ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(valueGetter));
-            ILGenerator.Emit(OpCodes.Ldnull);
-            ILGenerator.Emit(OpCodes.Ceq);
-            ILGenerator.Emit(OpCodes.Br, doneLabel);
-            ILGenerator.MarkLabel(isNullLabel);
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            ILGenerator.MarkLabel(doneLabel);
-            return;
-        }
-
-        if (scrutineeType.IsValueType && !scrutineeType.IsNullable)
-        {
-            if (scrutineeLocal2 is null)
-                ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            return;
-        }
-
-        if (scrutineeType.IsReferenceType)
-        {
-            ILGenerator.Emit(OpCodes.Ldnull);
-            ILGenerator.Emit(OpCodes.Ceq);
-            return;
-        }
-
-        var loc = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-        ILGenerator.Emit(OpCodes.Stloc, loc);
-
-        ILGenerator.Emit(OpCodes.Ldloca_S, loc);
-        ILGenerator.Emit(OpCodes.Call, GetNullableHasValueGetter(scrutineeClr));
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Ceq);
-    }
-
-    private void EmitReferenceConstantCompare(object value, TypeSymbol sourceType, IILocal? local)
-    {
-        var obj = local ?? ILGenerator.DeclareLocal(typeof(object));
-        ILGenerator.Emit(OpCodes.Stloc, obj);
-
-        var notNull = ILGenerator.DefineLabel();
-        var done = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Ldloc, obj);
-        ILGenerator.Emit(OpCodes.Brtrue, notNull);
-
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Br, done);
-
-        ILGenerator.MarkLabel(notNull);
-
-        if (value is string s)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, obj);
-            ILGenerator.Emit(OpCodes.Isinst, typeof(string));
-            ILGenerator.Emit(OpCodes.Ldstr, s);
-
-            var opEq = typeof(string).GetMethod("op_Equality", new[] { typeof(string), typeof(string) })!;
-            ILGenerator.Emit(OpCodes.Call, opEq);
-
-            ILGenerator.Emit(OpCodes.Br, done);
-            ILGenerator.MarkLabel(done);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, obj);
-        var underlyingSource = sourceType is LiteralTypeSymbol ls ? ls.UnderlyingType : sourceType;
-        EmitConstantAsObject(underlyingSource, value);
-
-        var equals = typeof(object).GetMethod(nameof(object.Equals), new[] { typeof(object) })!;
-        ILGenerator.Emit(OpCodes.Callvirt, equals);
-
-        ILGenerator.MarkLabel(done);
-    }
-
-    private void EmitNullableValueConstantCompare(TypeSymbol nullableType, object value, TypeSymbol sourceType)
-    {
-        var nullableClr = ResolveClrType(nullableType);
-        var underlyingType = nullableType.GetNullableUnderlyingType();
-
-        var loc = ILGenerator.DeclareLocal(nullableClr);
-        ILGenerator.Emit(OpCodes.Stloc, loc);
-
-        var hasValue = GetNullableHasValueGetter(nullableClr);
-        var getValueOrDefault = GetNullableGetValueOrDefault(nullableClr);
-
-        var has = ILGenerator.DefineLabel();
-        var done = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Ldloca_S, loc);
-        ILGenerator.Emit(OpCodes.Call, hasValue);
-        ILGenerator.Emit(OpCodes.Brtrue, has);
-
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Br, done);
-
-        ILGenerator.MarkLabel(has);
-
-        ILGenerator.Emit(OpCodes.Ldloca_S, loc);
-        ILGenerator.Emit(OpCodes.Call, getValueOrDefault); // underlying T
-
-        EmitLiteralInTargetType(value, underlyingType, sourceType);
-        ILGenerator.Emit(OpCodes.Ceq);
-
-        ILGenerator.MarkLabel(done);
-    }
 
     internal void EmitLiteralInTargetType(object value, TypeSymbol targetType, TypeSymbol sourceType)
     {
@@ -1068,7 +703,7 @@ internal partial class ExpressionGenerator
         EmitConstantAsObject(litUnderlying, value);
     }
 
-    private void EmitConstantAsObject(TypeSymbol sourceType, object value)
+    internal void EmitConstantAsObject(TypeSymbol sourceType, object value)
     {
         if (Compilation.Options.UseGraphemeChar && sourceType.SpecialType == SpecialType.System_Char)
         {
@@ -1080,6 +715,11 @@ internal partial class ExpressionGenerator
         {
             case string s:
                 ILGenerator.Emit(OpCodes.Ldstr, s);
+                return;
+
+            case decimal number:
+                EmitDecimalConstant(number);
+                ILGenerator.Emit(OpCodes.Box, typeof(decimal));
                 return;
 
             case System.Text.Rune scalar:
@@ -1459,33 +1099,6 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Ldloc, tmp);
     }
 
-    internal void EmitRuntimeValueConstantCompare(BoundExpression valueExpression, TypeSymbol scrutineeType, IILocal? scrutineeLocal2)
-    {
-        // Stack on entry: <scrutinee>
-        // Spill the scrutinee, evaluate the value expression, box as needed, and call object.Equals(a,b).
-
-        var scrutineeClr = ResolveClrType(scrutineeType);
-        var scrutineeLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-        ILGenerator.Emit(OpCodes.Stloc, scrutineeLocal);
-
-        // left: box(scrutinee)
-        ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-        if (RequiresValueTypeHandling(scrutineeType) && scrutineeType.TypeKind != TypeKind.Error)
-            ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(scrutineeClr));
-
-        // right: evaluate and box
-        new ExpressionGenerator(this, valueExpression).Emit();
-
-        var valueType = valueExpression.Type;
-        if (valueType is not null && RequiresValueTypeHandling(valueType) && valueType.TypeKind != TypeKind.Error)
-            ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(ResolveClrType(valueType)));
-
-        var equals2 = typeof(object).GetMethod(nameof(object.Equals), new[] { typeof(object), typeof(object) })
-            ?? throw new InvalidOperationException("Failed to resolve object.Equals(object, object).");
-
-        ILGenerator.Emit(OpCodes.Call, equals2);
-    }
-
     internal void EmitProjectedCharacterCompare(TypeSymbol type)
     {
         var clr = Generator.InstantiateType(ResolveClrType(type));
@@ -1691,7 +1304,7 @@ internal partial class ExpressionGenerator
         // We keep their existing implementation but immediately branch on false.
         if (pattern is BoundConstantPattern cp)
         {
-            EmitConstantPattern(cp, inputType, scrutineeLocal2);
+            ConstantPatternEmission.Match(this, cp, inputType, scope);
             ILGenerator.Emit(OpCodes.Brfalse, labelFail);
             return;
         }

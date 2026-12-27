@@ -371,7 +371,7 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             }
             return true;
         }
-        if (pattern is BoundConstantPattern { Expression: { } candidate, Designator: null or BoundDiscardDesignator })
+        if (pattern is BoundConstantPattern { Expression: { } candidate, Designator: null or BoundDiscardDesignator } scalarPattern)
         {
             if (LinearConstantPattern.IsText(input, candidate))
             {
@@ -385,6 +385,18 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             }
             if (LinearConstantPattern.TryScalar(input, candidate, out var scalar))
             {
+                if (input.SpecialType is SpecialType.System_Single or SpecialType.System_Double &&
+                    LinearConstantPattern.IsNaN(scalarPattern.ConstantValue))
+                {
+                    // NaN is the only floating-point value unequal to itself.
+                    var slot = StorePatternLocal(input, syntax);
+                    if (slot < 0) return emitter.RejectPattern("unsupported NaN subject", syntax);
+                    builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot);
+                    builder.Emit(LinearInstructionKind.LoadLocal, syntax, slot);
+                    builder.Emit(LinearInstructionKind.Equal, syntax);
+                    builder.Emit(LinearInstructionKind.BranchTrue, syntax, fail);
+                    return true;
+                }
                 scalar.NormalizeEnum(builder, syntax);
                 if (!emitter.EmitCandidate(candidate)) return false;
                 scalar.Finish(builder, syntax, fail);

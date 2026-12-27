@@ -3,7 +3,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal readonly record struct LinearConstantPattern(TypeSymbol? EnumType, bool WidenLiteral)
+internal readonly record struct LinearConstantPattern(TypeSymbol? EnumType, LinearInstructionKind? Conversion)
 {
     // Only built-in conversions preserve the literal for this test.
     internal static bool IsNullLiteral(BoundExpression expression)
@@ -30,17 +30,29 @@ internal readonly record struct LinearConstantPattern(TypeSymbol? EnumType, bool
         if (value.Type is not { } scalar)
             return false;
         var isEnum = input.TypeKind == TypeKind.Enum;
-        if (!isEnum && input.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Boolean))
+        if (!isEnum && input.SpecialType != SpecialType.System_Boolean && !LinearNumeric.IsNumeric(input.SpecialType))
             return false;
 
-        // Binding preserves the Int32 literal. Widen it so high subject bits still participate.
-        var widen = input.SpecialType == SpecialType.System_Int64 && scalar.SpecialType == SpecialType.System_Int32 &&
-            value is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral };
-        if (!widen && !CallableSignature.SameStorageType(input, scalar))
-            return false;
-        plan = new(isEnum ? input : null, widen);
+        LinearInstructionKind? conversion = null;
+        if (!CallableSignature.SameStorageType(input, scalar))
+        {
+            if (value is not BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral })
+                return false;
+            conversion = (scalar.SpecialType, input.SpecialType) switch
+            {
+                (SpecialType.System_Int32, SpecialType.System_Int64) => LinearInstructionKind.Convert64,
+                (SpecialType.System_Int32 or SpecialType.System_Int64, SpecialType.System_Single) => LinearInstructionKind.ConvertSingle,
+                (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single, SpecialType.System_Double) => LinearInstructionKind.ConvertDouble,
+                _ => null
+            };
+            if (conversion is null)
+                return false;
+        }
+        plan = new(isEnum ? input : null, conversion);
         return true;
     }
+
+    internal static bool IsNaN(object? value) => value is double d && double.IsNaN(d) || value is float f && float.IsNaN(f);
 
     internal void NormalizeEnum(LinearBodyBuilder builder, SyntaxNode syntax)
     {
@@ -50,8 +62,8 @@ internal readonly record struct LinearConstantPattern(TypeSymbol? EnumType, bool
 
     internal void Finish(LinearBodyBuilder builder, SyntaxNode syntax, int fail)
     {
-        if (WidenLiteral)
-            builder.Emit(LinearInstructionKind.Convert64, syntax);
+        if (Conversion is { } conversion)
+            builder.Emit(conversion, syntax);
         NormalizeEnum(builder, syntax);
         builder.Emit(LinearInstructionKind.Equal, syntax);
         builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail);

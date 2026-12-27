@@ -6033,7 +6033,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private void EmitDecimalConstant(decimal value)
+    internal void EmitDecimalConstant(decimal value)
     {
         var bits = decimal.GetBits(value);
         var isNegative = (bits[3] & unchecked((int)0x80000000)) != 0;

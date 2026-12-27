@@ -116,6 +116,12 @@ The shared syntax does not add function variance or dynamic invocation semantics
 * `literal` — **constant pattern**. Matches when the scrutinee equals the literal
   value (`true`, `"on"`, `42`, or `null`).
 
+  An accepted numeric literal is compared in the subject's numeric type.
+  For example, a double value of 42.0 matches the literal `42`, while
+  42.5 does not. A NaN constant such as `Double.NaN` matches a NaN of
+  that type. This differs from a floating-point `==` comparison, which
+  is false when either operand is NaN.
+
 * `nameof(symbol)` — **constant pattern**. Matches the compile-time string name
   of the symbol, including inside `not`, `and`, `or`, property patterns and match
   arms. The operand follows the ordinary `nameof` lookup rules.

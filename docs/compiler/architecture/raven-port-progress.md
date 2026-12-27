@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constant pattern emission (2026-12-27)
+
+`ConstantPatternEmission` handles constant, runtime and null comparisons
+and binds a designation on success. Typed and nullable NaN constants
+previously failed to match NaN even though the boxed case worked.
+The .NET emitters also compared incompatible boxes for an integer literal
+against nullable long, floating-point or decimal values. Both now compare
+the accepted literal in the subject's numeric type.
+
+The .NET 11 C# host, hybrid and rebuilt hybrid matched 108 focused, 137
+adjacent and 7,664 parity cases. Eight runtime cases and two shared
+conversion cases were added. Both Raven builds passed IL verification
+and dispatch checks. A separate double probe confirmed that a NaN
+constant pattern matches NaN while an explicit equality comparison fails.
+
+All three hosts compiled the neoCLR constant pattern fixture. The native
+interpreter and JIT each printed 42 for a computed NaN, 42.0 and 42.5.
+Native validation covered double storage only.
+
 ## Port comparison and range pattern emission (2026-12-27)
 
 `ComparisonPatternEmission` uses portable numeric operator selection.

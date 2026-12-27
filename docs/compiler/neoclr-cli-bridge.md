@@ -1,3 +1,12 @@
+> **Numeric constant patterns, 2026-12-27.** Portable lowering converts
+> compatible integer literals to floating-point storage before testing
+> equality. A NaN constant tests whether the subject differs from itself.
+> This uses existing locals, conversions, equality and branches. The
+> [native fixture](../../test/fixtures/neoclr/constant-pattern) tests a
+> computed double NaN, 42.0 and 42.5 on the interpreter and JIT. It does
+> not qualify nullable or decimal storage. No new CLI encoding, metadata
+> marker or runtime instruction is required.
+
 > **Numeric patterns, 2026-12-27.** Portable lowering now accepts numeric
 > comparisons and conjunctions beyond signed 32-bit and 64-bit inputs.
 > Range lowering evaluates the subject once and tests the upper bound only

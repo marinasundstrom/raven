@@ -19,7 +19,7 @@ internal static class ComparisonPatternEmission
         if (pattern.Operator is BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals &&
             !LinearPatternComparisons.TryNumeric(input, pattern, out _))
         {
-            host.EmitRuntimeValueConstantCompare(pattern.Value, input, null);
+            ConstantPatternEmission.Runtime(host, pattern.Value, input);
             if (pattern.Operator == BoundComparisonPatternOperator.NotEquals)
                 Negate(host);
             return;

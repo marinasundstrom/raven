@@ -34,18 +34,31 @@ public sealed class LinearConstantPatternTests
     }
 
     [Fact]
-    public void WideningIsRestrictedToInt32LiteralsComparedWithInt64()
+    public void Int64WideningRequiresAnInt32Literal()
     {
         var narrow = Primitive(SpecialType.System_Int32);
         var wide = Primitive(SpecialType.System_Int64);
         var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, -42, narrow);
         Assert.True(LinearConstantPattern.TryScalar(wide, literal, out var widened));
-        Assert.True(widened.WidenLiteral);
+        Assert.Equal(LinearInstructionKind.Convert64, widened.Conversion);
         Assert.True(LinearConstantPattern.TryScalar(narrow, literal, out var exact));
-        Assert.False(exact.WidenLiteral);
+        Assert.Null(exact.Conversion);
         Assert.False(LinearConstantPattern.TryScalar(wide, new BoundDefaultValueExpression(narrow), out _));
         Assert.False(LinearConstantPattern.TryScalar(narrow, new BoundDefaultValueExpression(wide), out _));
         Assert.False(LinearConstantPattern.TryScalar(wide, new BoundEmptyCollectionExpression(), out _));
+    }
+
+    [Theory]
+    [InlineData(SpecialType.System_Single)]
+    [InlineData(SpecialType.System_Double)]
+    public void FloatingPointSubjectsAcceptIntegerLiteralsButNotRuntimeIntegers(SpecialType width)
+    {
+        var integer = Primitive(SpecialType.System_Int32);
+        var input = Primitive(width);
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 42, integer);
+        Assert.True(LinearConstantPattern.TryScalar(input, literal, out var plan));
+        Assert.NotNull(plan.Conversion);
+        Assert.False(LinearConstantPattern.TryScalar(input, new BoundDefaultValueExpression(integer), out _));
     }
 
     [Fact]
@@ -55,7 +68,7 @@ public sealed class LinearConstantPatternTests
         Set(type, "get_SpecialType", SpecialType.None);
         Assert.True(LinearConstantPattern.TryScalar(type, new BoundDefaultValueExpression(type), out var plan));
         Assert.Same(type, plan.EnumType);
-        Assert.False(plan.WidenLiteral);
+        Assert.Null(plan.Conversion);
     }
 
     [Fact]

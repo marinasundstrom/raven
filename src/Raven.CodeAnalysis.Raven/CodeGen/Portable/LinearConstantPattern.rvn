@@ -4,7 +4,7 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal readonly record struct LinearConstantPattern(val EnumType: TypeSymbol?, val WidenLiteral: bool) {
+internal readonly record struct LinearConstantPattern(val EnumType: TypeSymbol?, val Conversion: LinearInstructionKind?) {
     // Only built-in conversions preserve the literal for this test.
     internal static func IsNullLiteral(expression: BoundExpression) -> bool {
         var current = expression
@@ -35,19 +35,31 @@ internal readonly record struct LinearConstantPattern(val EnumType: TypeSymbol?,
             return false
         }
         let isEnum = input.TypeKind == TypeKind.Enum
-        if !isEnum && input.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Boolean) {
+        if !isEnum && input.SpecialType != SpecialType.System_Boolean && !LinearNumeric.IsNumeric(input.SpecialType) {
             return false
         }
 
-        // Binding preserves the Int32 literal. Widen it so high subject bits still participate.
-        let widen = input.SpecialType == SpecialType.System_Int64 && scalar.SpecialType == SpecialType.System_Int32 &&
-            value is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral }
-        if !widen && !CallableSignature.SameStorageType(input, scalar) {
-            return false
+        var conversion: LinearInstructionKind? = null
+        if !CallableSignature.SameStorageType(input, scalar) {
+            if value is not BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NumericLiteral } {
+                return false
+            }
+            conversion = (scalar.SpecialType, input.SpecialType) match {
+                (SpecialType.System_Int32, SpecialType.System_Int64) => LinearInstructionKind.Convert64
+                (SpecialType.System_Int32 or SpecialType.System_Int64, SpecialType.System_Single) => LinearInstructionKind.ConvertSingle
+                (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single, SpecialType.System_Double) => LinearInstructionKind.ConvertDouble
+                _ => null
+            }
+            if conversion is null {
+                return false
+            }
         }
-        plan = LinearConstantPattern(if isEnum { input } else { null }, widen)
+        plan = LinearConstantPattern(if isEnum then input else null, conversion)
         return true
     }
+
+    internal static func IsNaN(value: object?) -> bool =>
+        value is double d && double.IsNaN(d) || value is float f && float.IsNaN(f)
 
     internal func NormalizeEnum(builder: LinearBodyBuilder, syntax: SyntaxNode) -> unit {
         if let owner: TypeSymbol = EnumType {
@@ -56,8 +68,8 @@ internal readonly record struct LinearConstantPattern(val EnumType: TypeSymbol?,
     }
 
     internal func Finish(builder: LinearBodyBuilder, syntax: SyntaxNode, fail: int) -> unit {
-        if WidenLiteral {
-            builder.Emit(LinearInstructionKind.Convert64, syntax)
+        if let conversion: LinearInstructionKind = Conversion {
+            builder.Emit(conversion, syntax)
         }
         NormalizeEnum(builder, syntax)
         builder.Emit(LinearInstructionKind.Equal, syntax)

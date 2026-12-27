@@ -10,7 +10,7 @@ internal static class DeclarationPatternEmission {
         input: TypeSymbol, scope: Generator, existingLocal: IILocal?) {
         let type = pattern.DeclaredType
         if type.TypeKind == TypeKind.Null {
-            host.EmitNullConstantPattern(input, host.ResolveClrType(input), existingLocal)
+            ConstantPatternEmission.Null(host, input)
             return
         }
 

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Numeric constant patterns now match compatible integer literals against
+  floating-point values and, on .NET, nullable integers and decimals.
+  A NaN constant matches a NaN of its type, including boxed and nullable
+  values on .NET.
+
 - Ordered numeric patterns now exclude NaN and missing nullable bounds
   on .NET. neoCLR supports floating-point comparisons and ranges using
   the same numeric operators.

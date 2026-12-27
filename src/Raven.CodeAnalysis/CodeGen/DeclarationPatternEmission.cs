@@ -12,7 +12,7 @@ internal static class DeclarationPatternEmission
         var type = pattern.DeclaredType;
         if (type.TypeKind == TypeKind.Null)
         {
-            host.EmitNullConstantPattern(input, host.ResolveClrType(input), existingLocal);
+            ConstantPatternEmission.Null(host, input);
             return;
         }
 

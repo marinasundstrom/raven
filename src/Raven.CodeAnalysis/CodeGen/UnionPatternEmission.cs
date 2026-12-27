@@ -65,10 +65,10 @@ internal static class UnionPatternEmission
         return true;
     }
 
-    internal static ILLabel LoadClassValue(Generator host, NamedTypeSymbol carrier)
+    internal static MethodSymbol Getter(NamedTypeSymbol carrier, string name)
     {
         MethodSymbol? getter = null;
-        foreach (var member in carrier.GetMembers("Value"))
+        foreach (var member in carrier.GetMembers(name))
         {
             if (member is not PropertySymbol { GetMethod: { } candidate })
                 continue;
@@ -80,16 +80,21 @@ internal static class UnionPatternEmission
             }
         }
 
+        return getter ?? throw new InvalidOperationException($"Missing union {name} getter.");
+    }
+
+    internal static ILLabel LoadClassValue(Generator host, NamedTypeSymbol carrier, bool nullMatches = false)
+    {
         var il = host.ILGenerator;
         var present = il.DefineLabel();
         var done = il.DefineLabel();
         il.Emit(OpCodes.Dup);
         il.Emit(OpCodes.Brtrue, present);
         il.Emit(OpCodes.Pop);
-        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(nullMatches ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
         il.Emit(OpCodes.Br, done);
         il.MarkLabel(present);
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getter ?? throw new InvalidOperationException("Missing union Value getter.")));
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(Getter(carrier, "Value")));
         return done;
     }
 

@@ -8667,6 +8667,20 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Constant pattern equality
+
+`ConstantPatternEmission` uses the bound subject type for numeric literals.
+For example, the literal 42 can match a present `long?` or a decimal 42.00
+without comparing differently typed boxes. An object subject keeps its
+runtime identity for boxed numeric types. A boxed single-precision NaN
+does not match the double-precision NaN constant.
+
+The .NET emitter tests nullable presence before reading the value, uses
+decimal equality for decimal subjects and binds a designation only on
+success. It shares the union getter lookup with type patterns. For a class
+union, null matches a null carrier or null payload. Struct unions consult
+`HasValue`. Runtime value patterns still evaluate their expression once.
+
 ## Numeric comparison patterns
 
 The .NET pattern emitter and portable lowering use the same numeric
