@@ -81,6 +81,8 @@ assert 'val Count: int' in (site / 'docs/Example/Book/property_Count.html').read
 assert 'Native Markdown property documentation.' in (site / 'docs/Example/Book/property_Count.html').read_text()
 assert 'Code: int' in (site / 'docs/Example/Book/field_Code.html').read_text()
 derived = (site / 'docs/Example/SpecialBook/index.html').read_text()
+assert '<code class="language-raven">public class SpecialBook : Book</code>' in derived
+assert '<code class="language-raven">public class Book</code>' in book
 assert 'data-member-inherited="true"' in derived and '../Book/property_Count.html' in derived
 assert 'Value: T' in (site / 'docs/Example/Box`1/field_Value.html').read_text()
 assert 'Read()' in (site / 'docs/Example/Reader`1/method_Read.html').read_text()
