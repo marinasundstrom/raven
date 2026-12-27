@@ -11,6 +11,30 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public sealed class DelegateDefaultMetadataTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_FixedLengthsRemainDistinctAcrossSignatureSlotsAndEmissions()
+    {
+        var tree = SyntaxTree.ParseText("public delegate Resize(left: int[2], right: int[3]) -> int[5]");
+        var compilation = Compilation.Create("FixedLengths", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+            var invoke = loaded.Assembly.GetType("Resize")!.GetMethod("Invoke")!;
+            var lengths = invoke.GetParameters().Append(invoke.ReturnParameter).Select(parameter =>
+            {
+                var length = Assert.Single(parameter.CustomAttributes,
+                    attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.FixedLengthArrayAttribute");
+                return Assert.IsType<int>(Assert.Single(length.ConstructorArguments).Value);
+            });
+            Assert.Equal([2, 3, 5], lengths);
+        }
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData("string?")]
     [InlineData("(key: int, name: string?)")]

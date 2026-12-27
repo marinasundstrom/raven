@@ -8629,6 +8629,19 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET runtime attribute lifetime
+
+Each CodeGenerator owns one RuntimeAttributeEmission instance. It reuses
+parameterless marker builders within a single emission. Extension marker
+names and fixed array lengths vary by use, so only their constructors are
+cached. The emitter scans syntax for extension declarations only if the
+runtime lacks the marker type, embedding a fallback on the first match.
+
+Array parameters marked as variadic use ParamArrayAttribute. Other variadic
+collections use ParamCollectionAttribute. An explicit matching attribute
+suppresses synthesis. These Reflection.Emit choices are local to the .NET
+backend and do not define native neoCLR metadata.
+
 ## .NET method generator lifetime
 
 `MethodGenerator` owns the method or constructor builder for one emitted

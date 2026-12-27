@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET runtime attribute emission (2026-12-27)
+
+The C# and Raven implementations of RuntimeAttributeEmission reuse
+parameterless markers within each emission and skip the extension syntax
+scan when the runtime supplies the marker. Shared tests distinguish the
+array and collection parameter markers and check three distinct fixed array
+lengths across two emissions of the same delegate signature.
+
+The .NET 11 C# host, Raven hybrid and rebuilt hybrid passed the same 285
+focused and 7,648 parity cases, including matching test names and counts.
+Both Raven assemblies passed IL verification and forwarded the helper.
+The surrounding CodeGenerator remained in C#. Native neoCLR execution
+was outside this slice.
+
 ## Port the .NET method generator (2026-12-27)
 
 The Raven method generator now defines constructors, shared and specialized

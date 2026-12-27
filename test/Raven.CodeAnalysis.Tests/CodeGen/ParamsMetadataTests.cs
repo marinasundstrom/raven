@@ -163,7 +163,12 @@ public sealed class ParamsMetadataTests
         Assert.NotNull(emitted.GetMethod("Count")!.GetParameters()[0].GetCustomAttribute<ParamArrayAttribute>());
         Assert.NotNull(Assert.Single(emitted.GetConstructors()).GetParameters()[0].GetCustomAttribute<ParamArrayAttribute>());
         Assert.NotNull(loaded.Assembly.GetType(delegateName)!.GetMethod("Invoke")!.GetParameters()[0].GetCustomAttribute<ParamArrayAttribute>());
-        Assert.Null(emitted.GetMethod("List")!.GetParameters()[0].GetCustomAttribute<ParamArrayAttribute>());
+        var list = emitted.GetMethod("List")!.GetParameters()[0];
+        Assert.Null(list.GetCustomAttribute<ParamArrayAttribute>());
+        Assert.Single(list.CustomAttributes, attribute =>
+            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.ParamCollectionAttribute");
+        Assert.DoesNotContain(emitted.GetMethod("Count")!.GetParameters()[0].CustomAttributes,
+            attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.ParamCollectionAttribute");
         Assert.Null(emitted.GetMethod("Ordinary")!.GetParameters()[0].GetCustomAttribute<ParamArrayAttribute>());
         Assert.Equal(2, emitted.GetMethod("Count")!.Invoke(null, [new object?[] { 1, null }]));
     }

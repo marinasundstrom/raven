@@ -164,8 +164,8 @@ internal class CodeGenerator
 
     private MethodBase? EntryPoint { get; set; }
 
-    public Type? ExtensionMarkerNameAttributeType { get; private set; }
-    public Type? FixedLengthArrayAttributeType { get; private set; }
+    public Type? ExtensionMarkerNameAttributeType => _runtimeAttributes.ExtensionMarkerNameAttributeType;
+    public Type? FixedLengthArrayAttributeType => _runtimeAttributes.FixedLengthArrayAttributeType;
     public Type? NullableAttributeType { get; private set; }
     public Type? NullableContextAttributeType { get; private set; }
     public Type? TupleElementNamesAttributeType { get; private set; }
@@ -174,10 +174,10 @@ internal class CodeGenerator
     public Type? RavenUnionCaseAttributeType { get; private set; }
     public Type? RavenUnionCompanionAttributeType { get; private set; }
     public Type? RavenOptionNoneDefaultValueAttributeType { get; private set; }
-    public Type? ExtensionAttributeType { get; private set; }
+    public Type? ExtensionAttributeType => _runtimeAttributes.ExtensionAttributeType;
     public Type? UnitType { get; private set; }
     public Type? ClosedHierarchyAttributeType { get; private set; }
-    public Type? TopLevelAttributeType { get; private set; }
+    public Type? TopLevelAttributeType => _runtimeAttributes.TopLevelAttributeType;
     ConstructorInfo? _nullableCtor;
     ConstructorInfo? _nullableArrayCtor;
     ConstructorInfo? _nullableContextCtor;
@@ -186,17 +186,9 @@ internal class CodeGenerator
     ConstructorInfo? _ravenUnionCaseCtor;
     ConstructorInfo? _ravenUnionCompanionCtor;
     ConstructorInfo? _ravenOptionNoneDefaultValueCtor;
-    ConstructorInfo? _extensionMarkerNameCtor;
-    ConstructorInfo? _fixedLengthArrayCtor;
-    ConstructorInfo? _extensionAttributeCtor;
     ConstructorInfo? _closedHierarchyCtor;
-    ConstructorInfo? _compilerGeneratedCtor;
-    ConstructorInfo? _topLevelAttributeCtor;
-    ConstructorInfo? _isByRefLikeCtor;
-    ConstructorInfo? _isReadOnlyCtor;
-    ConstructorInfo? _scopedRefCtor;
 
-    bool _emitExtensionMarkerNameAttribute = true;
+    private readonly RuntimeAttributeEmission _runtimeAttributes;
 
     internal void ApplyCustomAttributes(ImmutableArray<AttributeData> attributes, Action<CustomAttributeBuilder> apply)
         => CustomAttributeEmission.Apply(this, attributes, apply);
@@ -288,7 +280,7 @@ internal class CodeGenerator
         const string nativeMetadataName = "System.Runtime.CompilerServices.IsClosedTypeAttribute";
         if (typeKind == TypeKind.Class && TargetRuntimeTypeExists(nativeMetadataName))
         {
-            var attributeType = ResolveReferencedRuntimeType(nativeMetadataName)!;
+            var attributeType = _runtimeAttributes.ResolveReferencedRuntimeType(nativeMetadataName)!;
             var constructor = attributeType.GetConstructor(Type.EmptyTypes)
                 ?? throw new InvalidOperationException("Missing IsClosedTypeAttribute() constructor.");
             apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, _compilation.AssemblyName, true));
@@ -499,6 +491,7 @@ internal class CodeGenerator
     public CodeGenerator(Compilation compilation, EmitOptions? emitOptions = null)
     {
         _compilation = compilation;
+        _runtimeAttributes = new(this);
         _emitOptions = emitOptions;
         LinearCallReferences = new(GetMethodInfoOrMetadataProxy);
         RuntimeTypeMap = new RuntimeTypeMap(this);
@@ -534,14 +527,10 @@ internal class CodeGenerator
             AssemblyBuilder = new PersistedAssemblyBuilder(assemblyName, coreAssembly);
             ModuleBuilder = DefineDynamicModuleWithSymbols(AssemblyBuilder, _compilation.AssemblyName);
 
-            DetermineShimTypeRequirements();
-            PrintDebug("Determined shim type requirements.");
-
             if (!_compilation.Options.EmbedCoreTypes)
                 TryBindRuntimeCoreTypes();
 
-            if (_emitExtensionMarkerNameAttribute && (ExtensionMarkerNameAttributeType is null || _compilation.Options.EmbedCoreTypes))
-                CreateExtensionMarkerNameAttributeType();
+            _runtimeAttributes.PrepareExtensionMarker();
             if (UnitType is null || _compilation.Options.EmbedCoreTypes)
                 CreateUnitStruct();
 
@@ -1121,35 +1110,16 @@ internal class CodeGenerator
         }
     }
 
-    private void DetermineShimTypeRequirements()
-    {
-        _emitExtensionMarkerNameAttribute = Compilation.SyntaxTrees
-            .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<ExtensionDeclarationSyntax>())
-            .Any();
-        // Intentionally avoid recursive type walks here. On recursive constructed
-        // generic graphs (e.g. nested option extensions), forcing TypeArguments can
-        // recurse indefinitely during core emission.
-    }
-
     private void TryBindRuntimeCoreTypes()
     {
-        ExtensionMarkerNameAttributeType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute");
-        _extensionMarkerNameCtor ??= ExtensionMarkerNameAttributeType?.GetConstructor(new[] { typeof(string) });
-        FixedLengthArrayAttributeType ??=
-            Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedLengthArrayAttribute")
-            ?? Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedSizeArrayAttribute");
-        _fixedLengthArrayCtor ??= FixedLengthArrayAttributeType?.GetConstructor(new[] { typeof(int) });
-        ExtensionAttributeType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionAttribute");
-        _extensionAttributeCtor ??= ExtensionAttributeType?.GetConstructor(Type.EmptyTypes);
+        _runtimeAttributes.BindRuntimeTypes();
         UnitType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Unit");
-        TopLevelAttributeType ??= ResolveReferencedRuntimeType("System.Runtime.CompilerServices.TopLevelAttribute");
-        _topLevelAttributeCtor ??= TopLevelAttributeType?.GetConstructor(Type.EmptyTypes);
 
         if (DiscriminatedUnionAttributeType is null)
         {
-            DiscriminatedUnionAttributeType = ResolveReferencedRuntimeType(
+            DiscriminatedUnionAttributeType = _runtimeAttributes.ResolveReferencedRuntimeType(
                 "System.Runtime.CompilerServices.UnionAttribute")
-                ?? ResolveReferencedRuntimeType("System.Runtime.CompilerServices.DiscriminatedUnionAttribute");
+                ?? _runtimeAttributes.ResolveReferencedRuntimeType("System.Runtime.CompilerServices.DiscriminatedUnionAttribute");
             _discriminatedUnionCtor = DiscriminatedUnionAttributeType?.GetConstructor(Type.EmptyTypes);
         }
 
@@ -1161,166 +1131,26 @@ internal class CodeGenerator
 
     }
 
-    private Type? ResolveReferencedRuntimeType(string metadataName)
-    {
-        if (Compilation.GetTypeByMetadataName(metadataName) is PENamedTypeSymbol metadataType)
-            return metadataType.GetTypeInfo().AsType();
-
-        return Compilation.DotNetHostRuntime.ResolveRuntimeType(metadataName);
-    }
-
-    private void CreateExtensionMarkerNameAttributeType()
-    {
-        if (ExtensionMarkerNameAttributeType is not null)
-            return;
-
-        var embedded = EmbeddedAttributes.ExtensionMarker(ModuleBuilder);
-        ExtensionMarkerNameAttributeType = embedded.RuntimeType;
-        _extensionMarkerNameCtor = embedded.Constructor;
-    }
-
-    private void CreateFixedLengthArrayAttributeType()
-    {
-        if (FixedLengthArrayAttributeType is not null)
-            return;
-
-        var embedded = EmbeddedAttributes.FixedLength(ModuleBuilder);
-        FixedLengthArrayAttributeType = embedded.RuntimeType;
-        _fixedLengthArrayCtor = embedded.Constructor;
-    }
-
     internal CustomAttributeBuilder? CreateExtensionMarkerNameAttribute(string markerName)
-    {
-        if (string.IsNullOrWhiteSpace(markerName))
-            return null;
-
-        if (ExtensionMarkerNameAttributeType is null || _extensionMarkerNameCtor is null)
-        {
-            if (_emitExtensionMarkerNameAttribute)
-                CreateExtensionMarkerNameAttributeType();
-        }
-
-        if (_extensionMarkerNameCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_extensionMarkerNameCtor, new object[] { markerName });
-    }
+        => _runtimeAttributes.ExtensionMarker(markerName);
 
     internal CustomAttributeBuilder? CreateFixedLengthArrayAttribute(TypeSymbol type)
-    {
-        if (type is not ArrayTypeSymbol { FixedLength: int fixedLength, Rank: 1 })
-            return null;
+        => _runtimeAttributes.FixedLength(type);
 
-        if (FixedLengthArrayAttributeType is null || _fixedLengthArrayCtor is null)
-            CreateFixedLengthArrayAttributeType();
+    internal CustomAttributeBuilder? CreateExtensionAttributeBuilder() => _runtimeAttributes.Extension();
 
-        if (_fixedLengthArrayCtor is null)
-            return null;
+    internal CustomAttributeBuilder? CreateCompilerGeneratedAttributeBuilder() => _runtimeAttributes.CompilerGenerated();
 
-        return new CustomAttributeBuilder(_fixedLengthArrayCtor, new object[] { fixedLength });
-    }
+    internal CustomAttributeBuilder? CreateIsByRefLikeAttributeBuilder() => _runtimeAttributes.IsByRefLike();
 
-    internal CustomAttributeBuilder? CreateExtensionAttributeBuilder()
-    {
-        if (ExtensionAttributeType is null)
-            ExtensionAttributeType = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionAttribute");
+    internal CustomAttributeBuilder? CreateIsReadOnlyAttributeBuilder() => _runtimeAttributes.IsReadOnly();
 
-        _extensionAttributeCtor ??= ExtensionAttributeType?.GetConstructor(Type.EmptyTypes);
-        if (_extensionAttributeCtor is null)
-            return null;
+    internal CustomAttributeBuilder? CreateScopedRefAttributeBuilder() => _runtimeAttributes.ScopedRef();
 
-        return new CustomAttributeBuilder(_extensionAttributeCtor, Array.Empty<object>());
-    }
-
-    internal CustomAttributeBuilder? CreateCompilerGeneratedAttributeBuilder()
-    {
-        if (_compilerGeneratedCtor is null)
-        {
-            var type = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.CompilerGeneratedAttribute");
-            _compilerGeneratedCtor = type?.GetConstructor(Type.EmptyTypes);
-        }
-
-        if (_compilerGeneratedCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_compilerGeneratedCtor, Array.Empty<object>());
-    }
-
-    internal CustomAttributeBuilder? CreateIsByRefLikeAttributeBuilder()
-    {
-        if (_isByRefLikeCtor is null)
-        {
-            var type = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.IsByRefLikeAttribute");
-            _isByRefLikeCtor = type?.GetConstructor(Type.EmptyTypes);
-        }
-
-        if (_isByRefLikeCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_isByRefLikeCtor, Array.Empty<object>());
-    }
-
-    internal CustomAttributeBuilder? CreateIsReadOnlyAttributeBuilder()
-    {
-        if (_isReadOnlyCtor is null)
-        {
-            var type = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.IsReadOnlyAttribute");
-            _isReadOnlyCtor = type?.GetConstructor(Type.EmptyTypes);
-        }
-
-        if (_isReadOnlyCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_isReadOnlyCtor, Array.Empty<object>());
-    }
+    internal CustomAttributeBuilder? CreateTopLevelAttributeBuilder() => _runtimeAttributes.TopLevel();
 
     internal void ApplyParamsAttribute(ParameterSymbol parameter, Action<CustomAttributeBuilder> apply)
-    {
-        if (!parameter.IsVarParams)
-            return;
-
-        var attributeName = parameter.Type.GetNonNullableType() is ArrayTypeSymbol
-            ? "System.ParamArrayAttribute"
-            : "System.Runtime.CompilerServices.ParamCollectionAttribute";
-        if (parameter.GetAttributes().Any(attribute =>
-                attribute.AttributeClass?.ToFullyQualifiedMetadataName() == attributeName))
-            return;
-
-        var attributeType = Compilation.GetTypeByMetadataName(attributeName);
-        var constructor = attributeType?.Constructors.FirstOrDefault(method =>
-            !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
-            method.Parameters.IsEmpty);
-        if (constructor is not null)
-            apply(new CustomAttributeBuilder(RuntimeSymbolResolver.GetConstructorInfo(constructor), []));
-    }
-
-    internal CustomAttributeBuilder? CreateScopedRefAttributeBuilder()
-    {
-        if (_scopedRefCtor is null)
-        {
-            var type = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ScopedRefAttribute");
-            _scopedRefCtor = type?.GetConstructor(Type.EmptyTypes);
-        }
-
-        if (_scopedRefCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_scopedRefCtor, Array.Empty<object>());
-    }
-
-    internal CustomAttributeBuilder? CreateTopLevelAttributeBuilder()
-    {
-        if (_topLevelAttributeCtor is null)
-        {
-            var type = ResolveReferencedRuntimeType("System.Runtime.CompilerServices.TopLevelAttribute");
-            _topLevelAttributeCtor = type?.GetConstructor(Type.EmptyTypes);
-        }
-
-        if (_topLevelAttributeCtor is null)
-            return null;
-
-        return new CustomAttributeBuilder(_topLevelAttributeCtor, Array.Empty<object>());
-    }
+        => _runtimeAttributes.ApplyParams(parameter, apply);
 
     private void CreateUnitStruct()
     {
