@@ -23,6 +23,9 @@ internal static class NativeDocFixture
         box.AddField("Value", SignatureType.TypeParameter(0), FieldVisibility.Public);
         var contract = models.AddGenericInterface("Example", "Reader", ["T"]);
         contract.AddInterfaceMethod("Read", new(SignatureType.TypeParameter(0), []));
+        var source = models.AddGenericInterface("Example", "Source", ["InternalWitness"]);
+        source.DefineAssociatedType("Item");
+        source.AddInterfaceMethod("Read", new(SignatureType.TypeParameter(0), []));
         var bytes = RuntimeAssemblyContainer.WriteLibraryBinary(models);
         // Deliberately differ from the declaring identity: documentation must use Models.
         File.WriteAllBytes(Path.Combine(output, "Renamed.dll"), bytes);

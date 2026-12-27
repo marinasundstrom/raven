@@ -84,6 +84,10 @@ derived = (site / 'docs/Example/SpecialBook/index.html').read_text()
 assert 'data-member-inherited="true"' in derived and '../Book/property_Count.html' in derived
 assert 'Value: T' in (site / 'docs/Example/Box`1/field_Value.html').read_text()
 assert 'Read()' in (site / 'docs/Example/Reader`1/method_Read.html').read_text()
+source = (site / 'docs/Example/Source`1/index.html').read_text()
+assert 'type Item' in source and 'Self::Item' in source
+method = (site / 'docs/Example/Source`1/method_Read.html').read_text()
+assert 'Self::Item' in method and 'InternalWitness' not in method
 search = (site / 'search-index.json').read_text()
 assert 'Book' in search and 'Echo' in search
 class Links(HTMLParser):

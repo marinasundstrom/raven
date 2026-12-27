@@ -1121,3 +1121,5 @@ constructor xref resolves to the constructor group page. When all constructors
 are projected union-case artifacts, it resolves to the union page instead.
 This choice is independent of constructor enumeration order. Constructors on
 nested case types keep their own constructor pages.
+
+Native interface pages list associated declarations such as `type ParseError`. Implementing types show the binding and its interface owner. Method signatures and return types show projections such as `Self::ParseError`. Metadata arity remains part of the documentation URL.

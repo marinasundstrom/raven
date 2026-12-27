@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-27: RavenDoc renders native associated type declarations, conformance bindings and interface member projections from compiled metadata.
+
 - 2026-12-27: Raven’s neoCLR target supports interface associated types, conformance bindings and projections such as `T::Error` in generic readers of compiled libraries. The .NET target diagnoses use of this feature.
 
 - 2026-12-27: the neoCLR target carries an interface’s `where Self: struct` requirement across assembly boundaries and applies its value-type guarantee to constrained generic callers. Native generic callers can also use an imported closed bound such as `ValueContract<int>`. An unsupported receiver clause or target is diagnosed.

@@ -26,6 +26,7 @@ internal static class NativeDocumentationInput
             CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
                 .WithTargetCoreAssemblyName(catalog.CoreIdentity.Name)
                 .WithRuntimeTypeOfContract(null)
+                .WithRuntimeSelfTypeContract(new(catalog.CoreIdentity.Name, "System.Runtime.CompilerServices.Self"))
                 .WithRuntimeUnitContract(new(catalog.CoreIdentity.Name, "System.Void"))
                 .WithMetadataImportOptions(new MetadataImportOptions(catalog.CoreIdentity.Name)
                     .WithObjectAssemblyName(catalog.CoreIdentity.Name).WithNativeMetadata()))
