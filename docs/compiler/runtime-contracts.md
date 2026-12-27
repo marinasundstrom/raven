@@ -8636,6 +8636,23 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET metadata proxy emission
+
+`MetadataProxyEmission` owns the temporary field, constructor and method
+builders for one emission. Constructors and methods share a name sequence
+and capture the current generic aliases. Their provisional parameter lists
+preserve by-reference arguments. The temporary return body only exists
+to let Reflection.Emit allocate a token.
+
+The default emitter still uses proxies for imported init-only setters,
+eligible unresolved non-generic methods and imported rank-one non-vector
+array fields. Explicit target metadata also uses them for imported methods,
+constructors and eligible fields on closed owners. The emitter finishes
+the temporary types before writing the PE. `AssemblyReferenceNormalizer`
+replaces their uses with the target signatures and removes the temporary
+definitions. Native neoCLR emission does not need these Reflection.Emit
+tokens.
+
 ## .NET final PE emission
 
 `FinalPeEmission` uses one `CompilationReferenceAssemblyResolver` per write.

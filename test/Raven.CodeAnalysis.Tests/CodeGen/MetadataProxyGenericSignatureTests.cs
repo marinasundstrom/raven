@@ -13,6 +13,42 @@ public sealed class MetadataProxyGenericSignatureTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void MixedImportedMembersPreserveOutArgumentsAndLeaveNoProxyTypes(bool useTargetMetadata)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Text.*
+
+            class Consumer {
+                static func Parse() -> int {
+                    let prefix = StringBuilder("4")
+                    let text = StringBuilder(string.Empty)
+                    text.Append(prefix.ToString())
+                    text.Append("2")
+                    if int.TryParse(text.ToString(), out var value) {
+                        return value
+                    }
+                    return -1
+                }
+            }
+            """);
+        var compilation = Compilation.Create("MixedProxyConsumer", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithFrameworkProjectionMode(FrameworkProjectionMode.None));
+        var targetCore = TestMetadataReferences.Default.OfType<PortableExecutableReference>()
+            .Select(reference => reference.FilePath).First(path => Path.GetFileName(path) == "System.Runtime.dll");
+        using var output = new MemoryStream();
+        var emitted = compilation.Emit(output, pdbStream: null, emitOptions: useTargetMetadata
+            ? new EmitOptions(System.Reflection.AssemblyName.GetAssemblyName(targetCore!))
+            : null);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+
+        var assembly = System.Reflection.Assembly.Load(output.ToArray());
+        Assert.DoesNotContain(assembly.GetTypes(), type => type.Name.StartsWith("<RavenMetadata", StringComparison.Ordinal));
+        Assert.Equal(42, assembly.GetType("Consumer")!.GetMethod("Parse")!.Invoke(null, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void ImportedGenericMethodPreservesDistinctTypeAndMethodSlots(bool useTargetMetadata)
     {
         var fixtureName = "GenericProxyFixture" + Guid.NewGuid().ToString("N");

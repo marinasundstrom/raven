@@ -35,13 +35,8 @@ internal class CodeGenerator
     readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();
     readonly Dictionary<MethodSymbol, MethodInfo> _runtimeMethodCache = new Dictionary<MethodSymbol, MethodInfo>(ReferenceEqualityComparer.Instance);
     readonly Dictionary<MethodSymbol, ConstructorInfo> _runtimeConstructorCache = new Dictionary<MethodSymbol, ConstructorInfo>(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<string, FieldSymbol> _metadataFieldProxies = new(StringComparer.Ordinal);
-    TypeBuilder? _metadataFieldProxyType;
-    readonly Dictionary<string, MetadataMethodProxy> _metadataMethodProxies = new(StringComparer.Ordinal);
     readonly EmitOptions? _emitOptions;
-    TypeBuilder? _metadataMethodProxyType;
-    readonly List<TypeBuilder> _metadataConstructorProxyTypes = new();
-    int _metadataMethodProxyOrdinal;
+    private readonly MetadataProxyEmission _proxies;
 
     public IILBuilderFactory ILBuilderFactory { get; set; } = ReflectionEmitILBuilderFactory.Instance;
     internal Portable.CallableReferenceTable<MethodInfo> LinearCallReferences { get; }
@@ -234,6 +229,8 @@ internal class CodeGenerator
         _compilation = compilation;
         _runtimeAttributes = new(this);
         _emitOptions = emitOptions;
+        UsesTargetMetadata = emitOptions?.TargetCoreLibraryIdentity is not null;
+        _proxies = new(this, _bindings);
         LinearCallReferences = new(GetMethodInfoOrMetadataProxy);
         RuntimeTypeMap = new RuntimeTypeMap(this);
         RuntimeSymbolResolver = new RuntimeSymbolResolver(this);
@@ -294,13 +291,7 @@ internal class CodeGenerator
             PrintDebug("Member IL bodies emitted.");
 
             CreateTypes();
-            foreach (var constructorProxy in _metadataConstructorProxyTypes)
-                constructorProxy.CreateType();
-
-            if (_metadataFieldProxyType is { } metadataFieldProxyType && !metadataFieldProxyType.IsCreated())
-                metadataFieldProxyType.CreateType();
-            if (_metadataMethodProxyType is { } metadataMethodProxyType && !metadataMethodProxyType.IsCreated())
-                metadataMethodProxyType.CreateType();
+            _proxies.CreateTypes();
             PrintDebug("All types created.");
             ApplyCustomAttributes(_compilation.Module.GetAttributes(), attribute => ModuleBuilder.SetCustomAttribute(attribute));
 
@@ -453,194 +444,34 @@ internal class CodeGenerator
         Stream? provisionalPdbStream = null,
         Stream? pdbOutputStream = null)
     {
-        FinalPeEmission.Write(_compilation, _emitOptions, _metadataMethodProxies, _metadataFieldProxies,
+        FinalPeEmission.Write(_compilation, _emitOptions, _proxies.Methods, _proxies.Fields,
             HasNonVectorArrayAccessors, rawPeStream, output, provisionalPdbStream, pdbOutputStream);
     }
 
     internal bool IsMetadataConstructorProxy(ConstructorInfo constructor)
-        => constructor.DeclaringType is TypeBuilder builder && _metadataConstructorProxyTypes.Contains(builder);
+        => _proxies.IsConstructorProxy(constructor);
 
     internal ConstructorInfo GetConstructorInfoOrMetadataProxy(MethodSymbol constructor)
-    {
-        if (!UsesTargetMetadata || !TryGetMetadataMethod(constructor, out var metadataConstructor))
-            return RuntimeSymbolResolver.GetConstructorInfo(constructor);
-
-        // Allocate a token without asking Reflection.Emit to inspect modified generic
-        // types from MetadataLoadContext. The final PE receives the original signature.
-        var name = $"<RavenMetadataConstructorReference{++_metadataMethodProxyOrdinal}>";
-        var type = ModuleBuilder.DefineType(name, TypeAttributes.NotPublic | TypeAttributes.Class, typeof(object));
-        var parameters = metadataConstructor.Parameters.Select(parameter => parameter.RefKind == RefKind.None
-            ? GetMetadataProxySignatureType(parameter.Type)
-            : GetMetadataProxySignatureType(parameter.Type).MakeByRefType()).ToArray();
-        var proxy = type.DefineConstructor(MethodAttributes.Assembly, CallingConventions.Standard, parameters);
-        proxy.GetILGenerator().Emit(OpCodes.Ret);
-        _metadataConstructorProxyTypes.Add(type);
-        _metadataMethodProxies.Add(name, new(metadataConstructor, _bindings.Aliases));
-        return proxy;
-    }
+        => _proxies.ResolveConstructor(constructor);
 
     internal bool TryGetMetadataFieldProxy(FieldSymbol field, [NotNullWhen(true)] out FieldInfo? proxy)
-    {
-        proxy = null;
-        if ((!UsesTargetMetadata && field.Type is not ArrayTypeSymbol { Rank: 1, IsSZArray: false }) ||
-            field.ContainingType is null || !IsClosedMetadataType(field.ContainingType))
-            return false;
-        var original = field;
-        while (original is SubstitutedFieldSymbol substituted)
-            original = substituted.OriginalField;
-        if (original is not PEFieldSymbol)
-            return false;
-        _metadataFieldProxyType ??= ModuleBuilder.DefineType("<RavenMetadataFieldReferences>", TypeAttributes.NotPublic | TypeAttributes.Sealed);
-        var name = "Field" + _metadataFieldProxies.Count;
-        proxy = _metadataFieldProxyType.DefineField(name, GetMetadataProxySignatureType(field.Type),
-            FieldAttributes.Public | (field.IsStatic ? FieldAttributes.Static : 0));
-        _metadataFieldProxies.Add(name, field);
-        return true;
-    }
+        => (proxy = _proxies.GetFieldProxy(field)) is not null;
 
-    internal bool UsesTargetMetadata => _emitOptions?.TargetCoreLibraryIdentity is not null;
+    internal bool UsesTargetMetadata { get; }
 
     internal MethodInfo GetMethodInfoOrMetadataProxy(MethodSymbol methodSymbol)
     {
-        if ((_emitOptions?.TargetCoreLibraryIdentity is not null || methodSymbol.MethodKind == MethodKind.InitOnly) &&
-            TryGetMetadataMethod(methodSymbol, out var targetMetadataMethod))
-        {
-            // Preserve init-only return modifiers when emitting imported setters.
-            // MetadataLoadContext cannot construct methods with Reflection.Emit's source
-            // generic parameters. Allocate a temporary token and rewrite its MethodSpec
-            // using the caller's metadata context, preserving type and method parameters.
-            return CreateMetadataMethodProxy(targetMetadataMethod);
-        }
+        if ((UsesTargetMetadata || methodSymbol.MethodKind == MethodKind.InitOnly) &&
+            MetadataProxyEmission.FindMethod(methodSymbol) is { } target)
+            return _proxies.CreateMethod(target);
 
         try
         {
             return RuntimeSymbolResolver.GetMethodInfo(methodSymbol);
         }
-        catch (InvalidOperationException) when (TryGetMetadataMethod(methodSymbol, out var metadataMethod))
+        catch (InvalidOperationException) when (MetadataProxyEmission.FindMethod(methodSymbol) is { IsGenericMethod: false } imported)
         {
-            if (metadataMethod.IsGenericMethod)
-                throw;
-
-            return CreateMetadataMethodProxy(metadataMethod);
-        }
-    }
-
-    private static bool IsClosedMetadataType(TypeSymbol type, int depth = 0)
-    {
-        if (depth > 64 || type is TypeParameterSymbol)
-            return false;
-        if (type is ArrayTypeSymbol array)
-            return IsClosedMetadataType(array.ElementType, depth + 1);
-        if (type is NamedTypeSymbol named)
-            return named.TypeArguments.All(argument => IsClosedMetadataType(argument, depth + 1));
-        return type.TypeKind != TypeKind.Error;
-    }
-
-    private MethodInfo CreateMetadataMethodProxy(MethodSymbol metadataMethod)
-    {
-        _metadataMethodProxyType ??= ModuleBuilder.DefineType(
-            "<RavenMetadataMethodReferences>",
-            TypeAttributes.NotPublic | TypeAttributes.Class,
-            typeof(object));
-
-        var proxyName = $"Reference{++_metadataMethodProxyOrdinal}";
-        var returnType = GetMetadataProxySignatureType(metadataMethod.ReturnType);
-        var parameterTypes = metadataMethod.Parameters
-            .Select(parameter => parameter.RefKind == RefKind.None
-                ? GetMetadataProxySignatureType(parameter.Type)
-                : GetMetadataProxySignatureType(parameter.Type).MakeByRefType())
-            .ToArray();
-        var proxy = _metadataMethodProxyType.DefineMethod(
-            proxyName,
-            MethodAttributes.Assembly | MethodAttributes.HideBySig |
-                (metadataMethod.IsStatic ? MethodAttributes.Static : 0),
-            returnType,
-            parameterTypes);
-
-        var il = proxy.GetILGenerator();
-        if (returnType == typeof(void))
-        {
-            il.Emit(OpCodes.Ret);
-        }
-        else if (returnType.IsValueType)
-        {
-            var local = il.DeclareLocal(returnType);
-            il.Emit(OpCodes.Ldloca, local);
-            il.Emit(OpCodes.Initobj, returnType);
-            il.Emit(OpCodes.Ldloc, local);
-            il.Emit(OpCodes.Ret);
-        }
-        else
-        {
-            il.Emit(OpCodes.Ldnull);
-            il.Emit(OpCodes.Ret);
-        }
-
-        _metadataMethodProxies.Add(proxyName, new(metadataMethod, _bindings.Aliases));
-        return proxy;
-    }
-
-    private Type GetMetadataProxySignatureType(TypeSymbol typeSymbol)
-    {
-        if (typeSymbol is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } enumUnderlyingType })
-            return GetMetadataProxySignatureType(enumUnderlyingType);
-
-        var specialType = typeSymbol.SpecialType switch
-        {
-            SpecialType.System_Void or SpecialType.System_Unit => typeof(void),
-            SpecialType.System_Object => typeof(object),
-            SpecialType.System_String => typeof(string),
-            SpecialType.System_Boolean => typeof(bool),
-            SpecialType.System_Char => typeof(char),
-            SpecialType.System_SByte => typeof(sbyte),
-            SpecialType.System_Byte => typeof(byte),
-            SpecialType.System_Int16 => typeof(short),
-            SpecialType.System_UInt16 => typeof(ushort),
-            SpecialType.System_Int32 => typeof(int),
-            SpecialType.System_UInt32 => typeof(uint),
-            SpecialType.System_Int64 => typeof(long),
-            SpecialType.System_UInt64 => typeof(ulong),
-            SpecialType.System_Single => typeof(float),
-            SpecialType.System_Double => typeof(double),
-            SpecialType.System_Decimal => typeof(decimal),
-            SpecialType.System_IntPtr => typeof(IntPtr),
-            SpecialType.System_UIntPtr => typeof(UIntPtr),
-            _ => null
-        };
-        if (specialType is not null)
-            return specialType;
-
-        try
-        {
-            return TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(typeSymbol, this);
-        }
-        catch (InvalidOperationException)
-        {
-            // The proxy exists only long enough for Reflection.Emit to allocate an IL token.
-            // Its signature is replaced with the target metadata signature before the PE is written.
-            return typeSymbol.IsValueType ? typeof(int) : typeof(object);
-        }
-    }
-
-    private static bool TryGetMetadataMethod(MethodSymbol methodSymbol, out MethodSymbol metadataMethod)
-    {
-        while (true)
-        {
-            if (methodSymbol is PEMethodSymbol || methodSymbol.OriginalDefinition is PEMethodSymbol)
-            {
-                metadataMethod = methodSymbol;
-                return true;
-            }
-
-            if (methodSymbol.UnderlyingSymbol is MethodSymbol underlying &&
-                !ReferenceEquals(underlying, methodSymbol))
-            {
-                methodSymbol = underlying;
-                continue;
-            }
-
-            metadataMethod = null!;
-            return false;
+            return _proxies.CreateMethod(imported);
         }
     }
 

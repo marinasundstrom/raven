@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET metadata proxy emission (2026-12-27)
+
+MetadataProxyEmission now owns the temporary constructors, fields and
+methods used for imported CLI signatures. Both implementations fill one
+parameter array directly, reuse Type.EmptyTypes for empty signatures and
+walk generic arguments without a capturing predicate. CodeGenerator caches
+whether a target core was selected so member lookup no longer reconstructs
+an AssemblyName for each check.
+
+The shared runtime test combines two StringBuilder constructors, string.Empty,
+instance calls and the raw TryParse out parameter. It checks the result and
+the absence of temporary types in both emission modes. The previous compiler
+passed both cases with projections disabled to select the .NET signature.
+
+The .NET 11 C# host, hybrid and rebuilt hybrid matched all 234 focused
+and 7,648 parity cases by name and count. Both hybrids used IL-verified
+Raven implementations of MetadataProxyEmission, FinalPeEmission and
+AssemblyReferenceNormalizer together. The normalizer retained nine RAV0403
+null assertion warnings. CodeGenerator still coordinates method selection
+in C#. Native neoCLR execution was outside this slice.
+
 ## Port .NET final PE emission and target reference selection (2026-12-27)
 
 FinalPeEmission dispatches default normalization and explicit core retargeting
