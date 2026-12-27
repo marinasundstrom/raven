@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method-group emission and local function targets (2026-12-27)
+
+`MethodGroupEmission` resolves local functions with lifted type arguments,
+selects direct or virtual dispatch and emits static delegate adapters.
+Direct calls reuse the closure lookup. Lambdas and local functions share
+the same activation and fallback capture logic.
+
+Three runtime cases exposed two defects. Expression bodies lost the declared
+delegate target, and adapters passed a by-reference parameter by value when
+boxing another argument. Both binders now use the declared delegate for an
+arrow body. Both .NET emitters preserve by-reference storage. The tests check
+the runtime signature, boxed result and caller-visible update for an arrow
+body, an explicit return and a typed local.
+
+The .NET 11 C# host, hybrid and hybrid recompilation matched 250 distinct
+focused tests (including 36 event cases) and 7,648 parity cases by name.
+Both Raven images passed IL verification. Forwarding checks confirmed the
+Raven method-body binder, method-group emitter and shared closure helper.
+Native neoCLR execution was outside this slice.
+
 ## Port .NET lambda emission and delegate constructor resolution (2026-12-27)
 
 `LambdaEmission` registers lambda bodies, reuses activation closures and

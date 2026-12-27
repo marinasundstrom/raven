@@ -1,0 +1,216 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MethodGroupEmission {
+    private static var s_bridgeOrdinal: int
+
+    internal static func EmitCreation(host: ExpressionGenerator, creation: BoundDelegateCreationExpression) {
+        let method = creation.Method ?? throw InvalidOperationException("Delegate creation requires a resolved target method.")
+        let type: NamedTypeSymbol = creation.DelegateType else {
+            throw InvalidOperationException("Delegate creation requires a delegate type.")
+        }
+        Emit(host, creation.Receiver, method, type)
+    }
+
+    internal static func EmitGroup(host: ExpressionGenerator, group: BoundMethodGroupExpression) {
+        if group.SelectedMethod is not MethodSymbol method || group.DelegateType is not NamedTypeSymbol { TypeKind: TypeKind.Delegate } type {
+            host.EmitDefaultValue(group.MethodGroupType)
+            return
+        }
+
+        Emit(host, group.Receiver, method, type)
+    }
+
+    private static func Emit(host: ExpressionGenerator, receiver: BoundExpression?, method: MethodSymbol, type: NamedTypeSymbol) {
+        let codeGen = host.MethodGenerator.TypeGenerator.CodeGen
+        if let synthesized: SynthesizedDelegateTypeSymbol = type {
+            codeGen.GetTypeBuilder(synthesized)
+        }
+
+        let constructor = codeGen.DelegateConstructors.Resolve(host, type, host.ResolveClrType(type))
+        let closure = GetClosure(host, method)
+        var target = GetCallableMethod(host, method, closure)
+        let il = host.ILGenerator
+        if method.IsStatic {
+            let frame = closure?.GetRuntimeType(codeGen)
+            if receiver is null && type.GetDelegateInvokeMethod() is MethodSymbol invoke && RequiresBridge(host, method, invoke) &&
+                host.MethodGenerator.TypeGenerator.TypeBuilder is TypeBuilder owner {
+                target = EmitBridge(host, owner, target, method, invoke, frame)
+            }
+
+            if let captured: TypeGenerator.LambdaClosure = closure {
+                LambdaEmission.EmitClosure(host, captured, frame!)
+            } else {
+                il.Emit(OpCodes.Ldnull)
+            }
+            il.Emit(OpCodes.Ldftn, target)
+        } else {
+            let instance: BoundExpression = receiver else {
+                throw InvalidOperationException("Instance delegate creation requires a receiver.")
+            }
+            host.EmitExpression(instance)
+            if instance.Type is TypeSymbol receiverType && (receiverType is TypeParameterSymbol || receiverType.IsValueType) {
+                il.Emit(OpCodes.Box, host.ResolveClrType(receiverType))
+            }
+
+            if !BoundReceiverFacts.IsBaseReceiver(instance) && method.ContainingType is NamedTypeSymbol { IsValueType: false } containing &&
+                (method.IsVirtual || method.IsAbstract || method.IsOverride || containing.TypeKind == TypeKind.Interface) {
+                il.Emit(OpCodes.Dup)
+                il.Emit(OpCodes.Ldvirtftn, target)
+            } else {
+                il.Emit(OpCodes.Ldftn, target)
+            }
+        }
+        il.Emit(OpCodes.Newobj, constructor)
+    }
+
+    internal static func GetClosure(host: Generator, method: MethodSymbol) -> TypeGenerator.LambdaClosure? {
+        if !method.IsStatic {
+            return null
+        }
+
+        let definition = method.OriginalDefinition as SourceMethodSymbol ?? method.UnderlyingSymbol as SourceMethodSymbol
+        if definition is SourceMethodSymbol { HasCaptures: true } source && host.MethodGenerator.TypeGenerator.TryGetMethodClosure(source, out let closure) {
+            return closure
+        }
+        return null
+    }
+
+    internal static func GetCallableMethod(host: Generator, method: MethodSymbol, closure: TypeGenerator.LambdaClosure?) -> MethodInfo {
+        let owner = host.MethodGenerator.TypeGenerator
+        if method.OriginalDefinition is not SourceMethodSymbol definition ||
+            definition.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not FunctionStatementSyntax ||
+            owner.GetMethodGenerator(definition) is not MethodGenerator { MethodBase: MethodInfo info } generator {
+            return host.GetMethodInfo(method)
+        }
+
+        var emitted = info
+        if closure is TypeGenerator.LambdaClosure captured && emitted.DeclaringType == captured.TypeBuilder {
+            let frame = captured.GetRuntimeType(owner.CodeGen)
+            if frame != captured.TypeBuilder {
+                emitted = TypeBuilder.GetMethod(frame, emitted)
+            }
+        }
+        if !emitted.IsGenericMethodDefinition {
+            return emitted
+        }
+
+        // Lifted parameters precede the local function's own type arguments.
+        let lifted = generator.LiftedLexicalParameters
+        let declared = method.TypeArguments
+        let arguments = Type[](lifted.Length + declared.Length)
+        for i in 0..lifted.Length {
+            arguments[i] = host.ResolveClrType(lifted[i])
+        }
+        for i in 0..declared.Length {
+            arguments[lifted.Length + i] = host.ResolveClrType(declared[i])
+        }
+        return emitted.MakeGenericMethod(arguments)
+    }
+
+    private static func RequiresBridge(host: Generator, method: MethodSymbol, invoke: MethodSymbol) -> bool {
+        if method.Parameters.Length != invoke.Parameters.Length {
+            return false
+        }
+
+        for i in 0..method.Parameters.Length {
+            let source = invoke.Parameters[i]
+            let target = method.Parameters[i]
+            if source.RefKind != target.RefKind {
+                return false
+            }
+            if RefKindFacts.IsByRef(source.RefKind) || SymbolEqualityComparer.Default.Equals(source.Type, target.Type) {
+                continue
+            }
+            return CanBridge(host, source.Type, target.Type)
+        }
+
+        if SymbolEqualityComparer.Default.Equals(method.ReturnType, invoke.ReturnType) {
+            return false
+        }
+        if invoke.ReturnType.SpecialType == SpecialType.System_Void {
+            return method.ReturnType.SpecialType == SpecialType.System_Unit
+        }
+        return CanBridge(host, method.ReturnType, invoke.ReturnType)
+    }
+
+    private static func CanBridge(host: Generator, source: TypeSymbol, target: TypeSymbol) -> bool {
+        let conversion = host.Compilation.ClassifyConversion(source, target)
+        return conversion.Exists && conversion.IsImplicit && !conversion.IsNumeric && !conversion.IsUserDefined
+    }
+
+    private static func EmitBridge(host: Generator, owner: TypeBuilder, target: MethodInfo, method: MethodSymbol,
+        invoke: MethodSymbol, frame: Type?) -> MethodInfo {
+        let offset = if frame is null then 0 else 1
+        let parameters = invoke.Parameters
+        let types = Type[](parameters.Length + offset)
+        if let frameType: Type = frame {
+            types[0] = frameType
+        }
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let type = host.ResolveClrType(parameter.Type)
+            types[i + offset] = if RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef then type.MakeByRefType() else type
+        }
+
+        let result = if invoke.ReturnType.SpecialType == SpecialType.System_Unit {
+            host.Compilation.GetSpecialType(SpecialType.System_Void)
+        } else {
+            invoke.ReturnType
+        }
+        let name = "<>__methodGroupBridge${Interlocked.Increment(ref s_bridgeOrdinal)}"
+        let attributes = MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig
+        let bridge = owner.DefineMethod(name, attributes, CallingConventions.Standard, host.ResolveClrType(result), types)
+        if let attribute: CustomAttributeBuilder = host.MethodGenerator.TypeGenerator.CodeGen.CreateCompilerGeneratedAttributeBuilder() {
+            bridge.SetCustomAttribute(attribute)
+        }
+
+        let il = bridge.GetILGenerator()
+        if frame is not null {
+            il.Emit(OpCodes.Ldarg_0)
+        }
+        for i in 0..parameters.Length {
+            il.Emit(OpCodes.Ldarg, i + offset)
+            if !RefKindFacts.IsByRef(parameters[i].RefKind) {
+                ConvertValue(host, il, parameters[i].Type, method.Parameters[i].Type)
+            }
+        }
+        il.Emit(OpCodes.Call, target)
+        if invoke.ReturnType.SpecialType == SpecialType.System_Void {
+            if method.ReturnType.SpecialType == SpecialType.System_Unit && target.ReturnType.FullName != "System.Void" {
+                il.Emit(OpCodes.Pop)
+            }
+        } else {
+            ConvertValue(host, il, method.ReturnType, invoke.ReturnType)
+        }
+        il.Emit(OpCodes.Ret)
+        return bridge
+    }
+
+    private static func ConvertValue(host: Generator, il: ILGenerator, source: TypeSymbol, target: TypeSymbol) {
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(source, target)
+        if !conversion.Exists || !conversion.IsImplicit {
+            throw InvalidOperationException("Cannot bridge delegate conversion from '${source}' to '${target}'.")
+        }
+
+        let box = conversion.IsBoxing || (source.IsValueType && !target.IsValueType)
+        if box {
+            il.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+        if box || conversion.IsReference {
+            il.Emit(OpCodes.Castclass, host.ResolveClrType(target))
+        }
+    }
+}

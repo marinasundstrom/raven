@@ -104,7 +104,11 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
             var targetType = GetTrailingExpressionTargetType(GetAsyncResultType());
             var convertedExpression = expression;
 
-            if (convertedExpression.Type is { } sourceType &&
+            if (expression is BoundMethodGroupExpression group && targetType is NamedTypeSymbol { TypeKind: TypeKind.Delegate } target)
+            {
+                convertedExpression = BindLocalMethodGroup(group, target, clause.Expression);
+            }
+            else if (convertedExpression.Type is { } sourceType &&
                 !targetType.ContainsErrorType() &&
                 !sourceType.ContainsErrorType())
             {

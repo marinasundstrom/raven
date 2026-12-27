@@ -49,6 +49,13 @@ internal static class LambdaEmission {
         let projected = frame != closure.TypeBuilder
         let target = if projected && info.DeclaringType == closure.TypeBuilder then TypeBuilder.GetMethod(frame, info) else info
 
+        EmitClosure(host, closure, frame, expression)
+        host.ILGenerator.Emit(OpCodes.Ldftn, target)
+        host.ILGenerator.Emit(OpCodes.Newobj, constructor)
+    }
+
+    internal static func EmitClosure(host: Generator, closure: TypeGenerator.LambdaClosure, frame: Type, expression: BoundFunctionExpression? = null) {
+        let projected = frame != closure.TypeBuilder
         let il = host.ILGenerator
         if !host.MethodBodyGenerator.TryEmitLoadClosure(closure) {
             let local = il.DeclareLocal(frame)
@@ -56,7 +63,7 @@ internal static class LambdaEmission {
             il.Emit(OpCodes.Newobj, initializer)
             il.Emit(OpCodes.Stloc, local)
             for captured in closure.CapturedSymbols {
-                if IsParameter(captured, expression) {
+                if expression is BoundFunctionExpression lambda && IsParameter(captured, lambda) {
                     continue
                 }
 
@@ -68,8 +75,6 @@ internal static class LambdaEmission {
             }
             il.Emit(OpCodes.Ldloc, local)
         }
-        il.Emit(OpCodes.Ldftn, target)
-        il.Emit(OpCodes.Newobj, constructor)
     }
 
     private static func FindClosure(owner: TypeGenerator, symbol: LambdaSymbol) -> TypeGenerator.LambdaClosure {

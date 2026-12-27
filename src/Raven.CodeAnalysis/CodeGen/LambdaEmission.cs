@@ -53,6 +53,14 @@ internal static class LambdaEmission
         if (projected && info.DeclaringType == closure.TypeBuilder)
             info = TypeBuilder.GetMethod(frame, info);
 
+        EmitClosure(host, closure, frame, expression);
+        host.ILGenerator.Emit(OpCodes.Ldftn, info);
+        host.ILGenerator.Emit(OpCodes.Newobj, constructor);
+    }
+
+    internal static void EmitClosure(Generator host, TypeGenerator.LambdaClosure closure, Type frame, BoundFunctionExpression? expression = null)
+    {
+        var projected = frame != closure.TypeBuilder;
         var il = host.ILGenerator;
         if (!host.MethodBodyGenerator.TryEmitLoadClosure(closure))
         {
@@ -61,7 +69,7 @@ internal static class LambdaEmission
             il.Emit(OpCodes.Stloc, local);
             foreach (var captured in closure.CapturedSymbols)
             {
-                if (IsParameter(captured, expression))
+                if (expression is not null && IsParameter(captured, expression))
                     continue;
 
                 il.Emit(OpCodes.Ldloc, local);
@@ -71,8 +79,6 @@ internal static class LambdaEmission
             }
             il.Emit(OpCodes.Ldloc, local);
         }
-        il.Emit(OpCodes.Ldftn, info);
-        il.Emit(OpCodes.Newobj, constructor);
     }
 
     private static bool IsParameter(Symbol captured, BoundFunctionExpression expression)

@@ -80,7 +80,9 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
         } else {
             let target = GetTrailingExpressionTargetType(GetAsyncResultType())
             var converted = expression
-            if expression.Type is TypeSymbol source && !target.ContainsErrorType() && !source.ContainsErrorType() {
+            if expression is BoundMethodGroupExpression group && target is NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType {
+                converted = BindLocalMethodGroup(group, delegateType, clause.Expression)
+            } else if expression.Type is TypeSymbol source && !target.ContainsErrorType() && !source.ContainsErrorType() {
                 if !IsAssignable(target, expression, out let conversion) {
                     ReportCannotConvertFromTypeToType(
                         source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),

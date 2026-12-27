@@ -10,6 +10,37 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public sealed class DelegateDeclarationCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("=> Update")]
+    [InlineData("{ return Update }")]
+    [InlineData("{ let callback: Transform = Update; return callback }")]
+    public void DotNet_MethodGroupAdapterPreservesByRefStorage(string body)
+    {
+        var compilation = CreateCompilation(SyntaxTree.ParseText($$"""
+            public delegate Transform(value: int, ref count: int) -> object
+
+            class Program {
+                static func Update(value: object, ref count: int) -> int {
+                    count += (int)value
+                    return count
+                }
+
+                static func Create() -> Transform {{body}}
+            }
+            """));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        var create = loaded.Assembly.GetType("Program")!.GetMethod("Create")!;
+        var transform = Assert.IsAssignableFrom<Delegate>(create.Invoke(null, null));
+        Assert.Equal(typeof(int).MakeByRefType(), transform.Method.GetParameters()[1].ParameterType);
+        object[] arguments = [2, 40];
+        Assert.Equal(42, transform.DynamicInvoke(arguments));
+        Assert.Equal(42, arguments[1]);
+    }
+
     [Fact]
     public void MethodGroupsResolveInterfaceAndAbstractTargetsButKeepBaseCallsDirect()
     {

@@ -470,6 +470,14 @@ Each target still determines the available types and conversions.
 
 ## .NET delegate constructors and lambda closures
 
+An expression-bodied method returning a method group binds it to the declared
+delegate, just like an explicit return or a typed local. When a static method
+needs a .NET adapter for a value conversion, the adapter preserves the delegate's
+by-reference parameter types and passes those arguments through unchanged.
+For example, boxing another argument must still let the target update the
+caller's `ref int`. A captured local function takes its closure before the
+delegate arguments.
+
 Lambda and method-group emission share a constructor resolver for one
 code generation run. A CLI delegate has a single constructor taking the
 target object and a native integer. The resolver uses runtime type identity
