@@ -8636,6 +8636,22 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET final PE emission
+
+`FinalPeEmission` uses one `CompilationReferenceAssemblyResolver` per write.
+Each explicit PE reference supplies two lookups from one identity read.
+Cecil resolves definitions by full assembly identity, so multiple versions
+can coexist. Metadata normalization selects the first identity by simple
+name, ignoring case. Implementation assemblies from the matching shared
+framework supplement missing names after all explicit references have
+been indexed. They do not enter the explicit definition lookup.
+
+An explicit target core identity selects retargeting. The default path
+resolves forwarded type scopes through the compilation. Both paths pass
+the configured unit representation, metadata proxies, array accessor
+policy and optional PDB streams to `AssemblyReferenceNormalizer`. These
+choices apply to .NET PE output and do not define native neoCLR metadata.
+
 ## .NET managed resource emission
 
 The emitter opens each resource once per emission and disposes the stream

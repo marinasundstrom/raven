@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET final PE emission and target reference selection (2026-12-27)
+
+FinalPeEmission dispatches default normalization and explicit core retargeting
+in both sources. CompilationReferenceAssemblyResolver now indexes full names
+for definition loading and simple names for normalization from the same
+identity read. It checks each distinct reference directory once for a matching
+shared framework. The shared test covers renamed files, competing versions
+and an invalid DLL alongside managed implementation assemblies. The project
+driver test runs the compiler and dependencies from each test output.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched 216 focused
+and 7,648 parity cases by name and count. Both hybrids forwarded the
+resolver and final writer to IL-verified Raven code. The underlying
+AssemblyReferenceNormalizer ran in C# in this harness. Native neoCLR,
+browser and WASI execution were outside this validation. The reduction
+in identity reads was not benchmarked.
+
 ## Preserve constructed owners for imported .NET generic methods (2026-12-27)
 
 The default emitter rejected the bound overload for

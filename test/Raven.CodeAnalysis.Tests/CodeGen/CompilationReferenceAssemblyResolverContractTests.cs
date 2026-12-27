@@ -29,6 +29,29 @@ public sealed class CompilationReferenceAssemblyResolverContractTests
     }
 
     [Fact]
+    public void SharedFrameworkOnlySupplementsExplicitTargetIdentities()
+    {
+        WithDirectory(directory =>
+        {
+            var pack = Directory.CreateDirectory(Path.Combine(directory, "packs", "Example.Ref", "1.2.3", "ref", "net11.0"));
+            var shared = Directory.CreateDirectory(Path.Combine(directory, "shared", "Example", "1.2.3"));
+            var version = new Version(1, 0, 0, 0);
+            var runtime = new Version(2, 0, 0, 0);
+            var facade = WriteReference(AssemblyImage("Facade", version, "Api"), Path.Combine(pack.FullName, "Facade.dll"));
+            var explicitReference = WriteReference(AssemblyImage("Selected", version, "Api"), Path.Combine(directory, "renamed.bin"));
+            WriteReference(AssemblyImage("Selected", runtime, "Implementation"), Path.Combine(shared.FullName, "Selected.dll"));
+            WriteReference(AssemblyImage("Private", runtime, "Implementation"), Path.Combine(shared.FullName, "Internal.dll"));
+            File.WriteAllText(Path.Combine(shared.FullName, "Native.dll"), "not a managed assembly");
+
+            using var resolver = new CompilationReferenceAssemblyResolver([facade, explicitReference]);
+            Assert.Equal(3, resolver.TargetReferences.Count);
+            Assert.Equal(version, resolver.TargetReferences["Facade"].Version);
+            Assert.Equal(version, resolver.TargetReferences["Selected"].Version);
+            Assert.Equal(runtime, resolver.TargetReferences["Private"].Version);
+        });
+    }
+
+    [Fact]
     public void DuplicateIdentitiesKeepFirstSuppliedReference()
     {
         WithDirectory(directory =>
@@ -50,6 +73,7 @@ public sealed class CompilationReferenceAssemblyResolverContractTests
             var first = WriteReference(AssemblyImage("Versioned", new Version(1, 0, 0, 0), "First"), Path.Combine(directory, "v1.bin"));
             var second = WriteReference(AssemblyImage("Versioned", new Version(2, 0, 0, 0), "Second"), Path.Combine(directory, "v2.bin"));
             using var resolver = new CompilationReferenceAssemblyResolver([first, second]);
+            Assert.Equal(new Version(1, 0, 0, 0), resolver.TargetReferences["versioned"].Version);
             using var other = new CompilationReferenceAssemblyResolver([first]);
             var v1 = resolver.Resolve(new AssemblyNameReference("Versioned", new Version(1, 0, 0, 0)));
             var v2 = resolver.Resolve(new AssemblyNameReference("Versioned", new Version(2, 0, 0, 0)));

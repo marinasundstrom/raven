@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public class TargetCoreSelectionTests
 {
     private static Compilation Create(CompilationOptions options)
@@ -59,12 +60,8 @@ public class TargetCoreSelectionTests
     [Fact]
     public async Task CompilerDriverKeepsProjectTargetReferencesIsolated()
     {
-        var repository = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "Raven.sln")))
-            repository = repository.Parent;
-        Assert.NotNull(repository);
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var compiler = Path.Combine(repository!.FullName, "src/Raven.Compiler/bin", configuration, "net11.0/rvnc.dll");
+        var compiler = Path.Combine(AppContext.BaseDirectory, "rvnc.dll");
+        var dependencies = Path.ChangeExtension(typeof(TargetCoreSelectionTests).Assembly.Location, ".deps.json");
         Assert.True(File.Exists(compiler), "Build the repository compiler before running driver tests.");
         var directory = Path.Combine(Path.GetTempPath(), "raven-target-driver", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -99,7 +96,7 @@ public class TargetCoreSelectionTests
                     UseShellExecute = false,
                     WorkingDirectory = directory
                 };
-                foreach (var argument in new[] { compiler, project, "--framework", "net11.0", "--no-project-restore", "-o", outputDirectory })
+                foreach (var argument in new[] { "exec", "--depsfile", dependencies, compiler, project, "--framework", "net11.0", "--no-project-restore", "-o", outputDirectory })
                     info.ArgumentList.Add(argument);
                 using var process = System.Diagnostics.Process.Start(info)!;
                 var stdout = process.StandardOutput.ReadToEndAsync();
