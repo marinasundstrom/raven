@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET local scopes and loop targets (2026-12-27)
+
+Both implementations allocate local maps on demand and skip the disposal
+iterator for scopes without owned locals. Stacked labels share one pair of
+loop destinations. Exception regions track their exit label directly.
+Two shared runtime cases check that labeled break and continue run finally
+before control reaches the outer loop.
+
+The C# and hybrid .NET 11 hosts matched all 250 focused cases against the
+baseline and each other, and passed the same 7,642 parity cases. The
+two-pass hybrid used the IL-verified Raven Scope and method body host.
+The separate CLI debug-symbol test passed on C#. Native neoCLR was not run.
+
 ## Preserve explicit .NET generic constructor arguments (2026-12-27)
 
 The scope baseline exposed an existing BadImageFormatException for

@@ -11,6 +11,37 @@ public sealed class LoopStatementCodeGenTests
 {
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("break", 1)]
+    [InlineData("continue", 123)]
+    public void LabeledTransferRunsFinallyBeforeReachingOuterLoop(string transfer, int expected)
+    {
+        var code = $$"""
+            class Runner {
+                static func Run() -> int {
+                    var log = 0
+            outer:  for i in 1..4 {
+                        for j in 0..2 {
+                            try {
+                                if j == 0 {
+                                    {{transfer}} outer
+                                }
+                            } finally {
+                                log = log * 10 + i
+                            }
+                        }
+                    }
+                    return log
+                }
+            }
+            """;
+
+        using var loaded = EmitAssembly(code);
+        var run = loaded.Assembly.GetType("Runner", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(expected, run.Invoke(null, null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("continue", 8)]
     [InlineData("break", 1)]
     public void DotNet_RangeMatchTransfer_SkipsAssignmentAndRemainder(string transfer, int expected)

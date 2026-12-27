@@ -146,11 +146,7 @@ internal class StatementGenerator : Generator
                 continue;
 
             sourceScope ??= scope;
-            ILLabel label;
-            var found = isContinue
-                ? targetLabel is null ? scope.TryGetContinueLabel(out label) : scope.TryGetContinueLabel(targetLabel, out label)
-                : targetLabel is null ? scope.TryGetBreakLabel(out label) : scope.TryGetBreakLabel(targetLabel, out label);
-            if (!found)
+            if (scope.GetLoopTarget(targetLabel, isContinue) is not { } label)
                 continue;
 
             EmitScopeDisposals(sourceScope, scope);
@@ -201,7 +197,7 @@ internal class StatementGenerator : Generator
 
         var isVoidLikeReturn = returnType.SpecialType == SpecialType.System_Void ||
             (returnType.SpecialType == SpecialType.System_Unit && !MethodBodyGenerator.RequiresUnitReturnValue);
-        var hasExceptionExit = TryGetExceptionExitLabel(out _);
+        var hasExceptionExit = IsInsideExceptionHandler;
         var forceDiscriminatedUnionReturnConversion = false;
         TypeSymbol? forcedConversionSourceType = null;
 
@@ -327,7 +323,7 @@ internal class StatementGenerator : Generator
             ILGenerator.Emit(OpCodes.Call, GetMethodInfo(setResultMethod));
         }
 
-        if (TryGetExceptionExitLabel(out _))
+        if (IsInsideExceptionHandler)
             ILGenerator.Emit(OpCodes.Leave, MethodBodyGenerator.GetOrCreateReturnLabel());
         else
             ILGenerator.Emit(OpCodes.Ret);
@@ -498,9 +494,7 @@ internal class StatementGenerator : Generator
         var endLabel = ILGenerator.DefineLabel();
 
         var scope = new Scope(this);
-        scope.SetLoopTargets(endLabel, continueLabel);
-        foreach (var label in _activeLoopLabels)
-            scope.SetLoopTargets(label, endLabel, continueLabel);
+        scope.SetLoopTargets(endLabel, continueLabel, _activeLoopLabels);
 
         var iteration = forStatement.Iteration;
 
@@ -968,12 +962,9 @@ internal class StatementGenerator : Generator
         {
             ILGenerator.BeginExceptionBlock();
             loopScope = new Scope(scope);
-            loopScope.SetExceptionExitLabel(MethodBodyGenerator.GetOrCreateReturnLabel());
-            loopScope.MarkAsInsideExceptionHandler();
+            loopScope.EnterExceptionRegion(MethodBodyGenerator.GetOrCreateReturnLabel());
             exhaustedLabel = ILGenerator.DefineLabel();
-            loopScope.SetLoopTargets(exhaustedLabel, continueLabel);
-            foreach (var label in _activeLoopLabels)
-                loopScope.SetLoopTargets(label, exhaustedLabel, continueLabel);
+            loopScope.SetLoopTargets(exhaustedLabel, continueLabel, _activeLoopLabels);
         }
 
         ILGenerator.MarkLabel(beginLabel);
@@ -1087,8 +1078,7 @@ internal class StatementGenerator : Generator
         }
 
         var tryScope = new Scope(this);
-        tryScope.SetExceptionExitLabel(exitLabel);
-        tryScope.MarkAsInsideExceptionHandler();
+        tryScope.EnterExceptionRegion(exitLabel);
         new StatementGenerator(tryScope, tryStatement.TryBlock).Emit();
 
         foreach (var catchClause in tryStatement.CatchClauses)
@@ -1102,8 +1092,7 @@ internal class StatementGenerator : Generator
                 : exceptionBaseType;
 
             var catchScope = new Scope(this);
-            catchScope.SetExceptionExitLabel(exitLabel);
-            catchScope.MarkAsInsideExceptionHandler();
+            catchScope.EnterExceptionRegion(exitLabel);
             IILocal? catchLocalBuilder = null;
 
             if (catchClause.Local is { } localSymbol)
@@ -1172,8 +1161,7 @@ internal class StatementGenerator : Generator
         {
             ILGenerator.BeginFinallyBlock();
             var finallyScope = new Scope(this);
-            finallyScope.SetExceptionExitLabel(exitLabel);
-            finallyScope.MarkAsInsideExceptionHandler();
+            finallyScope.EnterExceptionRegion(exitLabel);
             new StatementGenerator(finallyScope, finallyBlock).Emit();
         }
 
@@ -1197,8 +1185,7 @@ internal class StatementGenerator : Generator
         ILGenerator.Emit(OpCodes.Brfalse, guardFalseLabel);
 
         var filterScope = new Scope(this);
-        filterScope.SetExceptionExitLabel(MethodBodyGenerator.GetOrCreateReturnLabel());
-        filterScope.MarkAsInsideExceptionHandler();
+        filterScope.EnterExceptionRegion(MethodBodyGenerator.GetOrCreateReturnLabel());
 
         var rawExceptionSymbol = CreateSynthesizedFilterLocal("<>filterEx", exceptionBaseType);
         filterScope.AddLocal(rawExceptionSymbol, rawExceptionLocal);

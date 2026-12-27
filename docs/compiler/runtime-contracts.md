@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `Scope` allocates its local map on first use and checks its parent
+for missing symbols. Resources are disposed in reverse declaration order,
+starting at the innermost scope. All labels attached to a loop share its
+break and continue destinations. An unlabeled branch uses the nearest
+loop, while a named branch searches outward for its label. Each protected
+scope records its exit label. Branches compare the enclosing regions by
+scope identity because separate regions can share a method exit label.
+
 On .NET, each `MethodBodyGenerator` owns one root generator, scope and
 IL builder. Lambda lowering finishes before this state is created. Label
 and scope maps use symbol identity and are allocated on first use. Returns

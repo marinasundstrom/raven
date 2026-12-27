@@ -51,16 +51,9 @@ internal abstract class Generator
         return Parent?.EnumerateLocalsToDispose() ?? Enumerable.Empty<LocalSymbol>();
     }
 
-    public virtual bool IsInsideExceptionHandler => Parent?.IsInsideExceptionHandler ?? false;
+    public bool IsInsideExceptionHandler => ExceptionExitLabel is not null;
 
-    public virtual bool TryGetExceptionExitLabel(out ILLabel label)
-    {
-        if (Parent is not null)
-            return Parent.TryGetExceptionExitLabel(out label);
-
-        label = default;
-        return false;
-    }
+    public virtual ILLabel? ExceptionExitLabel => Parent?.ExceptionExitLabel;
 
     public void EmitDispose(ImmutableArray<LocalSymbol> locals)
     {

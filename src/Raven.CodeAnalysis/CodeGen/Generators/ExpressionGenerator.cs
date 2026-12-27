@@ -1877,14 +1877,14 @@ internal partial class ExpressionGenerator : Generator
             // in a try/catch), we must use `leave` to branch to the epilogue label. Using `br` here produces
             // invalid IL and can trigger InvalidProgramException.
             var returnLabel = MethodBodyGenerator.GetOrCreateReturnLabel();
-            if (TryGetExceptionExitLabel(out _))
+            if (IsInsideExceptionHandler)
                 ILGenerator.Emit(OpCodes.Leave, returnLabel);
             else
                 ILGenerator.Emit(OpCodes.Br, returnLabel);
             return;
         }
 
-        if (TryGetExceptionExitLabel(out var exitLabel))
+        if (ExceptionExitLabel is { } exitLabel)
         {
             // The epilogue must read this value even when this is the first return
             // emitted inside a protected region. A temporary spill is not a return slot.
@@ -8839,8 +8839,7 @@ internal partial class ExpressionGenerator : Generator
         var exitLabel = MethodBodyGenerator.GetOrCreateReturnLabel();
 
         var tryScope = new Scope(this);
-        tryScope.SetExceptionExitLabel(exitLabel);
-        tryScope.MarkAsInsideExceptionHandler();
+        tryScope.EnterExceptionRegion(exitLabel);
 
         if (tryExpression.Expression is BoundBlockExpression blockExpression)
         {

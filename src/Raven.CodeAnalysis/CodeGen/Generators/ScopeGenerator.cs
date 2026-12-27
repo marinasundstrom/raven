@@ -1,128 +1,61 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 
-using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-class Scope : Generator
+internal sealed class Scope(Generator parent, ImmutableArray<LocalSymbol> localsToDispose = default) : Generator(parent)
 {
-    private readonly IDictionary<LocalSymbol, IILocal> _localBuilders = new Dictionary<LocalSymbol, IILocal>(SymbolEqualityComparer.Default);
-    private readonly ImmutableArray<LocalSymbol> _localsToDispose;
-    private bool _hasBreakLabel;
-    private ILLabel _breakLabel;
-    private bool _hasContinueLabel;
-    private ILLabel _continueLabel;
-    private readonly Dictionary<LabelSymbol, (ILLabel BreakLabel, ILLabel ContinueLabel)> _labeledLoopTargets = new(SymbolEqualityComparer.Default);
-    private bool _hasExceptionExitLabel;
-    private ILLabel _exceptionExitLabel;
-    private bool _isInsideExceptionHandler;
+    private Dictionary<LocalSymbol, IILocal>? _locals;
+    private ImmutableArray<LabelSymbol> _loopLabels;
+    private ILLabel? _breakLabel;
+    private ILLabel? _continueLabel;
+    private ILLabel? _exceptionExit;
 
-    public Scope(Generator parent) : this(parent, ImmutableArray<LocalSymbol>.Empty)
-    {
-    }
-
-    public Scope(Generator parent, ImmutableArray<LocalSymbol> localsToDispose) : base(parent)
-    {
-        _localsToDispose = localsToDispose.IsDefault ? ImmutableArray<LocalSymbol>.Empty : localsToDispose;
-    }
+    public ImmutableArray<LocalSymbol> LocalsToDispose { get; } =
+        localsToDispose.IsDefault ? ImmutableArray<LocalSymbol>.Empty : localsToDispose;
 
     public override void AddLocal(LocalSymbol localSymbol, IILocal builder)
     {
-        if (!_localBuilders.ContainsKey(localSymbol))
-            _localBuilders.Add(localSymbol, builder);
+        _locals ??= new(SymbolEqualityComparer.Default);
+        _locals.TryAdd(localSymbol, builder);
     }
 
     public override IILocal? GetLocal(LocalSymbol localSymbol)
-    {
-        if (_localBuilders.TryGetValue(localSymbol, out var localBuilder))
-            return localBuilder;
-
-        return Parent?.GetLocal(localSymbol);
-    }
+        => _locals is not null && _locals.TryGetValue(localSymbol, out var local) ? local : base.GetLocal(localSymbol);
 
     public override IEnumerable<LocalSymbol> EnumerateLocalsToDispose()
-    {
-        for (int i = _localsToDispose.Length - 1; i >= 0; i--)
-            yield return _localsToDispose[i];
+        => LocalsToDispose.IsEmpty ? base.EnumerateLocalsToDispose() : EnumerateOwnedAndParentLocals();
 
-        if (Parent is not null)
-        {
-            foreach (var local in Parent.EnumerateLocalsToDispose())
-                yield return local;
-        }
+    private IEnumerable<LocalSymbol> EnumerateOwnedAndParentLocals()
+    {
+        for (var i = LocalsToDispose.Length - 1; i >= 0; i--)
+            yield return LocalsToDispose[i];
+
+        foreach (var local in base.EnumerateLocalsToDispose())
+            yield return local;
     }
 
-    public ImmutableArray<LocalSymbol> LocalsToDispose => _localsToDispose;
-
-    public bool IsLoopScope => _hasBreakLabel || _hasContinueLabel;
-
-    public void SetLoopTargets(ILLabel breakLabel, ILLabel continueLabel)
+    // Stacked labels all name the same loop and share its two destinations.
+    public void SetLoopTargets(ILLabel breakLabel, ILLabel continueLabel, ImmutableArray<LabelSymbol> labels)
     {
         _breakLabel = breakLabel;
         _continueLabel = continueLabel;
-        _hasBreakLabel = true;
-        _hasContinueLabel = true;
+        _loopLabels = labels;
     }
 
-    public void SetLoopTargets(LabelSymbol label, ILLabel breakLabel, ILLabel continueLabel)
+    public ILLabel? GetLoopTarget(LabelSymbol? target, bool isContinue)
     {
-        _labeledLoopTargets[label] = (breakLabel, continueLabel);
+        if (target is not null && (_loopLabels.IsDefaultOrEmpty || !_loopLabels.Contains(target, SymbolEqualityComparer.Default)))
+            return null;
+
+        return isContinue ? _continueLabel : _breakLabel;
     }
 
-    public bool TryGetBreakLabel(out ILLabel label)
-    {
-        if (_hasBreakLabel)
-        {
-            label = _breakLabel;
-            return true;
-        }
+    public void EnterExceptionRegion(ILLabel exit) => _exceptionExit = exit;
 
-        label = default;
-        return false;
-    }
-
-    public bool TryGetBreakLabel(LabelSymbol targetLabel, out ILLabel label)
-    {
-        if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-        {
-            label = target.BreakLabel;
-            return true;
-        }
-
-        label = default;
-        return false;
-    }
-
-    public bool TryGetContinueLabel(out ILLabel label)
-    {
-        if (_hasContinueLabel)
-        {
-            label = _continueLabel;
-            return true;
-        }
-
-        label = default;
-        return false;
-    }
-
-    public bool TryGetContinueLabel(LabelSymbol targetLabel, out ILLabel label)
-    {
-        if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-        {
-            label = target.ContinueLabel;
-            return true;
-        }
-
-        label = default;
-        return false;
-    }
-
-    public void MarkAsInsideExceptionHandler()
-    {
-        _isInsideExceptionHandler = true;
-    }
+    public override ILLabel? ExceptionExitLabel => _exceptionExit ?? base.ExceptionExitLabel;
 
     internal Scope? ExceptionRegion
     {
@@ -130,31 +63,11 @@ class Scope : Generator
         {
             for (Generator? current = this; current is not null; current = current.Parent)
             {
-                if (current is Scope { _isInsideExceptionHandler: true } region)
+                if (current is Scope { _exceptionExit: not null } region)
                     return region;
             }
 
             return null;
         }
-    }
-
-    public override bool IsInsideExceptionHandler =>
-        _isInsideExceptionHandler || base.IsInsideExceptionHandler;
-
-    public void SetExceptionExitLabel(ILLabel label)
-    {
-        _exceptionExitLabel = label;
-        _hasExceptionExitLabel = true;
-    }
-
-    public override bool TryGetExceptionExitLabel(out ILLabel label)
-    {
-        if (_hasExceptionExitLabel)
-        {
-            label = _exceptionExitLabel;
-            return true;
-        }
-
-        return base.TryGetExceptionExitLabel(out label);
     }
 }

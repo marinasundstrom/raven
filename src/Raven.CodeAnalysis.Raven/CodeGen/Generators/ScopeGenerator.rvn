@@ -1,0 +1,93 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class Scope(parent: Generator, localsToDispose: ImmutableArray<LocalSymbol> = default) : Generator(parent) {
+    private field _locals: Dictionary<LocalSymbol, IILocal>?
+
+    private field _loopLabels: ImmutableArray<LabelSymbol> = default
+
+    private field _breakLabel: ILLabel?
+
+    private field _continueLabel: ILLabel?
+
+    private field _exceptionExit: ILLabel?
+
+    val LocalsToDispose: ImmutableArray<LocalSymbol> { get; } = if localsToDispose.IsDefault {
+        ImmutableArray<LocalSymbol>.Empty
+    } else {
+        localsToDispose
+    }
+
+    override func AddLocal(localSymbol: LocalSymbol, builder: IILocal) {
+        let locals = _locals ?? Dictionary<LocalSymbol, IILocal>(SymbolEqualityComparer.Default)
+        _locals = locals
+        locals.TryAdd(localSymbol, builder)
+    }
+
+    override func GetLocal(localSymbol: LocalSymbol) -> IILocal? {
+        if _locals is Dictionary<LocalSymbol, IILocal> locals && locals.TryGetValue(localSymbol, out let local) {
+            return local
+        }
+        return base.GetLocal(localSymbol)
+    }
+
+    override func EnumerateLocalsToDispose() -> IEnumerable<LocalSymbol> {
+        if LocalsToDispose.IsEmpty {
+            return base.EnumerateLocalsToDispose()
+        }
+        return EnumerateOwnedAndParentLocals()
+    }
+
+    private func EnumerateOwnedAndParentLocals() -> IEnumerable<LocalSymbol> {
+        var i = LocalsToDispose.Length
+        while i > 0 {
+            i -= 1
+            yield LocalsToDispose[i]
+        }
+
+        if let outer: Generator = Parent {
+            for local in outer.EnumerateLocalsToDispose() {
+                yield local
+            }
+        }
+    }
+
+    // Stacked labels all name the same loop and share its two destinations.
+    func SetLoopTargets(breakLabel: ILLabel, continueLabel: ILLabel, labels: ImmutableArray<LabelSymbol>) {
+        _breakLabel = breakLabel
+        _continueLabel = continueLabel
+        _loopLabels = labels
+    }
+
+    func GetLoopTarget(target: LabelSymbol?, isContinue: bool) -> ILLabel? {
+        if let symbol: LabelSymbol = target {
+            if _loopLabels.IsDefaultOrEmpty || !_loopLabels.Contains(symbol, SymbolEqualityComparer.Default) {
+                return null
+            }
+        }
+        return if isContinue then _continueLabel else _breakLabel
+    }
+
+    func EnterExceptionRegion(exit: ILLabel) {
+        _exceptionExit = exit
+    }
+
+    override val ExceptionExitLabel: ILLabel? => _exceptionExit ?? base.ExceptionExitLabel
+
+    internal val ExceptionRegion: Scope? {
+        get {
+            var current: Generator? = self
+            while let node: Generator = current {
+                if node is Scope region && region._exceptionExit is not null {
+                    return region
+                }
+                current = node.Parent
+            }
+            return null
+        }
+    }
+}
