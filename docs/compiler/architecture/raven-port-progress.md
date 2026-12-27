@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type flags and enum and delegate definitions (2026-12-27)
+
+`TypeDefinitionEmission` selects flags for source and synthesized types,
+including union layout, async state machines and closed hierarchies. It
+creates nested and module-level enum and delegate builders. The generator
+still registers generic parameters before applying delegate attributes.
+
+An ordinary open class inheriting from a user-defined `Enum` acquired an
+`Int32 value__` field on the old seed. Both emitters now use the symbol
+kind. A reflection test checks the base, absence of the field and ability
+to inherit. Portable source planning already checked the kind.
+
+On .NET 11 the C# seed and hybrid matched on 1,214 distinct focused and
+adjacent cases and 7,648 parity cases. The macro fixture initially failed
+on the old seed and updated C# host with a stale macro library. All four
+macro tests passed after rebuilding it for the test framework. The hybrid
+also recompiled the Raven components. That assembly matched on 26 focused
+and 7,648 parity cases. Both Raven builds passed forwarding checks and
+IL verification. Native neoCLR execution was not run.
+
 ## Port associated type declaration queries (2026-12-27)
 
 Integrated the RavenDoc changes through `eed7066d0` (main `01213aa17`).

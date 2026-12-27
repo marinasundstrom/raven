@@ -22,6 +22,15 @@ published. Metadata visibility, overload selection, conversions and generic cons
 semantics belong in the semantic layers; backend representation and unsupported
 instruction/metadata capability checks belong in emission contracts.
 
+### .NET type definitions
+
+`TypeDefinitionEmission` maps the bound type kind to CLI flags and defines
+top-level and nested enum and delegate types. Only a symbol with
+`TypeKind.Enum` receives the special `value__` field. A user-defined base
+class named `Enum` has no effect on that decision. The portable source plan
+also classifies enums by symbol kind. Layout flags and backing-field encoding
+belong to the .NET emitter.
+
 ## Two independent authoring boundaries
 
 Raven's compiler emission interfaces describe compiler declarations, symbol references,

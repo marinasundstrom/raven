@@ -62,119 +62,16 @@ internal class TypeGenerator
                 return;
             }
 
-            if (named.TypeKind == TypeKind.Delegate)
+            typeAttributes = TypeDefinitionEmission.Attributes(named);
+            if (named.TypeKind is TypeKind.Delegate or TypeKind.Enum)
             {
-                var accessibilityAttributes = TypeMetadataEmission.Visibility(named);
-                var delegateAttributes = accessibilityAttributes |
-                    TypeAttributes.Class |
-                    TypeAttributes.Sealed |
-                    TypeAttributes.AutoClass |
-                    TypeAttributes.AnsiClass;
+                TypeBuilder = TypeDefinitionEmission.DefineEnumOrDelegate(this, named, typeAttributes);
+                if (named.TypeKind == TypeKind.Delegate)
+                    DefineTypeGenericParameters(named);
 
-                if (named.ContainingType is NamedTypeSymbol delegateContainingType)
-                {
-                    var containingGenerator = CodeGen.GetOrCreateTypeGenerator(delegateContainingType);
-                    if (containingGenerator.TypeBuilder is null)
-                        containingGenerator.DefineTypeBuilder();
-
-                    TypeBuilder = containingGenerator.TypeBuilder!.DefineNestedType(
-                        TypeMetadataEmission.NestedName(named),
-                        delegateAttributes,
-                        ResolveClrType(named.BaseType));
-                }
-                else
-                {
-                    TypeBuilder = CodeGen.ModuleBuilder.DefineType(
-                        named.ToFullyQualifiedMetadataName(),
-                        delegateAttributes,
-                        ResolveClrType(named.BaseType));
-                }
-
-                DefineTypeGenericParameters(named);
                 TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
                 return;
             }
-
-            if (named.TypeKind == TypeKind.Interface)
-            {
-                typeAttributes = TypeMetadataEmission.Visibility(named) | TypeAttributes.Interface | TypeAttributes.Abstract;
-            }
-            else
-            {
-                typeAttributes = TypeMetadataEmission.Visibility(named);
-                if (named.TypeKind == TypeKind.Struct)
-                {
-                    typeAttributes |= TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SequentialLayout | TypeAttributes.AnsiClass;
-                }
-                else
-                {
-                    if (named.IsAbstract)
-                        typeAttributes |= TypeAttributes.Abstract;
-
-                    if (named is SourceNamedTypeSymbol sn && sn.IsSealedHierarchy)
-                    {
-                        // Sealed hierarchy: do NOT emit IL sealed — inheritance is allowed for permitted types
-                    }
-                    else if (named.IsClosed)
-                    {
-                        typeAttributes |= TypeAttributes.Sealed;
-                    }
-                }
-            }
-
-            if (TypeSymbol is SourceUnionSymbol unionSymbol)
-            {
-                var unionNamed = (NamedTypeSymbol)unionSymbol;
-                if (unionNamed.TypeKind == TypeKind.Struct)
-                {
-                    typeAttributes &= ~TypeAttributes.LayoutMask;
-                    typeAttributes |= UnionLayout.UseExplicit(unionSymbol)
-                        ? TypeAttributes.ExplicitLayout
-                        : TypeAttributes.SequentialLayout;
-                }
-            }
-        }
-
-        if (TypeSymbol.BaseType?.Name == "Enum")
-        {
-            var enumType = (NamedTypeSymbol)TypeSymbol;
-            var accessibilityAttributes = TypeMetadataEmission.Visibility(enumType);
-            var enumAttributes = accessibilityAttributes | TypeAttributes.Sealed | TypeAttributes.Serializable;
-            if (enumType.ContainingType is NamedTypeSymbol enumContainingType)
-            {
-                var containingGenerator = CodeGen.GetOrCreateTypeGenerator(enumContainingType);
-                if (containingGenerator.TypeBuilder is null)
-                    containingGenerator.DefineTypeBuilder();
-
-                TypeBuilder = containingGenerator.TypeBuilder!.DefineNestedType(
-                    TypeMetadataEmission.NestedName(enumType),
-                    enumAttributes,
-                    ResolveClrType(TypeSymbol.BaseType!));
-            }
-            else
-            {
-                TypeBuilder = CodeGen.ModuleBuilder.DefineType(
-                    enumType.ToFullyQualifiedMetadataName(),
-                    enumAttributes,
-                    ResolveClrType(TypeSymbol.BaseType!));
-            }
-
-            // Add value__ using the enum's bound underlying type
-            // Defaults to Int32 if no explicit underlying type was specified
-            var enumUnderlyingTypeSymbol =
-                (TypeSymbol as NamedTypeSymbol)?.EnumUnderlyingType
-               ?? Compilation.GetSpecialType(SpecialType.System_Int32);
-
-            var runtimeUnderlyingType = ResolveClrType(enumUnderlyingTypeSymbol);
-
-            TypeBuilder.DefineField(
-                "value__",
-                runtimeUnderlyingType,
-                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName
-            );
-
-            TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
-            return;
         }
 
         TypeBuilder? containingTypeBuilder = null;
@@ -289,28 +186,6 @@ internal class TypeGenerator
         }
         else if (TypeSymbol is NamedTypeSymbol synthesizedType)
         {
-            var synthesizedAttributes = TypeMetadataEmission.Visibility(synthesizedType);
-
-            if (synthesizedType.TypeKind == TypeKind.Interface)
-                synthesizedAttributes |= TypeAttributes.Interface | TypeAttributes.Abstract;
-            else if (synthesizedType.TypeKind == TypeKind.Struct)
-            {
-                if (synthesizedType is SynthesizedAsyncStateMachineTypeSymbol)
-                    synthesizedAttributes |= TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit;
-                else
-                    synthesizedAttributes |= TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SequentialLayout | TypeAttributes.AnsiClass;
-            }
-            else
-            {
-                synthesizedAttributes |= TypeAttributes.Class;
-
-                if (synthesizedType.IsAbstract)
-                    synthesizedAttributes |= TypeAttributes.Abstract;
-
-                if (synthesizedType.IsClosed)
-                    synthesizedAttributes |= TypeAttributes.Sealed;
-            }
-
             TypeBuilder? synthesizedContainingBuilder = null;
             if (synthesizedType.ContainingType is NamedTypeSymbol synthesizedContainingType)
             {
@@ -328,14 +203,14 @@ internal class TypeGenerator
                 {
                     TypeBuilder = synthesizedContainingBuilder.DefineNestedType(
                         nestedName,
-                        synthesizedAttributes,
+                        typeAttributes,
                         ResolveClrType(synthesizedType.BaseType));
                 }
                 else
                 {
                     TypeBuilder = synthesizedContainingBuilder.DefineNestedType(
                         nestedName,
-                        synthesizedAttributes);
+                        typeAttributes);
                 }
             }
             else
@@ -348,14 +223,14 @@ internal class TypeGenerator
                 {
                     TypeBuilder = CodeGen.ModuleBuilder.DefineType(
                         synthesizedMetadataName,
-                        synthesizedAttributes,
+                        typeAttributes,
                         ResolveClrType(synthesizedType.BaseType));
                 }
                 else
                 {
                     TypeBuilder = CodeGen.ModuleBuilder.DefineType(
                         synthesizedMetadataName,
-                        synthesizedAttributes);
+                        typeAttributes);
                 }
             }
 

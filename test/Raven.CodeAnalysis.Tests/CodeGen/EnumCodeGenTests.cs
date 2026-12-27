@@ -13,6 +13,26 @@ namespace Raven.CodeAnalysis.Tests;
 public class EnumCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_UserDefinedEnumBaseDoesNotIntroduceAnEnumBackingField()
+    {
+        const string code = """
+            public open class Enum {}
+            public open class Derived : Enum {}
+            """;
+        var compilation = Compilation.Create("UserDefinedEnumBase", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code)).AddReferences(TestMetadataReferences.Default);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var assembly = Assembly.Load(image.ToArray());
+        var derived = assembly.GetType("Derived", throwOnError: true)!;
+        Assert.Equal(assembly.GetType("Enum"), derived.BaseType);
+        Assert.Null(derived.GetField("value__"));
+        Assert.False(derived.IsSealed);
+    }
+
+    [Fact]
     public void EnumCastDefaultChecksTheUnderlyingRange()
     {
         const string code = """

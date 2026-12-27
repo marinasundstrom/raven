@@ -862,6 +862,13 @@ outputs, global SDKs or package caches. Pin and verify the actual dependency
 closure. `Raven.Macros` remains a higher-layer consumer and validation workload;
 `Raven.CodeAnalysis` must not acquire a dependency on that implementation library.
 
+After regenerating syntax, rebuild `Raven.Macros` for the test host's
+target framework before copying isolated test outputs. Compiled macros
+can embed numeric `SyntaxKind` constants. An older library can misread
+tokens even when the assembly still loads. If a valid `#(expression)`
+hole reports a syntax error, run `CompileMacroCodeGenTests` with that
+rebuilt library on the seed and hybrid hosts before changing the parser.
+
 The earlier v1/v2/v3 labels describe the superseded API-first sequence; do not
 silently reinterpret existing tags as the new phases. Existing
 `scripts/rebuild-bootstrap-v1-core.sh`, `scripts/verify-bootstrap-v1-core.sh` and
