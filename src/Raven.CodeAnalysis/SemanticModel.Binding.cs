@@ -1314,7 +1314,8 @@ public partial class SemanticModel
     private static int GetDeclaredTypeParameterArity(SyntaxNode declaration)
     {
         if (declaration is InterfaceDeclarationSyntax interfaceDeclaration)
-            return interfaceDeclaration.TypeParameterList?.Parameters.Count ?? 0;
+            return interfaceDeclaration.TypeParameterList?.Parameters.Count ??
+                (interfaceDeclaration.Members.OfType<AssociatedTypeMemberSyntax>().Count());
 
         if (declaration is TypeDeclarationSyntax typeDeclaration)
             return GetTypeParameterList(typeDeclaration)?.Parameters.Count ?? 0;
@@ -6424,6 +6425,10 @@ public partial class SemanticModel
             }
         }
 
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
+            AssociatedTypeBinding.ValidateConformances(builder.SelectMany(view => view.AllInterfaces.Prepend(view)),
+                interfaceDecl, binder.Diagnostics);
+
         return builder.Count > 0
             ? builder.ToImmutable()
             : ImmutableArray<INamedTypeSymbol>.Empty;
@@ -6500,6 +6505,16 @@ public partial class SemanticModel
         TypeParameterListSyntax? typeParameterList,
         SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses)
     {
+        if (typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
+            AssociatedTypeBinding.DirectRequirements(typeSymbol) is { IsEmpty: false } requirements &&
+            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR })
+        {
+            typeSymbol.SetTypeParameters([.. requirements.Select((requirement, index) => new SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
+                typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
+                index, TypeParameterConstraintKind.None, [], VarianceKind.None))]);
+            return;
+        }
+
         if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
             return;
 
@@ -7599,6 +7614,9 @@ public partial class SemanticModel
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
+            AssociatedTypeBinding.ValidateConformances(typeSymbol.AllInterfaces, declaration, diagnostics);
+
         if (Compilation.HasNativeSelfContract && typeSymbol.TypeKind == TypeKind.Class)
         {
             foreach (var contract in typeSymbol.Interfaces.Where(RuntimeSelfTypes.RequiresStructReceiver))
@@ -8464,7 +8482,10 @@ public partial class SemanticModel
         Compilation.RegisterDeclaredTypeSymbol(node, symbol);
 
         if (node is TypeDeclarationSyntax typeDecl)
+        {
+            AssociatedTypeBinding.ValidateMembers(typeDecl, Compilation.Options.TargetPlatform, _declarationDiagnostics);
             RegisterClassSymbol(typeDecl, symbol);
+        }
         else if (node is UnionDeclarationSyntax unionDecl && symbol is SourceUnionSymbol unionSymbol)
             RegisterUnionSymbol(unionDecl, unionSymbol);
     }

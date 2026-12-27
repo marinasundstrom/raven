@@ -19,6 +19,7 @@ internal abstract partial class Binder
 
         UnsupportedTypeSyntax,
         IntersectionTypeNotSupported,
+        AssociatedTypeNotSupported,
         TypeNotFound,
         GenericTypeNotFound,
         QualifiedTypeNotFound,
@@ -73,6 +74,8 @@ internal abstract partial class Binder
         public required ITypeSymbol ResolvedType { get; init; }
         public INamedTypeSymbol? ResolvedNamedDefinition { get; init; }
         public ImmutableArray<ITypeSymbol> ResolvedTypeArguments { get; init; } = ImmutableArray<ITypeSymbol>.Empty;
+
+        internal AssociatedTypeProjectionInfo? Projection { get; init; }
 
         public bool IsAmbiguous { get; init; }
         public ImmutableArray<INamedTypeSymbol> AmbiguousCandidates { get; init; } = ImmutableArray<INamedTypeSymbol>.Empty;
@@ -144,6 +147,7 @@ internal abstract partial class Binder
         var result = syntax switch
         {
             IdentifierNameSyntax id => BindIdentifier(id, typeParams, importedScopes, allowBinderLookup),
+            AssociatedTypeSyntax projection => BindAssociatedType(projection, typeParams),
             GenericNameSyntax g => BindGenericName(g, typeParams, importedScopes, allowBinderLookup),
             QualifiedNameSyntax q => BindQualifiedName(q, typeParams, importedScopes, allowBinderLookup),
             PredefinedTypeSyntax p => BindPredefined(p, importedScopes),
@@ -182,6 +186,35 @@ internal abstract partial class Binder
     private static bool IsNullableValueType(ITypeSymbol type)
         => type is NullableTypeSymbol { UnderlyingType.IsValueType: true } ||
            type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+
+    private ResolveTypeResult BindAssociatedType(AssociatedTypeSyntax syntax,
+        IReadOnlyDictionary<string, ITypeSymbol> parameters)
+    {
+        if (Compilation.Options.TargetPlatform != TargetPlatform.NeoCLR)
+            return Fail(syntax, TypeResolutionFailureKind.AssociatedTypeNotSupported);
+        var name = AssociatedTypeBinding.ReceiverName(syntax);
+        if (name == "Self" && syntax.Receiver is IdentifierNameSyntax)
+        {
+            for (Binder? scope = this; scope is not null; scope = scope.ParentBinder)
+            {
+                var owner = scope.ContainingSymbol as INamedTypeSymbol ?? scope.ContainingSymbol?.ContainingType;
+                if (owner?.TypeKind != TypeKind.Interface || AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText) < 0)
+                    continue;
+                return new ResolveTypeResult { ResolvedType = owner.TypeParameters[AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText)],
+                    Projection = AssociatedTypeBinding.Project(owner, owner, syntax.Member.ValueText) };
+            }
+        }
+        if (name is null || !parameters.TryGetValue(name, out var symbol))
+            return Fail(syntax, TypeResolutionFailureKind.TypeNotFound);
+        var matches = AssociatedTypeBinding.FindOwners(syntax, symbol);
+        return matches.Length switch
+        {
+            1 => new ResolveTypeResult { ResolvedType = matches[0].TypeArguments[AssociatedTypeBinding.Slot(matches[0], syntax.Member.ValueText)],
+                Projection = AssociatedTypeBinding.Project(symbol, matches[0], syntax.Member.ValueText) },
+            0 => Fail(syntax, TypeResolutionFailureKind.TypeNotFound),
+            _ => Ambiguous(syntax, matches)
+        };
+    }
 
     private ResolveTypeResult BindIdentifier(
         IdentifierNameSyntax id,

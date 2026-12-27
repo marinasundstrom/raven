@@ -1390,4 +1390,15 @@
   <Descriptor Id="RAV0375" Identifier="ConstantDivisionByZero"
     Title="Constant division by zero" Message="Division or remainder by constant zero is not valid for this type."
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0476" Identifier="AmbiguousAssociatedType"
+    Title="Ambiguous associated type" Message="Associated type '{projection}' is declared by multiple bounds: {owners}. Qualify the declaring interface."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0477" Identifier="UnboundAssociatedType"
+    Title="Unbound associated type" Message="No matching interface bound declares associated type '{projection}'."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0478" Identifier="AssociatedTypeNotSupported"
+    Title="Associated types require neoCLR" Message="Associated type projections are supported on neoCLR. On .NET, name the type argument explicitly."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0479" Identifier="InvalidAssociatedMember" Title="Invalid associated type declaration or binding"
+    Message="{reason}" Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
 </Diagnostics>

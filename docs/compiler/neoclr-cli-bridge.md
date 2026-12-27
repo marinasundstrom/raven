@@ -23721,3 +23721,7 @@ to an imported unary interface with a concrete primitive argument, such as
 `ValueContract<int>`. The existing constructed bound signature retains its
 argument across import. The three-assembly fixture exercises the inherited
 struct requirement with both an open and a closed interface argument.
+
+## Associated members in native contracts
+
+Native images record each associated member on its declaring interface and identify its invariant type-parameter slot. A conformance supplies that slot through its constructed interface. The metadata reader recovers the member name and slot across assemblies. Generic code can use the projection in a return type and dispatch a static method through the constrained receiver. The neoCLR runtime contract enables this syntax. Under the .NET runtime contract use an explicit generic parameter. The native driver can compile the full System.Runtime containing both static Parse overloads.

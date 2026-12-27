@@ -90,12 +90,22 @@ internal abstract class TypeDeclarationBinder : Binder
         var isStructLike = IsStructLikeNominalType(declaration);
         var baseTypeAssigned = false;
 
+        var associatedBindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
+        var usedBindings = new HashSet<AssociatedTypeMemberSyntax>();
         if (baseList is not null)
         {
             var resolvedInterfaces = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
             foreach (var (baseTypeSyntax, index) in baseList.Types.Select((syntax, i) => (syntax, i)))
             {
-                if (!TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out var resolved, reportDiagnostics: true) || resolved is null)
+                INamedTypeSymbol? resolved;
+                if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
+                    OpenAssociatedInterface(baseTypeSyntax.Type) is { } requirement)
+                {
+                    resolved = BindAssociatedInterface(requirement, baseTypeSyntax.Type, associatedBindings, usedBindings);
+                    if (resolved is null)
+                        continue;
+                }
+                else if (!TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out resolved, reportDiagnostics: true) || resolved is null)
                     continue;
 
                 TypeMemberBinder.ValidateTypeAccessibility(
@@ -142,7 +152,71 @@ internal abstract class TypeDeclarationBinder : Binder
             ReportInvalidInheritedBaseType(declaration, baseList, baseType);
         }
 
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
+        {
+            foreach (var binding in associatedBindings.Where(b => !usedBindings.Contains(b)))
+                Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
+        }
         return new NominalTypeShape(baseType, interfaces);
+    }
+
+    private INamedTypeSymbol? OpenAssociatedInterface(TypeSyntax syntax)
+    {
+        if (syntax is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }))
+            return null;
+        var parts = syntax.DescendantTokens().Select(t => t.ValueText).Where(t => t != ".").ToArray();
+        var scopes = GetImportedScopesForTypeResolution();
+        if (LookupNamedTypeByParts(parts, scopes, 0).Definition is not null)
+            return null;
+        for (int arity = 1; arity <= 2; arity++)
+            if (LookupNamedTypeByParts(parts, scopes, arity).Definition is { TypeKind: TypeKind.Interface } owner &&
+                !AssociatedTypeBinding.DeclarationNames(owner).IsEmpty)
+                return owner;
+        return null;
+    }
+
+    private INamedTypeSymbol? BindAssociatedInterface(INamedTypeSymbol owner, TypeSyntax baseSyntax,
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    {
+        var targets = new List<ITypeSymbol>();
+        foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
+        {
+            var target = BindMember(member);
+            if (target is null) return null;
+            targets.Add(target);
+        }
+        return (INamedTypeSymbol)owner.Construct(targets.ToArray());
+
+        ITypeSymbol? BindMember(string member)
+        {
+            var matches = bindings.Where(b => b.Name switch
+            {
+                IdentifierNameSyntax id => id.Identifier.ValueText == member,
+                AssociatedTypeSyntax qualified => qualified.Member.ValueText == member &&
+                    SymbolEqualityComparer.Default.Equals(OpenAssociatedInterface(qualified.Receiver), owner),
+                _ => false
+            }).ToArray();
+            if (matches.Length != 1 || matches[0].Target is null)
+            {
+                foreach (var match in matches) used.Add(match);
+                var reason = matches.Length > 1 ? "Multiple bindings" : "Missing binding";
+                Diagnostics.ReportInvalidAssociatedMember($"{reason} for {owner.Name}::{member}.", baseSyntax.GetLocation());
+                return null;
+            }
+            var binding = matches[0];
+            if (!used.Add(binding))
+            {
+                Diagnostics.ReportInvalidAssociatedMember($"Ambiguous binding '{member}'. Qualify the declaring interface.", binding.Name.GetLocation());
+                return null;
+            }
+            var target = BindTypeSyntax(binding.Target!);
+            if (!target.Success)
+            {
+                ReportResolveTypeResultDiagnostics(target, binding.Target!);
+                return null;
+            }
+            return target.ResolvedType;
+        }
     }
 
     private static SeparatedSyntaxList<TypeArgumentSyntax> GetRightmostTypeArgumentList(TypeSyntax syntax)

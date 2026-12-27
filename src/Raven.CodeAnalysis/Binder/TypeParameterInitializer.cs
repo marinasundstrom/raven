@@ -154,7 +154,45 @@ internal static class TypeParameterInitializer
                 variance));
         }
 
+        if (typeParameterList.Parent is FunctionStatementSyntax
+            && methodSymbol.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract)
+        {
+            foreach (var receiver in builder.OfType<SourceTypeParameterSymbol>().ToArray())
+                AddAssociatedBounds(receiver, builder, assembly.Compilation);
+        }
+
         methodSymbol.SetTypeParameters(builder);
+    }
+
+    // Only the native interface encodes Self independently of its associated slot.
+    private static void AddAssociatedBounds(SourceTypeParameterSymbol receiver,
+        ImmutableArray<ITypeParameterSymbol>.Builder parameters, Compilation compilation)
+    {
+        foreach (var reference in receiver.ConstraintTypeReferences)
+        {
+            if (reference.GetSyntax() is not NameSyntax name ||
+                name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }))
+                continue;
+            var metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText));
+            var owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly).SelectMany(a => new[] { a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2") })
+                .OfType<INamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray();
+            if (owners is not [var owner])
+                continue;
+            var witnesses = new List<ITypeSymbol>();
+            foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
+            {
+                var witnessName = $"__{receiver.Name}_{parameters.Count}_{member}";
+                while (parameters.Any(p => p.Name == witnessName))
+                    witnessName += "_";
+                var witness = new SourceTypeParameterSymbol(witnessName,
+                    receiver.ContainingSymbol!, receiver.ContainingType, receiver.ContainingNamespace,
+                    [name.GetLocation()], [], parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None);
+                parameters.Add(witness);
+                witnesses.Add(witness);
+            }
+            var view = owner.Construct(witnesses.ToArray());
+            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (INamedTypeSymbol)view);
+        }
     }
 
     public static void InitializeMacroTypeParameters(

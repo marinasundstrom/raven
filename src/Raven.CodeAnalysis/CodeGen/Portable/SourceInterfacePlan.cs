@@ -53,6 +53,8 @@ internal sealed record SourceInterfacePlan(INamedTypeSymbol Symbol, string Names
             modifiers.All(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword);
         foreach (var member in syntax.Members)
         {
+            if (member is AssociatedTypeMemberSyntax { Target: null, Name: IdentifierNameSyntax } &&
+                !AssociatedTypeBinding.DirectRequirements(type).IsEmpty) continue;
             if (member is MethodDeclarationSyntax helper && (helper.Body is not null || helper.ExpressionBody is not null) &&
                 AllowsStaticBody(helper.Modifiers) && helper.ExplicitInterfaceSpecifier is null &&
                 (capabilities.AllowsCustomAttributes || helper.AttributeLists.Count == 0)) continue;

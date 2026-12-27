@@ -48,6 +48,9 @@ internal sealed class SourceTypeParameterSymbol : SourceSymbol, ITypeParameterSy
 
     internal ImmutableArray<SyntaxReference> ConstraintTypeReferences { get; }
 
+    internal ImmutableDictionary<SyntaxReference, INamedTypeSymbol> AssociatedBounds { get; set; } =
+        ImmutableDictionary<SyntaxReference, INamedTypeSymbol>.Empty;
+
     internal bool HasResolvedConstraintTypes => !_constraintTypes.IsDefault;
 
     public override string MetadataName => Name;

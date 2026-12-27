@@ -850,6 +850,12 @@ internal static class MemberSignatureDeclarationPass
         var compilation = semanticModel.Compilation;
         return typeSyntax switch
         {
+            AssociatedTypeSyntax { Receiver: IdentifierNameSyntax self } projection when self.Identifier.ValueText == "Self" &&
+                containingType?.TypeKind == TypeKind.Interface && AssociatedTypeBinding.Slot(containingType, projection.Member.ValueText) >= 0
+                => containingType.TypeParameters[AssociatedTypeBinding.Slot(containingType, projection.Member.ValueText)],
+            AssociatedTypeSyntax projection when compilation.HasNativeSelfContract && !methodTypeParameters.IsDefaultOrEmpty &&
+                AssociatedTypeBinding.FindOwners(projection, methodTypeParameters.FirstOrDefault(parameter =>
+                    parameter.Name == AssociatedTypeBinding.ReceiverName(projection))) is [var owner] => owner.TypeArguments[AssociatedTypeBinding.Slot(owner, projection.Member.ValueText)],
             UnitTypeSyntax => compilation.GetSpecialType(SpecialType.System_Unit),
             PredefinedTypeSyntax predefined => ResolvePredefinedSkeletonType(compilation, predefined.Keyword.Kind, fallbackType),
             ParenthesizedTypeSyntax parenthesized => ResolveSkeletonType(

@@ -845,21 +845,31 @@ internal sealed class OverloadResolver
                 break;
             foreach (var parameter in method.TypeParameters)
             {
-                if (!substitutions.TryGetValue(parameter, out var actual) || actual is not INamedTypeSymbol named)
+                if (!substitutions.TryGetValue(parameter, out var actual))
                     continue;
                 foreach (var bound in parameter.ConstraintTypes.OfType<INamedTypeSymbol>())
                 {
-                    if (bound.TypeKind != TypeKind.Interface || bound.TypeArguments.Length != 1 ||
-                        bound.TypeParameters[0].Variance != VarianceKind.None ||
-                        bound.TypeArguments[0] is not ITypeParameterSymbol missing ||
-                        !method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) ||
-                        substitutions.ContainsKey(missing))
+                    if (bound.TypeKind != TypeKind.Interface || bound.TypeArguments.IsEmpty)
                         continue;
-                    var views = named.AllInterfaces.Prepend(named)
+
+                    // An open receiver exposes interface views through its own constraints.
+                    IEnumerable<INamedTypeSymbol> interfaces = actual.AllInterfaces;
+                    if (actual is INamedTypeSymbol { TypeKind: TypeKind.Interface } named)
+                        interfaces = interfaces.Prepend(named);
+                    var views = interfaces
                         .Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, bound.OriginalDefinition))
                         .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
-                    if (views is [var view])
-                        substitutions.Add(missing, view.TypeArguments[0]);
+                    if (views is not [var view])
+                        continue;
+
+                    for (int slot = 0; slot < bound.TypeArguments.Length; slot++)
+                    {
+                        if (bound.TypeParameters[slot].Variance == VarianceKind.None &&
+                            bound.TypeArguments[slot] is ITypeParameterSymbol missing &&
+                            method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) &&
+                            !substitutions.ContainsKey(missing))
+                            substitutions.Add(missing, view.TypeArguments[slot]);
+                    }
                 }
             }
         } while (substitutions.Count > previousCount);

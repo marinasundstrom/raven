@@ -691,6 +691,29 @@
   <Node Name="NullType" Inherits="Type">
     <Slot Name="NullKeyword" Type="Token" DefaultToken="NullKeyword" />
   </Node>
+  <Node Name="AssociatedTypeMember" Inherits="MemberDeclaration">
+    <Slot Name="AttributeLists" Type="List" ElementType="AttributeList" IsInherited="true" />
+    <Slot Name="Modifiers" Type="TokenList" IsInherited="true" />
+    <Slot Name="TypeKeyword" Type="Token" />
+    <Slot Name="Name" Type="Type" />
+    <Slot Name="EqualsToken" Type="Token" IsOptionalToken="true" />
+    <Slot Name="Target" Type="Type" IsNullable="true" />
+    <Slot Name="TerminatorToken" Type="Token" IsOptionalToken="true" />
+  </Node>
+
+  <Node Name="AssociatedType" Inherits="Type">
+    <Slot Name="Receiver" Type="Type" />
+    <Slot Name="FirstColon" Type="Token" DefaultToken="ColonToken" />
+    <Slot Name="SecondColon" Type="Token" DefaultToken="ColonToken" />
+    <Slot Name="Member" Type="Token" />
+  </Node>
+  <Node Name="QualifiedProjectionReceiver" Inherits="Type">
+    <Slot Name="LessThanToken" Type="Token" DefaultToken="LessThanToken" />
+    <Slot Name="Receiver" Type="IdentifierName" />
+    <Slot Name="AsKeyword" Type="Token" DefaultToken="AsKeyword" />
+    <Slot Name="Owner" Type="Name" />
+    <Slot Name="GreaterThanToken" Type="Token" DefaultToken="GreaterThanToken" />
+  </Node>
   <Node Name="ByRefType" Inherits="Type">
     <Slot Name="AmpersandToken" Type="Token" DefaultToken="AmpersandToken" />
     <Slot Name="ElementType" Type="Type" />

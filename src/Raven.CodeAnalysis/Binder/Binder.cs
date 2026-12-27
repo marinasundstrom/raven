@@ -1713,6 +1713,29 @@ internal abstract partial class Binder
         var fallbackLocation = fallbackSyntax?.GetLocation() ?? Location.None;
         var fallbackName = fallbackSyntax?.ToString() ?? "type";
 
+        foreach (var issue in result.Issues)
+        {
+            if (issue.Syntax is not AssociatedTypeSyntax projection)
+                continue;
+            if (issue.Kind == TypeResolutionFailureKind.AssociatedTypeNotSupported)
+            {
+                yield return Diagnostic.Create(CompilerDiagnostics.AssociatedTypeNotSupported, projection.GetLocation());
+                yield break;
+            }
+            if (issue.Kind == TypeResolutionFailureKind.Ambiguous)
+            {
+                var owners = issue.Candidates.Select(owner => owner.OriginalDefinition.ToFullyQualifiedMetadataName().Split('`')[0]);
+                yield return Diagnostic.Create(CompilerDiagnostics.AmbiguousAssociatedType, projection.GetLocation(),
+                    projection.ToString(), string.Join(", ", owners));
+                yield break;
+            }
+            if (issue.Kind == TypeResolutionFailureKind.TypeNotFound)
+            {
+                yield return Diagnostic.Create(CompilerDiagnostics.UnboundAssociatedType, projection.GetLocation(), projection.ToString());
+                yield break;
+            }
+        }
+
         if (result.IsAmbiguous)
         {
             var candidates = result.AmbiguousCandidates;
@@ -2292,7 +2315,9 @@ internal abstract partial class Binder
         {
             if (reference.GetSyntax() is TypeSyntax constraintType)
             {
-                var resolved = BindTypeSyntaxAndReport(constraintType, options);
+                var resolved = source.AssociatedBounds.TryGetValue(reference, out var view)
+                    ? ApplyBoundTypeContract(view, constraintType.GetLocation(), refKindHint: null)
+                    : BindTypeSyntaxAndReport(constraintType, options);
                 builder.Add(resolved);
             }
         }
