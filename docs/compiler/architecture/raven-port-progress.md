@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type builder creation (2026-12-27)
+
+`TypeDefinitionEmission.Define` now creates nested and top-level builders
+for ordinary declarations and synthesized types. The .NET path retains
+portable planning for eligible declarations, handles hoisted visibility
+directly and resolves each enclosing builder once. The C# coordinator
+still publishes the builder and registers type parameters before binding
+class bases and inherited interfaces. Raven uses explicit captures where
+C# narrows the nullable owner and base after a null check.
+
+Two reflection cases close `Outer<T>.Inner<U>` and verify that the class
+base or inherited interface is `Pair<U, T>`. Both passed before extraction.
+The updated .NET 11 seed and two hybrid runs matched on 216 focused tests
+and 7,648 parity cases each. Both Raven component assemblies passed IL
+verification and forwarding checks, including the one rebuilt by the
+hybrid compiler. Native neoCLR execution was not run.
+
 ## Port .NET type flags and enum and delegate definitions (2026-12-27)
 
 `TypeDefinitionEmission` selects flags for source and synthesized types,

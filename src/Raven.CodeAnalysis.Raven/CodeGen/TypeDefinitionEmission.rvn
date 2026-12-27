@@ -1,13 +1,71 @@
 namespace Raven.CodeAnalysis.CodeGen
 
+import System.*
 import System.Reflection.*
 import System.Reflection.Emit.*
 import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.Portable.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class TypeDefinitionEmission {
-    internal static func Attributes(type: NamedTypeSymbol) -> TypeAttributes {
-        var attributes = TypeMetadataEmission.Visibility(type)
+    internal static func Define(host: TypeGenerator, type: NamedTypeSymbol, declared: bool) -> TypeBuilder {
+        let codeGen = host.CodeGen
+        let special = type.TypeKind is TypeKind.Enum or TypeKind.Delegate
+        let hoisted = declared && !special && TypeMetadataEmission.ShouldHoist(type)
+        let attributes = Attributes(type, hoisted)
+        let owner = if declared && !special then TypeMetadataEmission.Owner(type) else type.ContainingType
+        var enclosing: TypeBuilder? = null
+        if !hoisted && owner is NamedTypeSymbol containing {
+            let parent = codeGen.GetOrCreateTypeGenerator(containing)
+            if parent.TypeBuilder is null {
+                parent.DefineTypeBuilder()
+            }
+
+            enclosing = parent.TypeBuilder
+        }
+
+        if declared && !special && enclosing is null && !hoisted && type.TypeKind != TypeKind.Interface &&
+            SourceTypePlan.TryCreate(type, out let plan, ReflectionEmitCapabilities.Shared) {
+            return plan!.Define(ReflectionEmitTypeDefinitionBuilder(codeGen.ModuleBuilder, attributes))
+        }
+
+        // Class bases may reference this type's parameters. Resolve them after registration.
+        let baseType: NamedTypeSymbol? = if special || type.TypeKind == TypeKind.Struct then type.BaseType else null
+        let parentType: Type? = if let declaredBase: NamedTypeSymbol = baseType {
+            host.ResolveClrType(declaredBase)
+        } else {
+            null
+        }
+
+        let builder = if let container: TypeBuilder = enclosing {
+            container.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes, parentType)
+        } else {
+            codeGen.ModuleBuilder.DefineType(ModuleName(type, declared || special, hoisted), attributes, parentType)
+        }
+
+        if type.TypeKind == TypeKind.Enum {
+            let underlying = type.EnumUnderlyingType ?? host.Compilation.GetSpecialType(SpecialType.System_Int32)
+            builder.DefineField("value__", host.ResolveClrType(underlying),
+                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName)
+        }
+
+        return builder
+    }
+
+    private static func ModuleName(type: NamedTypeSymbol, qualified: bool, hoisted: bool) -> string {
+        if hoisted {
+            return TypeMetadataEmission.HoistedName(type)
+        }
+
+        return if qualified || type is SynthesizedUnionCompanionTypeSymbol {
+            type.ToFullyQualifiedMetadataName()
+        } else {
+            type.MetadataName
+        }
+    }
+
+    private static func Attributes(type: NamedTypeSymbol, hoisted: bool) -> TypeAttributes {
+        var attributes = if hoisted then TypeMetadataEmission.TopLevelVisibility(type) else TypeMetadataEmission.Visibility(type)
         return match type.TypeKind {
             TypeKind.Interface => attributes | TypeAttributes.Interface | TypeAttributes.Abstract
             TypeKind.Delegate => attributes | TypeAttributes.Sealed | TypeAttributes.AutoClass
@@ -36,29 +94,5 @@ internal static class TypeDefinitionEmission {
                 attributes
             }
         }
-    }
-
-    internal static func DefineEnumOrDelegate(host: TypeGenerator, type: NamedTypeSymbol, attributes: TypeAttributes) -> TypeBuilder {
-        let codeGen = host.CodeGen
-        let builder = if let owner: NamedTypeSymbol = type.ContainingType {
-            let parent = codeGen.GetOrCreateTypeGenerator(owner)
-            if parent.TypeBuilder is null {
-                parent.DefineTypeBuilder()
-            }
-
-            parent.TypeBuilder!.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes,
-                host.ResolveClrType(type.BaseType!))
-        } else {
-            codeGen.ModuleBuilder.DefineType(type.ToFullyQualifiedMetadataName(), attributes,
-                host.ResolveClrType(type.BaseType!))
-        }
-
-        if type.TypeKind == TypeKind.Enum {
-            let underlying = type.EnumUnderlyingType ?? host.Compilation.GetSpecialType(SpecialType.System_Int32)
-            builder.DefineField("value__", host.ResolveClrType(underlying),
-                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName)
-        }
-
-        return builder
     }
 }

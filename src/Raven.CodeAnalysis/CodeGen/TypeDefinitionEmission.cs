@@ -1,15 +1,64 @@
 using System.Reflection;
 using System.Reflection.Emit;
 
+using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class TypeDefinitionEmission
 {
-    internal static TypeAttributes Attributes(NamedTypeSymbol type)
+    internal static TypeBuilder Define(TypeGenerator host, NamedTypeSymbol type, bool declared)
     {
-        var attributes = TypeMetadataEmission.Visibility(type);
+        var codeGen = host.CodeGen;
+        var special = type.TypeKind is TypeKind.Enum or TypeKind.Delegate;
+        var hoisted = declared && !special && TypeMetadataEmission.ShouldHoist(type);
+        var attributes = Attributes(type, hoisted);
+        var owner = declared && !special ? TypeMetadataEmission.Owner(type) : type.ContainingType;
+        TypeBuilder? enclosing = null;
+        if (!hoisted && owner is not null)
+        {
+            var parent = codeGen.GetOrCreateTypeGenerator(owner);
+            if (parent.TypeBuilder is null)
+                parent.DefineTypeBuilder();
+
+            enclosing = parent.TypeBuilder;
+        }
+
+        if (declared && !special && enclosing is null && !hoisted && type.TypeKind != TypeKind.Interface &&
+            SourceTypePlan.TryCreate(type, out var plan, ReflectionEmitCapabilities.Shared))
+            return plan!.Define(new ReflectionEmitTypeDefinitionBuilder(codeGen.ModuleBuilder, attributes));
+
+        // Class bases may reference this type's parameters. Resolve them after registration.
+        var baseType = special || type.TypeKind == TypeKind.Struct ? type.BaseType : null;
+        var parentType = baseType is null ? null : host.ResolveClrType(baseType);
+        var builder = enclosing is not null
+            ? enclosing.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes, parentType)
+            : codeGen.ModuleBuilder.DefineType(ModuleName(type, declared || special, hoisted), attributes, parentType);
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            var underlying = type.EnumUnderlyingType ?? host.Compilation.GetSpecialType(SpecialType.System_Int32);
+            builder.DefineField("value__", host.ResolveClrType(underlying),
+                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName);
+        }
+
+        return builder;
+    }
+
+    private static string ModuleName(NamedTypeSymbol type, bool qualified, bool hoisted)
+    {
+        if (hoisted)
+            return TypeMetadataEmission.HoistedName(type);
+
+        return qualified || type is SynthesizedUnionCompanionTypeSymbol
+            ? type.ToFullyQualifiedMetadataName()
+            : type.MetadataName;
+    }
+
+    private static TypeAttributes Attributes(NamedTypeSymbol type, bool hoisted)
+    {
+        var attributes = hoisted ? TypeMetadataEmission.TopLevelVisibility(type) : TypeMetadataEmission.Visibility(type);
         switch (type.TypeKind)
         {
             case TypeKind.Interface:
@@ -33,34 +82,5 @@ internal static class TypeDefinitionEmission
                     attributes |= TypeAttributes.Sealed;
                 return attributes;
         }
-    }
-
-    internal static TypeBuilder DefineEnumOrDelegate(TypeGenerator host, NamedTypeSymbol type, TypeAttributes attributes)
-    {
-        var codeGen = host.CodeGen;
-        TypeBuilder builder;
-        if (type.ContainingType is NamedTypeSymbol owner)
-        {
-            var parent = codeGen.GetOrCreateTypeGenerator(owner);
-            if (parent.TypeBuilder is null)
-                parent.DefineTypeBuilder();
-
-            builder = parent.TypeBuilder!.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes,
-                host.ResolveClrType(type.BaseType!));
-        }
-        else
-        {
-            builder = codeGen.ModuleBuilder.DefineType(type.ToFullyQualifiedMetadataName(), attributes,
-                host.ResolveClrType(type.BaseType!));
-        }
-
-        if (type.TypeKind == TypeKind.Enum)
-        {
-            var underlying = type.EnumUnderlyingType ?? host.Compilation.GetSpecialType(SpecialType.System_Int32);
-            builder.DefineField("value__", host.ResolveClrType(underlying),
-                FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName);
-        }
-
-        return builder;
     }
 }

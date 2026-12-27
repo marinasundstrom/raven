@@ -24,8 +24,14 @@ instruction/metadata capability checks belong in emission contracts.
 
 ### .NET type definitions
 
-`TypeDefinitionEmission` maps the bound type kind to CLI flags and defines
-top-level and nested enum and delegate types. Only a symbol with
+`TypeDefinitionEmission` maps the bound type kind to CLI flags and creates
+the top-level or nested builder for source and synthesized types. It uses
+the portable source plan for eligible module definitions. Hoisted cases
+use top-level visibility and retain the original owner path in their names.
+`TypeGenerator` registers enclosing and local generic parameters before
+resolving class bases and inherited interfaces.
+
+Only a symbol with
 `TypeKind.Enum` receives the special `value__` field. A user-defined base
 class named `Enum` has no effect on that decision. The portable source plan
 also classifies enums by symbol kind. Layout flags and backing-field encoding
