@@ -22,6 +22,9 @@ public partial class Compilation
         if (GetTargetCoreConfigurationDiagnostic() is { } targetDiagnostic)
             Add(targetDiagnostic);
 
+        foreach (var diagnostic in CallableDeclarations.Diagnostics)
+            Add(diagnostic);
+
         foreach (var diagnostic in _generatorDiagnostics)
             Add(diagnostic);
 
@@ -346,20 +349,20 @@ public partial class Compilation
     private ImmutableArray<SyntaxTree> GetDocumentSemanticTrees(SyntaxTree authoredTree)
     {
         var trees = ImmutableArray.CreateBuilder<SyntaxTree>(2);
-        if (_syntaxTrees.Contains(authoredTree) || _macroSyntaxTrees.Contains(authoredTree))
+        if (_authoredSyntaxTrees.Contains(authoredTree) || _macroSyntaxTrees.Contains(authoredTree))
             Add(authoredTree);
 
         var filePath = authoredTree.FilePath;
         if (!string.IsNullOrWhiteSpace(filePath))
         {
-            AddMatchingPath(_syntaxTrees);
+            AddMatchingPath(_authoredSyntaxTrees);
             AddMatchingPath(_macroSyntaxTrees);
         }
 
         if (trees.Count == 0)
         {
             var partition = LocalMacroSyntaxClassifier.Partition(authoredTree);
-            AddEquivalent(partition.ConsumerTree, _syntaxTrees);
+            AddEquivalent(partition.ConsumerTree, _authoredSyntaxTrees);
             AddEquivalent(partition.MacroTree, _macroSyntaxTrees);
         }
 

@@ -22,6 +22,18 @@ namespace Raven.LanguageServer.Tests;
 public class LanguageServerHoverPresentationTests
 {
     [Theory]
+    [InlineData("Adder")]
+    [InlineData("Multiplier")]
+    public void NominalCallableHoverShowsNamedParametersAndConstraint(string name)
+    {
+        var signature = $"type {name}<T> = (left: T, right: T) -> T where T : Number";
+        var tree = SyntaxTree.ParseText("public " + signature);
+        var hoverMethod = typeof(HoverHandler).GetMethod("TryBuildDeclarationSyntaxHover", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var hover = (Hover?)hoverMethod.Invoke(null, [tree.GetText(), tree.GetRoot(), "public type ".Length + 1]);
+        hover!.Contents.MarkupContent!.Value.ShouldContain(signature);
+    }
+
+    [Theory]
     [InlineData("module", false, "module", "Module")]
     [InlineData("namespace", false, "namespace", "Namespace")]
     [InlineData("namespace", true, "module", "Module")]

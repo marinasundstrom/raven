@@ -380,6 +380,15 @@ internal class NamespaceDeclarationParser : SyntaxParser
                 return;
             }
 
+            if (tokenAfterModifiers.Kind == SyntaxKind.IdentifierToken && tokenAfterModifiers.GetValueText() == "type" &&
+                CanTokenBeIdentifier(PeekToken(1)) && PeekToken(2).Kind == SyntaxKind.LessThanToken)
+            {
+                var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
+                AddMemberDeclarationWithSeparatorValidation(declaration);
+                order = MemberOrder.Members;
+                return;
+            }
+
             var typeKeywordKind = tokenAfterModifiers.Kind;
 
             if (typeKeywordKind == SyntaxKind.EnumKeyword)

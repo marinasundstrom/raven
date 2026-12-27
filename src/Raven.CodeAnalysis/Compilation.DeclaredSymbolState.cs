@@ -160,7 +160,7 @@ public partial class Compilation
     {
         var builder = ImmutableArray.CreateBuilder<SyntaxNode>();
 
-        foreach (var syntaxTree in _syntaxTrees)
+        foreach (var syntaxTree in SyntaxTrees)
         {
             if (syntaxTree.GetRoot() is not CompilationUnitSyntax root)
                 continue;

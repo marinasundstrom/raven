@@ -264,12 +264,12 @@ public partial class Compilation
 
         EnsureSetup();
 
-        if (_syntaxTrees.Contains(syntaxTree) || _macroSyntaxTrees.Contains(syntaxTree))
+        if (SyntaxTrees.Contains(syntaxTree) || _macroSyntaxTrees.Contains(syntaxTree))
             return GetSemanticModel(syntaxTree);
 
         var preferMacro = LocalMacroSyntaxClassifier.IsLocalMacroPosition(syntaxTree, position);
-        var primaryTrees = preferMacro ? _macroSyntaxTrees : _syntaxTrees;
-        var secondaryTrees = preferMacro ? _syntaxTrees : _macroSyntaxTrees;
+        var primaryTrees = preferMacro ? _macroSyntaxTrees : SyntaxTrees;
+        var secondaryTrees = preferMacro ? SyntaxTrees : _macroSyntaxTrees;
         var projectedTree = FindProjectedSemanticTree(
             syntaxTree,
             primaryTrees,
@@ -288,7 +288,7 @@ public partial class Compilation
         if (_macroSyntaxTrees.Contains(syntaxTree))
             return _macroSignatureCompilation!.TryGetSemanticModel(syntaxTree, out semanticModel);
 
-        if (!_syntaxTrees.Contains(syntaxTree) &&
+        if (!SyntaxTrees.Contains(syntaxTree) &&
             !_generatedSemanticModels.ContainsKey(syntaxTree))
         {
             semanticModel = null!;
@@ -332,7 +332,7 @@ public partial class Compilation
         if (_macroSyntaxTrees.Contains(syntaxTree))
             return _macroSignatureCompilation!.TryGetSemanticModelForDeclarationBinding(syntaxTree, out semanticModel);
 
-        if (!_syntaxTrees.Contains(syntaxTree) &&
+        if (!SyntaxTrees.Contains(syntaxTree) &&
             !_generatedSemanticModels.ContainsKey(syntaxTree))
         {
             semanticModel = null!;
@@ -350,7 +350,7 @@ public partial class Compilation
             return semanticModel;
         }
 
-        if (!_syntaxTrees.Contains(syntaxTree))
+        if (!SyntaxTrees.Contains(syntaxTree))
         {
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
         }
@@ -422,7 +422,7 @@ public partial class Compilation
         if (_generatedSemanticModels.TryGetValue(syntaxTree, out var generatedSemanticModel))
             return generatedSemanticModel;
 
-        if (!_syntaxTrees.Contains(syntaxTree))
+        if (!SyntaxTrees.Contains(syntaxTree))
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
         return new SemanticModel(this, syntaxTree);
@@ -433,7 +433,7 @@ public partial class Compilation
         ArgumentNullException.ThrowIfNull(syntaxTree);
         ArgumentNullException.ThrowIfNull(semanticModel);
 
-        if (_syntaxTrees.Contains(syntaxTree))
+        if (SyntaxTrees.Contains(syntaxTree))
             return;
 
         _generatedSemanticModels[syntaxTree] = semanticModel;
@@ -686,7 +686,7 @@ public partial class Compilation
 
             try
             {
-                foreach (var syntaxTree in _syntaxTrees)
+                foreach (var syntaxTree in SyntaxTrees)
                 {
                     _semanticModels.GetOrAdd(syntaxTree, tree =>
                     {
@@ -710,7 +710,7 @@ public partial class Compilation
     {
         var constructorFlags = new Dictionary<ISymbol, ConstructorDeclarationFlags>(SymbolEqualityComparer.Default);
 
-        foreach (var syntaxTree in _syntaxTrees)
+        foreach (var syntaxTree in SyntaxTrees)
         {
             if (!_semanticModels.TryGetValue(syntaxTree, out var model))
                 continue;

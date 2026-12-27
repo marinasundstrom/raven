@@ -43,7 +43,7 @@ public partial class Compilation
         }
 
         if (_macroSyntaxTrees.Length > 0 &&
-            _syntaxTrees.Concat(_macroSyntaxTrees).Any(LocalMacroSyntaxClassifier.IsCompilerPluginTree))
+            _authoredSyntaxTrees.Concat(_macroSyntaxTrees).Any(LocalMacroSyntaxClassifier.IsCompilerPluginTree))
         {
             var pluginCompilation = CreateMacroPluginCompilation();
             var pluginDiagnostics = pluginCompilation.GetDiagnostics();
@@ -105,7 +105,7 @@ public partial class Compilation
 
         return new Compilation(
             AssemblyName,
-            _syntaxTrees.Concat(loweredMacroTrees).ToArray(),
+            _authoredSyntaxTrees.Concat(loweredMacroTrees).ToArray(),
             [],
             references,
             _macroReferences,

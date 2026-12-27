@@ -377,7 +377,7 @@ internal static class Int32Emitter
                         plans.Add(plan);
                     }
                 }
-                else throw Unsupported("only top-level functions and supported source type declarations");
+                else if (member is not NominalCallableDeclarationSyntax) throw Unsupported("only top-level functions and supported source type declarations");
             }
         }
         var primitiveOwners = new Dictionary<INamedTypeSymbol, PrimitiveType>(SymbolEqualityComparer.Default);
@@ -745,6 +745,11 @@ internal static class Int32Emitter
                     assembly.CompleteInterfaceReference(imported);
                 }
             }
+            // Constraint validation needs the nominal conformance of scalar arguments.
+            foreach (var parameter in original.TypeParameters.Where(p => !p.ConstraintTypes.IsEmpty))
+                if (type.TypeArguments[parameter.Ordinal] is INamedTypeSymbol argument && HasNativePrimitiveStorage(argument.SpecialType)
+                    && argument.ContainingAssembly is IImportedAssemblySymbol { ResolvedArtifact: not null })
+                    _ = ImportExternalType(argument);
             return imported.GenericArity == 0 ? imported : imported.MakeGenericInstance(type.TypeArguments
                 .Select(t => NeoClrTypeMapper.Map(t, owned =>
                 {

@@ -106,7 +106,7 @@ public partial class Compilation
 
     internal Compilation GetMethodHeaderCompilation()
         => System.Threading.LazyInitializer.EnsureInitialized(ref _methodHeaderCompilation, () =>
-            new Compilation(AssemblyName, _syntaxTrees, [], _references, MacroReferences.ToArray(),
+            new Compilation(AssemblyName, _authoredSyntaxTrees, [], _references, MacroReferences.ToArray(),
                 Options, _generatorDiagnostics, ScriptCompilationInfo)
             { IsMethodHeaderCompilation = true });
 
@@ -139,7 +139,7 @@ public partial class Compilation
         if (_macroSyntaxTrees.Length == 0)
             return false;
 
-        foreach (var tree in _syntaxTrees)
+        foreach (var tree in _authoredSyntaxTrees)
         {
             var root = tree.GetRoot();
             if (root.DescendantNodes().Any(static node =>
@@ -304,7 +304,7 @@ public partial class Compilation
     private ImmutableArray<Diagnostic> RewriteLocalMacroDependencyCycles(
         ImmutableArray<Diagnostic> diagnostics)
     {
-        if (_syntaxTrees.Length == 0 ||
+        if (_authoredSyntaxTrees.Length == 0 ||
             !diagnostics.Any(static diagnostic =>
                 diagnostic.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id))
         {
@@ -313,7 +313,7 @@ public partial class Compilation
 
         var probeCompilation = new Compilation(
             $"{AssemblyName}.MacroDependencyProbe",
-            _macroSyntaxTrees.Concat(_syntaxTrees).ToArray(),
+            _macroSyntaxTrees.Concat(_authoredSyntaxTrees).ToArray(),
             [],
             EnsureMacroContractsReference(_references),
             _macroReferences,

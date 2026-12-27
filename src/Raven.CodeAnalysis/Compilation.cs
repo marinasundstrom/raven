@@ -20,7 +20,7 @@ public partial class Compilation
 {
     private readonly object _setupLock = new();
     private INamespaceSymbol? _globalNamespace;
-    private readonly SyntaxTree[] _syntaxTrees;
+    private readonly SyntaxTree[] _authoredSyntaxTrees;
     private readonly SyntaxTree[] _macroSyntaxTrees;
     private readonly MetadataReference[] _references;
     private readonly MacroReference[] _macroReferences;
@@ -113,7 +113,7 @@ public partial class Compilation
             ValidateScriptCompilation(syntaxTrees, scriptCompilationInfo);
 
         AssemblyName = string.IsNullOrWhiteSpace(assemblyName) ? "assembly" : assemblyName;
-        _syntaxTrees = syntaxTrees;
+        _authoredSyntaxTrees = syntaxTrees;
         _macroSyntaxTrees = macroSyntaxTrees;
         _references = references;
         _macroReferences = macroReferences;
@@ -129,7 +129,7 @@ public partial class Compilation
 
     internal CompilationSymbolLookup SymbolLookup => _symbolLookup ??= new CompilationSymbolLookup(this);
 
-    internal SourceDeclarationIndex SourceDeclarationIndex => _sourceDeclarationIndex ??= new SourceDeclarationIndex(this, _syntaxTrees);
+    internal SourceDeclarationIndex SourceDeclarationIndex => _sourceDeclarationIndex ??= new SourceDeclarationIndex(this, SyntaxTrees);
 
     public string AssemblyName { get; }
 
@@ -212,7 +212,7 @@ public partial class Compilation
 
     public IEnumerable<IAssemblySymbol> ReferencedAssemblySymbols => Module.ReferencedAssemblySymbols;
 
-    public SyntaxTree[] SyntaxTrees => _syntaxTrees;
+    public SyntaxTree[] SyntaxTrees => CallableDeclarations.Trees;
 
     /// <summary>
     /// Gets the syntax trees in the compile-time-only local macro partition.
@@ -751,7 +751,7 @@ public partial class Compilation
     {
         return new Compilation(
             AssemblyName,
-            _syntaxTrees.Concat(syntaxTrees).ToArray(),
+            _authoredSyntaxTrees.Concat(syntaxTrees).ToArray(),
             _macroSyntaxTrees,
             _references,
             _macroReferences,
@@ -783,7 +783,7 @@ public partial class Compilation
 
         return new Compilation(
             AssemblyName,
-            _syntaxTrees.Concat(consumerTrees).ToArray(),
+            _authoredSyntaxTrees.Concat(consumerTrees).ToArray(),
             _macroSyntaxTrees.Concat(localMacroTrees).ToArray(),
             hasDeclarationPartition ? EnsureMacroContractsReference(_references) : _references,
             _macroReferences,
@@ -804,7 +804,7 @@ public partial class Compilation
     {
         return new Compilation(
             AssemblyName,
-            _syntaxTrees,
+            _authoredSyntaxTrees,
             _macroSyntaxTrees.Concat(syntaxTrees).ToArray(),
             _references,
             _macroReferences,
@@ -814,13 +814,13 @@ public partial class Compilation
     }
 
     internal Compilation WithGeneratorDiagnostics(ImmutableArray<Diagnostic> diagnostics)
-        => new(AssemblyName, _syntaxTrees, _macroSyntaxTrees, _references, _macroReferences, Options, diagnostics, ScriptCompilationInfo);
+        => new(AssemblyName, _authoredSyntaxTrees, _macroSyntaxTrees, _references, _macroReferences, Options, diagnostics, ScriptCompilationInfo);
 
     public Compilation AddReferences(params MetadataReference[] references)
     {
         return new Compilation(
             AssemblyName,
-            _syntaxTrees,
+            _authoredSyntaxTrees,
             _macroSyntaxTrees,
             _references.Concat(references).ToArray(),
             _macroReferences,
@@ -831,12 +831,12 @@ public partial class Compilation
 
     public Compilation AddMacroReferences(params MacroReference[] macroReferences)
     {
-        return new Compilation(AssemblyName, _syntaxTrees, _macroSyntaxTrees, _references, macroReferences, Options, _generatorDiagnostics, ScriptCompilationInfo);
+        return new Compilation(AssemblyName, _authoredSyntaxTrees, _macroSyntaxTrees, _references, macroReferences, Options, _generatorDiagnostics, ScriptCompilationInfo);
     }
 
     public Compilation WithAssemblyName(string? assemblyName)
     {
-        return new Compilation(assemblyName, _syntaxTrees, _macroSyntaxTrees, _references, _macroReferences, Options, _generatorDiagnostics, ScriptCompilationInfo);
+        return new Compilation(assemblyName, _authoredSyntaxTrees, _macroSyntaxTrees, _references, _macroReferences, Options, _generatorDiagnostics, ScriptCompilationInfo);
     }
 
     private static void ValidateScriptCompilation(
