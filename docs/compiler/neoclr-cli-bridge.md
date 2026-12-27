@@ -25742,3 +25742,13 @@ output or residual of each evaluated Result and builds one Result at the
 boundary. Each individual method retains its declared error type. This uses
 the existing native Result and interface representations. See the
 [rule and executable fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
+
+
+### Reporting a native Result entry-point failure
+
+For the neoCLR Runtime Contract, synchronous and asynchronous Result entry
+points report a runtime `System.Error` through `FormatError()`. Other non-null
+payloads use virtual `ToString()` and null produces an empty line. The adapter
+writes to standard error and returns 1. The error formatter follows causes and
+prints one stored trace. This uses the existing class library and native
+Result adapter. The .NET entry-point adapter retains its own display contract.

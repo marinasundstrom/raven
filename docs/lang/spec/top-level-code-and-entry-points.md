@@ -204,6 +204,8 @@ compiler to emit `RAV1017` *Program has more than one entry point defined*.
 Library and script builds skip this search and do not report missing or
 ambiguous entry points.
 
+On neoCLR, a Result entry point that returns a failure prints it to standard error and exits with status 1. A payload implementing `System.Error` uses `FormatError()`, including causes and one available stack trace. Other non-null payloads use `ToString()`, and null produces an empty line.
+
 ### Synchronous entry-point bridge (.NET only)
 
 For `Task`, `Task<int>`, `Result<int, E>`, `Result<(), E>`,
