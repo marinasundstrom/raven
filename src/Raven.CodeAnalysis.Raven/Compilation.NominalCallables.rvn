@@ -3,7 +3,7 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class Compilation {
-    internal static func GetNominalCallableTarget(type: NamedTypeSymbol) -> NamedTypeSymbol? => NominalCallables.Target(type)
+    internal func GetNominalCallableTarget(type: NamedTypeSymbol) -> NamedTypeSymbol? => NominalCallables.Target(Options.TargetPlatform, type)
 
     internal static func IsNominalCallable(type: NamedTypeSymbol) -> bool => NominalCallables.IsNominalCallable(type)
 

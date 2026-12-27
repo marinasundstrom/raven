@@ -39,8 +39,7 @@ partial class BlockBinder : LambdaReturnServices
         if (targetType is NullableTypeSymbol nullableTargetType)
             targetType = nullableTargetType.UnderlyingType;
 
-        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            targetType is NamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } callable)
+        if (targetType is NamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } callable)
         {
             targetType = callable;
         }

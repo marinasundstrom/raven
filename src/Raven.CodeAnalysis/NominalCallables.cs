@@ -96,9 +96,9 @@ internal static class NominalCallables
         return SyntaxTree.ParseText(source.ToString(), path: $"{tree.FilePath}.{node.Span.Start}.callable.g.rvn");
     }
 
-    internal static NamedTypeSymbol? Target(NamedTypeSymbol type)
+    internal static NamedTypeSymbol? Target(TargetPlatform platform, NamedTypeSymbol type)
     {
-        if (!IsNominalCallable(type))
+        if (platform != TargetPlatform.NeoCLR || !IsNominalCallable(type))
             return null;
         return type.GetMembers("op_Implicit").OfType<MethodSymbol>()
             .FirstOrDefault(method => method.IsStatic && method.Parameters.Length == 1)?

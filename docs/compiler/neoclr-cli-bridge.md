@@ -25725,3 +25725,11 @@ explicit retention.
 
 Both drivers also rejected ambiguous overloads, incompatible nominal identities,
 invalid generic bounds and unsupported signature constraints.
+
+Native nominal callable parameters accept a method group by binding its method and receiver against the declared function signature and then applying the nominal conversion. Async middleware can capture that bound value across suspension. This uses the native runtime contract.
+
+The [capture fixture](../experiments/nominal-callables/README.md#named-method-capture)
+reproduced NEOMETA001 with the previous compiler. The C# and hybrid compilers
+then passed on the neoCLR interpreter and JIT, including a receiver mutation
+after the closure escaped. This fixture exercises synchronous capture. It
+does not exercise suspension or change the CLI delegate representation.

@@ -4,7 +4,7 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
-    internal static NamedTypeSymbol? GetNominalCallableTarget(NamedTypeSymbol type) => NominalCallables.Target(type);
+    internal NamedTypeSymbol? GetNominalCallableTarget(NamedTypeSymbol type) => NominalCallables.Target(Options.TargetPlatform, type);
 
     internal static bool IsNominalCallable(NamedTypeSymbol type) => NominalCallables.IsNominalCallable(type);
 

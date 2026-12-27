@@ -124,8 +124,8 @@ internal static class NominalCallables {
         return SyntaxTree.ParseText(source.ToString(), path: "${tree.FilePath}.${node.Span.Start}.callable.g.rvn")
     }
 
-    internal static func Target(type: NamedTypeSymbol) -> NamedTypeSymbol? {
-        if !IsNominalCallable(type) {
+    internal static func Target(platform: TargetPlatform, type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if platform != TargetPlatform.NeoCLR || !IsNominalCallable(type) {
             return null
         }
 

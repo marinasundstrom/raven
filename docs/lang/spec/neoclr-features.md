@@ -134,6 +134,10 @@ let plus: Adder<int> = (left, right) => left + right
 let sum = plus(6, 7)
 ```
 
+A named function or bound method can also supply the expected signature.
+A closure that captures the callable retains the bound receiver, so a later
+invocation observes changes to that object.
+
 Declare the type at file or module scope. Generic parameters are optional.
 Each parameter needs an explicit type and passes by value. Declaration attributes,
 default arguments and variadic parameters are currently unsupported.

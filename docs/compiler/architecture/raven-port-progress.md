@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind named methods to neoCLR nominal callables (2026-12-27)
+
+Named methods and lambdas now use the same target check when resolving
+a nominal callable signature. Both helper implementations skip the member
+lookup on .NET. The binder resolves a method group against the underlying
+signature before applying the nominal conversion. The neoCLR backend owns
+the value-capture policy.
+
+The original C# compiler, updated compiler and hybrid passed the same 564
+overload-resolution and callable tests on .NET 11. The hybrid used the
+IL-verified Raven callable helper and parsers. Method group binding and
+the native backend still ran in C#. The [capture fixture](../../experiments/nominal-callables/README.md#named-method-capture)
+reproduced NEOMETA001 before the merge. Both updated compilers passed on the
+neoCLR interpreter and JIT, including a bound method with a mutated receiver.
+
 ## Reconcile native nominal callables (2026-12-27)
 
 The C# and Raven parsers recognize file and module declarations with or without
