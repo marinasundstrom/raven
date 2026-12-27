@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed the .NET lambda emitter's open `Func` fallback for 16 inputs plus
+  a result. Lambda and method-group emission now share delegate constructor
+  lookups within each compilation output.
+
 - Fixed .NET 11 runtime async returning incorrect values or throwing when
   awaiting `Task<int?>`, `ValueTask<int?>` and their configured forms.
   Await helpers now preserve nullable value types.

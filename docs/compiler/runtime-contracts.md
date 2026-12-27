@@ -468,6 +468,22 @@ destination type so a folded constant can use an existing implicit constant
 conversion. A nonconstant integer does not gain a narrowing conversion.
 Each target still determines the available types and conversions.
 
+## .NET delegate constructors and lambda closures
+
+Lambda and method-group emission share a constructor resolver for one
+code generation run. A CLI delegate has a single constructor taking the
+target object and a native integer. The resolver uses runtime type identity
+so generic owners and metadata contexts stay distinct even for identical
+invocation signatures. Projected constructors and metadata proxies retain
+their target identities.
+
+A constructed delegate can still contain an enclosing method's type
+parameters. Only an open definition needs closing from the lambda signature.
+The fallback accepts up to 16 inputs for both Action and Func, with a
+separate result argument for Func. A lambda reuses its activation when
+available. Otherwise the emitter copies captured values directly into a
+new closure, skipping the lambda's own parameters.
+
 ## Generic receivers in .NET delegates (2026-12-15)
 
 A closed instance delegate requires an object target. The .NET emitter

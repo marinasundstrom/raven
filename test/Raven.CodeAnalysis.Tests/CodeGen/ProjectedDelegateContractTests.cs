@@ -9,6 +9,16 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class ProjectedDelegateContractTests
 {
     [Fact]
+    public void OpenFuncClosesOverSixteenInputsAndItsResult()
+    {
+        var expected = typeof(Func<int, int, int, int, int, int, int, int,
+            int, int, int, int, int, int, int, int, string>);
+        var invoke = expected.GetMethod("Invoke")!;
+        var actual = LambdaEmission.CloseOpenDelegate(expected.GetGenericTypeDefinition(), invoke);
+        Assert.Same(expected, actual);
+    }
+
+    [Fact]
     public void ConstructorRetainsDefinitionAndForwardsReflectionMetadata()
     {
         var owner = typeof(Action<string[]>);

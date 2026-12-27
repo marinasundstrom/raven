@@ -5,6 +5,32 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class GenericClosureFieldTests
 {
+    [Fact]
+    public void SameShapedGenericDelegatesRetainOwnerAndCapture()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.*
+
+            class Probe {
+                static func First<T>(seed: T) -> Func<T, T[]> => item => [seed, item]
+                static func Last<T>(seed: T) -> Func<T, T[]> => item => [item, seed]
+            }
+            """);
+        var compilation = Compilation.Create("GenericDelegateOwners", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        var first = probe.GetMethod("First")!.MakeGenericMethod(typeof(int));
+        var last = probe.GetMethod("Last")!.MakeGenericMethod(typeof(string));
+        var left = Assert.IsType<Func<int, int[]>>(first.Invoke(null, [1]));
+        var right = Assert.IsType<Func<string, string[]>>(last.Invoke(null, ["end"]));
+        Assert.Equal(new[] { 1, 2 }, left(2));
+        Assert.Equal(new[] { "start", "end" }, right("start"));
+    }
+
     [Theory]
     [InlineData("int", "42")]
     [InlineData("string", "\"value\"")]

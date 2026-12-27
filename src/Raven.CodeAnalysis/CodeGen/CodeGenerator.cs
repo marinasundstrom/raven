@@ -24,6 +24,9 @@ internal class CodeGenerator
     readonly Stopwatch _stopwatch = new Stopwatch();
 
     readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new Dictionary<TypeSymbol, TypeGenerator>(SymbolEqualityComparer.Default);
+    private DelegateConstructorResolver? _delegateConstructors;
+    internal DelegateConstructorResolver DelegateConstructors => _delegateConstructors ??= new();
+
     private readonly MemberBuilderCache _memberBuilders = new();
     private readonly RuntimeGenericBindings _bindings = new();
     readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();

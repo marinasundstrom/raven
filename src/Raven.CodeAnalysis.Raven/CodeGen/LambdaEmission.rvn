@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class LambdaEmission {
+    internal static func Emit(host: Generator, expression: BoundFunctionExpression, preserveResult: bool) {
+        let symbol: LambdaSymbol = expression.Symbol else {
+            throw InvalidOperationException("Lambda symbol missing.")
+        }
+        if symbol is SourceLambdaSymbol { IsExpressionTreeLambda: true } {
+            throw InvalidOperationException("Expression-tree lambda reached delegate emission. Expected lowering to Expression.* APIs.")
+        }
+
+        let owner = host.MethodGenerator.TypeGenerator
+        let existing = owner.GetMethodGenerator(symbol)
+        let source = symbol as SourceLambdaSymbol
+        let initial: TypeGenerator.LambdaClosure? = if let lambda: SourceLambdaSymbol = source then owner.EnsureLambdaClosure(lambda) else null
+        let method = existing ?? MethodGenerator(owner, symbol, owner.CodeGen.ILBuilderFactory)
+        if let initialFrame: TypeGenerator.LambdaClosure = initial {
+            method.SetLambdaClosure(initialFrame)
+        }
+        if existing is null {
+            owner.Add(symbol, method)
+            method.DefineMethodBuilder()
+            if let lambda: SourceLambdaSymbol = source {
+                owner.CodeGen.AddMemberBuilder(lambda, method.MethodBase)
+            }
+        }
+
+        if !method.HasEmittedBody {
+            method.EmitLambdaBody(expression, initial)
+        }
+        if !preserveResult {
+            return
+        }
+
+        let info: MethodInfo = method.MethodBase else {
+            throw InvalidOperationException("Expected a method-backed lambda.")
+        }
+        let delegateType = expression.DelegateType
+        let runtime = CloseOpenDelegate(host.ResolveClrType(delegateType), info)
+        let closure = initial ?? FindClosure(owner, symbol)
+        let constructor = owner.CodeGen.DelegateConstructors.Resolve(host, delegateType, runtime)
+        let frame = closure.GetRuntimeType(owner.CodeGen)
+        let projected = frame != closure.TypeBuilder
+        let target = if projected && info.DeclaringType == closure.TypeBuilder then TypeBuilder.GetMethod(frame, info) else info
+
+        let il = host.ILGenerator
+        if !host.MethodBodyGenerator.TryEmitLoadClosure(closure) {
+            let local = il.DeclareLocal(frame)
+            let initializer: ConstructorInfo = if projected then TypeBuilder.GetConstructor(frame, closure.Constructor) else closure.Constructor
+            il.Emit(OpCodes.Newobj, initializer)
+            il.Emit(OpCodes.Stloc, local)
+            for captured in closure.CapturedSymbols {
+                if IsParameter(captured, expression) {
+                    continue
+                }
+
+                il.Emit(OpCodes.Ldloc, local)
+                VariableAccessEmission.EmitCapturedValue(host, captured)
+                let builder = closure.GetField(captured)
+                let storage: FieldInfo = if projected then TypeBuilder.GetField(frame, builder) else builder
+                il.Emit(OpCodes.Stfld, storage)
+            }
+            il.Emit(OpCodes.Ldloc, local)
+        }
+        il.Emit(OpCodes.Ldftn, target)
+        il.Emit(OpCodes.Newobj, constructor)
+    }
+
+    private static func FindClosure(owner: TypeGenerator, symbol: LambdaSymbol) -> TypeGenerator.LambdaClosure {
+        if owner.TryGetLambdaClosure(symbol, out let closure) {
+            return closure
+        }
+        throw InvalidOperationException("Missing closure information for lambda.")
+    }
+
+    private static func IsParameter(captured: Symbol, expression: BoundFunctionExpression) -> bool {
+        for parameter in expression.Parameters {
+            if SymbolEqualityComparer.Default.Equals(captured, parameter) {
+                return true
+            }
+
+            for left in captured.DeclaringSyntaxReferences {
+                for right in parameter.DeclaringSyntaxReferences {
+                    if left.SyntaxTree == right.SyntaxTree && left.Span == right.Span {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    internal static func CloseOpenDelegate(runtime: Type, method: MethodInfo) -> Type {
+        // A constructed delegate can legitimately contain enclosing generic parameters.
+        if !runtime.IsGenericTypeDefinition {
+            return runtime
+        }
+
+        let parameters = method.GetParameters()
+        let action = method.ReturnType == typeof(System.Void)
+        if action && parameters.Length == 0 {
+            return typeof(Action)
+        }
+        if parameters.Length > 16 {
+            return runtime
+        }
+
+        let arity = parameters.Length + (if action then 0 else 1)
+        let prefix = if action then "System.Action`" else "System.Func`"
+        let definition: Type = Type.GetType("${prefix}${arity}", throwOnError: false) else {
+            return runtime
+        }
+
+        let arguments = Type[](arity)
+        for i in 0..parameters.Length {
+            let type = parameters[i].ParameterType
+            if type.IsByRef {
+                return runtime
+            }
+            arguments[i] = type
+        }
+        if !action {
+            arguments[arity - 1] = method.ReturnType
+        }
+        return definition.MakeGenericType(arguments)
+    }
+}

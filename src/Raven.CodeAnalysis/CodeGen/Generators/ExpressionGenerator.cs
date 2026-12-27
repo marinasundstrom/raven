@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 
@@ -20,14 +19,11 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal partial class ExpressionGenerator : Generator
 {
-    private static readonly DelegateConstructorCacheKeyComparer s_delegateConstructorComparer = new();
     private static int s_delegateBridgeOrdinal;
 
     private readonly BoundExpression _expression;
     private bool _preserveResult;
     private readonly EmitContext _rootContext;
-    private readonly Dictionary<DelegateConstructorCacheKey, ConstructorInfo> _delegateConstructorCache = new(s_delegateConstructorComparer);
-    private Type[]? _delegateConstructorSignature;
 
     private static readonly MethodInfo ConsoleWriteLineString = typeof(Console)
         .GetMethod(nameof(Console.WriteLine), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string) })
@@ -317,7 +313,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundFunctionExpression lambdaExpression:
-                EmitLambdaExpression(lambdaExpression);
+                LambdaEmission.Emit(this, lambdaExpression, _preserveResult);
                 break;
 
             case BoundDelegateCreationExpression delegateCreation:
@@ -555,7 +551,7 @@ internal partial class ExpressionGenerator : Generator
             MethodGenerator.TypeGenerator.CodeGen.GetTypeBuilder(synthesized);
 
         var delegateClrType = ResolveClrType(delegateType);
-        var ctor = GetDelegateConstructor(delegateType, delegateClrType);
+        var ctor = MethodGenerator.TypeGenerator.CodeGen.DelegateConstructors.Resolve(this, delegateType, delegateClrType);
 
         var closure = GetLocalFunctionClosure(method);
         var methodInfo = GetCallableMethod(method, closure);
@@ -756,89 +752,6 @@ internal partial class ExpressionGenerator : Generator
             il.Emit(OpCodes.Castclass, delegateReturnClr);
     }
 
-    private void EmitCapturedLambda(
-        BoundFunctionExpression lambdaExpression,
-        TypeGenerator.LambdaClosure closure,
-        MethodInfo methodInfo,
-        TypeSymbol delegateTypeSymbol,
-        Type delegateType)
-    {
-        var delegateCtor = GetDelegateConstructor(delegateTypeSymbol, delegateType);
-        var runtimeClosureType = closure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen);
-        var runtimeClosureCtor = runtimeClosureType == closure.TypeBuilder
-            ? closure.Constructor
-            : TypeBuilder.GetConstructor(runtimeClosureType, closure.Constructor);
-        var runtimeLambdaMethod = runtimeClosureType == closure.TypeBuilder || methodInfo.DeclaringType != closure.TypeBuilder
-            ? methodInfo
-            : TypeBuilder.GetMethod(runtimeClosureType, methodInfo);
-
-        if (MethodBodyGenerator.TryEmitLoadClosure(closure))
-        {
-            ILGenerator.Emit(OpCodes.Ldftn, runtimeLambdaMethod);
-            ILGenerator.Emit(OpCodes.Newobj, delegateCtor);
-            return;
-        }
-
-        // Fallback (value-based capture): create a new closure instance and copy captured values.
-        var closureLocal = ILGenerator.DeclareLocal(runtimeClosureType);
-        ILGenerator.Emit(OpCodes.Newobj, runtimeClosureCtor);
-        ILGenerator.Emit(OpCodes.Stloc, closureLocal);
-
-        var capturedSymbols = closure.CapturedSymbols
-            .Where(captured => !IsDeclaredByLambda(captured, lambdaExpression))
-            .ToArray();
-        for (var i = 0; i < capturedSymbols.Length; i++)
-        {
-            var captured = capturedSymbols[i];
-
-            ILGenerator.Emit(OpCodes.Ldloc, closureLocal);
-            VariableAccessEmission.EmitCapturedValue(this, captured);
-            var closureField = closure.GetField(captured);
-            var runtimeField = runtimeClosureType == closure.TypeBuilder
-                ? closureField
-                : TypeBuilder.GetField(runtimeClosureType, closureField);
-            ILGenerator.Emit(OpCodes.Stfld, runtimeField);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, closureLocal);
-        ILGenerator.Emit(OpCodes.Ldftn, runtimeLambdaMethod);
-        ILGenerator.Emit(OpCodes.Newobj, delegateCtor);
-    }
-
-    private static bool IsDeclaredByLambda(Symbol? symbol, BoundFunctionExpression lambdaExpression)
-    {
-        if (symbol is null)
-            return false;
-
-        foreach (var parameter in lambdaExpression.Parameters)
-        {
-            if (SymbolEqualityComparer.Default.Equals(symbol, parameter) ||
-                HaveSameDeclaration(symbol, parameter))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HaveSameDeclaration(Symbol left, Symbol right)
-    {
-        foreach (var leftReference in left.DeclaringSyntaxReferences)
-        {
-            foreach (var rightReference in right.DeclaringSyntaxReferences)
-            {
-                if (leftReference.SyntaxTree == rightReference.SyntaxTree &&
-                    leftReference.Span == rightReference.Span)
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     private bool TryEmitCapturedAssignment(Symbol symbol, BoundExpression value)
     {
         if (MethodBodyGenerator.GetCapturedField(symbol) is not { } capture)
@@ -857,335 +770,6 @@ internal partial class ExpressionGenerator : Generator
 
         ILGenerator.Emit(OpCodes.Stfld, capture.Field);
         return true;
-    }
-
-    private void EmitLambdaExpression(BoundFunctionExpression lambdaExpression)
-    {
-        if (lambdaExpression.Symbol is not LambdaSymbol lambdaSymbol)
-            throw new InvalidOperationException("Lambda symbol missing.");
-        if (lambdaSymbol is SourceLambdaSymbol expressionTreeLambda && expressionTreeLambda.IsExpressionTreeLambda)
-        {
-            throw new InvalidOperationException("Expression-tree lambda reached delegate emission. Expected lowering to Expression.* APIs.");
-        }
-
-        var typeGenerator = MethodGenerator.TypeGenerator;
-        var lambdaGenerator = typeGenerator.GetMethodGenerator(lambdaSymbol);
-        TypeGenerator.LambdaClosure? closure = null;
-        if (lambdaSymbol is SourceLambdaSymbol sourceLambda)
-            closure = typeGenerator.EnsureLambdaClosure(sourceLambda);
-
-        if (lambdaGenerator is null)
-        {
-            lambdaGenerator = new MethodGenerator(typeGenerator, lambdaSymbol, typeGenerator.CodeGen.ILBuilderFactory);
-            if (closure is not null)
-                lambdaGenerator.SetLambdaClosure(closure);
-
-            typeGenerator.Add(lambdaSymbol, lambdaGenerator);
-            lambdaGenerator.DefineMethodBuilder();
-
-            if (lambdaSymbol is SourceLambdaSymbol sourceLambdaSymbol)
-                typeGenerator.CodeGen.AddMemberBuilder(sourceLambdaSymbol, lambdaGenerator.MethodBase);
-        }
-        else if (closure is not null)
-        {
-            lambdaGenerator.SetLambdaClosure(closure);
-        }
-
-        if (!lambdaGenerator.HasEmittedBody)
-            lambdaGenerator.EmitLambdaBody(lambdaExpression, closure);
-
-        if (!_preserveResult)
-            return;
-
-        if (lambdaGenerator.MethodBase is not MethodInfo methodInfo)
-            throw new InvalidOperationException("Expected a method-backed lambda.");
-
-        var delegateTypeSymbol = lambdaExpression.DelegateType
-            ?? throw new InvalidOperationException("Lambda delegate type missing.");
-        var delegateType = ResolveClrType(delegateTypeSymbol);
-        delegateType = CloseOpenDelegateType(delegateType, methodInfo);
-
-        if (closure is null && !typeGenerator.TryGetLambdaClosure(lambdaSymbol, out closure))
-            throw new InvalidOperationException("Missing closure information for lambda.");
-
-        EmitCapturedLambda(lambdaExpression, closure!, methodInfo, delegateTypeSymbol, delegateType);
-    }
-
-    private static Type CloseOpenDelegateType(Type delegateType, MethodInfo lambdaMethod)
-    {
-        // Constructed delegates may legitimately contain the enclosing method's
-        // type parameters. Preserve that identity and its metadata context.
-        if (!delegateType.IsGenericTypeDefinition)
-            return delegateType;
-
-        var parameterTypes = lambdaMethod.GetParameters().Select(p => p.ParameterType).ToArray();
-        if (parameterTypes.Any(p => p.IsByRef))
-            return delegateType;
-
-        if (lambdaMethod.ReturnType == typeof(void))
-        {
-            if (parameterTypes.Length == 0)
-                return typeof(Action);
-
-            if (parameterTypes.Length > 16)
-                return delegateType;
-
-            var actionDefinition = Type.GetType($"System.Action`{parameterTypes.Length}", throwOnError: false);
-            if (actionDefinition is null)
-                return delegateType;
-
-            return actionDefinition.MakeGenericType(parameterTypes);
-        }
-
-        if (parameterTypes.Length > 15)
-            return delegateType;
-
-        var funcArity = parameterTypes.Length + 1;
-        var funcDefinition = Type.GetType($"System.Func`{funcArity}", throwOnError: false);
-        if (funcDefinition is null)
-            return delegateType;
-
-        var typeArguments = new Type[funcArity];
-        for (var i = 0; i < parameterTypes.Length; i++)
-            typeArguments[i] = parameterTypes[i];
-        typeArguments[funcArity - 1] = lambdaMethod.ReturnType;
-
-        return funcDefinition.MakeGenericType(typeArguments);
-    }
-
-    private ConstructorInfo GetDelegateConstructor(TypeSymbol delegateType, Type delegateClrType)
-    {
-        var cacheKey = CreateDelegateConstructorCacheKey(delegateType, delegateClrType);
-
-        if (_delegateConstructorCache.TryGetValue(cacheKey, out var ctor))
-            return ctor;
-
-        if (delegateType is NamedTypeSymbol namedDelegate)
-        {
-            ctor = TryResolveDelegateConstructor(namedDelegate);
-        }
-
-        if (ctor is null)
-        {
-            _delegateConstructorSignature ??=
-            [
-                ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Object)),
-                ResolveClrType(Compilation.GetSpecialType(SpecialType.System_IntPtr))
-            ];
-
-            ctor = ResolveDelegateConstructorOnType(delegateClrType)
-                ?? throw new InvalidOperationException($"Delegate '{delegateClrType}' lacks the expected constructor.");
-        }
-
-        ctor = NormalizeDelegateConstructor(ctor, delegateClrType);
-
-        _delegateConstructorCache[cacheKey] = ctor;
-        return ctor;
-    }
-
-    private ConstructorInfo NormalizeDelegateConstructor(ConstructorInfo constructor, Type delegateClrType)
-    {
-        // Target metadata proxies already retain the closed constructor identity.
-        // Rebinding them through reflection mixes the host and metadata contexts.
-        if (constructor is ProjectedDelegateConstructorInfo ||
-            MethodGenerator.TypeGenerator.CodeGen.IsMetadataConstructorProxy(constructor))
-            return constructor;
-
-        if (constructor.DeclaringType == delegateClrType &&
-            !constructor.ContainsGenericParameters &&
-            !(constructor.DeclaringType?.ContainsGenericParameters ?? false))
-        {
-            return constructor;
-        }
-
-        _delegateConstructorSignature ??=
-        [
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Object)),
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_IntPtr))
-        ];
-
-        if (delegateClrType.Assembly.IsDynamic &&
-            constructor.DeclaringType is { IsGenericTypeDefinition: true })
-        {
-            try
-            {
-                var projected = TypeBuilder.GetConstructor(delegateClrType, constructor);
-                if (projected is not null)
-                    return projected;
-            }
-            catch (ArgumentException)
-            {
-            }
-        }
-
-        return ResolveDelegateConstructorOnType(delegateClrType)
-               ?? throw new InvalidOperationException($"Delegate '{delegateClrType}' lacks the expected constructor.");
-    }
-
-    private ConstructorInfo? ResolveDelegateConstructorOnType(Type delegateClrType)
-    {
-        _delegateConstructorSignature ??=
-        [
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Object)),
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_IntPtr))
-        ];
-
-        try
-        {
-            var direct = delegateClrType.GetConstructor(
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null,
-                types: _delegateConstructorSignature,
-                modifiers: null);
-            if (direct is not null)
-                return direct;
-        }
-        catch (NotSupportedException)
-        {
-            // TypeBuilderInstantiation cannot be queried directly; resolve via definition below.
-        }
-
-        if (delegateClrType.IsGenericType)
-        {
-            var definition = delegateClrType.IsGenericTypeDefinition
-                ? delegateClrType
-                : delegateClrType.GetGenericTypeDefinition();
-
-            var definitionCtor = definition.GetConstructor(
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null,
-                types: _delegateConstructorSignature,
-                modifiers: null);
-
-            if (definitionCtor is not null)
-            {
-                try
-                {
-                    return delegateClrType.GetGenericArguments().Any(type => type.HasElementType)
-                        ? new ProjectedDelegateConstructorInfo(delegateClrType, definitionCtor)
-                        : TypeBuilder.GetConstructor(delegateClrType, definitionCtor);
-                }
-                catch (ArgumentException)
-                {
-                    return null;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private DelegateConstructorCacheKey CreateDelegateConstructorCacheKey(TypeSymbol delegateType, Type delegateClrType)
-    {
-        if (delegateType is SynthesizedDelegateTypeSymbol synthesized)
-        {
-            var parameterTypes = synthesized.ParameterTypes.IsDefaultOrEmpty
-                ? ImmutableArray<TypeSymbol>.Empty
-                : synthesized.ParameterTypes;
-            var refKinds = synthesized.ParameterRefKinds.IsDefaultOrEmpty
-                ? ImmutableArray<RefKind>.Empty
-                : synthesized.ParameterRefKinds;
-
-            return new DelegateConstructorCacheKey(delegateClrType, synthesized.ReturnType, parameterTypes, refKinds);
-        }
-
-        if (delegateType is NamedTypeSymbol namedDelegate && namedDelegate.GetDelegateInvokeMethod() is { } invoke)
-        {
-            var parameterTypesBuilder = ImmutableArray.CreateBuilder<TypeSymbol>(invoke.Parameters.Length);
-            var refKindsBuilder = ImmutableArray.CreateBuilder<RefKind>(invoke.Parameters.Length);
-
-            foreach (var parameter in invoke.Parameters)
-            {
-                parameterTypesBuilder.Add(parameter.Type);
-                refKindsBuilder.Add(parameter.RefKind);
-            }
-
-            return new DelegateConstructorCacheKey(
-                delegateClrType,
-                invoke.ReturnType,
-                parameterTypesBuilder.MoveToImmutable(),
-                refKindsBuilder.MoveToImmutable());
-        }
-
-        return new DelegateConstructorCacheKey(
-            delegateClrType,
-            delegateType,
-            ImmutableArray<TypeSymbol>.Empty,
-            ImmutableArray<RefKind>.Empty);
-    }
-
-    private ConstructorInfo? TryResolveDelegateConstructor(NamedTypeSymbol delegateType)
-    {
-        foreach (var constructor in delegateType.Constructors)
-        {
-            if (constructor.MethodKind is not MethodKind.Constructor)
-                continue;
-
-            if (!IsDelegateConstructorSignature(constructor))
-                continue;
-
-            var ctorInfo = TryGetConstructorInfo(constructor);
-            if (ctorInfo is not null)
-                return ctorInfo;
-        }
-
-        return null;
-    }
-
-    private bool IsDelegateConstructorSignature(MethodSymbol constructor)
-    {
-        if (constructor.Parameters.Length != 2)
-            return false;
-
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var intPtrType = Compilation.GetSpecialType(SpecialType.System_IntPtr);
-
-        return SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, objectType)
-            && SymbolEqualityComparer.Default.Equals(constructor.Parameters[1].Type, intPtrType);
-    }
-
-    private ConstructorInfo? TryGetConstructorInfo(MethodSymbol constructor)
-    {
-        try
-        {
-            return GetConstructorInfo(constructor);
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
-    private ConstructorInfo? TryGetConstructedConstructorInfo(ConstructedMethodSymbol constructed)
-    {
-        var definitionCtor = TryGetConstructorInfo(constructed.Definition);
-        if (definitionCtor is null)
-            return null;
-
-        var declaringType = definitionCtor.DeclaringType;
-        if (declaringType is null)
-            return definitionCtor;
-
-        if (constructed.TypeArguments.IsDefaultOrEmpty || constructed.TypeArguments.Length == 0)
-            return definitionCtor;
-
-        if (!declaringType.IsGenericTypeDefinition && !declaringType.ContainsGenericParameters)
-            return definitionCtor;
-
-        var runtimeArguments = constructed.TypeArguments.Select(ResolveClrType).ToArray();
-        var constructedType = declaringType.MakeGenericType(runtimeArguments);
-
-        _delegateConstructorSignature ??=
-        [
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Object)),
-            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_IntPtr))
-        ];
-
-        return constructedType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: _delegateConstructorSignature,
-            modifiers: null);
     }
 
     private void EmitUnitExpression(BoundUnitExpression unitExpression)
@@ -8345,71 +7929,6 @@ internal partial class ExpressionGenerator : Generator
     private void EmitStatement(BoundStatement statement)
     {
         new StatementGenerator(this, statement).Emit();
-    }
-
-    private readonly struct DelegateConstructorCacheKey
-    {
-        public DelegateConstructorCacheKey(
-            Type delegateClrType,
-            TypeSymbol returnType,
-            ImmutableArray<TypeSymbol> parameterTypes,
-            ImmutableArray<RefKind> refKinds)
-        {
-            DelegateClrType = delegateClrType ?? throw new ArgumentNullException(nameof(delegateClrType));
-            ReturnType = returnType ?? throw new ArgumentNullException(nameof(returnType));
-            ParameterTypes = parameterTypes.IsDefault ? ImmutableArray<TypeSymbol>.Empty : parameterTypes;
-            RefKinds = refKinds.IsDefault ? ImmutableArray<RefKind>.Empty : refKinds;
-        }
-
-        public Type DelegateClrType { get; }
-
-        public TypeSymbol ReturnType { get; }
-
-        public ImmutableArray<TypeSymbol> ParameterTypes { get; }
-
-        public ImmutableArray<RefKind> RefKinds { get; }
-    }
-
-    private sealed class DelegateConstructorCacheKeyComparer : IEqualityComparer<DelegateConstructorCacheKey>
-    {
-        public bool Equals(DelegateConstructorCacheKey x, DelegateConstructorCacheKey y)
-        {
-            if (!ReferenceEquals(x.DelegateClrType, y.DelegateClrType))
-                return false;
-
-            if (!SymbolEqualityComparer.Default.Equals(x.ReturnType, y.ReturnType))
-                return false;
-
-            if (x.ParameterTypes.Length != y.ParameterTypes.Length || x.RefKinds.Length != y.RefKinds.Length)
-                return false;
-
-            for (var i = 0; i < x.ParameterTypes.Length; i++)
-            {
-                if (x.RefKinds[i] != y.RefKinds[i])
-                    return false;
-
-                if (!SymbolEqualityComparer.Default.Equals(x.ParameterTypes[i], y.ParameterTypes[i]))
-                    return false;
-            }
-
-            return true;
-        }
-
-        public int GetHashCode(DelegateConstructorCacheKey obj)
-        {
-            var hash = RuntimeHelpers.GetHashCode(obj.DelegateClrType);
-            hash = HashCode.Combine(hash, SymbolEqualityComparer.Default.GetHashCode(obj.ReturnType));
-
-            for (var i = 0; i < obj.ParameterTypes.Length; i++)
-            {
-                hash = HashCode.Combine(
-                    hash,
-                    SymbolEqualityComparer.Default.GetHashCode(obj.ParameterTypes[i]),
-                    obj.RefKinds[i]);
-            }
-
-            return hash;
-        }
     }
 
     private void EmitNullCoalesceExpression(BoundNullCoalesceExpression node)

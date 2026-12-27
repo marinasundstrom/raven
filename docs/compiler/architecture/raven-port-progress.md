@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET lambda emission and delegate constructor resolution (2026-12-27)
+
+`LambdaEmission` registers lambda bodies, reuses activation closures and
+copies fallback captures without allocating an intermediate array.
+`DelegateConstructorResolver` shares a lazy per-emission cache across
+method groups and lambdas. The key is the runtime delegate type by reference,
+so lookup no longer constructs parameter and ref-kind arrays from Invoke.
+The open Func fallback now accepts 16 inputs plus its return type.
+
+A runtime test closes two generic methods over different types and checks
+their captured values and array results. A shared projection test checks the
+16-input boundary. The .NET 11 reference, hybrid and hybrid recompilation
+matched 209 focused and adjacent tests and 7,648 parity cases by name.
+Both images passed IL verification, and metadata checks confirmed the
+Raven lambda and constructor calls. Native neoCLR was outside this slice.
+
 ## Port .NET await emission and preserve nullable payloads (2026-12-27)
 
 `AwaitEmission` handles direct runtime awaits and the awaiter pattern.
