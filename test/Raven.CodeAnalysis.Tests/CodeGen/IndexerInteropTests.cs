@@ -7,6 +7,34 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class IndexerInteropTests
 {
+    [Theory]
+    [InlineData("Item")]
+    [InlineData("Count")]
+    public void DotNet_ExplicitDefaultMemberTakesPrecedenceOverIndexer(string name)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            [System.Reflection.DefaultMemberAttribute("{{name}}")]
+            public class Box {
+                public val Count: int => 42
+                public val self[index: int]: int { get => index + 1 }
+            }
+            """);
+        var compilation = Compilation.Create("ExplicitDefaultMember", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var type = loaded.Assembly.GetType("Box", throwOnError: true)!;
+        Assert.Equal(name, Assert.Single(type.GetCustomAttributes<DefaultMemberAttribute>()).MemberName);
+        var property = Assert.IsAssignableFrom<PropertyInfo>(Assert.Single(type.GetDefaultMembers()));
+        Assert.Equal(name, property.Name);
+        Assert.Equal(name == "Count" ? 42 : 8,
+            property.GetValue(Activator.CreateInstance(type), name == "Count" ? null : [7]));
+    }
+
     [Fact]
     public void DotNet_IntegerIndexerCanBeInvokedThroughItsDefaultMember()
     {

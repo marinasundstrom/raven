@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type attribute emission (2026-12-27)
+
+`TypeAttributeEmission` applies declared attributes, nullable metadata,
+default members and extension markers. It reads a type's attributes once
+and shares a member scan for indexer and extension discovery. The ordinary
+type path also handles readonly, byref-like, top-level and closure markers,
+union layout and companion metadata. Closed hierarchy encoding stays with
+the target emitter. Deferred union case registration preserves ordinal order
+and skips sorting an already ordered array.
+
+Two reflection cases check that an explicit default member is emitted once
+and can select either the indexer or a different property. Both passed on
+the original seed. The updated .NET 11 seed and both hybrid runs matched
+on 152 focused and 353 adjacent cases (501 distinct), plus 7,648 parity
+cases each. Both Raven assemblies passed IL verification and forwarding
+checks, including the assembly rebuilt by the hybrid host. Native neoCLR
+was not run.
+
 ## Port .NET type member registration and body emission (2026-12-27)
 
 `TypeMemberEmission` registers fields, methods, properties and events and

@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Runtime.InteropServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TypeAttributeEmission {
+    private const DefaultMember: string = "System.Reflection.DefaultMemberAttribute"
+
+    private const Extension: string = "System.Runtime.CompilerServices.ExtensionAttribute"
+
+    private static readonly field LayoutConstructor: ConstructorInfo? = typeof(StructLayoutAttribute).GetConstructor([typeof(LayoutKind)])
+
+    internal static func ApplyCommon(host: TypeGenerator, builder: TypeBuilder) {
+        let type = host.TypeSymbol
+        let codeGen = host.CodeGen
+        let attributes = type.GetAttributes()
+        codeGen.ApplyCustomAttributes(attributes, builder.SetCustomAttribute)
+        codeGen.ApplyNullableContextAttribute(builder.SetCustomAttribute)
+        if type.BaseType is NamedTypeSymbol { IsGenericType: true } baseType {
+            codeGen.ApplyNullableAttribute(baseType, builder.SetCustomAttribute)
+        }
+
+        var hasDefault = false
+        var hasExtension = false
+        for attribute in attributes {
+            let name = attribute.AttributeClass?.ToFullyQualifiedMetadataName()
+            if name == DefaultMember {
+                hasDefault = true
+            } else if name == Extension {
+                hasExtension = true
+            }
+        }
+
+        var needsExtension = !hasExtension && type is SourceNamedTypeSymbol { IsExtensionDeclaration: true }
+        var needsIndexer = !hasDefault
+        if needsIndexer || (!hasExtension && !needsExtension) {
+            for member in type.GetMembers() {
+                if needsIndexer && member is PropertySymbol { IsIndexer: true, IsStatic: false, IsExtensionProperty: false } property &&
+                    property.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
+                    ApplyDefaultMember(host, builder, property.MetadataName)
+                    needsIndexer = false
+                }
+
+                if !hasExtension && member is MethodSymbol { IsExtensionMethod: true } {
+                    needsExtension = true
+                }
+
+                if !needsIndexer && (hasExtension || needsExtension) {
+                    break
+                }
+            }
+        }
+
+        if needsExtension {
+            if let marker: CustomAttributeBuilder = codeGen.CreateExtensionAttributeBuilder() {
+                builder.SetCustomAttribute(marker)
+            }
+        }
+    }
+
+    private static func ApplyDefaultMember(host: TypeGenerator, builder: TypeBuilder, name: string) {
+        let type: NamedTypeSymbol = host.Compilation.GetTypeByMetadataName(DefaultMember) else {
+            return
+        }
+
+        for method in type.Constructors {
+            if method.IsStatic || method.DeclaredAccessibility != Accessibility.Public ||
+                method.Parameters.Length != 1 || method.Parameters[0].Type.SpecialType != SpecialType.System_String {
+                continue
+            }
+
+            let constructor = host.CodeGen.ResolveAttributeConstructor(type, method)
+                ?? throw MissingSynthesizedRuntimeMemberException(DefaultMember, 1)
+            builder.SetCustomAttribute(CustomAttributeBuilder(constructor, [name]))
+            return
+        }
+    }
+
+    internal static func ApplyOrdinary(host: TypeGenerator, builder: TypeBuilder) {
+        ApplyCommon(host, builder)
+        let type = host.TypeSymbol
+        let codeGen = host.CodeGen
+        if type is NamedTypeSymbol { IsRefLikeType: true } && codeGen.CreateIsByRefLikeAttributeBuilder() is CustomAttributeBuilder refLike {
+            builder.SetCustomAttribute(refLike)
+        }
+        if type is SourceNamedTypeSymbol { IsReadOnly: true } && codeGen.CreateIsReadOnlyAttributeBuilder() is CustomAttributeBuilder readOnly {
+            builder.SetCustomAttribute(readOnly)
+        }
+        if type is SynthesizedNamespaceMembersClassSymbol && codeGen.CreateTopLevelAttributeBuilder() is CustomAttributeBuilder topLevel {
+            builder.SetCustomAttribute(topLevel)
+        }
+
+        ApplyClosure(host, builder)
+        if let carrier: SourceUnionSymbol = type {
+            builder.AddInterfaceImplementation(codeGen.GetUnionInterfaceType())
+            if carrier.TypeKind == TypeKind.Struct {
+                ApplyLayout(builder, carrier)
+            }
+            codeGen.ApplyDiscriminatedUnionAttribute(builder.SetCustomAttribute)
+        }
+
+        ApplyClosedHierarchy(host, builder)
+        if let companion: SynthesizedUnionCompanionTypeSymbol = type {
+            codeGen.ApplyRavenUnionCompanionAttribute(companion.Union.ToFullyQualifiedMetadataName(), builder.SetCustomAttribute)
+        }
+    }
+
+    internal static func ApplyClosure(host: TypeGenerator, builder: TypeBuilder) {
+        let type = host.TypeSymbol
+        if type.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ||
+            type.MetadataName.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) {
+            if let generated: CustomAttributeBuilder = host.CodeGen.CreateCompilerGeneratedAttributeBuilder() {
+                builder.SetCustomAttribute(generated)
+            }
+        }
+    }
+
+    internal static func ApplyClosedHierarchy(host: TypeGenerator, builder: TypeBuilder) {
+        if host.TypeSymbol is SourceNamedTypeSymbol { IsSealedHierarchy: true } source {
+            host.CodeGen.ApplyClosedHierarchyAttribute(source.TypeKind, source.PermittedDirectSubtypes, builder.SetCustomAttribute)
+        }
+    }
+
+    private static func ApplyLayout(builder: TypeBuilder, carrier: SourceUnionSymbol) {
+        let constructor: ConstructorInfo = LayoutConstructor else {
+            return
+        }
+
+        let layout = if builder.IsExplicitLayout then LayoutKind.Explicit else LayoutKind.Sequential
+        if carrier.IsGenericType && layout == LayoutKind.Explicit {
+            throw InvalidOperationException("Generic discriminated unions cannot use explicit layout on .NET.")
+        }
+
+        builder.SetCustomAttribute(CustomAttributeBuilder(constructor, [layout]))
+    }
+
+    internal static func ApplyUnionCases(codeGen: CodeGenerator, builder: TypeBuilder, carrier: SourceUnionSymbol) -> bool {
+        var cases = carrier.DeclaredCaseTypes
+        if cases.IsDefaultOrEmpty {
+            return false
+        }
+
+        // Preserve ordinal order without sorting the usual declaration-ordered array.
+        for i in 1..cases.Length {
+            if cases[i - 1].Ordinal > cases[i].Ordinal {
+                cases = cases.OrderBy(static func(item) => item.Ordinal).ToImmutableArray()
+                break
+            }
+        }
+
+        let apply: (ConstructorInfo, byte[]) -> unit = builder.SetCustomAttribute
+        for item in cases {
+            codeGen.ApplyRavenUnionCaseAttribute(item.ToFullyQualifiedMetadataName(), item.Name, item.Ordinal, apply)
+        }
+        return true
+    }
+}

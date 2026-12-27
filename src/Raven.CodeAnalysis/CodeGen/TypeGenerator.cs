@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.InteropServices;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -57,8 +56,8 @@ internal class TypeGenerator
             if (named is SourceNamedTypeSymbol sourceNamed && sourceNamed.IsExtensionDeclaration)
             {
                 TypeBuilder = ExtensionGroupEmission.DefineContainer(this, sourceNamed);
-                ApplyTypeCustomAttributes();
-                ApplyCompilerGeneratedAttributeIfClosureFrame();
+                TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
+                TypeAttributeEmission.ApplyClosure(this, TypeBuilder);
                 _extensionGroup = ExtensionGroupEmission.Define(this, TypeBuilder, sourceNamed);
                 return;
             }
@@ -92,7 +91,7 @@ internal class TypeGenerator
                 }
 
                 DefineTypeGenericParameters(named);
-                ApplyTypeCustomAttributes();
+                TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
                 return;
             }
 
@@ -174,7 +173,7 @@ internal class TypeGenerator
                 FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName
             );
 
-            ApplyTypeCustomAttributes();
+            TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
             return;
         }
 
@@ -222,8 +221,8 @@ internal class TypeGenerator
                         TypeBuilder.AddInterfaceImplementation(ResolveClrType(iface));
                 }
 
-                ApplyTypeCustomAttributes();
-                ApplyClosedHierarchyMetadata();
+                TypeAttributeEmission.ApplyCommon(this, TypeBuilder);
+                TypeAttributeEmission.ApplyClosedHierarchy(this, TypeBuilder);
                 return;
             }
 
@@ -383,100 +382,15 @@ internal class TypeGenerator
             TypeBuilder.AddInterfaceImplementation(ResolveClrType(structuredDisplayInterface));
         }
 
-        ApplyTypeCustomAttributes();
-        if (TypeSymbol is NamedTypeSymbol { IsRefLikeType: true })
-        {
-            var isByRefLikeAttribute = CodeGen.CreateIsByRefLikeAttributeBuilder();
-            if (isByRefLikeAttribute is not null)
-                TypeBuilder!.SetCustomAttribute(isByRefLikeAttribute);
-        }
-        if (TypeSymbol is SourceNamedTypeSymbol { IsReadOnly: true })
-        {
-            var isReadOnlyAttribute = CodeGen.CreateIsReadOnlyAttributeBuilder();
-            if (isReadOnlyAttribute is not null)
-                TypeBuilder!.SetCustomAttribute(isReadOnlyAttribute);
-        }
-        ApplyTopLevelAttributeIfNamespaceMembersContainer();
-        ApplyCompilerGeneratedAttributeIfClosureFrame();
-
-        if (TypeSymbol is SourceUnionSymbol discriminatedUnionSymbol)
-        {
-            TypeBuilder!.AddInterfaceImplementation(CodeGen.GetUnionInterfaceType());
-
-            if (discriminatedUnionSymbol.TypeKind == TypeKind.Struct)
-                ApplyDiscriminatedUnionLayout();
-            CodeGen.ApplyDiscriminatedUnionAttribute(TypeBuilder!.SetCustomAttribute);
-        }
-
-        ApplyClosedHierarchyMetadata();
-
-        if (TypeSymbol is SynthesizedUnionCompanionTypeSymbol companionType)
-        {
-            CodeGen.ApplyRavenUnionCompanionAttribute(
-                companionType.Union.ToFullyQualifiedMetadataName(),
-                TypeBuilder!.SetCustomAttribute);
-        }
-    }
-
-    private void ApplyClosedHierarchyMetadata()
-    {
-        if (TypeSymbol is SourceNamedTypeSymbol sourceNamedType && sourceNamedType.IsSealedHierarchy)
-        {
-            CodeGen.ApplyClosedHierarchyAttribute(
-                sourceNamedType.TypeKind,
-                sourceNamedType.PermittedDirectSubtypes,
-                TypeBuilder!.SetCustomAttribute);
-        }
-    }
-
-    private void ApplyDiscriminatedUnionLayout()
-    {
-        if (TypeBuilder is null)
-            return;
-
-        if (TypeSymbol is not NamedTypeSymbol namedType)
-            return;
-
-        var layoutKind = TypeBuilder.IsExplicitLayout ? LayoutKind.Explicit : LayoutKind.Sequential;
-        var layoutCtor = typeof(StructLayoutAttribute).GetConstructor(new[] { typeof(LayoutKind) });
-        if (layoutCtor is null)
-            return;
-
-        if (namedType.IsGenericType && layoutKind == LayoutKind.Explicit)
-            throw new InvalidOperationException("Generic discriminated unions cannot use explicit layout on .NET.");
-
-        var attribute = new CustomAttributeBuilder(layoutCtor, new object[] { layoutKind });
-        TypeBuilder.SetCustomAttribute(attribute);
-    }
-
-    internal void ApplyDeferredTypeBuilderAttributes()
-    {
-        if (TypeSymbol is SourceUnionSymbol unionSymbol)
-            ApplyRavenUnionCaseAttributes(unionSymbol);
+        TypeAttributeEmission.ApplyOrdinary(this, TypeBuilder!);
     }
 
     private bool _ravenUnionCaseAttributesApplied;
 
-    private void ApplyRavenUnionCaseAttributes(SourceUnionSymbol unionSymbol)
+    internal void ApplyDeferredTypeBuilderAttributes()
     {
-        if (_ravenUnionCaseAttributesApplied ||
-            TypeBuilder is null ||
-            unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty)
-        {
-            return;
-        }
-
-        foreach (var caseSymbol in unionSymbol.DeclaredCaseTypes.OrderBy(static caseSymbol => caseSymbol.Ordinal))
-        {
-            var caseTypeMetadataName = ((NamedTypeSymbol)caseSymbol).ToFullyQualifiedMetadataName();
-            CodeGen.ApplyRavenUnionCaseAttribute(
-                caseTypeMetadataName,
-                caseSymbol.Name,
-                caseSymbol.Ordinal,
-                TypeBuilder.SetCustomAttribute);
-        }
-
-        _ravenUnionCaseAttributesApplied = true;
+        if (!_ravenUnionCaseAttributesApplied && TypeBuilder is { } builder && TypeSymbol is SourceUnionSymbol union)
+            _ravenUnionCaseAttributesApplied = TypeAttributeEmission.ApplyUnionCases(CodeGen, builder, union);
     }
 
     private void DefineTypeGenericParameters(NamedTypeSymbol namedType)
@@ -536,56 +450,6 @@ internal class TypeGenerator
     {
         if (_extensionGroup?.Marker is { } marker)
             apply(marker);
-    }
-
-    private void ApplyTypeCustomAttributes()
-    {
-        CodeGen.ApplyCustomAttributes(TypeSymbol.GetAttributes(), attribute => TypeBuilder!.SetCustomAttribute(attribute));
-        CodeGen.ApplyNullableContextAttribute(TypeBuilder!.SetCustomAttribute);
-        if (TypeSymbol.BaseType is { IsGenericType: true } baseType)
-            CodeGen.ApplyNullableAttribute(baseType, TypeBuilder!.SetCustomAttribute);
-        ApplyDefaultIndexerMemberAttribute();
-        ApplyExtensionContainerAttribute();
-    }
-
-    private void ApplyExtensionContainerAttribute()
-    {
-        const string attributeName = "System.Runtime.CompilerServices.ExtensionAttribute";
-        if (TypeSymbol.GetAttributes().Any(attribute =>
-            attribute.AttributeClass?.ToFullyQualifiedMetadataName() == attributeName))
-            return;
-
-        if (TypeSymbol is not SourceNamedTypeSymbol { IsExtensionDeclaration: true } &&
-            !TypeSymbol.GetMembers().OfType<MethodSymbol>().Any(method => method.IsExtensionMethod))
-            return;
-
-        if (CodeGen.CreateExtensionAttributeBuilder() is { } attribute)
-            TypeBuilder!.SetCustomAttribute(attribute);
-    }
-
-    private void ApplyDefaultIndexerMemberAttribute()
-    {
-        const string attributeName = "System.Reflection.DefaultMemberAttribute";
-        if (TypeSymbol.GetAttributes().Any(attribute =>
-            attribute.AttributeClass?.ToFullyQualifiedMetadataName() == attributeName))
-            return;
-
-        var indexer = TypeSymbol.GetMembers().OfType<PropertySymbol>().FirstOrDefault(property =>
-            property.IsIndexer && !property.IsStatic && !property.IsExtensionProperty &&
-            property.ExplicitInterfaceImplementations.IsDefaultOrEmpty);
-        if (indexer is null)
-            return;
-
-        var attributeType = Compilation.GetTypeByMetadataName(attributeName);
-        var constructor = attributeType?.Constructors.FirstOrDefault(method =>
-            !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
-            method.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_String);
-        if (constructor is null)
-            return;
-
-        var attributeConstructor = CodeGen.ResolveAttributeConstructor(attributeType!, constructor)
-            ?? throw new MissingSynthesizedRuntimeMemberException(attributeName, 1);
-        TypeBuilder!.SetCustomAttribute(new CustomAttributeBuilder(attributeConstructor, [indexer.MetadataName]));
     }
 
     internal ImmutableArray<TypeParameterSymbol> GetExtensionTypeParameters()
@@ -721,28 +585,4 @@ internal class TypeGenerator
         => returnType.SpecialType == SpecialType.System_Unit
             ? typeof(void)
             : ResolveClrType(returnType);
-
-    private void ApplyTopLevelAttributeIfNamespaceMembersContainer()
-    {
-        if (TypeSymbol is not SynthesizedNamespaceMembersClassSymbol)
-            return;
-
-        var topLevelAttribute = CodeGen.CreateTopLevelAttributeBuilder();
-        if (topLevelAttribute is not null)
-            TypeBuilder!.SetCustomAttribute(topLevelAttribute);
-    }
-
-    private void ApplyCompilerGeneratedAttributeIfClosureFrame()
-    {
-        if (TypeBuilder is null || !IsClosureFrameType(TypeSymbol))
-            return;
-
-        var compilerGeneratedAttr = CodeGen.CreateCompilerGeneratedAttributeBuilder();
-        if (compilerGeneratedAttr is not null)
-            TypeBuilder.SetCustomAttribute(compilerGeneratedAttr);
-    }
-
-    private static bool IsClosureFrameType(TypeSymbol typeSymbol)
-        => typeSymbol.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ||
-           typeSymbol.MetadataName.StartsWith("<>c__DisplayClass", StringComparison.Ordinal);
 }
