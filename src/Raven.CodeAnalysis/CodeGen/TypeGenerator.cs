@@ -16,8 +16,9 @@ internal class TypeGenerator
 {
     readonly Dictionary<MethodSymbol, MethodGenerator> _methodGenerators = new Dictionary<MethodSymbol, MethodGenerator>(SymbolEqualityComparer.Default);
     readonly Dictionary<FieldSymbol, FieldBuilder> _fieldBuilders = new Dictionary<FieldSymbol, FieldBuilder>(SymbolEqualityComparer.Default);
-    readonly Dictionary<LambdaSymbol, LambdaClosure> _lambdaClosures = new Dictionary<LambdaSymbol, LambdaClosure>(SymbolEqualityComparer.Default);
-    readonly Dictionary<MethodSymbol, LambdaClosure> _methodClosures = new Dictionary<MethodSymbol, LambdaClosure>(SymbolEqualityComparer.Default);
+    private ClosureRegistry? _closures;
+
+    internal ClosureRegistry Closures => _closures ??= new ClosureRegistry(this);
 
     private Dictionary<MethodSymbol, MethodBuilder>? _baseCallBridges;
     private HashSet<MethodSymbol>? _inheritedInterfaceSlots;
@@ -599,7 +600,7 @@ internal class TypeGenerator
                             // Local functions (MethodKind.Function) defer their closure assignment:
                             // DeclareLocals will create a single shared DisplayClass for the entire
                             // containing method scope and register it via EnsureSharedMethodClosure.
-                            var capturedVariables = GetCapturedVariablesForMethod(sourceMethod);
+                            var capturedVariables = ClosureRegistry.Captures(Compilation, sourceMethod);
                             if (!capturedVariables.IsDefaultOrEmpty &&
                                 !Compilation.IsEntryPointCandidate(sourceMethod) &&
                                 !sourceMethod.IsImplicitlyDeclared)
@@ -667,12 +668,7 @@ internal class TypeGenerator
 
     public Type CreateType()
     {
-        foreach (var closure in _lambdaClosures.Values)
-            closure.CreateType();
-
-        foreach (var closure in _methodClosures.Values)
-            closure.CreateType();
-
+        _closures?.CreateTypes();
         _extensionGroup?.CreateTypes();
         Type ??= TypeBuilder!.CreateType();
         ReleaseInheritedGenericParameters();
@@ -774,341 +770,38 @@ internal class TypeGenerator
         _methodGenerators[methodSymbol] = methodGenerator;
     }
 
-    public bool TryGetLambdaClosure(LambdaSymbol lambdaSymbol, out LambdaClosure closure)
+    public bool TryGetLambdaClosure(LambdaSymbol lambda, out LambdaClosure closure)
     {
-        return _lambdaClosures.TryGetValue(lambdaSymbol, out closure);
+        closure = _closures?.FindLambda(lambda)!;
+        return closure is not null;
     }
 
-    public bool TryGetMethodClosure(MethodSymbol methodSymbol, out LambdaClosure closure)
+    public bool TryGetMethodClosure(MethodSymbol method, out LambdaClosure closure)
     {
-        if (_methodClosures.TryGetValue(methodSymbol, out closure))
+        closure = _closures?.FindMethod(method)!;
+        if (closure is not null)
             return true;
 
-        if (methodSymbol.UnderlyingSymbol is MethodSymbol underlyingMethod &&
-            !ReferenceEquals(underlyingMethod, methodSymbol))
-        {
-            if (_methodClosures.TryGetValue(underlyingMethod, out closure))
-                return true;
-        }
+        if (TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol machine &&
+            machine.AsyncMethod.ContainingType is { } owner &&
+            !SymbolEqualityComparer.Default.Equals(owner, TypeSymbol))
+            return CodeGen.GetOrCreateTypeGenerator(owner).TryGetMethodClosure(method, out closure);
 
-        if (TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-            stateMachine.AsyncMethod.ContainingType is { } hostType &&
-            !SymbolEqualityComparer.Default.Equals(hostType, TypeSymbol))
-        {
-            return CodeGen.GetOrCreateTypeGenerator(hostType).TryGetMethodClosure(methodSymbol, out closure);
-        }
-
-        closure = null!;
         return false;
     }
 
-    internal LambdaClosure EnsureLambdaClosure(SourceLambdaSymbol lambdaSymbol)
-    {
-        if (lambdaSymbol.ClosureFrameType is null)
-            lambdaSymbol.SetClosureFrameType(ClosureFrameSymbolFactory.Create(lambdaSymbol));
+    internal LambdaClosure EnsureLambdaClosure(SourceLambdaSymbol lambda) => Closures.EnsureLambda(lambda);
 
-        if (TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine &&
-            asyncStateMachine.AsyncMethod.ContainingType is { } containingType &&
-            !SymbolEqualityComparer.Default.Equals(containingType, TypeSymbol))
-        {
-            var hostGenerator = CodeGen.GetOrCreateTypeGenerator(containingType);
-            if (!ReferenceEquals(hostGenerator, this))
-                return hostGenerator.EnsureLambdaClosure(lambdaSymbol);
-        }
+    internal LambdaClosure EnsureMethodClosure(SourceMethodSymbol method, ImmutableArray<Symbol> captures) =>
+        Closures.EnsureMethod(method, captures);
 
-        if (TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol { AsyncMethod.ContainingSymbol: NamedTypeSymbol hostType } &&
-            !SymbolEqualityComparer.Default.Equals(hostType, TypeSymbol))
-        {
-            var hostGenerator = CodeGen.GetOrCreateTypeGenerator(hostType);
-            if (!ReferenceEquals(hostGenerator, this))
-                return hostGenerator.EnsureLambdaClosure(lambdaSymbol);
-        }
-
-        // A lexical activation has already collected its complete set of fields.
-        // Preserve that owner instead of collapsing nested parameters into a parent frame.
-        if (_sharedLambdaClosures.TryGetValue(lambdaSymbol, out var sharedClosure))
-            return sharedClosure;
-
-        // Capture analysis also visits nested lambdas. Remove locals declared by this lambda
-        // itself; they belong to a nested closure and must not become uninitialized fields on
-        // the enclosing lambda's closure.
-        var captures = lambdaSymbol.CapturedVariables
-            .Where(captured => !IsDeclaredWithinLambda(captured, lambdaSymbol))
-            .ToImmutableArray();
-
-        // Compiler-generated iteration locals are scoped to the expression that creates the
-        // lambda. A nested lambda must therefore receive a fresh closure for each evaluation,
-        // rather than sharing the closure of an enclosing lambda across every iteration.
-        if (captures.Any(IsCompilerGeneratedLocal))
-        {
-            if (_lambdaClosures.TryGetValue(lambdaSymbol, out var iterationClosure))
-            {
-                iterationClosure.EnsureFields(captures);
-                return iterationClosure;
-            }
-
-            iterationClosure = CreateClosure(lambdaSymbol, captures);
-            _lambdaClosures[lambdaSymbol] = iterationClosure;
-            return iterationClosure;
-        }
-
-        // C#-style: the display class is keyed by the *declaring scope* of the captured locals.
-        // If the captured variables are declared in a method, all lambdas/local functions in that
-        // method share one closure.
-        var owner = GetCaptureOwnerSymbol(captures);
-        // A lambda can depend on method type parameters without capturing a value.
-        // Its signature must use a constructed closure's type slots, never the
-        // enclosing method's generic slots in an unrelated nongeneric method.
-        if (owner is not MethodSymbol)
-        {
-            for (var scope = lambdaSymbol.ContainingSymbol; scope is not null; scope = scope.ContainingSymbol)
-            {
-                if (scope is SourceMethodSymbol genericOwner && !genericOwner.TypeParameters.IsDefaultOrEmpty)
-                {
-                    owner = genericOwner;
-                    break;
-                }
-            }
-        }
-
-
-        if (owner is MethodSymbol ownerMethod &&
-            (ownerMethod as SourceMethodSymbol ?? ownerMethod.UnderlyingSymbol as SourceMethodSymbol) is { } ownerSourceMethod)
-        {
-            if (ownerSourceMethod.ContainingType is { } ownerContainingType &&
-                !SymbolEqualityComparer.Default.Equals(ownerContainingType, TypeSymbol))
-            {
-                var ownerGenerator = CodeGen.GetOrCreateTypeGenerator(ownerContainingType);
-                if (!ReferenceEquals(ownerGenerator, this))
-                    return ownerGenerator.EnsureLambdaClosure(lambdaSymbol);
-            }
-
-            var methodClosure = EnsureMethodClosure(ownerSourceMethod, captures);
-            // Map this lambda to the method closure so future lookups are fast and consistent.
-            _lambdaClosures[lambdaSymbol] = methodClosure;
-            return methodClosure;
-        }
-
-        if (owner is LambdaSymbol ownerLambda && ownerLambda is SourceLambdaSymbol ownerSourceLambda)
-        {
-            if (SymbolEqualityComparer.Default.Equals(ownerSourceLambda, lambdaSymbol))
-            {
-                if (_lambdaClosures.TryGetValue(lambdaSymbol, out var selfExisting))
-                {
-                    selfExisting.EnsureFields(captures);
-                    return selfExisting;
-                }
-
-                var selfClosure = CreateClosure(lambdaSymbol, captures);
-                _lambdaClosures[lambdaSymbol] = selfClosure;
-                return selfClosure;
-            }
-
-            // Nested lambdas capturing locals declared in an outer lambda: one closure per outer-lambda scope.
-            var lambdaClosure = EnsureLambdaClosure(ownerSourceLambda);
-            lambdaClosure.EnsureFields(captures);
-            _lambdaClosures[lambdaSymbol] = lambdaClosure;
-            return lambdaClosure;
-        }
-
-        if (_lambdaClosures.TryGetValue(lambdaSymbol, out var existing))
-        {
-            existing.EnsureFields(captures);
-            return existing;
-        }
-
-        var closure = CreateClosure(lambdaSymbol, captures);
-        _lambdaClosures[lambdaSymbol] = closure;
-        return closure;
-    }
-
-    private readonly Dictionary<MethodSymbol, LambdaClosure> _activationClosures = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<LambdaSymbol, LambdaClosure> _sharedLambdaClosures = new(SymbolEqualityComparer.Default);
-
-    private LambdaClosure EnsureActivationClosure(MethodSymbol owner, ImmutableArray<Symbol> captures)
-    {
-        if (!_activationClosures.TryGetValue(owner, out var frame))
-        {
-            if (owner is SourceMethodSymbol { ClosureFrameType: null } sourceMethod)
-                sourceMethod.SetClosureFrameType(ClosureFrameSymbolFactory.Create(owner));
-            // A lambda's incoming environment and its per-invocation captured locals
-            // have distinct lifetimes and must use distinct frame types.
-            frame = CreateClosure(owner, captures, useOwnerFrame: owner is not LambdaSymbol);
-            _activationClosures.Add(owner, frame);
-        }
-        else
-        {
-            frame.EnsureFields(captures);
-        }
-        return frame;
-    }
-
-    internal LambdaClosure EnsureMethodClosure(SourceMethodSymbol methodSymbol, ImmutableArray<Symbol>? capturedVariables2 = null)
-    {
-        if (methodSymbol.ClosureFrameType is null)
-            methodSymbol.SetClosureFrameType(ClosureFrameSymbolFactory.Create(methodSymbol));
-
-        var capturedVariables = capturedVariables2 ?? methodSymbol.CapturedVariables;
-        var owners = capturedVariables
-            .Where(symbol => symbol is LocalSymbol or ParameterSymbol)
-            .Select(symbol => symbol.ContainingSymbol)
-            .OfType<SourceMethodSymbol>()
-            .Distinct<SourceMethodSymbol>(SymbolEqualityComparer.Default)
-            .OrderBy(owner => owner.DeclaringSyntaxReferences.FirstOrDefault()?.Span.Length ?? int.MaxValue)
-            .ToArray();
-        var owner = owners.FirstOrDefault() ?? GetCaptureOwnerSymbol(capturedVariables);
-        if (owners.Length > 1)
-            capturedVariables = capturedVariables.Where(symbol => SymbolEqualityComparer.Default.Equals(symbol.ContainingSymbol, owner)).ToImmutableArray();
-        // A self-only local function still belongs to its lexical method's frame.
-        // Establish that identity before defining its hidden closure parameter,
-        // rather than remapping it after sibling closures have been discovered.
-        if (owner is not MethodSymbol &&
-            methodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax functionSyntax)
-        {
-            var semanticModel = Compilation.GetSemanticModel(functionSyntax.SyntaxTree);
-            owner = functionSyntax.Ancestors()
-                .Select(semanticModel.GetDeclaredSymbol)
-                .OfType<MethodSymbol>()
-                .FirstOrDefault() ?? owner;
-        }
-
-
-        if (owner is MethodSymbol ownerMethod &&
-            (ownerMethod as SourceMethodSymbol ?? ownerMethod.UnderlyingSymbol as SourceMethodSymbol) is { } ownerSourceMethod &&
-            !SymbolEqualityComparer.Default.Equals(ownerSourceMethod, methodSymbol))
-        {
-            if (ownerSourceMethod.ContainingType is { } ownerContainingType &&
-                !SymbolEqualityComparer.Default.Equals(ownerContainingType, TypeSymbol))
-            {
-                var ownerGenerator = CodeGen.GetOrCreateTypeGenerator(ownerContainingType);
-                if (!ReferenceEquals(ownerGenerator, this))
-                    return ownerGenerator.EnsureActivationClosure(ownerSourceMethod, capturedVariables);
-            }
-
-            var ownerClosure = EnsureActivationClosure(ownerSourceMethod, capturedVariables);
-            _methodClosures[methodSymbol] = ownerClosure;
-            return ownerClosure;
-        }
-
-        if (_methodClosures.TryGetValue(methodSymbol, out var existing))
-        {
-            existing.EnsureFields(capturedVariables);
-            return existing;
-        }
-
-        if (methodSymbol.UnderlyingSymbol is MethodSymbol underlying &&
-            !ReferenceEquals(underlying, methodSymbol) &&
-            _methodClosures.TryGetValue(underlying, out var existingUnderlying))
-        {
-            existingUnderlying.EnsureFields(capturedVariables);
-            // Cache under the wrapper symbol too, to avoid future misses.
-            _methodClosures[methodSymbol] = existingUnderlying;
-            return existingUnderlying;
-        }
-
-        var closure = EnsureActivationClosure(methodSymbol, capturedVariables);
-        _methodClosures[methodSymbol] = closure;
-        return closure;
-    }
-
-    /// <summary>
-    /// Creates a single shared closure for an outer method that contains lambdas and/or local
-    /// functions capturing outer locals. Registers the closure for every supplied lambda symbol
-    /// so that <see cref="EnsureLambdaClosure"/> returns the shared instance instead of
-    /// allocating a fresh per-lambda closure, and for every local function symbol so that
-    /// <see cref="EnsureMethodClosure"/> returns the shared instance.
-    /// </summary>
-    internal LambdaClosure EnsureSharedMethodClosure(
-        MethodSymbol hostMethod,
-        ImmutableArray<Symbol> allCapturedSymbols,
-        IReadOnlyList<LambdaSymbol> lambdas,
-        IReadOnlyList<SourceMethodSymbol>? localFunctions = null)
-    {
-        var closure = EnsureActivationClosure(hostMethod, allCapturedSymbols);
-
-        // Pre-register the shared closure for every lambda so that EnsureLambdaClosure
-        // returns the same object instead of creating a separate per-lambda closure.
-        foreach (var lambda in lambdas)
-        {
-            if (lambda is SourceLambdaSymbol source &&
-                !source.CapturedVariables.Any(IsCompilerGeneratedLocal))
-            {
-                _lambdaClosures[source] = closure;
-                _sharedLambdaClosures[source] = closure;
-            }
-        }
-
-        // Pre-register for every local function so that EnsureMethodClosure returns the
-        // shared closure rather than creating a separate per-function DisplayClass.
-        if (localFunctions is not null)
-        {
-            foreach (var localFunc in localFunctions)
-                _methodClosures[localFunc] = closure;
-        }
-
-        closure.EnsureFields(allCapturedSymbols);
-
-        return closure;
-    }
+    internal LambdaClosure EnsureSharedMethodClosure(MethodSymbol owner, ImmutableArray<Symbol> captures,
+        IReadOnlyList<LambdaSymbol> lambdas, IReadOnlyList<SourceMethodSymbol>? localFunctions = null) =>
+        Closures.Share(owner, captures, lambdas, localFunctions);
 
     public Type ResolveClrType(TypeSymbol typeSymbol)
     {
         return TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, CodeGen);
-    }
-
-    private static Symbol? GetCaptureOwnerSymbol(ImmutableArray<Symbol> capturedVariables)
-    {
-        if (capturedVariables.IsDefaultOrEmpty)
-            return null;
-
-        foreach (var captured in capturedVariables)
-        {
-            if (captured is null)
-                continue;
-
-            if (captured.ContainingSymbol is { } containing)
-                return containing;
-        }
-
-        return null;
-    }
-
-    private static bool IsDeclaredWithinLambda(Symbol captured, SourceLambdaSymbol lambda)
-    {
-        if (SymbolEqualityComparer.Default.Equals(captured.ContainingSymbol, lambda))
-            return true;
-
-        foreach (var capturedReference in captured.DeclaringSyntaxReferences)
-        {
-            foreach (var lambdaReference in lambda.DeclaringSyntaxReferences)
-            {
-                if (capturedReference.SyntaxTree == lambdaReference.SyntaxTree &&
-                    lambdaReference.Span.Contains(capturedReference.Span))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsCompilerGeneratedLocal(Symbol symbol)
-    {
-        return symbol is LocalSymbol { IsImplicitlyDeclared: true };
-    }
-
-    private ImmutableArray<Symbol> GetCapturedVariablesForMethod(SourceMethodSymbol methodSymbol)
-    {
-        var capturedVariables = methodSymbol.CapturedVariables;
-        if (!capturedVariables.IsDefaultOrEmpty)
-            return capturedVariables;
-
-        if (methodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not FunctionStatementSyntax functionSyntax)
-            return ImmutableArray<Symbol>.Empty;
-
-        var semanticModel = Compilation.GetSemanticModel(functionSyntax.SyntaxTree);
-        return semanticModel.GetCapturedVariables(functionSyntax);
     }
 
     internal ImmutableArray<TypeParameterSymbol> GetLexicalMethodTypeParameters(MethodSymbol owner)
@@ -1126,7 +819,7 @@ internal class TypeGenerator
             .ToImmutableArray();
     }
 
-    private LambdaClosure CreateClosure(MethodSymbol owner, ImmutableArray<Symbol> capturedVariables, bool useOwnerFrame = true)
+    internal LambdaClosure CreateClosure(MethodSymbol owner, ImmutableArray<Symbol> capturedVariables, bool useOwnerFrame)
     {
         if (TypeBuilder is null)
             throw new InvalidOperationException("Type builder must be defined before creating a lambda closure.");

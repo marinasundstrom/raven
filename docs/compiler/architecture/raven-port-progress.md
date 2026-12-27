@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET closure ownership and sharing (2026-12-27)
+
+`ClosureRegistry` tracks incoming environments, per-invocation frames and
+shared storage for sibling lambdas and local functions. Each type creates its
+registry on demand. A single pass finds the nearest captured method owner,
+preserving first occurrence for equal spans. Filtering reuses the original
+capture array when no lambda-local declarations need removal. Shared frame
+registration no longer repeats field registration.
+
+Two new cases exercise overloaded factories with same-named captured parameters
+of different types in both declaration orders. They passed on the original seed
+and remain as coverage for owner identity. The .NET 11 seed and both hybrid
+runs passed the same 163 focused and 143 adjacent cases (261 distinct), plus
+7,648 parity cases each. Both Raven assemblies passed IL verification and
+forwarding checks for frame lookup, ownership, sharing and completion.
+Native neoCLR was not run.
+
 ## Port .NET closure frames (2026-12-27)
 
 `LambdaClosure` now owns display-class fields, lexical parent links, runtime

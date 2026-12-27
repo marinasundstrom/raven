@@ -8,6 +8,34 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class GenericClosureFieldTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_OverloadedFactoriesKeepIndependentFrames(bool stringsFirst)
+    {
+        const string numbers = "static func Read(value: int) -> Func<int> => () => value";
+        const string strings = "static func Read(value: string) -> Func<string> => () => value";
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+
+            public class Probe {
+                {{(stringsFirst ? strings : numbers)}}
+                {{(stringsFirst ? numbers : strings)}}
+            }
+            """);
+        var compilation = Compilation.Create("OverloadedCaptures", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe", throwOnError: true)!;
+        var number = Assert.IsType<Func<int>>(probe.GetMethod("Read", [typeof(int)])!.Invoke(null, [42]));
+        var text = Assert.IsType<Func<string>>(probe.GetMethod("Read", [typeof(string)])!.Invoke(null, ["hello"]));
+        Assert.Equal("hello", text());
+        Assert.Equal(42, number());
+    }
+
+    [Theory]
     [InlineData("Label")]
     [InlineData("First")]
     public void DotNet_CapturedParametersKeepFieldMetadata(string method)
