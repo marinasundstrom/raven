@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Ordered numeric patterns now exclude NaN and missing nullable bounds
+  on .NET. neoCLR supports floating-point comparisons and ranges using
+  the same numeric operators.
+
 - Whole-pattern captures now retain the original struct when a .NET
   `Deconstruct` method mutates its receiver. neoCLR now supports these
   captures for supported instance deconstruction patterns.

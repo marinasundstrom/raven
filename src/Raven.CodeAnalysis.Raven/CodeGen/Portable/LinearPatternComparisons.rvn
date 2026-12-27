@@ -8,19 +8,23 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal readonly struct LinearPatternComparisons(private val types: LinearBodyTypes, private val locals: LinearBodyLocals,
     private val builder: LinearBodyBuilder) {
-    internal static func TryInteger(input: TypeSymbol, pattern: BoundComparisonPattern, out comparison: LinearNumeric) -> bool {
+    internal static func TryNumeric(input: TypeSymbol, pattern: BoundComparisonPattern, out comparison: LinearNumeric) -> bool {
         comparison = default
         let width = input.SpecialType
         let valueType: TypeSymbol = pattern.Value.Type else {
             return false
         }
-        if width is not (SpecialType.System_Int32 or SpecialType.System_Int64) ||
+        if !LinearNumeric.IsNumeric(width) ||
             !CallableSignature.SameStorageType(input, pattern.InputType) ||
             !CallableSignature.SameStorageType(input, valueType) {
             return false
         }
 
-        let kind = pattern.Operator match {
+        return TryPlan(width, pattern.Operator, out comparison)
+    }
+
+    internal static func TryPlan(width: SpecialType, operation: BoundComparisonPatternOperator, out comparison: LinearNumeric) -> bool {
+        let kind = operation match {
             BoundComparisonPatternOperator.Equals => BinaryOperatorKind.Equality
             BoundComparisonPatternOperator.NotEquals => BinaryOperatorKind.Inequality
             BoundComparisonPatternOperator.LessThan => BinaryOperatorKind.LessThan

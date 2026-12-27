@@ -235,7 +235,7 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             return true;
         }
         if (pattern is BoundAndPattern conjunction &&
-            input.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 &&
+            LinearNumeric.IsNumeric(input.SpecialType) &&
             !conjunction.GetDesignators().Any() && types.TryType(input, false, out var conjunctionType) &&
             target?.Allows(conjunctionType) == true)
         {
@@ -248,10 +248,10 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             return Lower(ref emitter, input, conjunction.Right, fail, syntax);
         }
         if (pattern is BoundComparisonPattern comparison &&
-            LinearPatternComparisons.TryInteger(input, comparison, out var integerTest))
+            LinearPatternComparisons.TryNumeric(input, comparison, out var numericTest))
         {
             if (!emitter.EmitCandidate(comparison.Value)) return false;
-            integerTest.Emit(builder, syntax);
+            numericTest.Emit(builder, syntax);
             builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail);
             return true;
         }

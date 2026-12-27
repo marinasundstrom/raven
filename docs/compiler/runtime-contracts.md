@@ -8667,6 +8667,20 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Numeric comparison patterns
+
+The .NET pattern emitter and portable lowering use the same numeric
+operator selection as portable arithmetic. Signed and unsigned operands
+retain their ordering. Inclusive floating-point tests account for unordered
+operands before negating the result. Comparing through a sorting comparer
+would incorrectly allow NaN to match an upper bound.
+
+On .NET, an ordered test fails for an absent nullable operand. A boxed
+tuple element must pass the bound type test before the emitter unboxes it.
+Projected characters retain their character comparer. The ordinary
+non-nullable numeric path consumes the input directly without a comparer
+lookup or temporary locals.
+
 ## Deconstruction pattern receivers
 
 In `Counter(42) original`, the designation binds the value that passed

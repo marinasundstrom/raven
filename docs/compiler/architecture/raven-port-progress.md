@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port comparison and range pattern emission (2026-12-27)
+
+`ComparisonPatternEmission` uses portable numeric operator selection.
+The previous .NET sorting comparer accepted NaN for `< 2.0`. Ordered tests
+now reject unordered values and missing nullable operands. The emitter
+checks boxed tuple elements against the bound type. Portable comparisons
+and conjunctions now cover numeric types beyond signed int and long.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched 128 focused,
+72 adjacent and 7,662 parity cases. The new coverage includes 15 runtime
+cases and four additional operand types in the shared comparison tests.
+A separate character and enum probe passed on each host. Both Raven builds
+passed IL verification and dispatch checks for comparison and range paths.
+
+All three hosts compiled the neoCLR numeric pattern fixture. The interpreter
+and JIT each returned 42 for the double bounds and runtime NaN check.
+Native execution did not cover nullable operands or every numeric width.
+
 ## Port deconstruction pattern emission (2026-12-27)
 
 `DeconstructPatternEmission` shares the .NET call and output storage

@@ -13,17 +13,21 @@ public sealed class LinearPatternComparisonsTests
     [Theory]
     [InlineData(SpecialType.System_Int32)]
     [InlineData(SpecialType.System_Int64)]
-    public void SignedComparisonsRequireMatchingOperandTypes(SpecialType width)
+    [InlineData(SpecialType.System_UInt32)]
+    [InlineData(SpecialType.System_UInt64)]
+    [InlineData(SpecialType.System_Single)]
+    [InlineData(SpecialType.System_Double)]
+    public void NumericComparisonsRequireMatchingOperandTypes(SpecialType width)
     {
         var input = Primitive(width);
         var other = Primitive(width == SpecialType.System_Int32 ? SpecialType.System_Int64 : SpecialType.System_Int32);
         foreach (var op in Enum.GetValues<BoundComparisonPatternOperator>())
         {
             var value = new BoundDefaultValueExpression(input);
-            Assert.True(LinearPatternComparisons.TryInteger(input, new(input, op, value), out _));
-            Assert.False(LinearPatternComparisons.TryInteger(input, new(other, op, value), out _));
-            Assert.False(LinearPatternComparisons.TryInteger(input, new(input, op, new BoundDefaultValueExpression(other)), out _));
-            Assert.False(LinearPatternComparisons.TryInteger(input, new(input, op, new BoundEmptyCollectionExpression()), out _));
+            Assert.True(LinearPatternComparisons.TryNumeric(input, new(input, op, value), out _));
+            Assert.False(LinearPatternComparisons.TryNumeric(input, new(other, op, value), out _));
+            Assert.False(LinearPatternComparisons.TryNumeric(input, new(input, op, new BoundDefaultValueExpression(other)), out _));
+            Assert.False(LinearPatternComparisons.TryNumeric(input, new(input, op, new BoundEmptyCollectionExpression()), out _));
         }
     }
 

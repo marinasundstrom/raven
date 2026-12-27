@@ -5,16 +5,21 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 
 internal readonly struct LinearPatternComparisons(LinearBodyTypes types, LinearBodyLocals locals, LinearBodyBuilder builder)
 {
-    internal static bool TryInteger(TypeSymbol input, BoundComparisonPattern pattern, out LinearNumeric comparison)
+    internal static bool TryNumeric(TypeSymbol input, BoundComparisonPattern pattern, out LinearNumeric comparison)
     {
         comparison = default;
         var width = input.SpecialType;
-        if (width is not (SpecialType.System_Int32 or SpecialType.System_Int64) ||
+        if (!LinearNumeric.IsNumeric(width) ||
             !CallableSignature.SameStorageType(input, pattern.InputType) ||
             pattern.Value.Type is not { } valueType || !CallableSignature.SameStorageType(input, valueType))
             return false;
 
-        var kind = pattern.Operator switch
+        return TryPlan(width, pattern.Operator, out comparison);
+    }
+
+    internal static bool TryPlan(SpecialType width, BoundComparisonPatternOperator operation, out LinearNumeric comparison)
+    {
+        var kind = operation switch
         {
             BoundComparisonPatternOperator.Equals => BinaryOperatorKind.Equality,
             BoundComparisonPatternOperator.NotEquals => BinaryOperatorKind.Inequality,

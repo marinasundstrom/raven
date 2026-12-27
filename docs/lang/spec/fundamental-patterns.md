@@ -166,6 +166,10 @@ as `== expected`.
   unwrapping. Ordinary implicit numeric widening is not applied inside
   comparison patterns, so matching an `int` scrutinee with `> 0.5` is an error.
 
+  Ordered comparisons (`<`, `<=`, `>`, `>=`) fail if either operand
+  is null or a floating-point NaN. The same rule applies to each bound
+  in a range pattern. An omitted bound performs no comparison.
+
   Comparison patterns are commonly used under `not`, `and`, and property patterns,
   e.g. `{ Age: not > 30 }`.
 

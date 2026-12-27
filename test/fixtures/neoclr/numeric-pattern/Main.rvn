@@ -1,0 +1,26 @@
+import System.*
+import System.Console.*
+
+func Check(value: double) -> int {
+    if value is < 0.0 {
+        return 1
+    }
+    if value is 0.0..2.0 {
+        return 2
+    }
+    if value is 2.0..=3.0 {
+        return 4
+    }
+    if value is 3.0.. {
+        return 8
+    }
+    return 0
+}
+
+func Verify(zero: double) -> int {
+    return Check(zero / zero)
+}
+
+func Main() {
+    WriteLine(Check(0.0) + Check(2.0) + Check(3.0) + Check(4.0) * 4 + Verify(0.0))
+}

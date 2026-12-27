@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.Portable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ComparisonPatternEmission {
+    internal static func Match(host: ExpressionGenerator, pattern: BoundComparisonPattern, input: TypeSymbol, scope: Generator) {
+        let operand: TypeSymbol = pattern.Value.Type else {
+            Reject(host)
+            return
+        }
+        if input.TypeKind == TypeKind.Error || operand.TypeKind == TypeKind.Error {
+            Reject(host)
+            return
+        }
+
+        if pattern.Operator is (BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals) &&
+            !LinearPatternComparisons.TryNumeric(input, pattern, out _) {
+            host.EmitRuntimeValueConstantCompare(pattern.Value, input, null)
+            if pattern.Operator == BoundComparisonPatternOperator.NotEquals {
+                Negate(host)
+            }
+            return
+        }
+
+        if input.SpecialType != SpecialType.System_Object && input.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType &&
+            operand.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+            Operand(host, scope, input, pattern.Value)
+            Apply(host, input, pattern.Operator)
+            return
+        }
+
+        Test(host, scope, input, pattern.Type, pattern.Value, pattern.Operator, null)
+    }
+
+    internal static func Range(host: ExpressionGenerator, pattern: BoundRangePattern, input: TypeSymbol, scope: Generator) {
+        if input.TypeKind == TypeKind.Error {
+            Reject(host)
+            return
+        }
+
+        let upper = if pattern.IsUpperExclusive then BoundComparisonPatternOperator.LessThan else BoundComparisonPatternOperator.LessThanOrEqual
+        Test(host, scope, input, pattern.Type, pattern.UpperBound, upper, pattern.LowerBound)
+    }
+
+    private static func Reject(host: ExpressionGenerator) {
+        host.ILGenerator.Emit(OpCodes.Pop)
+        host.ILGenerator.Emit(OpCodes.Ldc_I4_0)
+    }
+
+    private static func Test(host: ExpressionGenerator, scope: Generator, input: TypeSymbol, expected: TypeSymbol, right: BoundExpression?,
+        operation: BoundComparisonPatternOperator, lower: BoundExpression?) {
+        let il = host.ILGenerator
+        if lower is null && right is null {
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Ldc_I4_1)
+            return
+        }
+
+        let failed = il.DefineLabel()
+        // ITuple returns boxed elements even when the binder knows the numeric type.
+        let type = expected.GetNonNullableType()
+        let subject = if input.SpecialType == SpecialType.System_Object {
+            PatternReceiverEmission.Prepare(host, input, type, failed, false, out _)
+        } else {
+            Store(host, input, failed)
+        }
+        if let start: BoundExpression = lower {
+            Compare(host, scope, subject, type, start, BoundComparisonPatternOperator.GreaterThanOrEqual, failed)
+            if right is not null {
+                il.Emit(OpCodes.Brfalse, failed)
+            }
+        }
+        if let end: BoundExpression = right {
+            Compare(host, scope, subject, type, end, operation, failed)
+        }
+
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+
+    private static func Store(host: ExpressionGenerator, type: TypeSymbol, failed: ILLabel) -> IILocal {
+        let il = host.ILGenerator
+        let clr = host.ResolveClrType(type)
+        let local = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, local)
+        if type.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+            return local
+        }
+
+        il.Emit(OpCodes.Ldloca, local)
+        il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableHasValueGetter(clr))
+        il.Emit(OpCodes.Brfalse, failed)
+        il.Emit(OpCodes.Ldloca, local)
+        il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableGetValueOrDefault(clr))
+        let value = il.DeclareLocal(host.ResolveClrType(type.GetNonNullableType()))
+        il.Emit(OpCodes.Stloc, value)
+        return value
+    }
+
+    private static func Compare(host: ExpressionGenerator, scope: Generator, subject: IILocal, type: TypeSymbol,
+        endpoint: BoundExpression, operation: BoundComparisonPatternOperator, failed: ILLabel) {
+        let il = host.ILGenerator
+        if endpoint.Type is { } operand && operand.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            ExpressionGenerator(scope, endpoint).Emit()
+            let value = Store(host, operand, failed)
+            il.Emit(OpCodes.Ldloc, subject)
+            il.Emit(OpCodes.Ldloc, value)
+        } else {
+            il.Emit(OpCodes.Ldloc, subject)
+            Operand(host, scope, type, endpoint)
+        }
+        Apply(host, type, operation)
+    }
+
+    private static func Operand(host: ExpressionGenerator, scope: Generator, type: TypeSymbol, endpoint: BoundExpression) {
+        match endpoint {
+            BoundConstantPattern { LiteralType: { } literal, ConstantValue: { } value } =>
+                host.EmitLiteralInTargetType(value, type, literal)
+            BoundLiteralExpression { Value: { } value, Type: { } source } =>
+                host.EmitLiteralInTargetType(value, type, source)
+            BoundFieldAccess access when access.Field.GetConstantValue() is { } value =>
+                host.EmitLiteralInTargetType(value, type, access.Field.Type)
+            _ => ExpressionGenerator(scope, endpoint).Emit()
+        }
+    }
+
+    private static func Apply(host: ExpressionGenerator, type: TypeSymbol, operation: BoundComparisonPatternOperator) {
+        let il = host.ILGenerator
+        var width = if type is NamedTypeSymbol { EnumUnderlyingType: { } underlying } {
+            underlying.SpecialType
+        } else {
+            type.SpecialType
+        }
+        if width == SpecialType.System_Char {
+            if host.Compilation.Options.UseGraphemeChar || host.Compilation.Options.UseUnicodeScalarChar {
+                host.EmitProjectedCharacterCompare(type)
+                il.Emit(OpCodes.Ldc_I4_0)
+            }
+            width = SpecialType.System_Int32
+        }
+
+        if !LinearPatternComparisons.TryPlan(width, operation, out let test) {
+            throw InvalidOperationException("Unsupported comparison pattern on '${type}'.")
+        }
+        let opcode = test.Operation match {
+            LinearInstructionKind.Equal => OpCodes.Ceq
+            LinearInstructionKind.Less => OpCodes.Clt
+            LinearInstructionKind.Greater => OpCodes.Cgt
+            LinearInstructionKind.UnsignedLess or LinearInstructionKind.LessOrUnordered => OpCodes.Clt_Un
+            LinearInstructionKind.UnsignedGreater or LinearInstructionKind.GreaterOrUnordered => OpCodes.Cgt_Un
+            _ => throw InvalidOperationException("Unexpected comparison operation.")
+        }
+        il.Emit(opcode)
+        if test.Negate {
+            Negate(host)
+        }
+    }
+
+    private static func Negate(host: ExpressionGenerator) {
+        host.ILGenerator.Emit(OpCodes.Ldc_I4_0)
+        host.ILGenerator.Emit(OpCodes.Ceq)
+    }
+}

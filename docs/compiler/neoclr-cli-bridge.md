@@ -1,3 +1,13 @@
+> **Numeric patterns, 2026-12-27.** Portable lowering now accepts numeric
+> comparisons and conjunctions beyond signed 32-bit and 64-bit inputs.
+> Range lowering evaluates the subject once and tests the upper bound only
+> after the lower bound succeeds. The existing numeric operations preserve
+> unsigned ordering and exclude NaN from ordered comparisons. This requires
+> matching operand types and target support for the selected operations.
+> No CLI encoding, metadata change or new native instruction is needed.
+> The interpreter and JIT fixture in `test/fixtures/neoclr/numeric-pattern`
+> exercises double bounds, including an unordered input.
+
 > **Whole deconstruction captures, 2026-12-27.** The portable emitter
 > preserves the matched receiver in a local before invoking an instance
 > `Deconstruct` on a working copy. It binds that original value only

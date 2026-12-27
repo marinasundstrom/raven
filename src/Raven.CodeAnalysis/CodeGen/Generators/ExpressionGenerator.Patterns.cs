@@ -144,7 +144,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundComparisonPattern relational)
         {
-            EmitComparisonPattern(relational, inputType, scope, scrutineeLocal2);
+            ComparisonPatternEmission.Match(this, relational, inputType, scope);
             return;
         }
 
@@ -193,7 +193,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundRangePattern rangePattern)
         {
-            EmitRangePattern(rangePattern, inputType, scope, scrutineeLocal2);
+            ComparisonPatternEmission.Range(this, rangePattern, inputType, scope);
             return;
         }
 
@@ -623,271 +623,6 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Brfalse, labelFail);
     }
 
-    private void EmitComparisonPattern(BoundComparisonPattern pattern, TypeSymbol inputType, Generator scope, IILocal? scrutineeLocal2 = null)
-    {
-        // Stack on entry: <scrutinee>  (typed if PatternInput.Typed worked correctly)
-
-        // If binder already marked it as error-ish, just evaluate to false safely.
-        if (inputType.TypeKind == TypeKind.Error || pattern.Value.Type.TypeKind == TypeKind.Error)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            return;
-        }
-
-        if (pattern.Operator is BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals)
-        {
-            EmitRuntimeValueConstantCompare(pattern.Value, inputType, scrutineeLocal2);
-            if (pattern.Operator == BoundComparisonPatternOperator.NotEquals)
-            {
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ceq);
-            }
-
-            return;
-        }
-
-        // Spill scrutinee so we can reuse it (and handle nullable without duplicating stack games)
-        var scrutineeClr = ResolveClrType(inputType);
-        var scrutineeLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-        ILGenerator.Emit(OpCodes.Stloc, scrutineeLocal);
-
-        // Nullable<T> path
-        if (inputType.IsNullable)
-        {
-            var nullableClr = scrutineeClr;
-            var underlyingType = inputType.GetNullableUnderlyingType();
-
-            var hasValueGetter = GetNullableHasValueGetter(nullableClr);
-            var getValueOrDefault = GetNullableGetValueOrDefault(nullableClr);
-
-            var labelFalse = ILGenerator.DefineLabel();
-            var labelDone = ILGenerator.DefineLabel();
-
-            // if (!loc.HasValue) -> false
-            ILGenerator.Emit(OpCodes.Ldloca_S, scrutineeLocal);
-            ILGenerator.Emit(OpCodes.Call, hasValueGetter);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFalse);
-
-            // left = loc.GetValueOrDefault()
-            ILGenerator.Emit(OpCodes.Ldloca_S, scrutineeLocal);
-            ILGenerator.Emit(OpCodes.Call, getValueOrDefault); // underlying T on stack
-
-            // right = emit relational RHS as underlying type
-            EmitRelationalRhs(pattern.Value, underlyingType, scope);
-
-            // compare => int
-            EmitCompare(underlyingType);
-
-            // apply operator vs 0
-            EmitComparisonOperator(pattern.Operator);
-
-            ILGenerator.Emit(OpCodes.Br, labelDone);
-
-            ILGenerator.MarkLabel(labelFalse);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-            ILGenerator.MarkLabel(labelDone);
-            return;
-        }
-
-        // Non-nullable path
-        ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-        EmitRelationalRhs(pattern.Value, inputType, scope);
-        EmitCompare(inputType);
-        EmitComparisonOperator(pattern.Operator);
-    }
-
-    private void EmitRangePattern(BoundRangePattern pattern, TypeSymbol inputType, Generator scope, IILocal? scrutineeLocal2 = null)
-    {
-        // Desugar `lo..=hi` → `(scrutinee >= lo) && (scrutinee <= hi)`
-        // Desugar `lo..hi`  → `(scrutinee >= lo) && (scrutinee <  hi)`
-        // Desugar `lo..`   → `scrutinee >= lo`
-        // Desugar `..=hi`  → `scrutinee <= hi`
-        // Desugar `..hi`   → `scrutinee < hi`
-
-        if (inputType.TypeKind == TypeKind.Error)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            return;
-        }
-
-        // Spill the scrutinee so we can use it for both bound comparisons.
-        var scrutineeClr = ResolveClrType(inputType);
-        var scrutineeLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(scrutineeClr);
-        ILGenerator.Emit(OpCodes.Stloc, scrutineeLocal);
-
-        bool hasBoth = pattern.LowerBound is not null && pattern.UpperBound is not null;
-
-        if (hasBoth)
-        {
-            var labelFail = ILGenerator.DefineLabel();
-            var labelDone = ILGenerator.DefineLabel();
-
-            // lower bound: scrutinee >= lo
-            ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-            EmitRelationalRhs(pattern.LowerBound!, inputType, scope);
-            EmitCompare(inputType);
-            EmitComparisonOperator(BoundComparisonPatternOperator.GreaterThanOrEqual);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-            // upper bound: scrutinee <= hi
-            ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-            EmitRelationalRhs(pattern.UpperBound!, inputType, scope);
-            EmitCompare(inputType);
-            EmitComparisonOperator(pattern.IsUpperExclusive
-                ? BoundComparisonPatternOperator.LessThan
-                : BoundComparisonPatternOperator.LessThanOrEqual);
-            ILGenerator.Emit(OpCodes.Br, labelDone);
-
-            ILGenerator.MarkLabel(labelFail);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-            ILGenerator.MarkLabel(labelDone);
-        }
-        else if (pattern.LowerBound is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-            EmitRelationalRhs(pattern.LowerBound, inputType, scope);
-            EmitCompare(inputType);
-            EmitComparisonOperator(BoundComparisonPatternOperator.GreaterThanOrEqual);
-        }
-        else if (pattern.UpperBound is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, scrutineeLocal);
-            EmitRelationalRhs(pattern.UpperBound, inputType, scope);
-            EmitCompare(inputType);
-            EmitComparisonOperator(pattern.IsUpperExclusive
-                ? BoundComparisonPatternOperator.LessThan
-                : BoundComparisonPatternOperator.LessThanOrEqual);
-        }
-        else
-        {
-            // Degenerate `..` with no bounds — always true.
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        }
-    }
-
-    private void EmitRelationalRhs(BoundExpression rhs, TypeSymbol targetType, Generator scope)
-    {
-        // Comparison patterns are intended to be constant expressions, but be defensive:
-        // - literals are fine
-        // - const fields (or other compile-time constants) are fine
-        // - otherwise we fall back to evaluating the expression normally
-
-        if (rhs is BoundConstantPattern cp)
-        {
-            EmitConstantForRelational(cp, targetType);
-            return;
-        }
-
-        if (rhs is BoundLiteralExpression litExpr)
-        {
-            var value = litExpr.Value;
-            if (value is null)
-            {
-                EmitDefaultValue(targetType);
-                return;
-            }
-
-            EmitLiteralInTargetType(value, targetType, litExpr.Type);
-            return;
-        }
-
-        if (rhs is BoundFieldAccess fieldAccess)
-        {
-            // Support `const` fields / literal-like symbols in comparison patterns.
-            var constantValue = fieldAccess.Field.GetConstantValue();
-            if (constantValue is not null)
-            {
-                EmitLiteralInTargetType(constantValue, targetType);
-                return;
-            }
-        }
-
-        // Fallback: evaluate the RHS expression and rely on binder + conversions.
-        new ExpressionGenerator(scope, rhs).Emit();
-    }
-    private void EmitLiteralInTargetType(object value, TypeSymbol targetType)
-    {
-        // Best-effort emission for compile-time constants that are not represented as LiteralTypeSymbol.
-        // This is primarily used for const fields in patterns.
-        if (targetType is LiteralTypeSymbol lt)
-            targetType = lt.UnderlyingType;
-
-        if (targetType.TypeKind == TypeKind.Enum)
-            targetType = ((NamedTypeSymbol)targetType).EnumUnderlyingType
-                ?? Compilation.GetSpecialType(SpecialType.System_Int32);
-
-        switch (targetType.SpecialType)
-        {
-            case SpecialType.System_Boolean:
-                ILGenerator.Emit(Convert.ToBoolean(value, CultureInfo.InvariantCulture) ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-                return;
-
-            case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                EmitGraphemeLiteral(value.ToString()!);
-                return;
-            case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Ldc_I4, value is System.Text.Rune scalar ? scalar.Value : (int)Convert.ToChar(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_SByte:
-                ILGenerator.Emit(OpCodes.Ldc_I4, (int)Convert.ToSByte(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_Byte:
-                ILGenerator.Emit(OpCodes.Ldc_I4, (int)Convert.ToByte(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_Int16:
-                ILGenerator.Emit(OpCodes.Ldc_I4, (int)Convert.ToInt16(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_UInt16:
-                ILGenerator.Emit(OpCodes.Ldc_I4, (int)Convert.ToUInt16(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_Int32:
-                ILGenerator.Emit(OpCodes.Ldc_I4, Convert.ToInt32(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_UInt32:
-                unchecked { ILGenerator.Emit(OpCodes.Ldc_I4, (int)Convert.ToUInt32(value, CultureInfo.InvariantCulture)); }
-                return;
-
-            case SpecialType.System_Int64:
-                ILGenerator.Emit(OpCodes.Ldc_I8, Convert.ToInt64(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_UInt64:
-                unchecked { ILGenerator.Emit(OpCodes.Ldc_I8, (long)Convert.ToUInt64(value, CultureInfo.InvariantCulture)); }
-                return;
-
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Ldc_R4, Convert.ToSingle(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Ldc_R8, Convert.ToDouble(value, CultureInfo.InvariantCulture));
-                return;
-
-            case SpecialType.System_String:
-                ILGenerator.Emit(OpCodes.Ldstr, (string)value);
-                return;
-        }
-
-        // Fallback: boxed constant (caller must compare via Equals)
-        EmitLiteral(value);
-        if (targetType.IsValueType)
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(targetType));
-    }
-
-    // ============================================
-    // Property patterns
-    // ============================================
-
     // The left side of a type-and-collection pattern already checked the runtime type.
     // Present the right side with that type, including for a base-class subject.
     private TypeSymbol EmitAndReceiver(BoundBinaryPattern pattern, TypeSymbol input, IILocal subject)
@@ -1254,7 +989,7 @@ internal partial class ExpressionGenerator
         ILGenerator.MarkLabel(done);
     }
 
-    private void EmitLiteralInTargetType(object value, TypeSymbol targetType, TypeSymbol sourceType)
+    internal void EmitLiteralInTargetType(object value, TypeSymbol targetType, TypeSymbol sourceType)
     {
         // Unwrap literal wrapper types
         if (targetType is LiteralTypeSymbol lt)
@@ -1696,30 +1431,6 @@ internal partial class ExpressionGenerator
 
     // Helpers
 
-    private void EmitConstantForRelational(BoundConstantPattern constant, TypeSymbol targetType)
-    {
-        // Comparison patterns must be constant literals. Binder should enforce this.
-        var literal = constant.LiteralType;
-        if (literal is null)
-        {
-            // Be defensive: emit default(T) and let compare produce deterministic result.
-            EmitDefaultValue(targetType);
-            return;
-        }
-
-        var value = constant.ConstantValue; // from LiteralTypeSymbol
-        if (value is null)
-        {
-            // binder should prevent this; be defensive
-            EmitDefaultValue(targetType);
-            return;
-        }
-
-        // Use your existing literal emitter, but ensure it's emitted as the target type.
-        // For relational comparisons, the "targetType" should be the scrutinee/member type.
-        EmitLiteralInTargetType(value, targetType, literal);
-    }
-
     private void EmitDefaultValue(TypeSymbol type, EmitContext context)
     {
         if (type is PointerTypeSymbol)
@@ -1748,7 +1459,7 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Ldloc, tmp);
     }
 
-    private void EmitRuntimeValueConstantCompare(BoundExpression valueExpression, TypeSymbol scrutineeType, IILocal? scrutineeLocal2)
+    internal void EmitRuntimeValueConstantCompare(BoundExpression valueExpression, TypeSymbol scrutineeType, IILocal? scrutineeLocal2)
     {
         // Stack on entry: <scrutinee>
         // Spill the scrutinee, evaluate the value expression, box as needed, and call object.Equals(a,b).
@@ -1775,7 +1486,7 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Call, equals2);
     }
 
-    private void EmitCompare(TypeSymbol type)
+    internal void EmitProjectedCharacterCompare(TypeSymbol type)
     {
         var clr = Generator.InstantiateType(ResolveClrType(type));
 
@@ -1806,50 +1517,6 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Ldloc, leftLocal);
         ILGenerator.Emit(OpCodes.Ldloc, rightLocal);
         ILGenerator.Emit(OpCodes.Callvirt, compareMethod); // int
-    }
-
-    private void EmitComparisonOperator(BoundComparisonPatternOperator op)
-    {
-        // Stack: <compareResult:int>
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-        switch (op)
-        {
-            case BoundComparisonPatternOperator.Equals:
-                ILGenerator.Emit(OpCodes.Ceq);
-                break;
-
-            case BoundComparisonPatternOperator.NotEquals:
-                ILGenerator.Emit(OpCodes.Ceq);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ceq);
-                break;
-
-            case BoundComparisonPatternOperator.LessThan:
-                ILGenerator.Emit(OpCodes.Clt);
-                break;
-
-            case BoundComparisonPatternOperator.LessThanOrEqual:
-                // !(result > 0)
-                ILGenerator.Emit(OpCodes.Cgt);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ceq);
-                break;
-
-            case BoundComparisonPatternOperator.GreaterThan:
-                ILGenerator.Emit(OpCodes.Cgt);
-                break;
-
-            case BoundComparisonPatternOperator.GreaterThanOrEqual:
-                // !(result < 0)
-                ILGenerator.Emit(OpCodes.Clt);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ceq);
-                break;
-
-            default:
-                throw new NotSupportedException();
-        }
     }
 
     private bool TryEmitPatternBranchFalse_UnboxedValueTypeDU(
@@ -2031,14 +1698,14 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundComparisonPattern rp)
         {
-            EmitComparisonPattern(rp, inputType, scope, scrutineeLocal2);
+            ComparisonPatternEmission.Match(this, rp, inputType, scope);
             ILGenerator.Emit(OpCodes.Brfalse, labelFail);
             return;
         }
 
         if (pattern is BoundRangePattern rpRange)
         {
-            EmitRangePattern(rpRange, inputType, scope, scrutineeLocal2);
+            ComparisonPatternEmission.Range(this, rpRange, inputType, scope);
             ILGenerator.Emit(OpCodes.Brfalse, labelFail);
             return;
         }

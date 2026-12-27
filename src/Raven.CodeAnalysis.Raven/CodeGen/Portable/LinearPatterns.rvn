@@ -263,7 +263,7 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
 
         let target = types.Capabilities
         if pattern is BoundAndPattern conjunction &&
-            input.SpecialType is (SpecialType.System_Int32 or SpecialType.System_Int64) &&
+            LinearNumeric.IsNumeric(input.SpecialType) &&
             !conjunction.GetDesignators().Any() && types.TryType(input, false, out let conjunctionType) &&
             target?.Allows(conjunctionType) == true {
             // Spill once so the right predicate sees the same input after the left succeeds.
@@ -277,11 +277,11 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
         }
 
         if pattern is BoundComparisonPattern comparison &&
-            LinearPatternComparisons.TryInteger(input, comparison, out let integerTest) {
+            LinearPatternComparisons.TryNumeric(input, comparison, out let numericTest) {
             if !emitter.EmitCandidate(comparison.Value) {
                 return false
             }
-            integerTest.Emit(builder, syntax)
+            numericTest.Emit(builder, syntax)
             builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
             return true
         }
