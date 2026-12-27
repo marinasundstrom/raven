@@ -16,6 +16,50 @@ public sealed class RuntimeResolverContractTests
         (int a, int b, int c, int d, int e, int f, int g, string? h, string i) value)
     { }
 
+    [Theory]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(16383)]
+    [InlineData(16384)]
+    public void UnionAttributeStringsRoundTripAcrossUtf8LengthBoundaries(int byteCount)
+    {
+        var name = new string('x', byteCount - 2) + "é";
+        var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new System.Reflection.AssemblyName("UnionAttributeTest"), System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+        assembly.SetCustomAttribute(typeof(UnionCaseProbeAttribute).GetConstructors().Single(),
+            AttributeBlob.UnionCase(name, "Étape", 258));
+        var data = Assert.Single(assembly.GetCustomAttributesData(), item => item.AttributeType == typeof(UnionCaseProbeAttribute));
+        Assert.Equal(name, data.ConstructorArguments[0].Value);
+        Assert.Equal("Étape", data.ConstructorArguments[1].Value);
+        Assert.Equal(258, data.ConstructorArguments[2].Value);
+    }
+
+    [Fact]
+    public void IteratorMetadataReferencesTheGeneratedGenericTypeDefinition()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            public class Reader {
+                public static func Values<T>(value: T) -> IEnumerable<T> {
+                    yield value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("IteratorMetadata", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var assembly = System.Reflection.Assembly.Load(image.ToArray());
+        var method = assembly.GetType("Reader")!.GetMethod("Values")!;
+        var attribute = Assert.Single(method.GetCustomAttributes(false).OfType<System.Runtime.CompilerServices.IteratorStateMachineAttribute>());
+        var values = method.MakeGenericMethod(typeof(int)).Invoke(null, [42])!;
+        Assert.Equal(values.GetType().GetGenericTypeDefinition(), attribute.StateMachineType);
+        Assert.Equal([42], Assert.IsAssignableFrom<IEnumerable<int>>(values).ToArray());
+    }
+
     [Fact]
     public void WideTupleAnnotationsMatchCSharpAcrossRestBoundary()
     {
@@ -1076,4 +1120,9 @@ public sealed class BoxedArgumentsAttribute(object value) : Attribute
     public object Value { get; } = value;
     public object? Day { get; set; }
     public object? Numbers;
+}
+
+public sealed class UnionCaseProbeAttribute : Attribute
+{
+    public UnionCaseProbeAttribute(string metadataName, string name, int ordinal) { }
 }

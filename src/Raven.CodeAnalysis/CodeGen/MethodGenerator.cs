@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.InteropServices;
-using System.Text;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -386,7 +384,7 @@ internal class MethodGenerator
         TypeGenerator.CodeGen.ApplyCustomAttributes(methodAttributesToEmit, applyMethodAttribute);
         TypeGenerator.ApplyExtensionMarkerNameAttribute(MethodSymbol, applyMethodAttribute);
 
-        ApplyStateMachineMetadata(applyMethodAttribute);
+        StateMachineMetadata.Apply(TypeGenerator.CodeGen, MethodSymbol, MethodBase);
         ApplyRuntimeAsyncMethodImplFlags();
 
         if (TypeGenerator.CodeGen.Compilation.IsEntryPointCandidate(MethodSymbol))
@@ -442,120 +440,6 @@ internal class MethodGenerator
         return methodSymbol.MetadataName;
     }
 
-    private void ApplyStateMachineMetadata(Action<CustomAttributeBuilder> applyMethodAttribute)
-    {
-        ApplyAsyncStateMachineMetadata();
-        ApplyIteratorStateMachineMetadata();
-
-        void ApplyAsyncStateMachineMetadata()
-        {
-            if (!TryGetAsyncStateMachine(MethodSymbol, out var stateMachine))
-                return;
-
-            var codeGen = TypeGenerator.CodeGen;
-            var compilation = Compilation;
-
-            var systemTypeSymbol = compilation.GetSpecialType(SpecialType.System_Type);
-            if (systemTypeSymbol is ErrorTypeSymbol)
-                return;
-
-            var stateMachineAttributeSymbol = compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_AsyncStateMachineAttribute);
-            if (stateMachineAttributeSymbol is not ErrorTypeSymbol)
-            {
-                var attributeType = codeGen.RuntimeSymbolResolver.GetType(stateMachineAttributeSymbol);
-                var stateMachineCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
-                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
-                if (stateMachineCtor is not null)
-                {
-                    var stateMachineTypeName = GetAssemblyQualifiedMetadataName(stateMachine);
-                    ApplyMethodCustomAttribute(stateMachineCtor, stateMachineTypeName);
-                }
-            }
-
-            var builderAttributeSymbol = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncMethodBuilderAttribute");
-            if (builderAttributeSymbol is not null && builderAttributeSymbol.TypeKind != TypeKind.Error)
-            {
-                var attributeType = codeGen.RuntimeSymbolResolver.GetType(builderAttributeSymbol);
-                var builderCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
-                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
-                if (builderCtor is not null)
-                {
-                    var builderTypeSymbol = stateMachine.SubstituteStateMachineTypeParameters(stateMachine.BuilderField.Type);
-                    if (!RuntimeGenericScope.HasMethodParameter(builderTypeSymbol))
-                    {
-                        var builderTypeName = GetAssemblyQualifiedMetadataName(builderTypeSymbol);
-                        ApplyMethodCustomAttribute(builderCtor, builderTypeName);
-                    }
-                }
-            }
-        }
-
-        void ApplyIteratorStateMachineMetadata()
-        {
-            if (!TryGetIteratorStateMachine(MethodSymbol, out var stateMachine))
-                return;
-
-            var codeGen = TypeGenerator.CodeGen;
-            var compilation = Compilation;
-
-            var systemTypeSymbol = compilation.GetSpecialType(SpecialType.System_Type);
-            if (systemTypeSymbol is ErrorTypeSymbol)
-                return;
-
-            var isAsyncIterator = stateMachine.IteratorKind is IteratorMethodKind.AsyncEnumerable or IteratorMethodKind.AsyncEnumerator;
-            var stateMachineAttributeSymbol = isAsyncIterator
-                ? compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute")
-                : compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_IteratorStateMachineAttribute);
-            if (stateMachineAttributeSymbol is null or ErrorTypeSymbol)
-                return;
-
-            var attributeType = codeGen.RuntimeSymbolResolver.GetType(stateMachineAttributeSymbol);
-            var stateMachineCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
-                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
-            if (stateMachineCtor is null)
-                return;
-
-            var stateMachineTypeName = GetAssemblyQualifiedMetadataName(stateMachine);
-            ApplyMethodCustomAttribute(stateMachineCtor, stateMachineTypeName);
-        }
-    }
-
-    private static bool TryGetAsyncStateMachine(
-        MethodSymbol method,
-        out SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-    {
-        switch (method)
-        {
-            case SourceMethodSymbol { AsyncStateMachine: { } sourceStateMachine }:
-                stateMachine = sourceStateMachine;
-                return true;
-            case SourceLambdaSymbol { AsyncStateMachine: { } lambdaStateMachine }:
-                stateMachine = lambdaStateMachine;
-                return true;
-            default:
-                stateMachine = null!;
-                return false;
-        }
-    }
-
-    private static bool TryGetIteratorStateMachine(
-        MethodSymbol method,
-        out SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        switch (method)
-        {
-            case SourceMethodSymbol { IteratorStateMachine: { } sourceStateMachine }:
-                stateMachine = sourceStateMachine;
-                return true;
-            case SourceLambdaSymbol { IteratorStateMachine: { } lambdaStateMachine }:
-                stateMachine = lambdaStateMachine;
-                return true;
-            default:
-                stateMachine = null!;
-                return false;
-        }
-    }
-
     private void ApplyRuntimeAsyncMethodImplFlags()
     {
         if (!Compilation.IsRuntimeAsyncEnabled)
@@ -584,122 +468,6 @@ internal class MethodGenerator
         => Enum.TryParse<MethodImplAttributes>("Async", ignoreCase: false, out var flag)
             ? flag
             : (MethodImplAttributes)RuntimeAsyncMethodImplBit;
-
-    private void ApplyMethodCustomAttribute(ConstructorInfo constructor, string assemblyQualifiedTypeName)
-    {
-        var blob = CreateTypeArgumentAttributeBlob(assemblyQualifiedTypeName);
-
-        switch (MethodBase)
-        {
-            case MethodBuilder methodBuilder:
-                methodBuilder.SetCustomAttribute(constructor, blob);
-                break;
-            case ConstructorBuilder constructorBuilder:
-                constructorBuilder.SetCustomAttribute(constructor, blob);
-                break;
-            default:
-                throw new InvalidOperationException("Unexpected method base type for attribute emission.");
-        }
-    }
-
-    private string GetAssemblyQualifiedMetadataName(TypeSymbol typeSymbol)
-    {
-        try
-        {
-            var runtimeType = TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, TypeGenerator.CodeGen);
-            if (runtimeType.AssemblyQualifiedName is string qualified && (!runtimeType.IsGenericType || !runtimeType.IsGenericTypeDefinition))
-                return qualified;
-        }
-        catch
-        {
-            // Fall back to metadata formatting below when runtime types are unavailable (e.g., synthesized state machine types).
-        }
-
-        if (typeSymbol is NamedTypeSymbol named && named.IsGenericType && !named.IsUnboundGenericType)
-        {
-            var definition = named.ConstructedFrom;
-            var metadataName = definition.ToFullyQualifiedMetadataName();
-
-            var builder = new StringBuilder(metadataName);
-            builder.Append('[');
-
-            for (var i = 0; i < named.TypeArguments.Length; i++)
-            {
-                if (i > 0)
-                    builder.Append(',');
-
-                builder.Append('[');
-                builder.Append(GetAssemblyQualifiedMetadataName(named.TypeArguments[i]));
-                builder.Append(']');
-            }
-
-            builder.Append(']');
-
-            var assemblyName = named.ContainingAssembly?.Name;
-            return string.IsNullOrEmpty(assemblyName)
-                ? builder.ToString()
-                : $"{builder}, {assemblyName}";
-        }
-
-        var simpleName = typeSymbol.ToFullyQualifiedMetadataName();
-        var simpleAssembly = typeSymbol.ContainingAssembly?.Name;
-
-        return string.IsNullOrEmpty(simpleAssembly)
-            ? simpleName
-            : $"{simpleName}, {simpleAssembly}";
-    }
-
-    private static byte[] CreateTypeArgumentAttributeBlob(string assemblyQualifiedTypeName)
-    {
-        using var stream = new MemoryStream();
-
-        stream.WriteByte(0x01); // Prolog
-        stream.WriteByte(0x00);
-
-        WriteSerString(stream, assemblyQualifiedTypeName);
-
-        stream.WriteByte(0x00); // Named argument count (0)
-        stream.WriteByte(0x00);
-
-        return stream.ToArray();
-    }
-
-    private static void WriteSerString(Stream stream, string value)
-    {
-        if (value is null)
-        {
-            stream.WriteByte(0xFF);
-            return;
-        }
-
-        var bytes = Encoding.UTF8.GetBytes(value);
-        WriteCompressedUInt(stream, (uint)bytes.Length);
-        stream.Write(bytes, 0, bytes.Length);
-    }
-
-    private static void WriteCompressedUInt(Stream stream, uint value)
-    {
-        if (value <= 0x7F)
-        {
-            stream.WriteByte((byte)value);
-        }
-        else if (value <= 0x3FFF)
-        {
-            stream.WriteByte((byte)((value >> 8) | 0x80));
-            stream.WriteByte((byte)(value & 0xFF));
-        }
-        else if (value <= 0x1FFFFFFF)
-        {
-            stream.WriteByte((byte)((value >> 24) | 0xC0));
-            stream.WriteByte((byte)((value >> 16) & 0xFF));
-            stream.WriteByte((byte)((value >> 8) & 0xFF));
-            stream.WriteByte((byte)(value & 0xFF));
-        }
-        else
-        {
-            throw new ArgumentOutOfRangeException(nameof(value), "Value is too large to be represented as a compressed unsigned integer.");
-        }
-    }
 
     private static MethodAttributes GetMethodAccessibilityAttributes(MethodSymbol methodSymbol)
     {

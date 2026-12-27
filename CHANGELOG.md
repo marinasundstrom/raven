@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET reflection failing to load generic iterator state machine
+  attributes when a source type parameter appeared in the type name.
+
 - Fixed nullable reference annotations on .NET tuple elements beyond the
   seventh so reflection sees the same nullability as an equivalent C# tuple.
 

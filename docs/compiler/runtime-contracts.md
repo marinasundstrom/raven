@@ -3948,6 +3948,18 @@ the enum value or select the array element type even for an empty array.
 The declared constructor signature still selects the overload. Conditional
 attributes omitted by the compilation are skipped before constructor lookup.
 
+On .NET, `StateMachineMetadata` emits attributes for async methods,
+iterators and async iterators. An open generated state machine is named
+by its generic type definition. A source parameter such as `T` cannot
+be resolved as an assembly type when reflection reads the attribute.
+Closed builder type arguments retain their assembly-qualified names.
+
+`AttributeBlob` uses the .NET metadata writer for serialized strings,
+including UTF-8 byte lengths in union case and companion attributes.
+The .NET framework closed-class contract uses the named `DerivedTypes`
+property. The fallback closed hierarchy contract takes its type array
+as a constructor argument. The target still selects the contract.
+
 `SignatureMetadata` computes .NET nullability flags and tuple names
 separately. Nullable annotations follow the physical generic signature,
 including a value-type slot for each nested `ValueTuple.Rest`. A nullable

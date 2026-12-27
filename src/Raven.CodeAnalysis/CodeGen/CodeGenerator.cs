@@ -10,7 +10,6 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
-using System.Text;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -231,7 +230,7 @@ internal class CodeGenerator
     internal void ApplyDiscriminatedUnionAttribute(Action<ConstructorInfo, byte[]> apply)
     {
         EnsureDiscriminatedUnionAttributeType();
-        apply(_discriminatedUnionCtor!, CreateParameterlessAttributeBlob());
+        apply(_discriminatedUnionCtor!, AttributeBlob.Parameterless());
     }
 
     internal Type GetUnionInterfaceType()
@@ -250,7 +249,7 @@ internal class CodeGenerator
         ArgumentNullException.ThrowIfNull(name);
 
         EnsureRavenUnionCaseAttributeType();
-        apply(_ravenUnionCaseCtor!, CreateRavenUnionCaseAttributeBlob(caseTypeMetadataName, name, ordinal));
+        apply(_ravenUnionCaseCtor!, AttributeBlob.UnionCase(caseTypeMetadataName, name, ordinal));
     }
 
     internal void ApplyRavenUnionCompanionAttribute(
@@ -260,41 +259,13 @@ internal class CodeGenerator
         ArgumentException.ThrowIfNullOrWhiteSpace(unionTypeMetadataName);
 
         EnsureRavenUnionCompanionAttributeType();
-        apply(_ravenUnionCompanionCtor!, CreateStringAttributeBlob(unionTypeMetadataName));
+        apply(_ravenUnionCompanionCtor!, AttributeBlob.StringArgument(unionTypeMetadataName));
     }
 
     internal void ApplyRavenOptionNoneDefaultValueAttribute(Action<ConstructorInfo, byte[]> apply)
     {
         EnsureRavenOptionNoneDefaultValueAttributeType();
-        apply(_ravenOptionNoneDefaultValueCtor!, CreateParameterlessAttributeBlob());
-    }
-
-    private static byte[] CreateParameterlessAttributeBlob()
-        => [0x01, 0x00, 0x00, 0x00];
-
-    private static byte[] CreateStringAttributeBlob(string value)
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-        writer.Write((ushort)1);
-        WriteSerString(stream, value);
-        writer.Write((ushort)0);
-        return stream.ToArray();
-    }
-
-    private static byte[] CreateRavenUnionCaseAttributeBlob(
-        string caseTypeMetadataName,
-        string name,
-        int ordinal)
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-        writer.Write((ushort)1);
-        WriteSerString(stream, caseTypeMetadataName);
-        WriteSerString(stream, name);
-        writer.Write(ordinal);
-        writer.Write((ushort)0);
-        return stream.ToArray();
+        apply(_ravenOptionNoneDefaultValueCtor!, AttributeBlob.Parameterless());
     }
 
     internal void ApplyClosedHierarchyAttribute(
@@ -308,72 +279,12 @@ internal class CodeGenerator
             var attributeType = ResolveReferencedRuntimeType(nativeMetadataName)!;
             var constructor = attributeType.GetConstructor(Type.EmptyTypes)
                 ?? throw new InvalidOperationException("Missing IsClosedTypeAttribute() constructor.");
-            apply(constructor, CreateClosedHierarchyAttributeBlob(permittedTypes, useFrameworkContract: true));
+            apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, _compilation.AssemblyName, true));
             return;
         }
 
         EnsureClosedHierarchyAttributeType();
-        apply(_closedHierarchyCtor!, CreateClosedHierarchyAttributeBlob(permittedTypes));
-    }
-
-    private byte[] CreateClosedHierarchyAttributeBlob(
-        ImmutableArray<NamedTypeSymbol> permittedTypes,
-        bool useFrameworkContract = false)
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-
-        writer.Write((ushort)1);
-        if (useFrameworkContract)
-        {
-            writer.Write((ushort)1); // One named property argument.
-            writer.Write((byte)0x54); // Property.
-            writer.Write((byte)0x1D); // Single-dimensional array.
-            writer.Write((byte)0x50); // System.Type element.
-            WriteSerString(stream, "DerivedTypes");
-        }
-        writer.Write(permittedTypes.Length);
-
-        foreach (var permittedType in permittedTypes)
-        {
-            var typeName = $"{TypeGenerator.GetEmittedTypeMetadataName(permittedType)}, {_compilation.AssemblyName}";
-            WriteSerString(stream, typeName);
-        }
-
-        if (!useFrameworkContract)
-            writer.Write((ushort)0);
-        return stream.ToArray();
-    }
-
-    private static void WriteSerString(Stream stream, string value)
-    {
-        var bytes = Encoding.UTF8.GetBytes(value);
-        WriteCompressedUInt(stream, (uint)bytes.Length);
-        stream.Write(bytes, 0, bytes.Length);
-    }
-
-    private static void WriteCompressedUInt(Stream stream, uint value)
-    {
-        if (value <= 0x7F)
-        {
-            stream.WriteByte((byte)value);
-        }
-        else if (value <= 0x3FFF)
-        {
-            stream.WriteByte((byte)((value >> 8) | 0x80));
-            stream.WriteByte((byte)(value & 0xFF));
-        }
-        else if (value <= 0x1FFFFFFF)
-        {
-            stream.WriteByte((byte)((value >> 24) | 0xC0));
-            stream.WriteByte((byte)((value >> 16) & 0xFF));
-            stream.WriteByte((byte)((value >> 8) & 0xFF));
-            stream.WriteByte((byte)(value & 0xFF));
-        }
-        else
-        {
-            throw new ArgumentOutOfRangeException(nameof(value));
-        }
+        apply(_closedHierarchyCtor!, AttributeBlob.ClosedHierarchy(permittedTypes, _compilation.AssemblyName, false));
     }
 
     void EnsureNullableAttributeType()

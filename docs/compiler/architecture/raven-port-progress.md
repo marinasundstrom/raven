@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET state machine metadata and attribute encoding (2026-12-27)
+
+Ported async and iterator marker emission and consolidated duplicate
+string encoders using the .NET metadata writer. Reflection exposed a
+TypeLoadException for generic iterators. Both implementations now name
+the generated generic definition. Shared tests compare it with the type
+returned by invocation and check UTF-8 boundaries in union case attributes.
+
+The C# and Raven-backed .NET hosts passed identical sets of 655 focused
+tests and 7,637 parity tests. The Raven assembly passed IL verification.
+These runs did not exercise native neoCLR or standalone self-hosting.
+
 ## Port .NET nullable and tuple signature metadata (2026-12-27)
 
 Extracted and ported nullable flag encoding and tuple name traversal.
