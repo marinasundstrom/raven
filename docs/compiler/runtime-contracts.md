@@ -8653,6 +8653,22 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET patterns on imported unions with member providers
+
+When an imported union supplies an `IUnionMembers` contract, pattern
+matching uses the provider interface even if the carrier exposes public
+members with the same names. An inferred binding keeps the carrier.
+A null reference matches against null without calling the provider.
+
+For a null pattern, `UnionProviderPatternEmission` uses the provider's
+public instance `HasValue` getter when available. For typed declarations,
+patterns and conversions share `DiscriminatedUnionConversion.FindExtractor`.
+The public instance `TryGetValue` must return a Boolean and its single
+`out` parameter must match the requested type, including type arguments.
+A failed extraction fails the pattern. When no specialized accessor applies,
+the ordinary pattern emitter matches the provider's `Value`. Struct
+carriers use constrained interface calls.
+
 ## .NET emission coordinator
 
 `CodeGenerator` creates a persisted assembly and one dynamic module. It

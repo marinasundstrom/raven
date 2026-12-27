@@ -97,13 +97,13 @@ internal partial class ExpressionGenerator
         }
     }
 
-    private void EmitPattern(BoundPattern pattern, TypeSymbol inputType, Generator? scope = null, IILocal? scrutineeLocal2 = null)
+    internal void EmitPattern(BoundPattern pattern, TypeSymbol inputType, Generator? scope = null, IILocal? scrutineeLocal2 = null)
     {
         scope ??= this;
 
         if (inputType is NamedTypeSymbol providerUnion && providerUnion.TryGetUnion() is not null &&
             UnionFacts.GetMemberProvider(providerUnion) is { } provider &&
-            EmitProviderPattern(pattern, providerUnion, provider, scope, scrutineeLocal2))
+            UnionProviderPatternEmission.TryEmit(this, pattern, providerUnion, provider, scope, scrutineeLocal2))
             return;
 
         static bool TypesMatch(TypeSymbol? left, TypeSymbol? right)
@@ -2448,7 +2448,7 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Call, getter);
     }
 
-    private static bool IsNullConstantPattern(BoundConstantPattern pattern)
+    internal static bool IsNullConstantPattern(BoundConstantPattern pattern)
         => pattern.LiteralType is null &&
            (pattern.Expression is null && pattern.ConstantValue is null ||
             pattern.Expression is not null && IsNullConstantExpression(pattern.Expression));

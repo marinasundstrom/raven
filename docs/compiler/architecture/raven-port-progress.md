@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET provider-backed union patterns (2026-12-27)
+
+Extracted `UnionProviderPatternEmission` from `ExpressionGenerator` in C#
+and ported it to Raven. Both versions look up `HasValue` only for null
+patterns and use the conversion service's exact `TryGetValue` lookup for
+typed declarations. This removes a second matching rule and its captured
+predicate. A struct receiver no longer needs a reference-null branch label.
+The enclosing pattern emitter still handles recursive payload matching.
+
+The .NET 11 interop fixtures exercise class and struct carriers, a null
+reference, empty content, typed extraction and fallback to the interface
+getter with and without `HasValue`. The carrier has competing members that
+throw if called. Both IL-verified hybrid builds used Raven for the provider
+emitter and `DiscriminatedUnionConversion`. Metadata inspection confirmed
+that the C# pattern dispatcher calls the Raven helper. One RAV0403 warning
+remains on the required public `Value` getter. Native neoCLR was outside
+this .NET provider contract.
+
+The C# host, hybrid and rebuilt hybrid matched all 283 focused cases and
+7,657 compiler parity cases by name and count on .NET 11.
+
 ## Port the .NET CodeGenerator coordinator (2026-12-27)
 
 The Raven coordinator now owns the emission sequence, member and generic
