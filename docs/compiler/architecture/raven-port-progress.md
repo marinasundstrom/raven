@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET property and indexer metadata (2026-12-27)
+
+`PropertyMetadataEmission` builds ordinary properties and indexers, skips
+field-only storage and emits only the methods for extension properties.
+An indexed loop fills the parameter type array directly. The shared
+`AccessorMetadataEmission` helper reuses existing methods independently
+for each accessor, including event add and remove methods. The previous
+extension path could skip the setter when it found an existing getter.
+
+The new C# test looks up a two-parameter indexer by its ordered string
+and integer signature, reads nullable metadata and exercises both accessors.
+The generic extension indexer test also writes and reads through its methods.
+
+The .NET 11 C# host, hybrid host and hybrid with the re-emitted Raven
+slice passed the same 1,028 focused and 7,648 parity cases. Both Raven
+builds passed IL verification and metadata forwarding checks. Isolated
+test outputs needed temporary links to the Raven.Core source fixture.
+These checks did not execute the native neoCLR runtime.
+
 ## Port .NET event metadata emission (2026-12-27)
 
 `EventMetadataEmission` now defines the event and associates its methods

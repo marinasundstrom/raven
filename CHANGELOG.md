@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- .NET extension property emission now checks each accessor independently
+  so a previously registered getter cannot cause the setter to be skipped.
+
 - Fixed .NET collection literals backed by arrays evaluating spreads ahead
   of ordinary elements and copying later mutations of a shared source array.
 

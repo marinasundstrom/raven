@@ -4090,10 +4090,17 @@ reloads any saved return value. The block and conditional statement emitters
 use the same check for terminating branches, including terminal runtime
 faults. Nested initializer blocks leave the final return to their caller.
 
-On .NET, `EventMetadataEmission` registers each declared accessor with
-its containing type and the member builder cache. It links the add and
-remove methods to the event and writes nullability, tuple element names
-and custom attributes. Both field-like and custom events use this path.
+On .NET, `AccessorMetadataEmission` registers property and event methods
+with their containing type and the member builder cache. It reuses each
+accessor independently. An existing getter therefore cannot prevent
+registration of a setter.
+
+`PropertyMetadataEmission` emits index parameters in declaration order
+and preserves fixed-length array metadata. Field-only storage skips
+property emission. Extension containers expose the accessor methods
+without a CLR property. `EventMetadataEmission` links the add and remove
+methods to the event for both field-like and custom events. Both property
+and event builders preserve nullability, tuple names and custom attributes.
 
 On .NET, `EventAccessorEmission` emits field-like event subscriptions and
 removals using the two-delegate overloads of `Delegate.Combine` and

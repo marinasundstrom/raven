@@ -7,6 +7,36 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class IndexerTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_IndexerMetadataPreservesParameterOrder()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Table {
+                private var stored: string? = null
+                var self[key: string, index: int]: string? {
+                    get => stored
+                    set => stored = value
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IndexedTable", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var type = loaded.Assembly.GetType("Table", throwOnError: true)!;
+        var property = type.GetProperty("Item", [typeof(string), typeof(int)])!;
+        Assert.Equal(NullabilityState.Nullable, new NullabilityInfoContext().Create(property).ReadState);
+        var table = Activator.CreateInstance(type);
+        object[] indices = ["key", 2];
+        Assert.Null(property.GetValue(table, indices));
+        property.SetValue(table, "updated", indices);
+        Assert.Equal("updated", property.GetValue(table, indices));
+    }
+
     [Theory]
     [InlineData("class")]
     [InlineData("struct")]
