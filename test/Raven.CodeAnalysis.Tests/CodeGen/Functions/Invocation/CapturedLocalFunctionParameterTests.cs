@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -7,6 +8,48 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public class CapturedLocalFunctionParameterTests
 {
+    [Fact]
+    public void DotNet_CapturedParameterMetadataKeepsRefAndDefaultOnTheirOwnSlots()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static func Run() -> int {
+                    let seed = 40
+                    func Adjust(ref result: int, step: int = 2) {
+                        result = seed + step
+                    }
+                    var result = 0
+                    Adjust(ref result)
+                    return result
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("CapturedParameterMetadata", [tree], references,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var assembly = loaded.Assembly;
+        Assert.Equal(42, assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly |
+            BindingFlags.Static | BindingFlags.Instance;
+        var local = Assert.Single(assembly.GetTypes().SelectMany(type => type.GetMethods(flags)),
+            method => method.Name.Contains("Adjust", StringComparison.Ordinal));
+        var parameters = local.GetParameters();
+        var result = parameters[^2];
+        Assert.Equal("result", result.Name);
+        Assert.Equal(typeof(int).MakeByRefType(), result.ParameterType);
+        Assert.False(result.IsOptional);
+        var step = parameters[^1];
+        Assert.Equal("step", step.Name);
+        Assert.Equal(typeof(int), step.ParameterType);
+        Assert.True(step.IsOptional);
+        Assert.Equal(2, step.DefaultValue);
+    }
+
     [Fact]
     public void InstanceClosureForwardsByRefAndGenericValues()
     {

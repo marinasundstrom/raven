@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal readonly struct MethodParameterEmission(private val parameters: ImmutableArray<ParameterSymbol>,
+    private val builders: ParameterBuilder[]) {
+    internal static func Types(host: TypeGenerator, parameters: ImmutableArray<ParameterSymbol>, closureType: Type?) -> Type[] {
+        let offset = if closureType is null then 0 else 1
+        let count = parameters.Length + offset
+        if count == 0 {
+            return Type.EmptyTypes
+        }
+
+        let types = Type[](count)
+        if let carrier: Type = closureType {
+            types[0] = carrier
+        }
+
+        for i in 0..parameters.Length {
+            types[i + offset] = host.GetParameterClrType(parameters[i])
+        }
+
+        return types
+    }
+
+    internal static func Define(codeGen: CodeGenerator, method: MethodBase,
+        parameters: ImmutableArray<ParameterSymbol>, closureType: Type?) -> MethodParameterEmission {
+        // Metadata starts at one. Only the emitted signature includes the closure.
+        var position = 1
+        if closureType is not null && method is MethodBuilder builder {
+            builder.DefineParameter(position, ParameterAttributes.None, "<closure>")
+            position += 1
+        }
+
+        let slots = if parameters.IsEmpty then Array.Empty<ParameterBuilder>() else ParameterBuilder[](parameters.Length)
+        for i in 0..parameters.Length {
+            slots[i] = ParameterMetadataEmission.Define(codeGen, method, position + i, parameters[i])
+        }
+
+        return MethodParameterEmission(parameters, slots)
+    }
+
+    internal func Find(parameter: ParameterSymbol) -> ParameterBuilder {
+        for i in 0..parameters.Length {
+            let candidate = parameters[i]
+            if object.ReferenceEquals(candidate, parameter) || SymbolEqualityComparer.Default.Equals(candidate, parameter) {
+                return builders[i]
+            }
+        }
+
+        // Primary constructor binding can supply a parameter from an earlier declaration.
+        // Fall back to its name only when exactly one emitted parameter matches.
+        let name = parameter.Name
+        var found: ParameterBuilder? = null
+        for i in 0..parameters.Length {
+            if parameters[i].Name != name {
+                continue
+            }
+            if found is not null {
+                throw KeyNotFoundException("Missing parameter builder for '$name'.")
+            }
+
+            found = builders[i]
+        }
+
+        return found ?? throw KeyNotFoundException("Missing parameter builder for '$name'.")
+    }
+}

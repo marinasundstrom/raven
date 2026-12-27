@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method parameter emission (2026-12-27)
+
+MethodParameterEmission builds the signature and parameter metadata from the
+same snapshot of the authored parameters and the optional closure carrier.
+It keeps exact-size arrays and reuses the empty arrays for parameterless
+methods. Lookup still prefers symbol identity and equality. The fallback for
+primary constructor parameters accepts a unique name without allocating a
+list of matches. Ordinary methods, delegates, extensions and overrides now
+share the guard against applying a second by-reference modifier.
+
+A shared C# test invokes a captured local function with a ref argument and
+an omitted optional argument. It checks the parameter names, by-reference
+type and default value in the emitted assembly. It passed on the previous
+compiler. The updated .NET 11 compiler, hybrid and hybrid rebuild matched on
+164 focused and 7,648 parity cases each. Both Raven assemblies passed IL
+verification and forwarding checks. This slice covers .NET Reflection.Emit.
+
 ## Port .NET method type parameter emission (2026-12-27)
 
 MethodTypeParameterEmission keeps extension, enclosing method and declared

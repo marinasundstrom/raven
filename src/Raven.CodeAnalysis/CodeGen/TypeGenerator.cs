@@ -282,7 +282,7 @@ internal sealed class TypeGenerator(CodeGenerator codeGen, TypeSymbol typeSymbol
     internal Type GetParameterClrType(ParameterSymbol parameter)
     {
         var parameterType = ResolveClrType(parameter.Type);
-        return parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter
+        return parameter.RefKind is (RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter) && !parameterType.IsByRef
             ? parameterType.MakeByRefType()
             : parameterType;
     }

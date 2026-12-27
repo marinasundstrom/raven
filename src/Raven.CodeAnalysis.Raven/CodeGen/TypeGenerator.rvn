@@ -294,7 +294,7 @@ internal class TypeGenerator(val CodeGen: CodeGenerator, val TypeSymbol: TypeSym
 
     internal func GetParameterClrType(parameter: ParameterSymbol) -> Type {
         let parameterType = ResolveClrType(parameter.Type)
-        return if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter {
+        return if parameter.RefKind is (RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter) && !parameterType.IsByRef {
             parameterType.MakeByRefType()
         } else {
             parameterType

@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -15,7 +13,7 @@ internal class MethodGenerator
 {
     private const int RuntimeAsyncMethodImplBit = 0x2000;
     private static readonly MethodImplAttributes RuntimeAsyncMethodImplFlag = ResolveRuntimeAsyncMethodImplFlag();
-    private readonly List<(ParameterSymbol Symbol, ParameterBuilder Builder)> _parameterBuilders = new();
+    private MethodParameterEmission _parameters = new([], []);
     private bool _bodyEmitted;
     private bool _interfaceDeclarationOnly;
     private Compilation _compilation;
@@ -50,6 +48,8 @@ internal class MethodGenerator
     internal void DefineMethodBuilder()
     {
         var methodAttributes = MethodSymbol.GetAttributes();
+        var parameters = MethodSymbol.Parameters;
+        var closureType = MethodSymbol.IsStatic ? _lambdaClosure?.TypeBuilder : null;
         var targetTypeBuilder = _lambdaClosure?.TypeBuilder ?? TypeGenerator.TypeBuilder
             ?? throw new InvalidOperationException("Type builder must be defined before creating method builders.");
         var closureAliasParameters = GetClosureAliasTypeParameters();
@@ -64,11 +64,9 @@ internal class MethodGenerator
             var attributes = MethodDefinitionEmission.Attributes(TypeGenerator, MethodSymbol,
                 targetTypeBuilder.IsInterface, _lambdaClosure is not null, out _interfaceDeclarationOnly);
 
-            var parameterTypes = Array.Empty<Type>();
-
             if (MethodSymbol.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
             {
-                parameterTypes = BuildParameterTypes();
+                var parameterTypes = MethodParameterEmission.Types(TypeGenerator, parameters, closureType);
 
                 if (MethodSymbol.MethodKind == MethodKind.StaticConstructor)
                     MethodBase = targetTypeBuilder.DefineTypeInitializer();
@@ -123,7 +121,7 @@ internal class MethodGenerator
                             ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
                             : ResolveClrType(MethodSymbol.ReturnType);
 
-                        parameterTypes = BuildParameterTypes();
+                        var parameterTypes = MethodParameterEmission.Types(TypeGenerator, parameters, closureType);
 
                         Type[]? requiredReturnMods =
                             MethodSymbol.MethodKind == MethodKind.InitOnly
@@ -163,20 +161,7 @@ internal class MethodGenerator
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
         }
 
-        int i = 1;
-        if (_lambdaClosure is not null && MethodSymbol.IsStatic && MethodBase is MethodBuilder closureMethod)
-        {
-            // Static captured local functions carry their environment as the first
-            // argument. Parameter metadata and all argument accesses must share that offset.
-            closureMethod.DefineParameter(i++, ParameterAttributes.None, "<closure>");
-        }
-
-        foreach (var parameterSymbol in MethodSymbol.Parameters)
-        {
-            var parameterBuilder = ParameterMetadataEmission.Define(TypeGenerator.CodeGen, MethodBase, i, parameterSymbol);
-            _parameterBuilders.Add((parameterSymbol, parameterBuilder));
-            i++;
-        }
+        _parameters = MethodParameterEmission.Define(TypeGenerator.CodeGen, MethodBase, parameters, closureType);
 
         Action<CustomAttributeBuilder> applyMethodAttribute = MethodBase switch
         {
@@ -194,27 +179,6 @@ internal class MethodGenerator
         if (TypeGenerator.CodeGen.Compilation.IsEntryPointCandidate(MethodSymbol))
         {
             IsEntryPointCandidate = true;
-        }
-
-        Type[] BuildParameterTypes()
-        {
-            var builder = new List<Type>();
-
-            if (_lambdaClosure is not null && MethodSymbol.IsStatic)
-                builder.Add(_lambdaClosure.TypeBuilder);
-
-            foreach (var parameter in MethodSymbol.Parameters)
-            {
-                var clrType = ResolveClrType(parameter.Type);
-                if (parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter)
-                {
-                    if (!clrType.IsByRef)
-                        clrType = clrType.MakeByRefType();
-                }
-                builder.Add(clrType);
-            }
-
-            return builder.ToArray();
         }
     }
 
@@ -247,31 +211,7 @@ internal class MethodGenerator
             ? flag
             : (MethodImplAttributes)RuntimeAsyncMethodImplBit;
 
-    public IEnumerable<ParameterBuilder> GetParameterBuilders()
-    {
-        foreach (var (_, builder) in _parameterBuilders)
-            yield return builder;
-    }
-
-    public ParameterBuilder GetParameterBuilder(ParameterSymbol parameterSymbol)
-    {
-        foreach (var (symbol, builder) in _parameterBuilders)
-        {
-            if (ReferenceEquals(symbol, parameterSymbol) || SymbolEqualityComparer.Default.Equals(symbol, parameterSymbol))
-                return builder;
-        }
-
-        var nameMatches = _parameterBuilders
-            .Where(entry => string.Equals(entry.Symbol.Name, parameterSymbol.Name, StringComparison.Ordinal))
-            .ToArray();
-        // Skeleton and completed source method symbols can currently carry equivalent
-        // parameter symbols across primary-constructor body binding. Prefer the single
-        // emitted parameter with the same name until symbol completion owns that identity.
-        if (nameMatches.Length == 1)
-            return nameMatches[0].Builder;
-
-        throw new KeyNotFoundException($"Missing parameter builder for '{parameterSymbol.Name}'.");
-    }
+    public ParameterBuilder GetParameterBuilder(ParameterSymbol parameterSymbol) => _parameters.Find(parameterSymbol);
 
     public void EmitBody()
     {
