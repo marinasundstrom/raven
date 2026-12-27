@@ -25733,3 +25733,12 @@ reproduced NEOMETA001 with the previous compiler. The C# and hybrid compilers
 then passed on the neoCLR interpreter and JIT, including a receiver mutation
 after the closure escaped. This fixture exercises synchronous capture. It
 does not exercise suspension or change the CLI delegate representation.
+
+### Mixed-error Result member chains
+
+With native neoCLR metadata selected, the binder can infer a common diagnostic
+interface for a chain of Result-returning member calls. The lowerer reads the
+output or residual of each evaluated Result and builds one Result at the
+boundary. Each individual method retains its declared error type. This uses
+the existing native Result and interface representations. See the
+[rule and executable fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
