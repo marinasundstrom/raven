@@ -5,7 +5,14 @@ using Raven.CodeAnalysis.Syntax;
 namespace Raven.CodeAnalysis;
 
 /// <summary>A type-valued requirement identified by its declaring interface and member name.</summary>
-public sealed record AssociatedTypeRequirement(INamedTypeSymbol DeclaringInterface, string Name);
+public sealed record AssociatedTypeRequirement(INamedTypeSymbol DeclaringInterface, string Name)
+{
+    /// <summary>Returns the associated member names of an interface in declaration order.</summary>
+    public static ImmutableArray<string> GetNames(INamedTypeSymbol contract)
+        => contract.TypeKind == TypeKind.Interface
+            ? AssociatedTypeBinding.DeclarationNames((INamedTypeSymbol)contract.OriginalDefinition)
+            : [];
+}
 
 /// <summary>The selected interface conformance and its type argument, which may still be open.</summary>
 public sealed record AssociatedTypeProjectionInfo(ITypeSymbol Receiver, AssociatedTypeRequirement Requirement,

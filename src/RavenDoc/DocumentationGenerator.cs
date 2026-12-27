@@ -963,6 +963,8 @@ public static partial class DocumentationGenerator
 
     private static string FormatContractType(string currentDir, ITypeSymbol type, IReadOnlySet<string>? documentedTypeParameters = null)
     {
+        if (AssociatedProjectionName(type) is { } projection)
+            return EscapeName(projection);
         if (type is ITypeParameterSymbol parameter && documentedTypeParameters?.Contains(parameter.Name) == true)
             return $"[{EscapeName(parameter.Name)}](#type-parameters)";
         if (type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
@@ -1149,9 +1151,30 @@ public static partial class DocumentationGenerator
         }
     }
 
+    private static string? AssociatedProjectionName(ITypeSymbol type)
+    {
+        if (type is not ITypeParameterSymbol { DeclaringTypeParameterOwner: { } owner } parameter)
+            return null;
+        var names = AssociatedTypeRequirement.GetNames(owner);
+        return (uint)parameter.Ordinal < (uint)names.Length ? "Self::" + names[parameter.Ordinal] : null;
+    }
+
     private static string NavigationType(ITypeSymbol type)
-        => type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+    {
+        if (AssociatedProjectionName(type) is { } projection)
+            return projection;
+        if (type is INamedTypeSymbol named && named.TypeArguments.Any(ContainsAssociatedProjection))
+            return named.Name + "<" + string.Join(", ", named.TypeArguments.Select(NavigationType)) + ">";
+        if (type is IArrayTypeSymbol array && ContainsAssociatedProjection(array.ElementType))
+            return NavigationType(array.ElementType) + "[" + new string(',', array.Rank - 1) + "]";
+        return type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
             ? "()" : type.ToDisplayString(BaseTypeDisplayFormat.WithDelegateStyle(SymbolDisplayDelegateStyle.NameOnly));
+    }
+
+    private static bool ContainsAssociatedProjection(ITypeSymbol type)
+        => AssociatedProjectionName(type) is not null ||
+           type is INamedTypeSymbol named && named.TypeArguments.Any(ContainsAssociatedProjection) ||
+           type is IArrayTypeSymbol array && ContainsAssociatedProjection(array.ElementType);
 
     private static string NavigationParameters(IEnumerable<IParameterSymbol> parameters)
         => string.Join(", ", parameters.Select(parameter =>
@@ -1894,6 +1917,20 @@ public static partial class DocumentationGenerator
             .ToArray();
 
         var memberSections = new List<string>();
+        var declarations = new List<string>();
+        if (typeSymbol is INamedTypeSymbol declaringType)
+            foreach (var member in AssociatedTypeRequirement.GetNames(declaringType))
+                declarations.Add("- `type " + member + "`");
+        foreach (var contract in typeSymbol.AllInterfaces.Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default))
+        {
+            var names = AssociatedTypeRequirement.GetNames(contract);
+            for (var slot = 0; slot < names.Length; slot++)
+                declarations.Add("- `type " + names[slot] + "` = " + FormatContractType(currentDir, contract.TypeArguments[slot]) +
+                    " (" + FormatTypeLink(currentDir, contract, BaseTypeDisplayFormat) + ")");
+        }
+        if (declarations.Count != 0)
+            memberSections.Add("## Associated types\n\n" + string.Join("\n", declarations));
+
         memberSections.AddRange(RenderReverseTypeRelationships(currentDir, typeSymbol));
         if (typeSymbol is IUnionSymbol { IsUnion: true } unionSymbol &&
             !unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty)
@@ -1970,7 +2007,7 @@ public static partial class DocumentationGenerator
         if (containingType is not null)
         {
             var target = GetTypeIndexPath(containingType);
-            var memberName = EscapeName(containingType.ToDisplayString(ContainingTypeDisplayFormat));
+            var memberName = EscapeName(GetTypeName(containingType));
             metadataLines.Add(
                 $"**Declaring type**: [{memberName}]({RelLink(currentDir, target)})<br />");
         }
@@ -2149,6 +2186,8 @@ public static partial class DocumentationGenerator
             return type.ToDisplayString(BaseTypeDisplayFormat);
         if (type is IUnionCaseTypeSymbol { IsUnionCase: true })
             return type.Name;
+        if (!AssociatedTypeRequirement.GetNames(named).IsEmpty)
+            return named.Name;
         var arguments = named.TypeArguments;
         var parameters = named.TypeParameters;
         var suffix = arguments.Length > 0
@@ -2159,6 +2198,11 @@ public static partial class DocumentationGenerator
 
     private static string FormatSignature(ISymbol symbol)
     {
+        if (symbol is INamedTypeSymbol contract && !AssociatedTypeRequirement.GetNames(contract).IsEmpty)
+            return "interface " + contract.Name;
+        if (symbol is IMethodSymbol methodWithProjection && methodWithProjection.ContainingType is { } owner &&
+            !AssociatedTypeRequirement.GetNames(owner).IsEmpty)
+            return (methodWithProjection.IsStatic ? "static " : "") + "func " + GetNavigationMethod(methodWithProjection);
         if (symbol is IUnionCaseTypeSymbol { IsUnionCase: true } unionCase)
             return FormatUnionCaseSignature(unionCase);
         if (symbol is INamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType &&

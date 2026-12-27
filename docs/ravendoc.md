@@ -1112,3 +1112,5 @@ or no owner prefix for global members (`M:Score(System.Int32)` and `F:Scale`).
 Generic function arity and parameter encoding remain unchanged. Native imported
 symbols use these same IDs to find XML comments; source XML and Markdown sidecars
 must agree. Target-specific representation does not change ordinary .NET IDs.
+
+Native interface pages list associated declarations such as `type ParseError`. Implementing types show the binding and its interface owner. Method signatures and return types show projections such as `Self::ParseError`. Metadata arity remains part of the documentation URL.
