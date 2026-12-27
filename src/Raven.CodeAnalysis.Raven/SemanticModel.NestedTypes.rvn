@@ -108,7 +108,7 @@ public open partial class SemanticModel {
     private func CompleteNestedTypes(parent: TypeDeclarationBinder,
         classes: List<(Syntax: TypeDeclarationSyntax, Binder: ClassDeclarationBinder)>,
         interfaces: List<(Syntax: InterfaceDeclarationSyntax, Binder: InterfaceDeclarationBinder)>) {
-        MergeSameFileSealedHierarchySubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
+        SealedHierarchyBinding.MergeSameFileSubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
             GetSealedHierarchyCandidates(classes, interfaces))
         DiscoverSameFileSealedHierarchySubtypes(classes, interfaces)
         QueuePermitsListValidation(classes, interfaces)

@@ -3002,22 +3002,7 @@ public partial class SemanticModel
                 continue;
 
             candidates ??= GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray();
-            var sealedFile = typeSymbol.SealedHierarchySourceFile;
-            var directSubtypes = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-
-            foreach (var (otherDecl, otherSymbol) in candidates)
-            {
-                if (ReferenceEquals(otherSymbol, typeSymbol))
-                    continue;
-
-                if (string.Equals(otherDecl.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
-                    SealedHierarchyBinding.IsDirectSubtype(typeSymbol, otherSymbol))
-                {
-                    directSubtypes.Add(otherSymbol);
-                }
-            }
-
-            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.DrainToImmutable());
+            SealedHierarchyBinding.MergeSameFileSubtypes(typeSymbol, candidates);
         }
     }
 
@@ -3030,41 +3015,6 @@ public partial class SemanticModel
 
         foreach (var (syntax, binder) in interfaceBinders)
             yield return (syntax, (SourceNamedTypeSymbol)binder.ContainingSymbol);
-    }
-
-    private void MergeSameFileSealedHierarchySubtypes(
-        SourceNamedTypeSymbol root,
-        IEnumerable<(TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)> candidates)
-    {
-        if (!root.IsSealedHierarchy || root.HasExplicitPermits)
-            return;
-
-        var sealedFile = root.SealedHierarchySourceFile;
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var existing in root.PermittedDirectSubtypes)
-        {
-            if (seen.Add(existing))
-                builder.Add(existing);
-        }
-
-        foreach (var (syntax, symbol) in candidates)
-        {
-            if (ReferenceEquals(symbol, root))
-                continue;
-
-            if (!string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal))
-                continue;
-
-            if (!SealedHierarchyBinding.IsDirectSubtype(root, symbol))
-                continue;
-
-            if (seen.Add(symbol))
-                builder.Add(symbol);
-        }
-
-        root.SetPermittedDirectSubtypes(builder.ToImmutable());
     }
 
     private static void ReportRedundantTypeModifiers(
@@ -3837,7 +3787,7 @@ public partial class SemanticModel
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classes,
         List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaces)
     {
-        MergeSameFileSealedHierarchySubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
+        SealedHierarchyBinding.MergeSameFileSubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
             GetSealedHierarchyCandidates(classes, interfaces));
         DiscoverSameFileSealedHierarchySubtypes(classes, interfaces);
         QueuePermitsListValidation(classes, interfaces);

@@ -55,7 +55,7 @@ internal class TypeGenerator
     public void DefineTypeBuilder()
     {
         TypeAttributes typeAttributes = TypeAttributes.Public;
-        var hoistNestedSealedHierarchyCase = ShouldHoistNestedSealedHierarchyCase();
+        var hoistNestedSealedHierarchyCase = TypeSymbol is NamedTypeSymbol candidate && TypeMetadataEmission.ShouldHoist(candidate);
 
         if (TypeSymbol is NamedTypeSymbol named)
         {
@@ -67,7 +67,7 @@ internal class TypeGenerator
 
             if (named.TypeKind == TypeKind.Delegate)
             {
-                var accessibilityAttributes = GetTypeAccessibilityAttributes(named);
+                var accessibilityAttributes = TypeMetadataEmission.Visibility(named);
                 var delegateAttributes = accessibilityAttributes |
                     TypeAttributes.Class |
                     TypeAttributes.Sealed |
@@ -81,7 +81,7 @@ internal class TypeGenerator
                         containingGenerator.DefineTypeBuilder();
 
                     TypeBuilder = containingGenerator.TypeBuilder!.DefineNestedType(
-                        GetNestedTypeMetadataName(named),
+                        TypeMetadataEmission.NestedName(named),
                         delegateAttributes,
                         ResolveClrType(named.BaseType));
                 }
@@ -100,11 +100,11 @@ internal class TypeGenerator
 
             if (named.TypeKind == TypeKind.Interface)
             {
-                typeAttributes = GetTypeAccessibilityAttributes(named) | TypeAttributes.Interface | TypeAttributes.Abstract;
+                typeAttributes = TypeMetadataEmission.Visibility(named) | TypeAttributes.Interface | TypeAttributes.Abstract;
             }
             else
             {
-                typeAttributes = GetTypeAccessibilityAttributes(named);
+                typeAttributes = TypeMetadataEmission.Visibility(named);
                 if (named.TypeKind == TypeKind.Struct)
                 {
                     typeAttributes |= TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SequentialLayout | TypeAttributes.AnsiClass;
@@ -141,7 +141,7 @@ internal class TypeGenerator
         if (TypeSymbol.BaseType?.Name == "Enum")
         {
             var enumType = (NamedTypeSymbol)TypeSymbol;
-            var accessibilityAttributes = GetTypeAccessibilityAttributes(enumType);
+            var accessibilityAttributes = TypeMetadataEmission.Visibility(enumType);
             var enumAttributes = accessibilityAttributes | TypeAttributes.Sealed | TypeAttributes.Serializable;
             if (enumType.ContainingType is NamedTypeSymbol enumContainingType)
             {
@@ -150,7 +150,7 @@ internal class TypeGenerator
                     containingGenerator.DefineTypeBuilder();
 
                 TypeBuilder = containingGenerator.TypeBuilder!.DefineNestedType(
-                    GetNestedTypeMetadataName(enumType),
+                    TypeMetadataEmission.NestedName(enumType),
                     enumAttributes,
                     ResolveClrType(TypeSymbol.BaseType!));
             }
@@ -183,7 +183,7 @@ internal class TypeGenerator
         TypeBuilder? containingTypeBuilder = null;
         if (!hoistNestedSealedHierarchyCase &&
             TypeSymbol is NamedTypeSymbol namedTypeWithMetadataOwner &&
-            GetMetadataContainingType(namedTypeWithMetadataOwner) is NamedTypeSymbol containingType)
+            TypeMetadataEmission.Owner(namedTypeWithMetadataOwner) is NamedTypeSymbol containingType)
         {
             var containingGenerator = CodeGen.GetOrCreateTypeGenerator(containingType);
             if (containingGenerator.TypeBuilder is null)
@@ -199,7 +199,7 @@ internal class TypeGenerator
             {
                 if (containingTypeBuilder is not null)
                 {
-                    var nestedName = GetNestedTypeMetadataName(nt);
+                    var nestedName = TypeMetadataEmission.NestedName(nt);
                     TypeBuilder = containingTypeBuilder.DefineNestedType(
                         nestedName,
                         typeAttributes);
@@ -207,12 +207,12 @@ internal class TypeGenerator
                 else
                 {
                     var interfaceName = hoistNestedSealedHierarchyCase
-                        ? GetHoistedNestedTypeMetadataName(nt)
+                        ? TypeMetadataEmission.HoistedName(nt)
                         : nt.ToFullyQualifiedMetadataName();
                     TypeBuilder = CodeGen.ModuleBuilder.DefineType(
                         interfaceName,
                         hoistNestedSealedHierarchyCase
-                            ? GetHoistedTopLevelAccessibilityAttributes(nt) | TypeAttributes.Interface | TypeAttributes.Abstract
+                            ? TypeMetadataEmission.TopLevelVisibility(nt) | TypeAttributes.Interface | TypeAttributes.Abstract
                             : typeAttributes);
                 }
 
@@ -231,7 +231,7 @@ internal class TypeGenerator
 
             if (containingTypeBuilder is not null && TypeSymbol is NamedTypeSymbol nestedType)
             {
-                var nestedName = GetNestedTypeMetadataName(nestedType);
+                var nestedName = TypeMetadataEmission.NestedName(nestedType);
                 if (nestedType.TypeKind == TypeKind.Struct && TypeSymbol.BaseType is not null)
                 {
                     TypeBuilder = containingTypeBuilder.DefineNestedType(
@@ -258,24 +258,24 @@ internal class TypeGenerator
                     TypeSymbol.BaseType is not null)
                 {
                     var structName = hoistNestedSealedHierarchyCase
-                        ? GetHoistedNestedTypeMetadataName(namedForDefinition)
+                        ? TypeMetadataEmission.HoistedName(namedForDefinition)
                         : namedForDefinition.ToFullyQualifiedMetadataName();
                     TypeBuilder = CodeGen.ModuleBuilder.DefineType(
                         structName,
                         hoistNestedSealedHierarchyCase
-                            ? GetHoistedTopLevelAccessibilityAttributes(namedForDefinition) | (typeAttributes & ~TypeAttributes.VisibilityMask)
+                            ? TypeMetadataEmission.TopLevelVisibility(namedForDefinition) | (typeAttributes & ~TypeAttributes.VisibilityMask)
                             : typeAttributes,
                         ResolveClrType(TypeSymbol.BaseType));
                 }
                 else
                 {
                     var typeName = hoistNestedSealedHierarchyCase && TypeSymbol is NamedTypeSymbol hoistedNamed
-                        ? GetHoistedNestedTypeMetadataName(hoistedNamed)
+                        ? TypeMetadataEmission.HoistedName(hoistedNamed)
                         : ((NamedTypeSymbol)TypeSymbol).ToFullyQualifiedMetadataName();
                     TypeBuilder = CodeGen.ModuleBuilder.DefineType(
                         typeName,
                         hoistNestedSealedHierarchyCase && TypeSymbol is NamedTypeSymbol hoistedAccessibilityNamed
-                            ? GetHoistedTopLevelAccessibilityAttributes(hoistedAccessibilityNamed) | (typeAttributes & ~TypeAttributes.VisibilityMask)
+                            ? TypeMetadataEmission.TopLevelVisibility(hoistedAccessibilityNamed) | (typeAttributes & ~TypeAttributes.VisibilityMask)
                             : typeAttributes);
                 }
             }
@@ -292,7 +292,7 @@ internal class TypeGenerator
         }
         else if (TypeSymbol is NamedTypeSymbol synthesizedType)
         {
-            var synthesizedAttributes = GetTypeAccessibilityAttributes(synthesizedType);
+            var synthesizedAttributes = TypeMetadataEmission.Visibility(synthesizedType);
 
             if (synthesizedType.TypeKind == TypeKind.Interface)
                 synthesizedAttributes |= TypeAttributes.Interface | TypeAttributes.Abstract;
@@ -326,7 +326,7 @@ internal class TypeGenerator
 
             if (synthesizedContainingBuilder is not null)
             {
-                var nestedName = GetNestedTypeMetadataName(synthesizedType);
+                var nestedName = TypeMetadataEmission.NestedName(synthesizedType);
                 if (synthesizedType.TypeKind == TypeKind.Struct && synthesizedType.BaseType is not null)
                 {
                     TypeBuilder = synthesizedContainingBuilder.DefineNestedType(
@@ -433,23 +433,6 @@ internal class TypeGenerator
         }
     }
 
-    private static NamedTypeSymbol? GetMetadataContainingType(NamedTypeSymbol type)
-        => type is UnionCaseTypeSymbol { IsUnionCase: true } unionCase
-            ? unionCase.MetadataContainingType
-            : type.ContainingType;
-
-    private static string GetNestedTypeMetadataName(NamedTypeSymbol type)
-    {
-        if (type is null)
-            throw new ArgumentNullException(nameof(type));
-
-        var name = type.Name;
-        if (type.Arity > 0)
-            name = $"{name}`{type.Arity}";
-
-        return name;
-    }
-
     private void ApplyDiscriminatedUnionLayout()
     {
         if (TypeBuilder is null)
@@ -502,137 +485,8 @@ internal class TypeGenerator
 
     private void DefineTypeGenericParameters(NamedTypeSymbol namedType)
     {
-        if (TypeBuilder is null)
-            return;
-
-        var inScopeParameters = GetTypeParametersInScope(namedType);
-
-        // Some source containers (notably generic extension containers) are lowered to
-        // non-generic runtime types. For nested synthesized types under those containers,
-        // inherited source type parameters must be dropped to keep emitted signatures valid.
-        if (ShouldHoistNestedSealedHierarchyCase(namedType))
-        {
-            inScopeParameters = namedType.TypeParameters;
-        }
-        else if (namedType.ContainingType is not null &&
-            TypeBuilder.DeclaringType is { IsGenericTypeDefinition: false, ContainsGenericParameters: false })
-        {
-            inScopeParameters = namedType.TypeParameters;
-        }
-
-        if (inScopeParameters.IsDefaultOrEmpty)
-            return;
-
-        var parameterBuilders = TypeBuilder.DefineGenericParameters(inScopeParameters.Select(tp => tp.Name).ToArray());
-        CodeGen.RegisterGenericParameters(inScopeParameters, parameterBuilders);
-
-        _inheritedTypeParameters = inScopeParameters.Length > namedType.TypeParameters.Length && namedType.ContainingType is not null
-            ? GetTypeParametersInScope(namedType.ContainingType)
-            : ImmutableArray<TypeParameterSymbol>.Empty;
-    }
-
-    private static ImmutableArray<TypeParameterSymbol> GetTypeParametersInScope(NamedTypeSymbol? typeSymbol)
-    {
-        if (typeSymbol is null)
-            return ImmutableArray<TypeParameterSymbol>.Empty;
-
-        var stack = new Stack<NamedTypeSymbol>();
-        var current = typeSymbol;
-        while (current is not null)
-        {
-            stack.Push(current);
-            current = current.ContainingType;
-        }
-
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>();
-        while (stack.Count > 0)
-        {
-            var next = stack.Pop();
-            if (!next.TypeParameters.IsDefaultOrEmpty)
-                builder.AddRange(next.TypeParameters);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private bool ShouldHoistNestedSealedHierarchyCase()
-        => TypeSymbol is NamedTypeSymbol namedType && ShouldHoistNestedSealedHierarchyCase(namedType);
-
-    private static bool ShouldHoistNestedSealedHierarchyCase(NamedTypeSymbol namedType)
-    {
-        if (namedType.ContainingType is not NamedTypeSymbol containingType ||
-            !containingType.IsSealedHierarchy ||
-            !containingType.IsGenericType)
-        {
-            return false;
-        }
-
-        if (namedType.BaseType is NamedTypeSymbol baseType &&
-            SymbolEqualityComparer.Default.Equals(GetDefinition(baseType), containingType))
-        {
-            return true;
-        }
-
-        return namedType.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(GetDefinition(interfaceType), containingType));
-    }
-
-    private static NamedTypeSymbol GetDefinition(NamedTypeSymbol type)
-        => type.ConstructedFrom is NamedTypeSymbol definition &&
-           !SymbolEqualityComparer.Default.Equals(type, definition)
-            ? definition
-            : type;
-
-    internal static string GetEmittedTypeMetadataName(NamedTypeSymbol type)
-        => ShouldHoistNestedSealedHierarchyCase(type)
-            ? GetHoistedNestedTypeMetadataName(type)
-            : type.ToFullyQualifiedMetadataName();
-
-    private static string GetHoistedNestedTypeMetadataName(NamedTypeSymbol type)
-    {
-        var namespacePrefix = type.ContainingNamespace is { IsGlobalNamespace: false } ns
-            ? ns.MetadataName + "."
-            : string.Empty;
-        var containingName = type.ContainingType?.MetadataName
-            .Replace('+', '_')
-            .Replace('`', '_') ?? "Nested";
-        var ownName = type.MetadataName.Split('+').Last().Replace('`', '_');
-        return $"{namespacePrefix}{containingName}__{ownName}";
-    }
-
-    private static TypeAttributes GetHoistedTopLevelAccessibilityAttributes(NamedTypeSymbol typeSymbol)
-        => typeSymbol.DeclaredAccessibility switch
-        {
-            Accessibility.Public => TypeAttributes.Public,
-            _ => TypeAttributes.NotPublic
-        };
-
-    private static TypeAttributes GetTypeAccessibilityAttributes(NamedTypeSymbol typeSymbol)
-    {
-        if (typeSymbol.ContainingType is null)
-        {
-            return typeSymbol.DeclaredAccessibility switch
-            {
-                Accessibility.Public => TypeAttributes.Public,
-                Accessibility.Internal => TypeAttributes.NotPublic,
-                Accessibility.Private => TypeAttributes.NotPublic,
-                Accessibility.ProtectedAndProtected => TypeAttributes.NotPublic,
-                Accessibility.ProtectedOrInternal => TypeAttributes.NotPublic,
-                Accessibility.ProtectedAndInternal => TypeAttributes.NotPublic,
-                _ => TypeAttributes.NotPublic
-            };
-        }
-
-        return typeSymbol.DeclaredAccessibility switch
-        {
-            Accessibility.Public => TypeAttributes.NestedPublic,
-            Accessibility.Private => TypeAttributes.NestedPrivate,
-            Accessibility.ProtectedAndProtected => TypeAttributes.NestedFamily,
-            Accessibility.Internal => TypeAttributes.NestedAssembly,
-            Accessibility.ProtectedOrInternal => TypeAttributes.NestedFamORAssem,
-            Accessibility.ProtectedAndInternal => TypeAttributes.NestedFamANDAssem,
-            _ => TypeAttributes.NestedPrivate
-        };
+        if (TypeBuilder is not null)
+            _inheritedTypeParameters = TypeParameterEmission.Define(CodeGen, TypeBuilder, namedType);
     }
 
     internal FieldBuilder EnsureFieldBuilder(SourceFieldSymbol fieldSymbol)
@@ -881,7 +735,7 @@ internal class TypeGenerator
 
     private void DefineExtensionContainerTypeBuilder(NamedTypeSymbol named)
     {
-        TypeAttributes typeAttributes = GetTypeAccessibilityAttributes(named);
+        TypeAttributes typeAttributes = TypeMetadataEmission.Visibility(named);
 
         if (named.IsAbstract)
             typeAttributes |= TypeAttributes.Abstract;

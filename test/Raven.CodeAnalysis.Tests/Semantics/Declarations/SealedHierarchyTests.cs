@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class SealedHierarchyTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void SealedHierarchy_NestedRootRetainsNestedAndSiblingCases()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Host {
+                sealed interface Message {
+                    class Nested : Message {}
+                }
+                class Sibling : Message {}
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
+        var root = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        Assert.Equal(["Nested", "Sibling"], root.PermittedDirectSubtypes.Select(t => t.Name).Order());
+    }
+
     [Fact]
     [Trait("Target", "Shared")]
     public void SealedHierarchy_NamedCaseBindsInParameterOrder()

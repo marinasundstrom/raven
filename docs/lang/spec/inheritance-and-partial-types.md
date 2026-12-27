@@ -139,8 +139,9 @@ record class Success(status: int, body: string) : HttpResponse {}
 record class NotFound(message: string) : HttpResponse {}
 ```
 
-Nested declarations are also allowed, so a sealed interface can host its direct cases inside the interface body when the
-developer wants that organization:
+A sealed interface can declare its direct cases inside its body. When the
+root itself is nested, same-file discovery includes both cases inside
+the root and direct subtypes declared alongside it.
 
 ```raven
 sealed interface HttpResponse {

@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TypeMetadataEmission {
+    internal static func Owner(type: NamedTypeSymbol) -> NamedTypeSymbol? =>
+        if type is UnionCaseTypeSymbol { IsUnionCase: true } unionCase {
+            unionCase.MetadataContainingType
+        } else {
+            type.ContainingType
+        }
+
+    internal static func NestedName(type: NamedTypeSymbol) -> string =>
+        if type.Arity > 0 then "${type.Name}`${type.Arity}" else type.Name
+
+    internal static func ShouldHoist(type: NamedTypeSymbol) -> bool =>
+        type.ContainingType is NamedTypeSymbol { IsSealedHierarchy: true, IsGenericType: true } owner &&
+        SealedHierarchyBinding.IsDirectSubtype(owner, type)
+
+    internal static func Name(type: NamedTypeSymbol) -> string =>
+        if ShouldHoist(type) then HoistedName(type) else type.ToFullyQualifiedMetadataName()
+
+    internal static func HoistedName(type: NamedTypeSymbol) -> string {
+        // Keep the entire owner path when moving the case to module scope.
+        let owner = type.ContainingType!.ToFullyQualifiedMetadataName().Replace('+', '_').Replace('`', '_')
+        let name = type.MetadataName
+        let local = name.Substring(name.LastIndexOf('+') + 1).Replace('`', '_')
+        return "${owner}__${local}"
+    }
+
+    internal static func TopLevelVisibility(type: NamedTypeSymbol) -> TypeAttributes =>
+        if type.DeclaredAccessibility == Accessibility.Public then TypeAttributes.Public else TypeAttributes.NotPublic
+
+    internal static func Visibility(type: NamedTypeSymbol) -> TypeAttributes {
+        if type.ContainingType is null {
+            return TopLevelVisibility(type)
+        }
+
+        return match type.DeclaredAccessibility {
+            Accessibility.Public => TypeAttributes.NestedPublic
+            Accessibility.ProtectedAndProtected => TypeAttributes.NestedFamily
+            Accessibility.Internal => TypeAttributes.NestedAssembly
+            Accessibility.ProtectedOrInternal => TypeAttributes.NestedFamORAssem
+            Accessibility.ProtectedAndInternal => TypeAttributes.NestedFamANDAssem
+            _ => TypeAttributes.NestedPrivate
+        }
+    }
+}

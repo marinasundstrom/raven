@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed nested sealed hierarchies losing direct cases when sibling types
+  were discovered. On .NET, hoisted cases from identically named generic
+  hierarchies now retain their enclosing type path in metadata.
+
 - Fixed .NET struct unions sometimes overlapping a managed reference with
   another payload when two cases used different constructions of the same
   generic struct. Layout selection now works in either case order.

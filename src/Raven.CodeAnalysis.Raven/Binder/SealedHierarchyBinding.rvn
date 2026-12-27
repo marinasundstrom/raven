@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
@@ -39,6 +40,31 @@ internal static class SealedHierarchyBinding {
         }
 
         root.SetPermittedDirectSubtypes(permitted.DrainToImmutable())
+    }
+
+    internal static func MergeSameFileSubtypes(root: SourceNamedTypeSymbol,
+        candidates: IEnumerable<(Syntax: TypeDeclarationSyntax, Symbol: SourceNamedTypeSymbol)>) {
+        if !root.IsSealedHierarchy || root.HasExplicitPermits {
+            return
+        }
+
+        let sealedFile = root.SealedHierarchySourceFile
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for existing in root.PermittedDirectSubtypes {
+            if seen.Add(existing) {
+                builder.Add(existing)
+            }
+        }
+
+        for (let syntax, let symbol) in candidates {
+            if !object.ReferenceEquals(symbol, root) &&
+                string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
+                SealedHierarchyBinding.IsDirectSubtype(root, symbol) && seen.Add(symbol) {
+                builder.Add(symbol)
+            }
+        }
+        root.SetPermittedDirectSubtypes(builder.DrainToImmutable())
     }
 
     internal static func IsDirectSubtype(root: NamedTypeSymbol, candidate: NamedTypeSymbol) -> bool {

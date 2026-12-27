@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nested type metadata and generic scope (2026-12-27)
+
+`TypeMetadataEmission` supplies .NET visibility, owner selection and names
+for type definitions and closed hierarchy attribute arguments.
+`TypeParameterEmission` collects inherited parameters once from the emitted
+owner chain, registers them with declared parameters and returns the
+inherited portion for later release. Top-level and hoisted types use
+their own parameter arrays directly.
+
+Two shared C# regressions separated a binding failure from a metadata
+failure. Discovery at the enclosing scope replaced a nested root's
+existing cases with its siblings. Both semantic models now call
+`SealedHierarchyBinding.MergeSameFileSubtypes` for both passes. After
+that fix, reflection still resolved a permitted type to the wrong
+hierarchy when two outer classes used the same hierarchy and case names.
+Hoisted names now include the full enclosing path.
+
+The .NET 11 C# host and both hybrid builds passed the same 515 focused
+tests and 7,648 parity cases. Both Raven builds passed IL verification.
+Forwarding checks covered the shared hierarchy binder, type emission
+helpers and attribute writer. The hybrid retained the C# semantic model
+as caller. A neoCLR target probe using host references found both cases
+before and after diagnostics on all three hosts. Native neoCLR execution
+was outside this slice.
+
 ## Port .NET field metadata and struct union layout (2026-12-27)
 
 `FieldMetadataEmission` shares field definition, constants and attributes

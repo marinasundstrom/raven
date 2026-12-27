@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TypeParameterEmission {
+    internal static func Define(codeGen: CodeGenerator, builder: TypeBuilder, type: NamedTypeSymbol) -> ImmutableArray<TypeParameterSymbol> {
+        let inherited = Inherited(type.ContainingType, builder.DeclaringType)
+        let parameters = Combine(inherited, type.TypeParameters)
+        if !parameters.IsDefaultOrEmpty {
+            let names = string[](parameters.Length)
+            for i in 0..parameters.Length {
+                names[i] = parameters[i].Name
+            }
+
+            codeGen.RegisterGenericParameters(parameters, builder.DefineGenericParameters(names))
+        }
+
+        return inherited
+    }
+
+    private static func Inherited(containingType: NamedTypeSymbol?, declaringType: Type?) -> ImmutableArray<TypeParameterSymbol> {
+        // Hoisted cases and non-generic extension containers end the runtime scope.
+        let owner: NamedTypeSymbol = containingType else {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        let runtimeOwner: Type = declaringType else {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        if !runtimeOwner.IsGenericTypeDefinition && !runtimeOwner.ContainsGenericParameters {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+
+        return Combine(Inherited(owner.ContainingType, runtimeOwner.DeclaringType), owner.TypeParameters)
+    }
+
+    private static func Combine(inherited: ImmutableArray<TypeParameterSymbol>, declared: ImmutableArray<TypeParameterSymbol>) -> ImmutableArray<TypeParameterSymbol> {
+        if declared.IsDefaultOrEmpty {
+            return inherited
+        }
+
+        return if inherited.IsDefaultOrEmpty then declared else inherited.AddRange(declared)
+    }
+}

@@ -6761,6 +6761,16 @@ the retained/source CheckedStorage mapping; this is not full Networking acceptan
 
 ## Hoisted generic sealed-case member owners
 
+`SealedHierarchyBinding` merges nested and sibling direct subtypes during
+same-file discovery. An explicit `permits` list remains authoritative.
+
+On .NET, `TypeMetadataEmission` uses the full enclosing type path for
+hoisted case definitions and references in closed hierarchy attributes.
+This keeps cases such as `Left.Choice.Item` and `Right.Choice.Item`
+distinct. `TypeParameterEmission` follows the emitted owner chain when
+registering inherited parameters. A hoisted case starts a new runtime
+scope even if its lexical parent is generic.
+
 When a generic sealed hierarchy's nested case is emitted as a top-level CLI
 type, its member references use the case definition's actual generic arity.
 They must not append the lexical container's type arguments. Constructed member

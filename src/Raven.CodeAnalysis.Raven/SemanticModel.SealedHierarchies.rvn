@@ -60,16 +60,7 @@ public open partial class SemanticModel {
 
             let snapshot = candidates ?? GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray()
             candidates = snapshot
-            let sealedFile = typeSymbol.SealedHierarchySourceFile
-            let directSubtypes = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
-            for (let syntax, let symbol) in snapshot {
-                if !object.ReferenceEquals(symbol, typeSymbol) &&
-                    string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
-                    SealedHierarchyBinding.IsDirectSubtype(typeSymbol, symbol) {
-                    directSubtypes.Add(symbol)
-                }
-            }
-            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.DrainToImmutable())
+            SealedHierarchyBinding.MergeSameFileSubtypes(typeSymbol, snapshot)
         }
     }
 
@@ -84,30 +75,5 @@ public open partial class SemanticModel {
         for (let syntax, let binder) in interfaceBinders {
             yield (syntax, (SourceNamedTypeSymbol)binder.ContainingSymbol)
         }
-    }
-
-    private func MergeSameFileSealedHierarchySubtypes(root: SourceNamedTypeSymbol,
-        candidates: IEnumerable<(Syntax: TypeDeclarationSyntax, Symbol: SourceNamedTypeSymbol)>) {
-        if !root.IsSealedHierarchy || root.HasExplicitPermits {
-            return
-        }
-
-        let sealedFile = root.SealedHierarchySourceFile
-        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
-        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
-        for existing in root.PermittedDirectSubtypes {
-            if seen.Add(existing) {
-                builder.Add(existing)
-            }
-        }
-
-        for (let syntax, let symbol) in candidates {
-            if !object.ReferenceEquals(symbol, root) &&
-                string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
-                SealedHierarchyBinding.IsDirectSubtype(root, symbol) && seen.Add(symbol) {
-                builder.Add(symbol)
-            }
-        }
-        root.SetPermittedDirectSubtypes(builder.DrainToImmutable())
     }
 }

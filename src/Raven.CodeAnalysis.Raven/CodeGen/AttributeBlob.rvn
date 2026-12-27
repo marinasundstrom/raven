@@ -38,7 +38,7 @@ internal static class AttributeBlob {
 
         blob.WriteInt32(permittedTypes.Length)
         for type in permittedTypes {
-            blob.WriteSerializedString("${TypeGenerator.GetEmittedTypeMetadataName(type)}, ${assemblyName}")
+            blob.WriteSerializedString("${TypeMetadataEmission.Name(type)}, ${assemblyName}")
         }
 
         if !framework {

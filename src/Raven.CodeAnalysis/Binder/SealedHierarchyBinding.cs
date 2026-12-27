@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 
@@ -43,6 +44,41 @@ internal static class SealedHierarchyBinding
         }
 
         root.SetPermittedDirectSubtypes(permitted.DrainToImmutable());
+    }
+
+    internal static void MergeSameFileSubtypes(
+        SourceNamedTypeSymbol root,
+        IEnumerable<(TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)> candidates)
+    {
+        if (!root.IsSealedHierarchy || root.HasExplicitPermits)
+            return;
+
+        var sealedFile = root.SealedHierarchySourceFile;
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
+        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var existing in root.PermittedDirectSubtypes)
+        {
+            if (seen.Add(existing))
+                builder.Add(existing);
+        }
+
+        foreach (var (syntax, symbol) in candidates)
+        {
+            if (ReferenceEquals(symbol, root))
+                continue;
+
+            if (!string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal))
+                continue;
+
+            if (!SealedHierarchyBinding.IsDirectSubtype(root, symbol))
+                continue;
+
+            if (seen.Add(symbol))
+                builder.Add(symbol);
+        }
+
+        root.SetPermittedDirectSubtypes(builder.DrainToImmutable());
     }
 
     internal static bool IsDirectSubtype(NamedTypeSymbol root, NamedTypeSymbol candidate)
