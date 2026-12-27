@@ -239,7 +239,7 @@ internal class TypeDeclarationParser : SyntaxParser
     {
         var keyword = ReadToken();
         var name = ReadIdentifierToken();
-        var parameters = ParseTypeParameterList();
+        var parameters = PeekToken().Kind == SyntaxKind.LessThanToken ? ParseTypeParameterList() : null;
         var equals = ExpectToken(SyntaxKind.EqualsToken);
         var inputs = ParseParameterList();
         var result = new TypeAnnotationClauseSyntaxParser(this).ParseReturnTypeAnnotation();

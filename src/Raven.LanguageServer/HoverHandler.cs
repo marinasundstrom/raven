@@ -3615,9 +3615,15 @@ internal sealed class HoverHandler : IHoverHandler
         var signature = BuildSignatureForResolvedHover(resolution, semanticModel, root, offset);
 
         if (resolution.Symbol is ILocalSymbol { Type: INamedTypeSymbol localType } &&
-            Compilation.GetNominalCallableSignature(localType) is not null &&
+            Compilation.GetNominalCallableSignature(localType) is { } localDeclaration &&
             localType.GetMembers("Invoke").OfType<IMethodSymbol>().SingleOrDefault() is { } invoke)
         {
+            // A closed declaration already carries its authored parameter and return types.
+            const string separator = " = ";
+            var assignment = localDeclaration.IndexOf(separator, StringComparison.Ordinal);
+            if (localType.Arity == 0 && assignment >= 0)
+                return $"{signature}\n{localDeclaration[(assignment + separator.Length)..]}";
+
             var format = CreatePlainTypeFormat();
             return $"{signature}\n({FormatParameters(invoke.Parameters, format)}) -> {FormatType(invoke.ReturnType, format)}";
         }

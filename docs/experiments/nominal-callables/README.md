@@ -18,7 +18,7 @@ structural function storage, an implicit conversion and an Invoke method.
 Public callable declarations carry their source signature as metadata for
 hover. The language server presents that declaration at the type name and
 shows a local’s nominal type and substituted invocation signature at a use site.
-This experiment covers generic callables and by-value parameters. Representation
+This experiment covers generic and non-generic callables and by-value parameters. Representation
 and support for additional declaration forms remain open.
 
 The hover probe opens the consumer project with Raven's native metadata
@@ -26,3 +26,6 @@ provider and exercises the language server's hover presentation. Build
 `hover/HoverProbe.csproj` with `-p:Driver=COMPILER_DIRECTORY` and
 `-p:Server=LANGUAGE_SERVER_DIRECTORY` pointing to matching builds. Supply
 the resulting HoverProbe.dll to the neoCLR fixture's `--hover-probe` option.
+
+The Neo.Web fixture supplies `--request` to the probe to check the declaration,
+its imported name and the local handler’s asynchronous invocation signature.

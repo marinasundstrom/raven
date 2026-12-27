@@ -954,7 +954,7 @@
     <Slot Name="Modifiers" Type="TokenList" IsInherited="true" />
     <Slot Name="TypeKeyword" Type="Token" DefaultToken="IdentifierToken" />
     <Slot Name="Identifier" Type="Token" />
-    <Slot Name="TypeParameterList" Type="TypeParameterList" />
+    <Slot Name="TypeParameterList" Type="TypeParameterList" IsNullable="true" />
     <Slot Name="EqualsToken" Type="Token" DefaultToken="EqualsToken" />
     <Slot Name="ParameterList" Type="ParameterList" />
     <Slot Name="ReturnType" Type="ArrowTypeClause" />

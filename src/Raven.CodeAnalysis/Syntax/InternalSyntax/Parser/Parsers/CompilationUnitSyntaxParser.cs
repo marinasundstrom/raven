@@ -297,7 +297,8 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
             }
 
             if (tokenAfterModifiers.Kind == SyntaxKind.IdentifierToken && tokenAfterModifiers.GetValueText() == "type" &&
-                CanTokenBeIdentifier(PeekToken(1)) && PeekToken(2).Kind == SyntaxKind.LessThanToken)
+                CanTokenBeIdentifier(PeekToken(1)) && (PeekToken(2).Kind == SyntaxKind.LessThanToken ||
+                PeekToken(2).Kind == SyntaxKind.EqualsToken && PeekToken(3).Kind == SyntaxKind.OpenParenToken))
             {
                 var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
                 AddMemberDeclaration(memberDeclarations, declaration);

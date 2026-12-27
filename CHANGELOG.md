@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-27: Experimented with constrained nominal callable declarations on neoCLR, target-typed function values and declaration signatures in hover.
+- 2026-12-27: Experimented with non-generic and constrained generic nominal callable declarations on neoCLR, target-typed function values and declaration signatures in hover.
 
 - 2026-12-27: Native propagation binds the configured interface’s associated Output and Residual by name. Native emission supports associated interface bounds defined in the same source file as a generic method.
 
