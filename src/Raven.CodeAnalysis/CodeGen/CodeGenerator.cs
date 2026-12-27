@@ -19,7 +19,6 @@ internal class CodeGenerator
 {
     readonly Stopwatch _stopwatch = new Stopwatch();
 
-    private readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new(SymbolEqualityComparer.Default);
     private readonly TypeBuilderEmission _builders;
     private DelegateConstructorResolver? _delegateConstructors;
     internal DelegateConstructorResolver DelegateConstructors => _delegateConstructors ??= new();
@@ -223,7 +222,7 @@ internal class CodeGenerator
     {
         _compilation = compilation;
         _runtimeAttributes = new(this);
-        _builders = new(this, _typeGenerators);
+        _builders = new(this);
         _emitOptions = emitOptions;
         UsesTargetMetadata = emitOptions?.TargetCoreLibraryIdentity is not null;
         _proxies = new(this, _bindings);
@@ -232,12 +231,7 @@ internal class CodeGenerator
         RuntimeSymbolResolver = new RuntimeSymbolResolver(this);
     }
 
-    public Type? GetTypeBuilder(NamedTypeSymbol namedTypeSymbol)
-    {
-        var e = _typeGenerators[namedTypeSymbol];
-
-        return e.Type ?? e?.TypeBuilder;
-    }
+    public Type? GetTypeBuilder(NamedTypeSymbol namedTypeSymbol) => _builders.GetTypeBuilder(namedTypeSymbol);
 
     internal bool HasDebugOutput { get; private set; }
 
@@ -292,7 +286,7 @@ internal class CodeGenerator
             ApplyCustomAttributes(_compilation.Module.GetAttributes(), attribute => ModuleBuilder.SetCustomAttribute(attribute));
 
             _builders.CompleteDeferredTypes();
-            var entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _typeGenerators.Values);
+            var entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _builders.Generators);
             if (entryPoint is not null)
                 PrintDebug($"Selected entry point: {entryPoint.Name}");
 
@@ -437,89 +431,16 @@ internal class CodeGenerator
         return assemblyBuilder.DefineDynamicModule(moduleName);
     }
 
-    public bool TryGetRuntimeTypeForSymbol(NamedTypeSymbol symbol, out Type type)
+    public bool TryGetRuntimeTypeForSymbol(NamedTypeSymbol symbol, [NotNullWhen(true)] out Type? type)
     {
-        if (symbol is ConstructedNamedTypeSymbol constructed &&
-            constructed.ConstructedFrom is NamedTypeSymbol definition &&
-            !SymbolEqualityComparer.Default.Equals(constructed, definition))
-        {
-            if (TryGetRuntimeTypeForSymbol(definition, out var definitionType))
-            {
-                if (!definitionType.IsGenericTypeDefinition && !definitionType.ContainsGenericParameters)
-                {
-                    type = definitionType;
-                    return true;
-                }
-
-                var typeArguments = constructed.TypeArguments
-                    .Select(arg => TypeSymbolExtensionsForCodeGen.GetClrType(arg, this))
-                    .ToArray();
-
-                type = typeArguments.Length == 0
-                    ? definitionType
-                    : definitionType.MakeGenericType(typeArguments);
-                return true;
-            }
-        }
-
-        var symbolDefinition = (NamedTypeSymbol)TypeBuilderEmission.Definition(symbol);
-        if (_typeGenerators.TryGetValue(symbolDefinition, out var builder))
-        {
-            if (builder.TypeBuilder is not null)
-            {
-                type = builder.TypeBuilder;
-                return true;
-            }
-
-            if (builder.Type is not null)
-            {
-                type = builder.Type;
-                return true;
-            }
-        }
-
-        // Async/state-machine and other synthesized symbols can be re-instantiated
-        // across phases while preserving metadata identity. Fall back to metadata-name
-        // matching when symbol identity lookup misses.
-        var requestedMetadataName = symbolDefinition.ToFullyQualifiedMetadataName();
-        foreach (var (candidateSymbol, candidateGenerator) in _typeGenerators)
-        {
-            if (!string.Equals(candidateSymbol.ToFullyQualifiedMetadataName(), requestedMetadataName, StringComparison.Ordinal))
-                continue;
-
-            if (candidateGenerator.TypeBuilder is not null)
-            {
-                type = candidateGenerator.TypeBuilder;
-                return true;
-            }
-
-            if (candidateGenerator.Type is not null)
-            {
-                type = candidateGenerator.Type;
-                return true;
-            }
-        }
-
-        type = null!;
-        return false;
+        type = _builders.ResolveRuntimeType(symbol);
+        return type is not null;
     }
 
-    internal bool TryEnsureRuntimeTypeForSymbol(NamedTypeSymbol symbol, out Type type)
+    internal bool TryEnsureRuntimeTypeForSymbol(NamedTypeSymbol symbol, [NotNullWhen(true)] out Type? type)
     {
-        if (TryGetRuntimeTypeForSymbol(symbol, out type))
-            return true;
-
-        var symbolDefinition = (NamedTypeSymbol)TypeBuilderEmission.Definition(symbol);
-        if (_typeGenerators.TryGetValue(symbolDefinition, out var generator))
-        {
-            if (generator.TypeBuilder is null && generator.Type is null)
-                generator.DefineTypeBuilder();
-
-            return TryGetRuntimeTypeForSymbol(symbol, out type);
-        }
-
-        type = null!;
-        return false;
+        type = _builders.EnsureRuntimeType(symbol);
+        return type is not null;
     }
 
     internal bool TryGetRuntimeTypeForTypeParameter(TypeParameterSymbol symbol, [NotNullWhen(true)] out Type? type)

@@ -8680,6 +8680,23 @@ with enclosing types first. Late async types and unfinished declaring types
 are completed before entry point resolution. This ordering concerns the
 .NET Reflection.Emit backend.
 
+## .NET runtime type lookup
+
+`TypeBuilderEmission` owns the generator registry for a single emission.
+Runtime lookup first checks the definition by symbol identity and prefers
+its builder while emitting signatures. Direct `GetTypeBuilder` requests
+prefer the completed type when available. Generic constructions resolve
+the definition before translating arguments in declaration order.
+
+A synthesized type can be recreated between phases. If the exact owner
+has no available type, lookup uses the ordinal, fully qualified metadata
+name. The first fallback builds an index of generators. Later registrations
+join the index and matching owners are checked in registration order.
+Keeping the generator lets a newly defined builder become visible after
+a miss. Only the exact registered definition can be forced into existence.
+This fallback is local to Reflection.Emit and does not change symbol
+equality, metadata import or native neoCLR type identity.
+
 ## .NET metadata proxy emission
 
 `MetadataProxyEmission` owns the temporary field, constructor and method

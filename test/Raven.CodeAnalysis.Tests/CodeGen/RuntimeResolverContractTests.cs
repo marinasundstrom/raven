@@ -1,12 +1,61 @@
 using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Tests.Symbols;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Fact]
+    public void RuntimeTypeLookupFindsLaterBuildersByMetadataNameAndPreservesArgumentOrder()
+    {
+        static Compilation Source(string name) => Compilation.Create(name,
+            [SyntaxTree.ParseText("public class Pair<A, B> { }")], [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var compilation = Source("Emitted");
+        var definition = compilation.GetTypeByMetadataName("Pair`2")!;
+        var alternate = Source("Recreated").GetTypeByMetadataName("Pair`2")!;
+        Assert.False(SymbolEqualityComparer.Default.Equals(definition, alternate));
+        var generator = new CodeGenerator(compilation);
+        Assert.False(generator.TryGetRuntimeTypeForSymbol(alternate, out var missing));
+        Assert.Null(missing);
+
+        using var image = new MemoryStream();
+        generator.Emit(image, null);
+        var owner = generator.GetOrCreateTypeGenerator(definition);
+        Assert.NotNull(owner.TypeBuilder);
+        Assert.NotNull(owner.Type);
+        Assert.Same(owner.Type, generator.GetTypeBuilder(definition));
+        Assert.True(generator.TryGetRuntimeTypeForSymbol(alternate, out var open));
+        Assert.Same(owner.TypeBuilder, open);
+
+        var late = generator.GetOrCreateTypeGenerator(alternate);
+        var pair = (NamedTypeSymbol)alternate.Construct(compilation.GetSpecialType(SpecialType.System_String),
+            compilation.GetSpecialType(SpecialType.System_Int32));
+        Assert.True(generator.TryEnsureRuntimeTypeForSymbol(pair, out var closed));
+        Assert.Same(open, closed.GetGenericTypeDefinition());
+        Assert.Equal(new[] { "System.String", "System.Int32" }, closed.GetGenericArguments().Select(type => type.FullName));
+        Assert.Null(late.TypeBuilder);
+    }
+
+    [Fact]
+    public void RuntimeTypeMissDoesNotRecomputeRegisteredMetadataNames()
+    {
+        var generator = CreateGenerator();
+        var pending = MetadataSymbolFixture.Named("Source", "Example.Pending");
+        MetadataSymbolFixture.Set(pending, "get_TypeParameters", System.Collections.Immutable.ImmutableArray<TypeParameterSymbol>.Empty);
+        MetadataSymbolFixture.Set(pending, "get_Arity", 0);
+        ((MetadataSymbolFixture.IdentityProxy)(object)pending).ReadOnce.Add("ToFullyQualifiedMetadataName");
+        generator.GetOrCreateTypeGenerator(pending);
+
+        var missing = generator.Compilation.GetTypeByMetadataName("System.String")!;
+        Assert.False(generator.TryGetRuntimeTypeForSymbol(missing, out _));
+        Assert.False(generator.TryEnsureRuntimeTypeForSymbol(missing, out _));
+    }
+
     private sealed class ValueBound<T> where T : struct
     {
         public static void Check<U>() where U : struct { }

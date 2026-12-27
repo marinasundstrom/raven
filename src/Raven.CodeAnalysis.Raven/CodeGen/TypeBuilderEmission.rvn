@@ -8,7 +8,13 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<TypeSymbol, TypeGenerator>) {
+internal class TypeBuilderEmission(host: CodeGenerator) {
+    private readonly field _generators: Dictionary<TypeSymbol, TypeGenerator> = Dictionary<TypeSymbol, TypeGenerator>(SymbolEqualityComparer.Default)
+
+    private field _byMetadataName: Dictionary<string, (First: TypeGenerator, Others: List<TypeGenerator>?)>?
+
+    internal val Generators: IEnumerable<TypeGenerator> => _generators.Values
+
     internal static func Definition(type: TypeSymbol) -> TypeSymbol {
         if type is NamedTypeSymbol { IsGenericType: true, ConstructedFrom: NamedTypeSymbol definition } {
             return definition
@@ -18,12 +24,103 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
 
     internal func GetOrCreate(type: TypeSymbol) -> TypeGenerator {
         let definition = Definition(type)
-        if generators.TryGetValue(definition, out let existing) {
+        if _generators.TryGetValue(definition, out let existing) {
             return existing
         }
         let generator = TypeGenerator(host, definition)
-        generators.Add(definition, generator)
+        _generators.Add(definition, generator)
+        if let index: Dictionary<string, (First: TypeGenerator, Others: List<TypeGenerator>?)> = _byMetadataName {
+            Index(index, generator)
+        }
         return generator
+    }
+
+    internal func GetTypeBuilder(symbol: NamedTypeSymbol) -> Type? {
+        let generator = _generators[symbol]
+        return generator.Type ?? generator.TypeBuilder
+    }
+
+    internal func EnsureRuntimeType(symbol: NamedTypeSymbol) -> Type? {
+        let runtime = ResolveRuntimeType(symbol)
+        if runtime is not null || !_generators.TryGetValue(Definition(symbol), out let generator) {
+            return runtime
+        }
+
+        if generator.TypeBuilder is null && generator.Type is null {
+            generator.DefineTypeBuilder()
+        }
+        return ResolveRuntimeType(symbol)
+    }
+
+    internal func ResolveRuntimeType(symbol: NamedTypeSymbol) -> Type? {
+        if symbol is ConstructedNamedTypeSymbol constructed &&
+            constructed.ConstructedFrom is NamedTypeSymbol definition &&
+            !SymbolEqualityComparer.Default.Equals(constructed, definition) &&
+            ResolveRuntimeType(definition) is Type generic {
+            if !generic.IsGenericTypeDefinition && !generic.ContainsGenericParameters {
+                return generic
+            }
+
+            let arguments = constructed.TypeArguments
+            if arguments.IsEmpty {
+                return generic
+            }
+
+            let types = Type[](arguments.Length)
+            for i in 0..arguments.Length {
+                types[i] = TypeSymbolExtensionsForCodeGen.GetClrType(arguments[i], host)
+            }
+            return generic.MakeGenericType(types)
+        }
+
+        let key = Definition(symbol)
+        if _generators.TryGetValue(key, out let exact) {
+            if let runtime: Type = exact.TypeBuilder ?? exact.Type {
+                return runtime
+            }
+        }
+
+        // Synthesized symbols can be recreated between phases. Index owners,
+        // not builders, so later definitions are visible even after a miss.
+        let index = _byMetadataName ?? BuildMetadataIndex()
+        if !index.TryGetValue(key.ToFullyQualifiedMetadataName(), out let group) {
+            return null
+        }
+
+        let first = group.First.TypeBuilder ?? group.First.Type
+        if first is not null {
+            return first
+        }
+        let others: List<TypeGenerator> = group.Others else {
+            return null
+        }
+
+        for other in others {
+            if let available: Type = other.TypeBuilder ?? other.Type {
+                return available
+            }
+        }
+        return null
+    }
+
+    private func BuildMetadataIndex() -> Dictionary<string, (First: TypeGenerator, Others: List<TypeGenerator>?)> {
+        let index = Dictionary<string, (First: TypeGenerator, Others: List<TypeGenerator>?)>(_generators.Count, StringComparer.Ordinal)
+        for generator in _generators.Values {
+            Index(index, generator)
+        }
+        _byMetadataName = index
+        return index
+    }
+
+    private static func Index(index: Dictionary<string, (First: TypeGenerator, Others: List<TypeGenerator>?)>, generator: TypeGenerator) {
+        let name = generator.TypeSymbol.ToFullyQualifiedMetadataName()
+        if !index.TryGetValue(name, out let group) {
+            index.Add(name, (generator, null))
+        } else if let others: List<TypeGenerator> = group.Others {
+            others.Add(generator)
+        } else {
+            index[name] = (group.First, [generator])
+        }
     }
 
     internal func DefineTypes() {
@@ -89,7 +186,7 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
 
     private func Define(type: TypeSymbol, seen: HashSet<TypeSymbol>) {
         let definition = Definition(type)
-        if !seen.Add(definition) || !generators.TryGetValue(definition, out let generator) {
+        if !seen.Add(definition) || !_generators.TryGetValue(definition, out let generator) {
             return
         }
 
@@ -147,14 +244,14 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
     }
 
     internal func ApplyDeferredTypeBuilderAttributes() {
-        for generator in generators.Values.ToArray() {
+        for generator in _generators.Values.ToArray() {
             generator.ApplyDeferredTypeBuilderAttributes()
         }
     }
 
     internal func DefineMemberBuilders() {
         DebugUtils.PrintDebug("Defining member builders for all types.")
-        let owners = generators.Values.ToArray()
+        let owners = _generators.Values.ToArray()
         // A derived interface can require a slot on a non-virtual base member.
         for owner in owners {
             owner.PrepareInheritedInterfaceSlots()
@@ -164,21 +261,21 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
         }
 
         DebugUtils.PrintDebug("Completing interface implementations for all types.")
-        for owner in generators.Values.ToArray() {
+        for owner in _generators.Values.ToArray() {
             owner.CompleteInterfaceImplementations()
         }
     }
 
     internal func EmitMemberILBodies() {
         DebugUtils.PrintDebug("Emitting IL bodies for members.")
-        for generator in generators.Values.ToArray() {
+        for generator in _generators.Values.ToArray() {
             generator.EmitMemberILBodies()
         }
     }
 
     internal func CreateTypes() {
         DebugUtils.PrintDebug("Creating runtime types.")
-        for generator in generators.Values.OrderBy(static func(owner: TypeGenerator) => Depth(owner.TypeSymbol)) {
+        for generator in _generators.Values.OrderBy(static func(owner: TypeGenerator) => Depth(owner.TypeSymbol)) {
             generator.CreateType()
         }
     }
@@ -206,7 +303,7 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
 
         // Creating a type may register more owners. Snapshot only unfinished work.
         var pending: List<TypeGenerator>? = null
-        for generator in generators.Values {
+        for generator in _generators.Values {
             if generator.TypeBuilder is TypeBuilder builder && !builder.IsCreated() {
                 let list = pending ?? List<TypeGenerator>()
                 list.Add(generator)
@@ -221,7 +318,7 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
 
         var owners: Dictionary<TypeBuilder, TypeGenerator>? = null
         var remaining: List<TypeGenerator>? = null
-        for generator in generators.Values {
+        for generator in _generators.Values {
             for method in generator.MethodGenerators {
                 let builder: TypeBuilder = method.MethodBase?.DeclaringType else {
                     continue
@@ -248,7 +345,7 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
 
     private func IndexOwners() -> Dictionary<TypeBuilder, TypeGenerator> {
         let index = Dictionary<TypeBuilder, TypeGenerator>(ReferenceEqualityComparer.Instance)
-        for owner in generators.Values {
+        for owner in _generators.Values {
             if let key: TypeBuilder = owner.TypeBuilder {
                 index.TryAdd(key, owner)
             }

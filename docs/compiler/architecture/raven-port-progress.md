@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET runtime type lookup (2026-12-27)
+
+Moved the registry, runtime type lookup and on-demand builder definition
+from CodeGenerator into both TypeBuilderEmission implementations. The C#
+host delegates to the registry and annotates the nullable outputs. Both
+implementations fill the generic argument array directly. A lazy ordinal
+name index replaces the scan across all generators on each fallback.
+Only colliding names need a list of additional owners.
+
+A shared read-once fixture reproduced the repeated name computation on
+the previous compiler. The other regression covers a miss before emission,
+an equivalent metadata name from another assembly, a later registration
+with no builder, the distinct builder and completed type preferences, and
+two ordered generic arguments. No performance benchmark was run.
+
+On .NET 11 the C# host, Raven hybrid and rebuilt hybrid matched all 169
+focused and 7,654 parity tests by name and count. Both suites retained
+every previous case and added the two regressions. Both Raven components
+passed IL verification and forwarding checks for the registry, body
+preparation, type generation, type and member definitions, interface slots
+and PE emission. Ten existing RAV0403 warnings remain in adjacent helpers.
+The outer CodeGenerator ran in C#. Native neoCLR execution was outside
+this Reflection.Emit change.
+
 ## Port mixed-error Result member lowering (2026-12-27)
 
 Reconciled main's native Result composition and entry diagnostics with the
