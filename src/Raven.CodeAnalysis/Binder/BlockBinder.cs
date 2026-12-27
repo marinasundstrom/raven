@@ -5119,17 +5119,15 @@ partial class BlockBinder : Binder
         var candidates = typeSymbol.AllInterfaces.Where(@interface =>
             (contract is null
                 ? @interface.ContainingNamespace?.ToDisplayString() == "System" && @interface.MetadataName == "IPropagatable`3"
-                : @interface.ContainingAssembly?.Name == contract.AssemblyName &&
-                    (@interface.ContainingNamespace?.ToDisplayString() + "." + @interface.MetadataName) == contract.InterfaceTypeName)
-            && @interface.TypeArguments.Length == 3
-            && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[0], typeSymbol)).ToArray();
+                : contract.Matches(@interface)))
+            .Select(protocol => (Protocol: protocol, Slots: AssociatedTypeBinding.PropagationSlots(protocol, typeSymbol, contract is not null)))
+            .Where(candidate => candidate.Slots.HasValue).ToArray();
         if (contract is not null && candidates.Length != 1) return false;
-        var propagationInterface = candidates.FirstOrDefault();
 
-        if (propagationInterface is not null)
+        if (candidates.FirstOrDefault() is { Protocol: { } propagationInterface, Slots: { } slots })
         {
-            var outputType = propagationInterface.TypeArguments[1];
-            var residualType = propagationInterface.TypeArguments[2];
+            var outputType = propagationInterface.TypeArguments[slots.Output];
+            var residualType = propagationInterface.TypeArguments[slots.Residual];
             if (contract is not null)
             {
                 bool HasExtraction(string name, ITypeSymbol payload) => propagationInterface.GetMembers(name)
