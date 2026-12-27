@@ -3948,6 +3948,13 @@ the enum value or select the array element type even for an empty array.
 The declared constructor signature still selects the overload. Conditional
 attributes omitted by the compilation are skipped before constructor lookup.
 
+`SignatureMetadata` computes .NET nullability flags and tuple names
+separately. Nullable annotations follow the physical generic signature,
+including a value-type slot for each nested `ValueTuple.Rest`. A nullable
+eighth element therefore follows the first Rest slot. Tuple names follow
+logical element order before nested names and the unnamed Rest slots.
+Both traversals include enclosing generic arguments in CLI order.
+
 On .NET, `GenericParameterEmission` writes variance, special constraint
 flags, custom attributes, nullability and named bounds for both type and
 method parameters. A `struct` constraint carries the non-nullable value

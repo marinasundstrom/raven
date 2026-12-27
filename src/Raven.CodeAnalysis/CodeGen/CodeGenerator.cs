@@ -195,121 +195,37 @@ internal class CodeGenerator
 
     internal void ApplyNullableAttribute(TypeSymbol type, Action<ConstructorInfo, byte[]> apply)
     {
-        var flags = new List<byte>();
-        CollectNullableTransformFlags(type, flags);
-        if (!flags.Contains(2))
+        var flags = SignatureMetadata.NullableFlags(type);
+        if (flags is null)
             return;
 
         EnsureNullableAttributeType();
         if (flags.Count == 1)
-        {
-            apply(_nullableCtor!, CreateNullableByteAttributeBlob(flags[0]));
-            return;
-        }
-
-        apply(_nullableArrayCtor!, CreateNullableAttributeBlob(flags));
+            apply(_nullableCtor!, SignatureMetadata.SingleFlag(flags[0]));
+        else
+            apply(_nullableArrayCtor!, SignatureMetadata.FlagArray(flags));
     }
-
-    private static void CollectNullableTransformFlags(TypeSymbol type, List<byte> flags)
-    {
-        switch (type)
-        {
-            case RefTypeSymbol refType:
-                CollectNullableTransformFlags(refType.ElementType, flags);
-                return;
-            case AddressTypeSymbol addressType:
-                CollectNullableTransformFlags(addressType.ReferencedType, flags);
-                return;
-            case PointerTypeSymbol pointerType:
-                CollectNullableTransformFlags(pointerType.PointedAtType, flags);
-                return;
-            case NullableTypeSymbol nullable when
-                nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType:
-                CollectValueTypeNullableTransformFlags(nullable.UnderlyingType, flags);
-                return;
-            case NullableTypeSymbol nullable:
-                flags.Add(2);
-                CollectNestedNullableTransformFlags(nullable.UnderlyingType, flags);
-                return;
-            default:
-                CollectNonNullableTransformFlags(type, flags);
-                return;
-        }
-    }
-
-    private static void CollectNonNullableTransformFlags(TypeSymbol type, List<byte> flags)
-    {
-        if (type.IsValueType)
-        {
-            CollectValueTypeNullableTransformFlags(type, flags);
-            return;
-        }
-
-        flags.Add(1);
-        CollectNestedNullableTransformFlags(type, flags);
-    }
-
-    private static void CollectValueTypeNullableTransformFlags(TypeSymbol type, List<byte> flags)
-    {
-        if (type is not NamedTypeSymbol { TypeArguments.Length: > 0 } namedType)
-            return;
-
-        flags.Add(0);
-        foreach (var typeArgument in namedType.TypeArguments)
-            CollectNullableTransformFlags(typeArgument, flags);
-    }
-
-    private static void CollectNestedNullableTransformFlags(TypeSymbol type, List<byte> flags)
-    {
-        switch (type)
-        {
-            case ArrayTypeSymbol arrayType:
-                CollectNullableTransformFlags(arrayType.ElementType, flags);
-                break;
-            case NamedTypeSymbol namedType:
-                foreach (var typeArgument in namedType.TypeArguments)
-                    CollectNullableTransformFlags(typeArgument, flags);
-                break;
-        }
-    }
-
-    private static byte[] CreateNullableAttributeBlob(List<byte> flags)
-    {
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-        writer.Write((ushort)1);
-        writer.Write(flags.Count);
-        writer.Write(flags.ToArray());
-        writer.Write((ushort)0);
-        return stream.ToArray();
-    }
-
-    private static byte[] CreateNullableByteAttributeBlob(byte flag)
-        => [0x01, 0x00, flag, 0x00, 0x00];
 
     internal void ApplyGenericParameterNullability(GenericTypeParameterBuilder builder, byte flag)
     {
         EnsureNullableAttributeType();
-        builder.SetCustomAttribute(_nullableCtor!, CreateNullableByteAttributeBlob(flag));
+        builder.SetCustomAttribute(_nullableCtor!, SignatureMetadata.SingleFlag(flag));
     }
 
     internal void ApplyNullableContextAttribute(Action<ConstructorInfo, byte[]> apply)
     {
         EnsureNullableContextAttributeType();
-        apply(_nullableContextCtor!, CreateNullableByteAttributeBlob(1));
+        apply(_nullableContextCtor!, SignatureMetadata.SingleFlag(1));
     }
 
     internal CustomAttributeBuilder? CreateTupleElementNamesAttribute(TypeSymbol type)
     {
-        if (type is null)
-            return null;
-
-        var transformNames = new List<string?>();
-        if (!TryCollectTupleElementNames(type, transformNames))
+        var names = SignatureMetadata.TupleNames(type);
+        if (names is null)
             return null;
 
         EnsureTupleElementNamesAttributeType();
-        return new CustomAttributeBuilder(_tupleElementNamesCtor!, new object?[] { transformNames.ToArray() });
+        return new CustomAttributeBuilder(_tupleElementNamesCtor!, new object?[] { names });
     }
 
     internal void ApplyDiscriminatedUnionAttribute(Action<ConstructorInfo, byte[]> apply)
@@ -1014,92 +930,6 @@ internal class CodeGenerator
         ClosedHierarchyAttributeType = attrBuilder.CreateType();
         _closedHierarchyCtor = ClosedHierarchyAttributeType.GetConstructor(new[] { typeType.MakeArrayType() })
             ?? throw new InvalidOperationException("Missing ClosedHierarchyAttribute(Type[]) constructor.");
-    }
-
-    bool TryCollectTupleElementNames(TypeSymbol type, List<string?> transformNames)
-    {
-        var visiting = new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance);
-        return TryCollectTupleElementNames(type, transformNames, visiting);
-    }
-
-    bool TryCollectTupleElementNames(TypeSymbol type, List<string?> transformNames, HashSet<TypeSymbol> visiting)
-    {
-        if (type is null)
-            return false;
-
-        if (!visiting.Add(type))
-            return false;
-
-        var hasAnyNames = false;
-
-        try
-        {
-            switch (type)
-            {
-                case NamedTypeSymbol named when named.TypeKind == TypeKind.Tuple:
-                    {
-                        var tupleElements = named.TupleElements;
-                        if (tupleElements.IsDefaultOrEmpty)
-                            break;
-
-                        for (var i = 0; i < tupleElements.Length; i++)
-                        {
-                            var element = tupleElements[i];
-                            var elementName = element.Name;
-                            var isExplicit = !string.IsNullOrEmpty(elementName) && elementName != $"Item{i + 1}";
-                            transformNames.Add(isExplicit ? elementName : null);
-
-                            if (isExplicit)
-                                hasAnyNames = true;
-
-                        }
-
-                        // The CLI transform lists the logical names first, then walks
-                        // each physical field. Every Rest tuple has unnamed slots of its own.
-                        var hasRestStorage = named is TupleTypeSymbol { UnderlyingTupleType: { } underlying }
-                            && (underlying.ConstructedFrom ?? underlying).SpecialType == SpecialType.System_ValueTuple_TRest;
-                        for (var i = 0; i < tupleElements.Length; i++)
-                        {
-                            if (hasRestStorage && i > 0 && i % 7 == 0)
-                                for (var remaining = i; remaining < tupleElements.Length; remaining++)
-                                    transformNames.Add(null);
-                            hasAnyNames |= TryCollectTupleElementNames(tupleElements[i].Type, transformNames, visiting);
-                        }
-
-                        break;
-                    }
-                case NullableTypeSymbol nullableType:
-                    hasAnyNames |= TryCollectTupleElementNames(nullableType.UnderlyingType, transformNames, visiting);
-                    break;
-                case ArrayTypeSymbol arrayType:
-                    hasAnyNames |= TryCollectTupleElementNames(arrayType.ElementType, transformNames, visiting);
-                    break;
-                case PointerTypeSymbol pointerType:
-                    hasAnyNames |= TryCollectTupleElementNames(pointerType.PointedAtType, transformNames, visiting);
-                    break;
-                case AddressTypeSymbol addressType:
-                    hasAnyNames |= TryCollectTupleElementNames(addressType.ReferencedType, transformNames, visiting);
-                    break;
-                case NamedTypeSymbol namedType:
-                    var typeArguments = namedType is ConstructedNamedTypeSymbol constructed
-                        ? constructed.GetExplicitTypeArgumentsForInference()
-                        : namedType.TypeArguments;
-
-                    if (!typeArguments.IsDefaultOrEmpty)
-                    {
-                        foreach (var typeArgument in typeArguments)
-                            hasAnyNames |= TryCollectTupleElementNames(typeArgument, transformNames, visiting);
-                    }
-
-                    break;
-            }
-        }
-        finally
-        {
-            visiting.Remove(type);
-        }
-
-        return hasAnyNames;
     }
 
     public CodeGenerator(Compilation compilation, EmitOptions? emitOptions = null)

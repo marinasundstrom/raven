@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed nullable reference annotations on .NET tuple elements beyond the
+  seventh so reflection sees the same nullability as an equivalent C# tuple.
+
 - Fixed .NET attribute arguments declared as `object` losing their enum
   type or the element type of an empty array.
 

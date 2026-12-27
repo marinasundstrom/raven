@@ -12,6 +12,40 @@ public sealed class RuntimeResolverContractTests
         public static void Check<U>() where U : struct { }
     }
 
+    public static void WideTupleReference(
+        (int a, int b, int c, int d, int e, int f, int g, string? h, string i) value)
+    { }
+
+    [Fact]
+    public void WideTupleAnnotationsMatchCSharpAcrossRestBoundary()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class Reader {
+                public static func Read(value: (a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: string?, i: string)) -> unit { }
+            }
+            """);
+        var compilation = Compilation.Create("WideAnnotations", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var emitted = System.Reflection.Assembly.Load(image.ToArray()).GetType("Reader")!;
+        var actual = Assert.Single(emitted.GetMethod("Read")!.GetParameters());
+        var expected = Assert.Single(typeof(RuntimeResolverContractTests).GetMethod(nameof(WideTupleReference))!.GetParameters());
+        Assert.Equal(expected.ParameterType, actual.ParameterType);
+        Assert.Equal(Names(expected), Names(actual));
+        var context = new System.Reflection.NullabilityInfoContext();
+        Assert.Equal(RestStates(context.Create(expected)), RestStates(context.Create(actual)));
+
+        static string?[] Names(System.Reflection.ParameterInfo parameter)
+            => Assert.Single(parameter.GetCustomAttributes(false).OfType<System.Runtime.CompilerServices.TupleElementNamesAttribute>())
+                .TransformNames.ToArray();
+
+        static System.Reflection.NullabilityState[] RestStates(System.Reflection.NullabilityInfo info)
+            => info.GenericTypeArguments[7].GenericTypeArguments.Select(item => item.ReadState).ToArray();
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

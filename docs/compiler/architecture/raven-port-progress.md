@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET nullable and tuple signature metadata (2026-12-27)
+
+Extracted and ported nullable flag encoding and tuple name traversal.
+The new C# comparison exposed an omitted Rest slot that hid a nullable
+eighth element. Both implementations now follow physical tuple storage
+for nullability, preserve logical tuple names and write the flag array
+into a single buffer. A separate test correction verifies the implicit
+System.ValueType constraint on reimport (86 matching focused tests).
+
+The C# and Raven-backed .NET hosts passed identical sets of 545 focused
+tests and 7,632 parity tests. The Raven assembly passed IL verification.
+These runs did not exercise native neoCLR or standalone self-hosting.
+
 ## Port .NET custom attribute emission (2026-12-27)
 
 Moved conditional attribute filtering, constructor and named member
