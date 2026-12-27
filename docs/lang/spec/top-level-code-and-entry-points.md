@@ -211,8 +211,7 @@ Entry points that return `Task<int>` produce a bridge that awaits the async body
 and returns the awaited integer as the process exit code. Entry points that
 return `Result<int, E>` or `Task<Result<int, E>>` use `Ok(value)` as the process
 exit code. Entry points that return `Result<(), E>` or `Task<Result<(), E>>`
-map `Ok` to exit code `0`. For every supported `Result` entry point, `Error`
-payload data is printed to standard error and maps to exit code `1`.
+map `Ok` to exit code `0`. For every supported `Result` entry point, a failure is printed to standard error and maps to exit code `1`. On neoCLR, a payload implementing `System.Error` is printed with `FormatError()`, including causes and one available stack trace. Other non-null payloads use `ToString()`, and null produces an empty line.
 The bridge also leaves console writes intact so the awaited value can be
 observed by both the caller and the host operating system.
 
