@@ -208,6 +208,35 @@ internal open class TypeDeclarationParser : SyntaxParser {
         return CreateSkippedToken(skippedTokens, span)
     }
 
+    internal static func IsNominalCallableStart(context: ParseContext, token: SyntaxToken) -> bool {
+        if token.Kind != SyntaxKind.IdentifierToken || token.GetValueText() != "type" || !CanTokenBeIdentifier(context.PeekToken(1)) {
+            return false
+        }
+
+        let kind = context.PeekToken(2).Kind
+        return kind == SyntaxKind.LessThanToken || kind == SyntaxKind.EqualsToken && context.PeekToken(3).Kind == SyntaxKind.OpenParenToken
+    }
+
+    internal func ParseNominalCallable(attributes: SyntaxList, modifiers: SyntaxList) -> NominalCallableDeclarationSyntax {
+        let keyword = ReadToken()
+        let name = ReadIdentifierToken()
+        let parameters: TypeParameterListSyntax? = if PeekToken().Kind == SyntaxKind.LessThanToken then ParseTypeParameterList() else null
+        if !ConsumeTokenOrMissing(SyntaxKind.EqualsToken, out let equals) {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "="))
+        }
+
+        let inputs = ParseParameterList()
+        let result = if let annotation: ArrowTypeClauseSyntax = TypeAnnotationClauseSyntaxParser(self).ParseReturnTypeAnnotation() {
+            annotation
+        } else {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "->"))
+            ArrowTypeClause(MissingToken(SyntaxKind.ArrowToken), SyntaxList.Empty, IdentifierName(MissingToken(SyntaxKind.IdentifierToken)))
+        }
+        let constraints = ConstrainClauseListParser(self).ParseConstraintClauseList()
+        TryConsumeTerminator(out let terminator)
+        return NominalCallableDeclaration(attributes, modifiers, keyword, name, parameters, equals, inputs, result, constraints, terminator)
+    }
+
     internal func ParseTypeParameterList() -> TypeParameterListSyntax {
         let lessThanToken = ReadToken()
 

@@ -39,6 +39,12 @@ partial class BlockBinder : LambdaReturnServices
         if (targetType is NullableTypeSymbol nullableTargetType)
             targetType = nullableTargetType.UnderlyingType;
 
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
+            targetType is NamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } callable)
+        {
+            targetType = callable;
+        }
+
         // Minimal APIs have overloads that accept `RequestDelegate` and `Delegate`.
         // If the lambda has explicit parameter type annotations, do not let the argument-binding
         // phase force the lambda into `RequestDelegate` (which would rewrite parameters to HttpContext
@@ -1057,6 +1063,8 @@ partial class BlockBinder : LambdaReturnServices
                     delegateToAdd = rawType;
                 else if (TryGetExpressionTreeDelegateType(rawType, out var innerDelegate))
                     delegateToAdd = innerDelegate;
+                else
+                    delegateToAdd = Compilation.GetNominalCallableTarget(rawType);
             }
 
             // For generic extension methods, partially substitute type parameters that
@@ -1145,6 +1153,8 @@ partial class BlockBinder : LambdaReturnServices
                     delegateToAdd = rawType;
                 else if (TryGetExpressionTreeDelegateType(rawType, out var innerDelegate))
                     delegateToAdd = innerDelegate;
+                else
+                    delegateToAdd = Compilation.GetNominalCallableTarget(rawType);
             }
 
             if (delegateToAdd is not null && preInferredSubstitutions is { Count: > 0 })
@@ -1502,6 +1512,8 @@ partial class BlockBinder : LambdaReturnServices
                     effectiveDelegateType = namedParamType;
                 else if (TryGetExpressionTreeDelegateType(namedParamType, out var innerDelegate))
                     effectiveDelegateType = innerDelegate;
+                else
+                    effectiveDelegateType = Compilation.GetNominalCallableTarget(namedParamType);
             }
 
             if (effectiveDelegateType is null)

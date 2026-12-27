@@ -16,14 +16,14 @@ internal static class NeoClrEntryPoint
         return EntryPointSignature.TryGetResultPayloadTypes(type, out output, out error, out _);
     }
 
-    internal static Compilation Prepare(Compilation compilation)
+    internal static SyntaxTree? CreateBridgeTree(Compilation compilation)
     {
         if (compilation.Options.OutputKind != OutputKind.ConsoleApplication ||
             compilation.GetEntryPoint() is not { } entry ||
             !TryGetResult(entry.ReturnType, out _, out var errorType))
-            return compilation;
+            return null;
 
-        return compilation.AddSyntaxTrees(SyntaxTree.ParseText("""
+        return SyntaxTree.ParseText("""
             module Raven.Generated
             import System.*
             import System.Result.*
@@ -52,6 +52,6 @@ internal static class NeoClrEntryPoint
                     return 1
                 }
             }
-            """, path: "<native-result-entry>"));
+            """, path: "<native-result-entry>");
     }
 }

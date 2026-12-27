@@ -239,6 +239,36 @@ internal class TypeDeclarationParser : SyntaxParser
         return CreateSkippedToken(skippedTokens, span);
     }
 
+    internal static bool IsNominalCallableStart(ParseContext context, SyntaxToken token)
+    {
+        if (token.Kind != SyntaxKind.IdentifierToken || token.GetValueText() != "type" || !CanTokenBeIdentifier(context.PeekToken(1)))
+            return false;
+
+        var kind = context.PeekToken(2).Kind;
+        return kind == SyntaxKind.LessThanToken || kind == SyntaxKind.EqualsToken && context.PeekToken(3).Kind == SyntaxKind.OpenParenToken;
+    }
+
+    internal NominalCallableDeclarationSyntax ParseNominalCallable(SyntaxList attributes, SyntaxList modifiers)
+    {
+        var keyword = ReadToken();
+        var name = ReadIdentifierToken();
+        var parameters = PeekToken().Kind == SyntaxKind.LessThanToken ? ParseTypeParameterList() : null;
+        if (!ConsumeTokenOrMissing(SyntaxKind.EqualsToken, out var equals))
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "="));
+
+        var inputs = ParseParameterList();
+        var result = new TypeAnnotationClauseSyntaxParser(this).ParseReturnTypeAnnotation();
+        if (result is null)
+        {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "->"));
+            result = ArrowTypeClause(MissingToken(SyntaxKind.ArrowToken), SyntaxList.Empty, IdentifierName(MissingToken(SyntaxKind.IdentifierToken)));
+        }
+
+        var constraints = new ConstrainClauseListParser(this).ParseConstraintClauseList();
+        TryConsumeTerminator(out var terminator);
+        return NominalCallableDeclaration(attributes, modifiers, keyword, name, parameters, equals, inputs, result, constraints, terminator);
+    }
+
     internal TypeParameterListSyntax ParseTypeParameterList()
     {
         var lessThanToken = ReadToken();

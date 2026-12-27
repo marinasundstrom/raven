@@ -1,0 +1,193 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import System.Text.*
+import System.Text.RegularExpressions.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IImportedNominalCallable {
+    val IsNominalCallable: bool { get; }
+}
+
+internal static class NominalCallables {
+    private static readonly field SourceCallables: ConditionalWeakTable<SyntaxTree, NominalCallableDeclarationSyntax> =
+        ConditionalWeakTable<SyntaxTree, NominalCallableDeclarationSyntax>()
+
+    internal static func Expand(trees: SyntaxTree[], target: TargetPlatform, out diagnostics: ImmutableArray<Diagnostic>) -> SyntaxTree[] {
+        var expanded: List<SyntaxTree>? = null
+        var errors: ImmutableArray<Diagnostic>.Builder? = null
+        for tree in trees {
+            // A derived compilation can receive a previous companion alongside the authored tree.
+            if SourceCallables.TryGetValue(tree, out _) {
+                let current = expanded ?? List<SyntaxTree>(trees)
+                current.Remove(tree)
+                expanded = current
+                continue
+            }
+
+            let root = tree.GetRoot()
+            let declarations: List<NominalCallableDeclarationSyntax> = Collect(root.Members, null) else {
+                continue
+            }
+
+            for node in declarations {
+                if node.ContainsDiagnostics || node.ReturnType.ArrowToken.IsMissing || node.EqualsToken.IsMissing {
+                    continue
+                }
+
+                if target != TargetPlatform.NeoCLR || node.AttributeLists.Count != 0 ||
+                    node.ParameterList.Parameters.Any(p => p.TypeAnnotation is null || p.DefaultValue is not null ||
+                        p.RefKindKeyword.RawKind != 0 || p.ParamsKeyword.RawKind != 0) {
+                    let current = errors ?? ImmutableArray.CreateBuilder<Diagnostic>()
+                    current.Add(Diagnostic.Create(CompilerDiagnostics.InvalidNominalCallable, node.GetLocation()))
+                    errors = current
+                    continue
+                }
+
+                let companion = CreateCompanion(tree, root, node)
+                SourceCallables.Add(companion, node)
+                let current = expanded ?? List<SyntaxTree>(trees)
+                current.Add(companion)
+                expanded = current
+            }
+        }
+
+        diagnostics = errors?.ToImmutable() ?? ImmutableArray<Diagnostic>.Empty
+        return expanded?.ToArray() ?? trees
+    }
+
+    // Only file and namespace members can declare callables. Never walk method bodies here.
+    private static func Collect(members: SyntaxList<MemberDeclarationSyntax>,
+        existing: List<NominalCallableDeclarationSyntax>?) -> List<NominalCallableDeclarationSyntax>? {
+        var declarations = existing
+        for member in members {
+            match member {
+                NominalCallableDeclarationSyntax callable => {
+                    let current = declarations ?? List<NominalCallableDeclarationSyntax>()
+                    current.Add(callable)
+                    declarations = current
+                }
+                BaseNamespaceDeclarationSyntax scope => {
+                    declarations = Collect(scope.Members, declarations)
+                }
+                _ => {
+                    continue
+                }
+            }
+        }
+
+        return declarations
+    }
+
+    private static func CreateCompanion(tree: SyntaxTree, root: CompilationUnitSyntax, node: NominalCallableDeclarationSyntax) -> SyntaxTree {
+        let scopes = node.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse().ToArray()
+        let source = StringBuilder()
+        if scopes.Length != 0 {
+            let path = string.Join(".", scopes.Select(s => s.Name.ToString()))
+            source.AppendLine("module $path")
+        }
+        for directive in root.Imports {
+            source.AppendLine(directive.ToString())
+        }
+        for scope in scopes {
+            for directive in scope.Imports {
+                source.AppendLine(directive.ToString())
+            }
+        }
+        for directive in root.Aliases {
+            source.AppendLine(directive.ToString())
+        }
+        for scope in scopes {
+            for directive in scope.Aliases {
+                source.AppendLine(directive.ToString())
+            }
+        }
+
+        let inputs = node.ParameterList.Parameters
+        let types = string.Join(", ", inputs.Select(p => p.TypeAnnotation!.Type.ToString()))
+        let names = string.Join(", ", inputs.Select(p => p.Identifier.Text))
+        let shape = "($types) -> ${node.ReturnType.Type}"
+        let owner = "${node.Identifier}${node.TypeParameterList}"
+        let visibility = string.Join(" ", node.Modifiers.Select(t => t.Text))
+        let constraints = string.Join(" ", node.ConstraintClauses.Select(c => c.ToString()))
+        source.AppendLine("$visibility struct $owner $constraints {")
+        source.AppendLine("    private val callback: $shape")
+        source.AppendLine("    init(callback: $shape) { self.callback = callback }")
+        source.AppendLine("    static func implicit(callback: $shape) -> $owner => ${owner}(callback)")
+        source.AppendLine("    func Invoke${node.ParameterList} -> ${node.ReturnType.Type} => callback($names)")
+        source.AppendLine("}")
+        return SyntaxTree.ParseText(source.ToString(), path: "${tree.FilePath}.${node.Span.Start}.callable.g.rvn")
+    }
+
+    internal static func Target(type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if !IsNominalCallable(type) {
+            return null
+        }
+
+        for member in type.GetMembers("op_Implicit") {
+            if member is MethodSymbol method && method.IsStatic && method.Parameters.Length == 1 {
+                return method.Parameters[0].Type as NamedTypeSymbol
+            }
+        }
+        return null
+    }
+
+    internal static func Format(node: NominalCallableDeclarationSyntax) -> string {
+        let constraints = string.Join(" ", node.ConstraintClauses.Select(c => c.ToString()))
+        return "type ${node.Identifier}${node.TypeParameterList} = ${node.ParameterList} -> ${node.ReturnType.Type} $constraints".TrimEnd()
+    }
+
+    private static func SourceDeclaration(type: NamedTypeSymbol) -> NominalCallableDeclarationSyntax? {
+        if type.TypeKind != TypeKind.Struct {
+            return null
+        }
+        let definition: TypeSymbol = type.OriginalDefinition else {
+            return null
+        }
+        let references = definition.DeclaringSyntaxReferences
+        if !references.IsDefaultOrEmpty && references[0].SyntaxTree is SyntaxTree tree &&
+            SourceCallables.TryGetValue(tree, out let declaration) {
+            return declaration
+        }
+        return null
+    }
+
+    internal static func IsNominalCallable(type: NamedTypeSymbol) -> bool =>
+        type.OriginalDefinition is IImportedNominalCallable { IsNominalCallable: true } || SourceDeclaration(type) is not null
+
+    private static func Display(type: TypeSymbol) -> string =>
+        Regex.Replace(type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), "\\bvoid\\b", "unit")
+
+    internal static func Signature(type: TypeSymbol) -> string? {
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        let definition: NamedTypeSymbol = named.OriginalDefinition else {
+            return null
+        }
+        if let source: NominalCallableDeclarationSyntax = SourceDeclaration(definition) {
+            return Format(source)
+        }
+        if definition is not IImportedNominalCallable { IsNominalCallable: true } {
+            return null
+        }
+
+        let invoke = definition.GetMembers("Invoke").OfType<MethodSymbol>().Single()
+        let parameters = string.Join(", ", invoke.Parameters.Select(p => "${p.Name}: ${Display(p.Type)}"))
+        let names = string.Join(", ", definition.TypeParameters.Select(p => p.Name))
+        let arguments = if definition.Arity == 0 then "" else "<$names>"
+        let constraints = StringBuilder()
+        for parameter in definition.TypeParameters {
+            if parameter.ConstraintTypes.Any() {
+                let bounds = string.Join(", ", parameter.ConstraintTypes.Select(t => Display(t)))
+                constraints.Append(" where ${parameter.Name} : $bounds")
+            }
+        }
+        return "type ${definition.Name}$arguments = ($parameters) -> ${Display(invoke.ReturnType)}$constraints"
+    }
+}

@@ -182,6 +182,8 @@
       href: neoclr-features.md#associated-types
     - name: "Intersection types"
       href: neoclr-features.md#intersection-types
+    - name: "Nominal callable declarations"
+      href: neoclr-features.md#nominal-callable-declarations
     - name: "Structural function category constraints"
       href: neoclr-features.md#structural-function-category-constraints
 

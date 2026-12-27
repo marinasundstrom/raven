@@ -2088,6 +2088,20 @@ internal sealed class HoverHandler : IHoverHandler
     {
         hover = null!;
 
+        if (token.Parent is NominalCallableDeclarationSyntax callable && token == callable.Identifier)
+        {
+            hover = new Hover
+            {
+                Contents = new MarkedStringsOrMarkupContent(new MarkupContent
+                {
+                    Kind = MarkupKind.Markdown,
+                    Value = BuildHoverText(Compilation.FormatNominalCallableSignature(callable), "type", null, null, ImmutableArray<Symbol>.Empty, false)
+                }),
+                Range = PositionHelper.ToRange(sourceText, token.Span)
+            };
+            return true;
+        }
+
         var declaration = token.Parent?
             .AncestorsAndSelf()
             .OfType<BaseTypeDeclarationSyntax>()
@@ -3595,7 +3609,24 @@ internal sealed class HoverHandler : IHoverHandler
         SyntaxNode root,
         int offset)
     {
+        if (resolution.Symbol is TypeSymbol type && Compilation.GetNominalCallableSignature(type) is { } definition)
+            return definition;
+
         var signature = BuildSignatureForResolvedHover(resolution, semanticModel, root, offset);
+
+        if (resolution.Symbol is LocalSymbol { Type: NamedTypeSymbol localType } &&
+            Compilation.GetNominalCallableSignature(localType) is { } localDeclaration &&
+            localType.GetMembers("Invoke").OfType<MethodSymbol>().SingleOrDefault() is { } invoke)
+        {
+            // A closed declaration already carries its authored parameter and return types.
+            const string separator = " = ";
+            var assignment = localDeclaration.IndexOf(separator, StringComparison.Ordinal);
+            if (localType.Arity == 0 && assignment >= 0)
+                return $"{signature}\n{localDeclaration[(assignment + separator.Length)..]}";
+
+            var format = CreatePlainTypeFormat();
+            return $"{signature}\n({FormatParameters(invoke.Parameters, format)}) -> {FormatType(invoke.ReturnType, format)}";
+        }
 
         return IsExtensionHoverSymbol(resolution.Symbol)
             ? $"(extension) {signature}"

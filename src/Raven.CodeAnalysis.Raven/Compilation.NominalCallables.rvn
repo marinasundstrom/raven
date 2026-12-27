@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    internal static func GetNominalCallableTarget(type: NamedTypeSymbol) -> NamedTypeSymbol? => NominalCallables.Target(type)
+
+    internal static func IsNominalCallable(type: NamedTypeSymbol) -> bool => NominalCallables.IsNominalCallable(type)
+
+    static func FormatNominalCallableSignature(node: NominalCallableDeclarationSyntax) -> string => NominalCallables.Format(node)
+
+    static func GetNominalCallableSignature(type: TypeSymbol) -> string? => NominalCallables.Signature(type)
+}

@@ -129,6 +129,7 @@ under [neoCLR-only language features](neoclr-features.md); see [target availabil
 <li data-reference-topic data-keywords="associated type requirement projection :: T::Item neoCLR"><a href="neoclr-features.md#associated-types">Associated types</a><p>Refer to the type chosen by a conforming implementation.</p></li>
 <li data-reference-topic data-keywords="Self clone conformance neoclr"><a href="neoclr-features.md#native-self-contracts">Native Self contracts</a><p>Express the concrete conforming type in an interface.</p></li>
 <li data-reference-topic data-keywords="intersection &amp; neoclr"><a href="neoclr-features.md#intersection-types">Intersection types</a><p>Describe values satisfying multiple types.</p></li>
+<li data-reference-topic data-keywords="nominal callable type lambda neoclr"><a href="neoclr-features.md#nominal-callable-declarations">Nominal callable declarations</a><p>Give a function signature its own type identity.</p></li>
 <li data-reference-topic data-keywords="where func structural category neoclr"><a href="neoclr-features.md#structural-function-category-constraints">Structural function category constraints</a><p>Constrain a type parameter to native function types.</p></li>
 </ul>
 </section>

@@ -68,6 +68,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   awaiting `Task<int?>`, `ValueTask<int?>` and their configured forms.
   Await helpers now preserve nullable value types.
 
+- Recognize neoCLR nominal callable declarations without a visibility modifier, recover at the next declaration after a missing arrow, and report RAV0480 in file diagnostics on .NET.
+- 2026-12-27: Emit and import native TypeDef invocation signatures for generic and non-generic nominal callables on neoCLR. Lambda binding, direct calls and hover use the declared callable identity. Rebuild consumers of the earlier experimental attribute encoding.
+
 - 2026-12-27: Native propagation binds the configured interface’s associated Output and Residual by name. Native emission supports associated interface bounds defined in the same source file as a generic method.
 
 - 2026-12-27: RavenDoc type-page signatures include public visibility, the declared base class and direct interfaces before any generic constraints. Implicit Object is omitted (#1297).

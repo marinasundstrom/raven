@@ -121,6 +121,26 @@ Intersection types in value and signature positions are **neoCLR only**; see
 .NET continues to accept `where T: A & B` as ordinary conjunctive generic
 constraints. That spelling does not introduce a runtime intersection type on .NET.
 
+## Nominal callable declarations
+
+An experimental **neoCLR only** declaration gives a function signature its own
+type identity. Two declarations with the same parameters and result can select
+different overloads. A lambda uses its expected type to infer parameter types.
+
+```raven
+type Adder<T> = (left: T, right: T) -> T where T: Number
+
+let plus: Adder<int> = (left, right) => left + right
+let sum = plus(6, 7)
+```
+
+Declare the type at file or module scope. Generic parameters are optional.
+Each parameter needs an explicit type and passes by value. Declaration attributes,
+default arguments and variadic parameters are currently unsupported.
+The nominal value retains its identity when boxed. The constraint `where T: func`
+still requires a structural function type. The default .NET target reports
+RAV0480 for nominal callable declarations.
+
 ## Structural function category constraints
 
 The generic constraint `where T: func` requires a native structural function type

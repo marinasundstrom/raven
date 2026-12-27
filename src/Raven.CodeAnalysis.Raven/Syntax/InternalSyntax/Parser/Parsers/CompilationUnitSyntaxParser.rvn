@@ -201,7 +201,8 @@ internal open class CompilationUnitSyntaxParser : SyntaxParser {
 
             AddMemberDeclaration(memberDeclarations, declaration)
             order = MemberOrder.Members
-        } else if (nextToken.IsKind(SyntaxKind.ConstKeyword) ||
+        } else if (TypeDeclarationParser.IsNominalCallableStart(self, nextToken) ||
+                 nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
                  nextToken.IsKind(SyntaxKind.DelegateKeyword) ||
@@ -265,6 +266,13 @@ internal open class CompilationUnitSyntaxParser : SyntaxParser {
                 let namespaceDeclaration = NamespaceDeclarationParser(self).ParseNamespaceDeclaration()
 
                 AddMemberDeclaration(memberDeclarations, namespaceDeclaration)
+                order = MemberOrder.Members
+                return
+            }
+
+            if TypeDeclarationParser.IsNominalCallableStart(self, tokenAfterModifiers) {
+                let declaration = TypeDeclarationParser(self).ParseNominalCallable(attributeLists, modifiers)
+                AddMemberDeclaration(memberDeclarations, declaration)
                 order = MemberOrder.Members
                 return
             }

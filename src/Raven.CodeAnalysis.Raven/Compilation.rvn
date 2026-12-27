@@ -10,6 +10,8 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Targets.*
 
 public open partial class Compilation : FunctionExpressionServices, CallbackInferenceServices {
+    private readonly field _callableDiagnostics: ImmutableArray<Diagnostic>
+
     private readonly field _references: MetadataReference[]
 
     private readonly field _macroReferences: MacroReference[]
@@ -31,12 +33,13 @@ public open partial class Compilation : FunctionExpressionServices, CallbackInfe
 
         let name = assemblyName ?? string.Empty
         AssemblyName = if string.IsNullOrWhiteSpace(name) { "assembly" } else { name }
-        SyntaxTrees = syntaxTrees
-        _semanticModels = SemanticModelStore<SemanticModel>(syntaxTrees, func(tree) => SemanticModel(self, tree))
+        Options = options ?? CompilationOptions()
+        SyntaxTrees = NominalCallables.Expand(syntaxTrees, Options.TargetPlatform, out let diagnostics)
+        _callableDiagnostics = diagnostics
+        _semanticModels = SemanticModelStore<SemanticModel>(SyntaxTrees, func(tree) => SemanticModel(self, tree))
         MacroSyntaxTrees = macroSyntaxTrees
         _references = references
         _macroReferences = macroReferences
-        Options = options ?? CompilationOptions()
         _target = CompilationTarget(self)
         ScriptCompilationInfo = scriptCompilationInfo
         GeneratorDiagnostics = if generatorDiagnostics.IsDefault {

@@ -54,6 +54,7 @@ Declaration              ::= NamespaceDeclaration
                            | ClassDeclaration
                            | StructDeclaration
                            | InterfaceDeclaration
+                           | NominalCallableDeclaration
                            | DelegateDeclaration ;
 
 (* neoCLR native Self contracts use the contextual type name `Self`.
@@ -198,6 +199,11 @@ UnionPrimaryList.        ::= '(' UnionAlternativeTypeList ')' ;
 
 UnionAlternativeTypeList ::= UnionAlternativeType ('|' UnionAlternativeType)* ;
 UnionAlternativeType     ::= Type | 'null' ; (* 'null' is union-declaration-only syntax for nullable active contents, not a general Type *)
+
+(* Experimental, neoCLR only. Parameters must be typed, by value and required. *)
+NominalCallableDeclaration ::= TypeModifiers? 'type' Identifier TypeParameterList?
+                               '=' '(' ParameterList? ')' ReturnTypeClause
+                               WhereClauseList? TypeTerminator? ;
 
 DelegateDeclaration      ::= TypeModifiers? 'delegate' Identifier TypeParameterList?
                              '(' ParameterList? ')'

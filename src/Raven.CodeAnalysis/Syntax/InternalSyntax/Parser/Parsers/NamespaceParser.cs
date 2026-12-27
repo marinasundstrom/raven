@@ -312,7 +312,8 @@ internal class NamespaceDeclarationParser : SyntaxParser
             AddMemberDeclarationWithSeparatorValidation(declaration);
             order = MemberOrder.Members;
         }
-        else if (nextToken.IsKind(SyntaxKind.ConstKeyword) ||
+        else if (TypeDeclarationParser.IsNominalCallableStart(this, nextToken) ||
+                 nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
                  nextToken.IsKind(SyntaxKind.DelegateKeyword) ||
@@ -382,6 +383,14 @@ internal class NamespaceDeclarationParser : SyntaxParser
                 var namespaceDeclaration = new NamespaceDeclarationParser(this).ParseNamespaceDeclaration();
 
                 AddMemberDeclarationWithSeparatorValidation(namespaceDeclaration);
+                order = MemberOrder.Members;
+                return;
+            }
+
+            if (TypeDeclarationParser.IsNominalCallableStart(this, tokenAfterModifiers))
+            {
+                var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
+                AddMemberDeclarationWithSeparatorValidation(declaration);
                 order = MemberOrder.Members;
                 return;
             }

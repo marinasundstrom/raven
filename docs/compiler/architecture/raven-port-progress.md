@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile native nominal callables (2026-12-27)
+
+The C# and Raven parsers recognize file and module declarations with or without
+an explicit visibility modifier. A missing return arrow leaves the next
+declaration intact. The default .NET target reports RAV0480 both globally and
+on the declaring tree. Four shared cases cover these behaviors and ensure
+that rebuilding a neoCLR compilation keeps one companion per declaration.
+
+Both implementations collect declarations from member lists without walking
+method bodies. The port builds the semantic model store from expanded trees
+and filters prior companions when deriving another compilation. Ordinary
+sources reuse their input tree array. The native adapter owns the metadata
+encoding and the imported symbol exposes a callable marker.
+
+The .NET 11 hybrid replaces the callable helper and marker plus the compilation
+unit, namespace, name and type declaration parsers. The partial Compilation
+sources were parsed separately. Their wiring and the function expression
+binder still run in C# in this harness.
+
+The seed, hybrid and hybrid rebuild passed the same 258 focused tests and
+7,648 parity cases by test name. Both Raven component assemblies passed IL
+verification and forwarding checks. NodeGenerator produced both the internal
+and public Raven syntax nodes. The repository build passed with documentation
+generation disabled.
+
+Both declaration hover cases passed on the language server and with each
+compiler assembly. The neoCLR cross-assembly fixture passed on the interpreter
+and JIT with both compilers. See the [native callable validation notes](../neoclr-cli-bridge.md#native-nominal-callable-declarations).
+
 ## Port .NET method parameter emission (2026-12-27)
 
 MethodParameterEmission builds the signature and parameter metadata from the

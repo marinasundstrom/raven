@@ -25699,3 +25699,29 @@ with both the C# compiler and the hybrid containing the Raven binder. The
 interpreter and JIT ran a consumer through a forwarding library with reversed
 associated requirements, plus Result and Optional propagation. DAM2004 still
 warns that reflection in dynamic dispatch bodies may need explicit retention.
+
+### Native nominal callable declarations
+
+The neoCLR target emits the open structural function signature in the nominal
+TypeDef. A consuming compilation uses the declaration identity for overloads
+and the function type for lambda parameter inference. Boxing retains the
+constructed nominal identity. The source lowering uses one function-valued
+field and a forwarding Invoke method. The native image carries the distinction
+between a callable declaration and an ordinary value type with the same fields.
+The .NET target reports RAV0480 for this declaration.
+
+RAV0480 is scoped to the declaring file as well as the compilation. During
+the experiment, the compiler creates a companion syntax tree for each valid
+declaration. A derived compilation replaces earlier companions so a declaration
+does not acquire multiple identities. This expansion is a compiler detail.
+The native invocation signature supplies the identity across assemblies
+without relying on a CLI attribute.
+
+The neoCLR nominal callable fixture at `3b5a46885` ran with the C# seed and
+the hybrid containing the Raven parsers and callable helper. The interpreter
+and JIT exercised overloads, boxed identity and reflective calls. DAM2004
+still warns that reflection inside dynamically dispatched bodies may require
+explicit retention.
+
+Both drivers also rejected ambiguous overloads, incompatible nominal identities,
+invalid generic bounds and unsupported signature constraints.

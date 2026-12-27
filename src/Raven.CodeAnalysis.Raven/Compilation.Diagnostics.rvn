@@ -108,6 +108,8 @@ public open partial class Compilation {
             }
         }
 
+        AddMatching(_callableDiagnostics)
+
         if syntaxTree is null || isMacroTree {
             AddMatching(services.MacroPartitionDiagnostics)
         }

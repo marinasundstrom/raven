@@ -67,7 +67,8 @@ for ordinary conjunctive bounds. Do not mark that shared syntax as exclusive.
 Keep .NET as the default learning path. Group neoCLR-exclusive language features
 in the language reference navigation and feature finder, under **neoCLR only**.
 The [grouped reference](lang/spec/neoclr-features.md) includes native Self contracts,
-associated types, intersection types and structural function category constraints. Link from shared
+associated types, nominal callable declarations,
+intersection types and structural function category constraints. Link from shared
 feature pages to that group; keep shared unions and lowercase `self` outside it.
 Document module/namespace spelling as a target distinction without implying that
 the shared parser gates the keyword or that it selects a target.

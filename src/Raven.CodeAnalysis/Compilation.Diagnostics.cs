@@ -73,6 +73,8 @@ public partial class Compilation : CompilationDiagnosticServices
                 Add(diagnostic);
         }
 
+        AddMatching(_callableDiagnostics);
+
         if (syntaxTree is null || isMacroTree)
             AddMatching(services.MacroPartitionDiagnostics);
 
