@@ -1,0 +1,225 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StatementValueEmission {
+    internal static func Spill(host: Generator, clrType: Type, info: EmitInfo, keepValueOnStack: bool = false) -> IILocal {
+        let il = host.ILGenerator
+        // A direct local can be reloaded after cleanup without another temporary.
+        if info.Local is IILocal local && !info.WasCaptured && !info.WasSpilledToLocal {
+            if !keepValueOnStack {
+                il.Emit(OpCodes.Pop)
+            }
+            return local
+        }
+
+        let temp = il.DeclareLocal(clrType)
+        if keepValueOnStack {
+            il.Emit(OpCodes.Dup)
+        }
+        il.Emit(OpCodes.Stloc, temp)
+        return temp
+    }
+
+    internal static func EmitReturn(host: Generator, expression: BoundExpression?) {
+        if expression is BoundExpression result && TryEmitMoveNextReturn(host, result) {
+            return
+        }
+
+        let body = host.MethodBodyGenerator
+        let returnType = body.GetEffectiveReturnTypeForEmission()
+        if returnType.IsNever() {
+            if let value: BoundExpression = expression {
+                ExpressionGenerator(host, value).Emit2()
+            }
+            host.EmitUnexpectedNeverReturn()
+            return
+        }
+
+        let cleanup = DisposalEmission.FindFirst(host)
+        let il = host.ILGenerator
+        let protectedExit = host.IsInsideExceptionHandler
+        if let value: BoundExpression = expression {
+            if returnType.SpecialType == SpecialType.System_Void ||
+                (returnType.SpecialType == SpecialType.System_Unit && !body.RequiresUnitReturnValue) {
+                let info = ExpressionGenerator(host, value, preserveResult: false).Emit2()
+                if info.HasValueOnStack {
+                    il.Emit(OpCodes.Pop)
+                }
+                DisposalEmission.EmitExit(cleanup)
+            } else {
+                EmitReturnValue(host, value, returnType, cleanup)
+                if protectedExit {
+                    il.Emit(OpCodes.Stloc, body.EnsureReturnValueLocal())
+                }
+            }
+        } else {
+            DisposalEmission.EmitExit(cleanup)
+        }
+
+        EmitExit(body, protectedExit)
+    }
+
+    private static func EmitReturnValue(host: Generator, expression: BoundExpression, returnType: TypeSymbol, cleanup: Scope?) {
+        let operand = if expression is BoundConversionExpression { Conversion: { IsUnion: true } } converted {
+            converted.Expression
+        } else {
+            expression
+        }
+        let info = ExpressionGenerator(host, operand, preserveResult: true).Emit2()
+        let type: TypeSymbol = operand.Type else {
+            DisposalEmission.EmitExit(cleanup)
+            return
+        }
+        if let scope: Scope = cleanup {
+            let temp = Spill(host, host.ResolveClrType(type), info)
+            DisposalEmission.EmitExit(scope)
+            host.ILGenerator.Emit(OpCodes.Ldloc, temp)
+        }
+
+        var source = type
+        let unionConversion = !object.ReferenceEquals(operand, expression)
+        if unionConversion || ValueConversionEmission.RequiresNullableProjectionConversion(source, returnType) {
+            let conversion = host.Compilation.ClassifyConversion(source, returnType)
+            if conversion.Exists && (!unionConversion || !conversion.IsIdentity) {
+                host.EmitConversion(source, returnType, conversion)
+                source = returnType
+            }
+        }
+
+        if source.IsValueType && returnType.SpecialType == SpecialType.System_Object {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+    }
+
+    private static func TryEmitMoveNextReturn(host: Generator, expression: BoundExpression) -> bool {
+        let method = host.MethodSymbol
+        let owner = method.ContainingType
+        var members: SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers = default
+        match owner {
+            SynthesizedAsyncStateMachineTypeSymbol machine => {
+                if !SymbolEqualityComparer.Default.Equals(method, machine.MoveNextMethod) {
+                    return false
+                }
+                members = machine.GetConstructedMembers(machine.AsyncMethod)
+            }
+            ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol definition } => {
+                members = definition.GetConstructedMembers(definition.AsyncMethod)
+                if !SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, members.MoveNext.OriginalDefinition) {
+                    return false
+                }
+            }
+            _ => return false
+        }
+
+        let cleanup = DisposalEmission.FindFirst(host)
+        let info = ExpressionGenerator(host, expression, preserveResult: true).Emit2()
+        let temp: IILocal? = if let type: TypeSymbol = expression.Type {
+            Spill(host, host.ResolveClrType(type), info)
+        } else {
+            null
+        }
+        DisposalEmission.EmitExit(cleanup)
+
+        let il = host.ILGenerator
+        let resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Ldc_I4, -2)
+        il.Emit(OpCodes.Stfld, resolver.GetFieldInfo(members.StateField))
+
+        if members.StateMachineBuilderMembers.SetResult is MethodSymbol setResult &&
+            temp is IILocal local && expression.Type is TypeSymbol source {
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Ldflda, resolver.GetFieldInfo(members.BuilderField))
+            il.Emit(OpCodes.Ldloc, local)
+            if !SymbolEqualityComparer.Default.Equals(source, method.ReturnType) {
+                let conversion = host.Compilation.ClassifyConversion(source, method.ReturnType)
+                if conversion.Exists && !conversion.IsIdentity {
+                    host.EmitConversion(source, method.ReturnType, conversion)
+                }
+            }
+            il.Emit(OpCodes.Call, host.GetMethodInfo(setResult))
+        }
+
+        EmitExit(host.MethodBodyGenerator, host.IsInsideExceptionHandler)
+        return true
+    }
+
+    private static func EmitExit(body: MethodBodyGenerator, protectedExit: bool) {
+        if protectedExit {
+            body.ILGenerator.Emit(OpCodes.Leave, body.GetOrCreateReturnLabel())
+        } else {
+            body.ILGenerator.Emit(OpCodes.Ret)
+        }
+    }
+
+    internal static func EmitThrow(host: Generator, expression: BoundExpression?) {
+        let value: BoundExpression = expression else {
+            DisposalEmission.EmitExit(DisposalEmission.FindFirst(host))
+            host.ILGenerator.Emit(OpCodes.Rethrow)
+            return
+        }
+
+        let info = ExpressionGenerator(host, value).Emit2()
+        EmitThrownValue(host, value.Type, info)
+    }
+
+    internal static func EmitThrownValue(host: Generator, source: TypeSymbol?, info: EmitInfo) {
+        let il = host.ILGenerator
+        let cleanup = DisposalEmission.FindFirst(host)
+        if source is TypeSymbol type && type.TypeKind != TypeKind.Error {
+            let clr: Type? = if cleanup is not null || type.IsValueType then host.ResolveClrType(type) else null
+            if let scope: Scope = cleanup {
+                let temp = Spill(host, clr!, info)
+                DisposalEmission.EmitExit(scope)
+                il.Emit(OpCodes.Ldloc, temp)
+            }
+
+            if type.IsValueType {
+                il.Emit(OpCodes.Box, clr!)
+            }
+            if host.Compilation.GetTypeByMetadataName("System.Exception") is TypeSymbol exception &&
+                exception.TypeKind != TypeKind.Error {
+                il.Emit(OpCodes.Castclass, host.ResolveClrType(exception))
+            }
+        } else {
+            il.Emit(OpCodes.Pop)
+            DisposalEmission.EmitExit(cleanup)
+            il.Emit(OpCodes.Ldnull)
+        }
+        il.Emit(OpCodes.Throw)
+    }
+
+    internal static func EmitExpression(host: Generator, expression: BoundExpression) {
+        // Abrupt expressions leave no result for the enclosing statement to pop.
+        match expression {
+            BoundReturnExpression returned => {
+                EmitReturn(host, returned.Expression)
+                return
+            }
+            BoundThrowExpression thrown => {
+                EmitThrow(host, thrown.Expression)
+                return
+            }
+            _ => {}
+        }
+
+        let type = expression.Type
+        if BoundNodeFacts.IsAbruptExpression(expression) ||
+            type is { SpecialType: SpecialType.System_Void or SpecialType.System_Unit } ||
+            (type?.UnwrapLiteralType() ?? type) is NullableTypeSymbol { UnderlyingType: { SpecialType: SpecialType.System_Unit } } {
+            ExpressionGenerator(host, expression, EmitContext.None).Emit2()
+            return
+        }
+
+        ExpressionGenerator(host, expression, EmitContext.Value).Emit2()
+        host.ILGenerator.Emit(OpCodes.Pop)
+    }
+
+    internal static func EmitAssignment(host: Generator, expression: BoundAssignmentExpression) {
+        ExpressionGenerator(host, expression, preserveResult: false).Emit()
+    }
+}

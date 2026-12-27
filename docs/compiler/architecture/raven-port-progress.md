@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET statement values and exits (2026-12-27)
+
+`StatementValueEmission` handles returns, throws, expression statements
+and assignments. Statement and expression emitters share the temporary
+local and thrown-value logic. Async completion uses the existing runtime
+field resolver for the state and builder. Three new default .NET cases
+check exception identity, single evaluation and reverse disposal order
+for direct and computed throws, including a coalescing expression.
+
+The original and updated C# hosts passed 282 focused and adjacent tests.
+The first hybrid and the assembly it recompiled matched those cases
+and the updated C# host's 7,647 compiler parity cases by name on .NET 11.
+Both images passed IL verification. The C# statement dispatcher calls
+all four Raven entry points and the expression emitter calls the shared
+spill and throw helpers. This leaves portable lowering unchanged.
+Native neoCLR execution was outside this slice.
+
 ## Port .NET statement branches and nested blocks (2026-12-27)
 
 `StatementGenerator` delegates conditionals, blocks, labels, jumps and

@@ -7213,6 +7213,25 @@ ranges check for overflow before incrementing, including a step equal to
 the minimum signed value. Portable neoCLR lowering retains its own range
 implementation.
 
+## .NET statement values and exits
+
+`StatementValueEmission` handles explicit returns, throws and discarded
+expressions. It also handles the value already evaluated by a throw
+expression. Direct locals can be reloaded across cleanup. Captured or
+previously spilled values require a separate temporary. Protected exits
+store the result before transferring to the method's return label.
+
+The default .NET disposal contract uses exception-safe cleanup. A throw
+preserves the original exception object and evaluates its operand once
+before disposing resources in reverse acquisition order. A bare rethrow
+preserves the active exception. A profile that disables exception handling
+only promises cleanup on ordinary scope exits.
+
+For a synthesized async `MoveNext`, the runtime symbol resolver supplies
+the state and builder fields, including fields on constructed generic
+owners. The builder receives the saved value after cleanup. This is a
+.NET emission detail and does not change portable async lowering.
+
 ## .NET statement branches
 
 `StatementBranchEmission` registers forward labels before emitting nested

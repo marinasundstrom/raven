@@ -44,7 +44,7 @@ internal abstract class Generator(parent: Generator? = null) {
 
     func GetMemberBuilder(sourceSymbol: SourceSymbol) -> MemberInfo? => MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(sourceSymbol)
 
-    protected func EmitUnexpectedNeverReturn() {
+    internal func EmitUnexpectedNeverReturn() {
         ILGenerator.Emit(OpCodes.Ldstr, "A computation declared to never return completed normally.")
         ILGenerator.Emit(OpCodes.Newobj, RuntimeMembers.InvalidOperation)
         ILGenerator.Emit(OpCodes.Throw)

@@ -722,55 +722,9 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitThrowExpression(BoundThrowExpression throwExpression)
     {
-        var cleanup = DisposalEmission.FindFirst(this);
         var expression = throwExpression.Expression;
-        var expressionType = expression.Type;
-        IILocal? resultTemp = null;
-        var hasValueOnStack = true;
-
         var info = EmitExpression(expression);
-
-        if (cleanup is not null && expressionType is { TypeKind: not TypeKind.Error })
-        {
-            var clrType = ResolveClrType(expressionType);
-            resultTemp = SpillValueToLocalIfNeeded(clrType, info, keepValueOnStack: false);
-            hasValueOnStack = false;
-        }
-        else if (cleanup is not null)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            hasValueOnStack = false;
-        }
-
-        DisposalEmission.EmitExit(cleanup);
-
-        if (resultTemp is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-            hasValueOnStack = true;
-        }
-        else if (!hasValueOnStack)
-        {
-            ILGenerator.Emit(OpCodes.Ldnull);
-            hasValueOnStack = true;
-        }
-
-        if (expressionType is { TypeKind: not TypeKind.Error })
-        {
-            if (expressionType.IsValueType)
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(expressionType));
-
-            var exceptionType = Compilation.GetTypeByMetadataName("System.Exception");
-            if (exceptionType is { TypeKind: not TypeKind.Error })
-                ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(exceptionType));
-        }
-        else if (hasValueOnStack)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldnull);
-        }
-
-        ILGenerator.Emit(OpCodes.Throw);
+        StatementValueEmission.EmitThrownValue(this, expression.Type, info);
     }
 
     private void EmitReturnExpression(BoundReturnExpression returnExpression)
@@ -1636,36 +1590,7 @@ internal partial class ExpressionGenerator : Generator
     }
 
     private IILocal SpillValueToLocalIfNeeded(Type clrType, EmitInfo info, bool keepValueOnStack)
-    {
-        // If the expression already came directly from an existing local (and we didn't spill),
-        // reuse that local instead of introducing an intermediate temp.
-        if (info.Local is not null && !info.WasCaptured && !info.WasSpilledToLocal)
-        {
-            if (!keepValueOnStack)
-            {
-                // Caller wants the stack cleared; we will reload from the local as needed.
-                ILGenerator.Emit(OpCodes.Pop);
-            }
-
-            return info.Local;
-        }
-
-        var tmp = ILGenerator.DeclareLocal(clrType);
-
-        if (keepValueOnStack)
-        {
-            // Preserve a copy on the stack for immediate use, but also cache for later.
-            ILGenerator.Emit(OpCodes.Dup);
-            ILGenerator.Emit(OpCodes.Stloc, tmp);
-        }
-        else
-        {
-            // Consume the value and store it for later use.
-            ILGenerator.Emit(OpCodes.Stloc, tmp);
-        }
-
-        return tmp;
-    }
+        => StatementValueEmission.Spill(this, clrType, info, keepValueOnStack);
 
     private static MethodInfo CloseMethodOnRuntimeCarrier(Type carrierType, MethodInfo method)
     {

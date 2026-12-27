@@ -11,7 +11,6 @@ using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
-using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
@@ -36,19 +35,19 @@ internal class StatementGenerator : Generator
         switch (_statement)
         {
             case BoundReturnStatement returnStatement:
-                EmitReturnStatement(returnStatement);
+                StatementValueEmission.EmitReturn(this, returnStatement.Expression);
                 break;
 
             case BoundThrowStatement throwStatement:
-                EmitThrowStatement(throwStatement);
+                StatementValueEmission.EmitThrow(this, throwStatement.Expression);
                 break;
 
             case BoundExpressionStatement expressionStatement:
-                EmitExpressionStatement(expressionStatement);
+                StatementValueEmission.EmitExpression(this, expressionStatement.Expression);
                 break;
 
             case BoundAssignmentStatement assignmentStatement:
-                EmitAssignmentStatement(assignmentStatement);
+                StatementValueEmission.EmitAssignment(this, assignmentStatement.Expression);
                 break;
 
             case BoundLocalDeclarationStatement localDeclarationStatement:
@@ -94,324 +93,6 @@ internal class StatementGenerator : Generator
             case BoundMatchStatement:
                 throw new InvalidOperationException("BoundMatchStatement should be lowered before code generation.");
         }
-    }
-
-    private IILocal SpillValueToLocalIfNeeded(Type clrType, EmitInfo info)
-    {
-        // If the expression already came directly from an existing local (and we didn't spill),
-        // reuse that local instead of introducing an intermediate temp.
-        if (info.Local is not null && !info.WasCaptured && !info.WasSpilledToLocal)
-        {
-            // Clear the emitted value from the stack; we will reload from the local as needed.
-            ILGenerator.Emit(OpCodes.Pop);
-            return info.Local;
-        }
-
-        var tmp = ILGenerator.DeclareLocal(clrType);
-        ILGenerator.Emit(OpCodes.Stloc, tmp);
-        return tmp;
-    }
-
-    private void EmitReturnStatement(BoundReturnStatement returnStatement)
-    {
-        if (TryGetAsyncMoveNextMembers(out var asyncMembers) && returnStatement.Expression is not null)
-        {
-            EmitAsyncMoveNextReturn(returnStatement, asyncMembers);
-            return;
-        }
-
-        var cleanup = DisposalEmission.FindFirst(this);
-        var returnType = MethodBodyGenerator.GetEffectiveReturnTypeForEmission();
-        var expression = returnStatement.Expression;
-        TypeSymbol? expressionType = expression?.Type;
-        var expressionEmitInfo = EmitInfo.None;
-        IILocal? resultTemp = null;
-
-        if (returnType.IsNever())
-        {
-            if (expression is not null)
-                new ExpressionGenerator(this, expression).Emit2();
-            EmitUnexpectedNeverReturn();
-            return;
-        }
-
-        var isVoidLikeReturn = returnType.SpecialType == SpecialType.System_Void ||
-            (returnType.SpecialType == SpecialType.System_Unit && !MethodBodyGenerator.RequiresUnitReturnValue);
-        var hasExceptionExit = IsInsideExceptionHandler;
-        var forceDiscriminatedUnionReturnConversion = false;
-        TypeSymbol? forcedConversionSourceType = null;
-
-        if (expression is not null)
-        {
-            if (expression is BoundConversionExpression { Conversion.IsUnion: true } duConversion &&
-                !isVoidLikeReturn)
-            {
-                expression = duConversion.Expression;
-                expressionType = expression.Type;
-                forceDiscriminatedUnionReturnConversion = true;
-                forcedConversionSourceType = expressionType;
-            }
-
-            var preserveResult = !isVoidLikeReturn;
-            expressionEmitInfo = new ExpressionGenerator(this, expression, preserveResult).Emit2();
-
-            if (preserveResult && cleanup is not null && expressionType is not null)
-            {
-                var clrType = ResolveClrType(expressionType);
-                resultTemp = SpillValueToLocalIfNeeded(clrType, expressionEmitInfo);
-            }
-        }
-
-        DisposalEmission.EmitExit(cleanup);
-
-        if (expression is not null && !isVoidLikeReturn)
-        {
-            if (resultTemp is not null)
-                ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-
-            if (forceDiscriminatedUnionReturnConversion &&
-                forcedConversionSourceType is not null)
-            {
-                var conversion = Compilation.ClassifyConversion(forcedConversionSourceType, returnType);
-                if (conversion.Exists && !conversion.IsIdentity)
-                {
-                    EmitConversion(forcedConversionSourceType, returnType, conversion);
-                    expressionType = returnType;
-                }
-            }
-            else if (expressionType is not null &&
-                     RequiresNullableProjectionConversion(expressionType, returnType))
-            {
-                var conversion = Compilation.ClassifyConversion(expressionType, returnType);
-                if (conversion.Exists)
-                {
-                    EmitConversion(expressionType, returnType, conversion);
-                    expressionType = returnType;
-                }
-            }
-
-            if (expressionType?.IsValueType == true &&
-                returnType.SpecialType is SpecialType.System_Object)
-            {
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(expressionType));
-            }
-
-            if (hasExceptionExit)
-            {
-                var returnValueLocal = MethodBodyGenerator.EnsureReturnValueLocal();
-                ILGenerator.Emit(OpCodes.Stloc, returnValueLocal);
-            }
-        }
-        else if (expression is not null && isVoidLikeReturn)
-        {
-            // Defensive: void-like returns should not carry a value on the stack.
-            // Some expressions emitted with preserveResult=false already leave no value.
-            if (expressionEmitInfo.HasValueOnStack)
-                ILGenerator.Emit(OpCodes.Pop);
-            expressionType = null;
-        }
-
-        if (hasExceptionExit)
-        {
-            ILGenerator.Emit(OpCodes.Leave, MethodBodyGenerator.GetOrCreateReturnLabel());
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ret);
-        }
-    }
-
-    private void EmitAsyncMoveNextReturn(BoundReturnStatement returnStatement, SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers members)
-    {
-        var cleanup = DisposalEmission.FindFirst(this);
-        var expression = returnStatement.Expression!;
-        var expressionType = expression.Type;
-        IILocal? resultTemp = null;
-        var info = new ExpressionGenerator(this, expression, preserveResult: true).Emit2();
-
-        if (expressionType is not null)
-        {
-            var clrType = ResolveClrType(expressionType);
-            resultTemp = SpillValueToLocalIfNeeded(clrType, info);
-        }
-
-        DisposalEmission.EmitExit(cleanup);
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-        ILGenerator.Emit(OpCodes.Ldc_I4, -2);
-        var stateFieldInfo = (FieldInfo)MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder((SourceFieldSymbol)members.StateField);
-        ILGenerator.Emit(OpCodes.Stfld, stateFieldInfo);
-
-        var setResultMethod = members.StateMachineBuilderMembers.SetResult;
-        if (setResultMethod is not null && resultTemp is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            var builderFieldInfo = (FieldInfo)MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder((SourceFieldSymbol)members.BuilderField);
-            ILGenerator.Emit(OpCodes.Ldflda, builderFieldInfo);
-            ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-
-            if (expressionType is not null &&
-                !SymbolEqualityComparer.Default.Equals(expressionType, MethodSymbol.ReturnType))
-            {
-                var conversion = Compilation.ClassifyConversion(expressionType, MethodSymbol.ReturnType);
-                if (conversion.Exists && !conversion.IsIdentity)
-                {
-                    EmitConversion(expressionType, MethodSymbol.ReturnType, conversion);
-                }
-            }
-
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(setResultMethod));
-        }
-
-        if (IsInsideExceptionHandler)
-            ILGenerator.Emit(OpCodes.Leave, MethodBodyGenerator.GetOrCreateReturnLabel());
-        else
-            ILGenerator.Emit(OpCodes.Ret);
-    }
-
-    private bool TryGetAsyncMoveNextMembers(out SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers members)
-    {
-        members = default;
-
-        if (MethodSymbol is not MethodSymbol method)
-            return false;
-
-        if (method.ContainingType is SynthesizedAsyncStateMachineTypeSymbol stateMachine)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(method, stateMachine.MoveNextMethod))
-                return false;
-
-            members = stateMachine.GetConstructedMembers(stateMachine.AsyncMethod);
-            return true;
-        }
-
-        if (method.ContainingType is ConstructedNamedTypeSymbol constructed
-            && constructed.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol constructedStateMachine)
-        {
-            members = constructedStateMachine.GetConstructedMembers(constructedStateMachine.AsyncMethod);
-            return SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, members.MoveNext.OriginalDefinition);
-        }
-
-        return false;
-    }
-
-    private void EmitThrowStatement(BoundThrowStatement throwStatement)
-    {
-        var cleanup = DisposalEmission.FindFirst(this);
-        var expression = throwStatement.Expression;
-        if (expression is null)
-        {
-            DisposalEmission.EmitExit(cleanup);
-            ILGenerator.Emit(OpCodes.Rethrow);
-            return;
-        }
-        var expressionType = expression.Type;
-
-        IILocal? resultTemp = null;
-        var hasValueOnStack = true;
-
-        var info = new ExpressionGenerator(this, expression).Emit2();
-
-        if (cleanup is not null && expressionType is { TypeKind: not TypeKind.Error })
-        {
-            var clrType = ResolveClrType(expressionType);
-            resultTemp = SpillValueToLocalIfNeeded(clrType, info);
-            hasValueOnStack = false;
-        }
-        else if (cleanup is not null)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            hasValueOnStack = false;
-        }
-
-        DisposalEmission.EmitExit(cleanup);
-
-        if (resultTemp is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-            hasValueOnStack = true;
-        }
-        else if (!hasValueOnStack)
-        {
-            ILGenerator.Emit(OpCodes.Ldnull);
-            hasValueOnStack = true;
-        }
-
-        if (expressionType is { TypeKind: not TypeKind.Error })
-        {
-            if (expressionType.IsValueType)
-            {
-                var valueClrType = ResolveClrType(expressionType);
-                ILGenerator.Emit(OpCodes.Box, valueClrType);
-            }
-
-            var exceptionType = Compilation.GetTypeByMetadataName("System.Exception");
-            if (exceptionType is { TypeKind: not TypeKind.Error })
-            {
-                var exceptionClrType = ResolveClrType(exceptionType);
-                ILGenerator.Emit(OpCodes.Castclass, exceptionClrType);
-            }
-        }
-        else if (hasValueOnStack)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            ILGenerator.Emit(OpCodes.Ldnull);
-        }
-
-        ILGenerator.Emit(OpCodes.Throw);
-    }
-
-    private void EmitExpressionStatement(BoundExpressionStatement expressionStatement)
-    {
-        var expression = expressionStatement.Expression;
-
-        // In statement position, `return <expr>` / `throw <expr>` can be represented
-        // as expression forms. Emit them as real statements so we do not attempt to
-        // pop a non-existent value from the stack after control-flow exits.
-        if (expression is BoundReturnExpression returnExpression)
-        {
-            EmitReturnStatement(new BoundReturnStatement(returnExpression.Expression));
-            return;
-        }
-
-        if (expression is BoundThrowExpression throwExpression)
-        {
-            EmitThrowStatement(new BoundThrowStatement(throwExpression.Expression));
-            return;
-        }
-
-        if (BoundNodeFacts.IsAbruptExpression(expression))
-        {
-            new ExpressionGenerator(this, expression, EmitContext.None).Emit2();
-            return;
-        }
-
-        // We are discarding the value of the expression. Never materialize Unit.Value in this case.
-        // (ExpressionGenerator will still emit side-effects.)
-        if (expression.Type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-        {
-            new ExpressionGenerator(this, expression, EmitContext.None).Emit2();
-            return;
-        }
-
-        var expressionType = expression.Type?.UnwrapLiteralType() ?? expression.Type;
-
-        if (expressionType is NullableTypeSymbol nullable &&
-            nullable.UnderlyingType.SpecialType == SpecialType.System_Unit)
-        {
-            new ExpressionGenerator(this, expression, EmitContext.None).Emit2();
-            return;
-        }
-
-        new ExpressionGenerator(this, expression, EmitContext.Value).Emit2();
-
-        // Pop the result
-        ILGenerator.Emit(OpCodes.Pop);
-    }
-
-    private void EmitAssignmentStatement(BoundAssignmentStatement assignmentStatement)
-    {
-        new ExpressionGenerator(this, assignmentStatement.Expression, preserveResult: false).Emit();
     }
 
     private void EmitStoreForIterationVariable(LocalSymbol local, IILocal storage)
@@ -1278,7 +959,7 @@ internal class StatementGenerator : Generator
                 ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
                 ILGenerator.Emit(OpCodes.Ldloc, temp);
 
-                var ctor = GetNullableConstructor(localClr, underlyingClr);
+                var ctor = ValueConversionEmission.GetNullableConstructor(localClr, underlyingClr);
                 ILGenerator.Emit(OpCodes.Call, ctor);
                 EmitSubmissionVariableStore(localSymbol, localBuilder);
                 return;

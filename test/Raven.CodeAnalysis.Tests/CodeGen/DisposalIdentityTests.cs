@@ -1,3 +1,5 @@
+using System.Reflection;
+
 using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Syntax;
 
@@ -61,6 +63,48 @@ public sealed class DisposalIdentityTests
         var resource = loaded.Assembly.GetType("Resource")!;
         Assert.Equal(0, resource.GetMethod("Run")!.Invoke(null, null));
         Assert.Equal(321, resource.GetProperty("Log")!.GetValue(null));
+    }
+
+    [Theory]
+    [InlineData("throw failure", 21)]
+    [InlineData("throw Select(failure)", 921)]
+    [InlineData("return value ?? throw Select(failure)", 921)]
+    public void DotNet_ThrownValueSurvivesCleanup(string exit, int expectedLog)
+    {
+        var syntax = SyntaxTree.ParseText($$"""
+            import System.*
+
+            class Resource(val Id: int) : IDisposable {
+                static var Log: int = 0
+
+                func Dispose() -> () {
+                    Log = Log * 10 + Id
+                }
+
+                private static func Select(error: Exception) -> Exception {
+                    Log = Log * 10 + 9
+                    return error
+                }
+
+                static func Run(failure: Exception, value: string?) -> string {
+                    use outer = Resource(1)
+                    use inner = Resource(2)
+                    {{exit}}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("ThrownValue", [syntax], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var resource = loaded.Assembly.GetType("Resource", throwOnError: true)!;
+        var failure = new InvalidOperationException();
+        var thrown = Assert.Throws<TargetInvocationException>(() =>
+            resource.GetMethod("Run")!.Invoke(null, [failure, null]));
+        Assert.Same(failure, thrown.InnerException);
+        Assert.Equal(expectedLog, resource.GetProperty("Log")!.GetValue(null));
     }
 
     [Theory]

@@ -59,7 +59,7 @@ internal abstract class Generator(Generator? parent = null)
 
     public MemberInfo? GetMemberBuilder(SourceSymbol sourceSymbol) => MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(sourceSymbol);
 
-    protected void EmitUnexpectedNeverReturn()
+    internal void EmitUnexpectedNeverReturn()
     {
         ILGenerator.Emit(OpCodes.Ldstr, "A computation declared to never return completed normally.");
         ILGenerator.Emit(OpCodes.Newobj, RuntimeMembers.InvalidOperation);
