@@ -61,6 +61,7 @@ internal class MethodBodyGenerator
     public MethodBase MethodBase => _methodBase ??= MethodGenerator.MethodBase;
 
     private BaseGenerator baseGenerator;
+    internal Generator RootGenerator => baseGenerator;
     private Scope scope;
 
     public IILBuilder ILGenerator { get; private set; }
@@ -961,31 +962,13 @@ internal class MethodBodyGenerator
         if (Compilation.TryGetSynthesizedMethodBody(MethodSymbol, BoundTreeView.Lowered, out var synthesizedBody) &&
             synthesizedBody is not null)
         {
-            if (MethodSymbol.MethodKind == MethodKind.Constructor &&
-                MethodSymbol.ContainingType.TryGetUnion() is not null &&
-                MethodSymbol.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-                TryGetSourceDiscriminatedUnionDefinition(MethodSymbol.ContainingType) is { } constructorUnion)
-            {
-                EmitDiscriminatedUnionCarrierConstructorPrelude(constructorUnion);
-            }
-
-            if (MethodSymbol.MethodKind == MethodKind.Constructor &&
-                TryGetSourceTypeDefinition(MethodSymbol.ContainingType) is { IsRecord: true } recordType &&
-                SynthesizedMemberSignatures.HasRecordSelfSignature(MethodSymbol, MethodSymbol.ContainingType))
-            {
-                EmitRecordCopyConstructorPrelude(recordType);
-            }
-            else if (MethodSymbol.MethodKind == MethodKind.Constructor &&
-                TryGetSourceUnionCaseTypeDefinition(MethodSymbol.ContainingType) is { } unionCaseType)
-            {
-                EmitSynthesizedConstructorPrelude(unionCaseType);
-            }
+            if (MethodSymbol.MethodKind == MethodKind.Constructor)
+                ConstructorEmission.EmitSynthesizedPrelude(this);
 
             EmitLoweredBody(synthesizedBody);
             return;
         }
 
-        var sourceType = TryGetSourceTypeDefinition(MethodSymbol.ContainingType);
         var syntaxReference = MethodSymbol.DeclaringSyntaxReferences.FirstOrDefault();
         if (syntaxReference is null)
         {
@@ -1063,7 +1046,7 @@ internal class MethodBodyGenerator
         // Declaring locals can publish self into a shared closure. Initialize the
         // receiver first so field stores and the base call use the actual argument.
         if (syntax is BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax)
-            EmitConstructorAndFieldInitializers();
+            ConstructorEmission.EmitInitializers(this);
 
         if (boundBody != null)
             DeclareLocals(boundBody);
@@ -1226,8 +1209,7 @@ internal class MethodBodyGenerator
                 if (MethodSymbol is not SourceMethodSymbol { DelegatesToSameTypeConstructor: true } delegating ||
                     delegating.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
                 {
-                    EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
-                    EmitPrimaryInitializerBlocks(semanticModel);
+                    ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
                 }
 
                 if (boundBody != null)
@@ -1244,15 +1226,8 @@ internal class MethodBodyGenerator
                 break;
 
             case ParameterlessConstructorDeclarationSyntax:
-                EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
-                EmitPrimaryInitializerBlocks(semanticModel);
-
-                ILGenerator.Emit(OpCodes.Ret);
-                break;
-
             case InitializerBlockDeclarationSyntax:
-                EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
-                EmitPrimaryInitializerBlocks(semanticModel);
+                ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
 
                 ILGenerator.Emit(OpCodes.Ret);
                 break;
@@ -1349,9 +1324,8 @@ internal class MethodBodyGenerator
             case ClassDeclarationSyntax:
             case RecordDeclarationSyntax:
             case StructDeclarationSyntax:
-                EmitConstructorAndFieldInitializers();
-                EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
-                EmitPrimaryInitializerBlocks(semanticModel);
+                ConstructorEmission.EmitInitializers(this);
+                ConstructorEmission.EmitDeclaredBlocks(this, semanticModel, syntax);
 
                 ILGenerator.Emit(OpCodes.Ret);
                 break;
@@ -1359,87 +1333,6 @@ internal class MethodBodyGenerator
             default:
                 throw new InvalidOperationException($"Unsupported syntax node in MethodBodyGenerator: {syntax.GetType().Name}");
         }
-    }
-
-    private void EmitLifecycleInitBlocks(SemanticModel semanticModel, bool isStatic)
-    {
-        var ownerTypeSyntax = TryGetOwningTypeSyntax();
-
-        if (ownerTypeSyntax is null)
-            return;
-
-        foreach (var initDecl in ownerTypeSyntax.Members.OfType<ParameterlessConstructorDeclarationSyntax>())
-        {
-            var initIsStatic = initDecl.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-            if (initIsStatic != isStatic)
-                continue;
-
-            if (initDecl.Body is not null &&
-                semanticModel.GetBoundNode(initDecl.Body, BoundTreeView.Lowered) is BoundBlockStatement initBlock)
-            {
-                EmitBoundBlock(initBlock);
-            }
-            else if (initDecl.ExpressionBody is not null &&
-                     semanticModel.GetBoundNode(initDecl.ExpressionBody.Expression, BoundTreeView.Lowered) is BoundExpression initExpr)
-            {
-                if (initDecl.ExpressionBody.Expression is { } exprSyntax)
-                    EmitSequencePoint(exprSyntax);
-
-                EmitExpressionBody(initExpr, includeReturn: false);
-            }
-        }
-    }
-
-    private void EmitPrimaryInitializerBlocks(SemanticModel semanticModel)
-    {
-        if (!IsPrimaryConstructorSymbol(MethodSymbol))
-            return;
-
-        var ownerTypeSyntax = TryGetOwningTypeSyntax();
-        if (ownerTypeSyntax is null)
-            return;
-
-        foreach (var initBlockDecl in ownerTypeSyntax.Members.OfType<InitializerBlockDeclarationSyntax>())
-        {
-            if (semanticModel.GetBoundNode(initBlockDecl.Body, BoundTreeView.Lowered) is not BoundBlockStatement initBlock)
-                continue;
-
-            EmitBoundBlock(initBlock);
-        }
-    }
-
-    private TypeDeclarationSyntax? TryGetOwningTypeSyntax()
-    {
-        if (MethodSymbol.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-            return null;
-
-        if (MethodSymbol is SourceMethodSymbol sourceMethod)
-            return sourceMethod.GetDeclaringTypeSyntax();
-
-        return MethodSymbol.DeclaringSyntaxReferences
-            .Select(r => r.GetSyntax())
-            .OfType<TypeDeclarationSyntax>()
-            .FirstOrDefault()
-            ?? MethodSymbol.DeclaringSyntaxReferences
-                .Select(r => r.GetSyntax())
-                .OfType<MemberDeclarationSyntax>()
-                .Select(m => m.Parent)
-                .OfType<TypeDeclarationSyntax>()
-                .FirstOrDefault();
-    }
-
-    private static bool IsPrimaryConstructorSymbol(MethodSymbol methodSymbol)
-    {
-        if (methodSymbol is SourceMethodSymbol sourceMethod)
-            return sourceMethod.IsPrimaryConstructorSymbol;
-
-        if (methodSymbol.MethodKind != MethodKind.Constructor || methodSymbol.IsStatic)
-            return false;
-
-        return methodSymbol.DeclaringSyntaxReferences
-            .Select(static r => r.GetSyntax())
-            .OfType<TypeDeclarationSyntax>()
-            .Any(static typeDecl => typeDecl.ParameterList is not null);
     }
 
     private void EmitEntryPointBridge(MethodSymbol bridgeMethod, MethodSymbol implementationMethod)
@@ -1813,26 +1706,6 @@ internal class MethodBodyGenerator
         }
     }
 
-    private void EmitConstructorAndFieldInitializers()
-    {
-        var beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(MethodSymbol);
-        if (beforeBase)
-            EmitFieldInitializers(MethodSymbol.IsStatic);
-
-        if (!MethodSymbol.IsStatic)
-            EmitConstructorInitializer();
-
-        if (!beforeBase)
-            EmitFieldInitializers(MethodSymbol.IsStatic);
-    }
-
-    private void EmitFieldInitializers(bool isStatic)
-    {
-        var initializers = new BoundBlockStatement(FieldInitializationPlan.Create(MethodSymbol, Compilation.GetSpecialType(SpecialType.System_Unit)).ToArray());
-        var lowered = Lowerer.LowerBlock(MethodSymbol, initializers);
-        new StatementGenerator(baseGenerator, lowered).Emit();
-    }
-
     private void EmitAutoEventAccessor(SourceEventSymbol eventSymbol, SourceFieldSymbol backingField)
     {
         var fieldInfo = MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(backingField);
@@ -1866,104 +1739,7 @@ internal class MethodBodyGenerator
         ILGenerator.Emit(OpCodes.Ret);
     }
 
-    private static SourceNamedTypeSymbol? TryGetSourceTypeDefinition(NamedTypeSymbol? typeSymbol)
-    {
-        return typeSymbol switch
-        {
-            SourceNamedTypeSymbol source => source,
-            ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol source } => source,
-            _ => null,
-        };
-    }
-
-    private static SourceNamedTypeSymbol? TryGetSourceUnionCaseTypeDefinition(NamedTypeSymbol? typeSymbol)
-    {
-        return typeSymbol switch
-        {
-            SourceUnionCaseTypeSymbol sourceCase => sourceCase,
-            ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionCaseTypeSymbol sourceCase } => sourceCase,
-            _ => null,
-        };
-    }
-
-    private void EmitDiscriminatedUnionCarrierConstructorPrelude(SourceUnionSymbol unionSymbol)
-    {
-        var unionClrType = Generator.InstantiateType(
-            MethodGenerator.TypeGenerator.TypeBuilder
-                ?? ResolveClrType(MethodSymbol.ContainingType!));
-
-        if (unionSymbol.TypeKind == TypeKind.Struct)
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Initobj, unionClrType);
-            return;
-        }
-
-        var objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing System.Object constructor.");
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-        ILGenerator.Emit(OpCodes.Call, objectCtor);
-    }
-
-    private void EmitRecordCopyConstructorPrelude(SourceNamedTypeSymbol recordType)
-    {
-        if (recordType.TypeKind == TypeKind.Struct)
-        {
-            EmitSynthesizedConstructorPrelude(recordType);
-            return;
-        }
-
-        var baseType = recordType.BaseType;
-        var baseCopyCtorSymbol = baseType is not null &&
-            (baseType.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
-             SynthesizedMemberSignatures.FindRecordClone(baseType, Compilation.RuntimeRecordCloneMethodName) is not null)
-            ? SynthesizedMemberSignatures.FindAccessibleRecordCopyConstructor(baseType, MethodSymbol)
-            : null;
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-
-        if (baseCopyCtorSymbol is not null)
-        {
-            var baseCopyCtor = MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetConstructorInfo(baseCopyCtorSymbol);
-            ILGenerator.Emit(OpCodes.Ldarg_1);
-            ILGenerator.Emit(OpCodes.Call, baseCopyCtor);
-            return;
-        }
-
-        var baseCtor = GetBaseConstructor();
-        ILGenerator.Emit(OpCodes.Call, baseCtor);
-    }
-
-    private void EmitSynthesizedConstructorPrelude(SourceNamedTypeSymbol containingType)
-    {
-        if (containingType.TypeKind == TypeKind.Struct)
-        {
-            var clrType = Generator.InstantiateType(
-                MethodGenerator.TypeGenerator.TypeBuilder
-                    ?? ResolveClrType(MethodSymbol.ContainingType!));
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Initobj, clrType);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-        ILGenerator.Emit(OpCodes.Call, GetBaseConstructor());
-    }
-
-    private static SourceUnionSymbol? TryGetSourceDiscriminatedUnionDefinition(NamedTypeSymbol? typeSymbol)
-    {
-        switch (typeSymbol)
-        {
-            case SourceUnionSymbol sourceUnion:
-                return sourceUnion;
-            case ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionSymbol sourceUnion }:
-                return sourceUnion;
-            default:
-                return null;
-        }
-    }
-
-    private void EmitExpressionBody(BoundExpression expression, bool includeReturn = true)
+    internal void EmitExpressionBody(BoundExpression expression, bool includeReturn = true)
     {
         var returnType = GetEffectiveReturnTypeForEmission();
 
@@ -2118,7 +1894,7 @@ internal class MethodBodyGenerator
         EmitBlock(block, treatAsMethodBody: true, includeImplicitReturn);
     }
 
-    private void EmitBoundBlock(BoundBlockStatement block)
+    internal void EmitBoundBlock(BoundBlockStatement block)
     {
         EmitBlock(block, treatAsMethodBody: false, includeImplicitReturn: false);
     }
@@ -2402,42 +2178,6 @@ internal class MethodBodyGenerator
         return Compilation
                         .GetSemanticModel(syntaxNode.SyntaxTree)
                         .GetDeclaredSymbol(syntaxNode) as TNode;
-    }
-
-    internal void EmitConstructorInitializer()
-    {
-        if (MethodSymbol is SourceMethodSymbol sourceMethod)
-        {
-            if (sourceMethod.ConstructorInitializer is { } initializer)
-            {
-                new ExpressionGenerator(baseGenerator, initializer).Emit();
-                return;
-            }
-
-            if (sourceMethod.HasConstructorInitializerSyntax)
-                return;
-        }
-
-        // Value types initialize their own storage. Explicit self delegation above
-        // must run without a second initialization that would erase its writes.
-        if (TryGetSourceTypeDefinition(MethodSymbol.ContainingType) is { TypeKind: TypeKind.Struct } valueType)
-        {
-            EmitSynthesizedConstructorPrelude(valueType);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-        var baseCtor = GetBaseConstructor();
-        ILGenerator.Emit(OpCodes.Call, baseCtor);
-    }
-
-    private ConstructorInfo GetBaseConstructor()
-    {
-        var baseType = MethodSymbol.ContainingType!.BaseType!;
-        var ctorSymbol = baseType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0)
-            ?? throw new NotSupportedException("Base type requires a parameterless constructor");
-
-        return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetConstructorInfo(ctorSymbol);
     }
 
     public Type ResolveClrType(TypeSymbol typeSymbol)

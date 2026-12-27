@@ -29,7 +29,7 @@ internal static class StateMachineEmission {
         let method = host.MethodSymbol
         let comparer = SymbolEqualityComparer.Default
         if comparer.Equals(method, machine.Constructor) {
-            host.EmitConstructorInitializer()
+            ConstructorEmission.EmitInitializer(host)
             host.ILGenerator.Emit(OpCodes.Ret)
             return
         }

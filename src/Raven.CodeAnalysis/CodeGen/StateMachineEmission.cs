@@ -32,7 +32,7 @@ internal static class StateMachineEmission
         var comparer = SymbolEqualityComparer.Default;
         if (comparer.Equals(method, machine.Constructor))
         {
-            host.EmitConstructorInitializer();
+            ConstructorEmission.EmitInitializer(host);
             host.ILGenerator.Emit(OpCodes.Ret);
             return;
         }

@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `ConstructorEmission` uses `FieldInitializationPlan` to emit
+instance field initializers before the base call for reference types and
+after receiver initialization for value types. Explicit `self` delegation
+preserves the delegated constructor's writes. Lifecycle blocks run before
+primary initializer blocks. Synthesized record copies call an accessible
+base record copy constructor when available. Union carriers initialize
+value storage or call the object constructor according to representation.
+
 On .NET, `StateMachineEmission` selects the lowered body for each async
 or iterator member. During `MoveNext` emission it maps lowered nodes back
 to source syntax and prepares persistent captures before declaring locals.

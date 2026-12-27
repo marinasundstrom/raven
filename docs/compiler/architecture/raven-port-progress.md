@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET constructor emission (2026-12-27)
+
+ConstructorEmission handles base and self calls, synthesized record copies,
+union initialization, and lifecycle and primary initializer blocks. Iterator
+constructors use the same initializer path. Both implementations pass the
+field initialization plan directly to the bound block and resolve the owning
+declaration once for both kinds of initializer blocks.
+
+Verified Raven IL and matched 990 focused and 7,638 parity tests by name
+on C# and hybrid .NET 11 hosts. The hybrid includes the Raven field
+initialization plan, constructor and state machine emitters, and local and
+closure helpers. The rebuilt C# CLI passed the separate ASP.NET minimal API
+PDB test. Native neoCLR was not exercised.
+
 ## Port async and iterator state machine body emission (2026-12-27)
 
 StateMachineEmission selects lowered methods, initializes heap and value
