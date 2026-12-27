@@ -5,6 +5,36 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public class GenericFrameTests
 {
+    [Fact]
+    public void DotNet_LocalFunctionConstraintReferencesTheLiftedOuterSlot()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static func Outer<T>(value: T) -> T where T: System.IComparable<T> {
+                    func Inner<U>(item: T, other: U) -> T where U: System.IComparable<T> => item
+                    return Inner<T>(value, value)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericLocalConstraints", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe", true)!;
+        var inner = Assert.Single(probe.GetMethods(System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static),
+            method => method.Name.Contains("Inner", StringComparison.Ordinal));
+        var slots = inner.GetGenericArguments();
+        Assert.Equal(2, slots.Length);
+        Assert.Equal(slots[0], inner.ReturnType);
+        Assert.Equal(slots[0], inner.GetParameters()[0].ParameterType);
+        Assert.Equal(slots[1], inner.GetParameters()[1].ParameterType);
+        Assert.Equal(typeof(IComparable<>).MakeGenericType(slots[0]), Assert.Single(slots[1].GetGenericParameterConstraints()));
+        Assert.Equal(42, inner.MakeGenericMethod(typeof(int), typeof(int)).Invoke(null, [42, 0]));
+    }
+
     [Theory]
     [InlineData("static func Create<T>(seed: T) -> () -> T { func Make(arg: T) -> () -> T { var value = arg; func Read() -> T => value; return Read }; return Make(seed) }", "Create<int>(42)()")]
     [InlineData("static func Create<T>(seed: T) -> () -> T { func Make() -> () -> T { var value = seed; func Read() -> T => value; return Read }; return Make() }", "Create<int>(42)()")]

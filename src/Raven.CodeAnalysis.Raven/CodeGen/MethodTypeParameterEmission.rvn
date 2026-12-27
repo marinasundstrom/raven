@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodTypeParameterEmission {
+    internal static func LexicalParameters(host: TypeGenerator, method: MethodSymbol,
+        aliases: ImmutableArray<TypeParameterSymbol>) -> ImmutableArray<TypeParameterSymbol> {
+        let lexical = host.GetLexicalMethodTypeParameters(method)
+        if lexical.IsDefaultOrEmpty || (lexical.Length == 1 && aliases.IsDefaultOrEmpty) {
+            return lexical
+        }
+
+        return Enumerable.Except<TypeParameterSymbol>(lexical, aliases, SymbolEqualityComparer.Default).ToImmutableArray()
+    }
+
+    internal static func Define(builder: MethodBuilder, extensionParameters: ImmutableArray<TypeParameterSymbol>,
+        lexical: ImmutableArray<TypeParameterSymbol>, method: MethodSymbol,
+        out parameters: ImmutableArray<TypeParameterSymbol>) -> GenericTypeParameterBuilder[]? {
+        let declared = method.TypeParameters
+        var lifted = extensionParameters
+        if !lifted.IsDefaultOrEmpty && (HasPrefix(declared, lifted) ||
+            method.ContainingType is NamedTypeSymbol { IsGenericType: true } owner && HasPrefix(owner.TypeParameters, lifted)) {
+            lifted = ImmutableArray<TypeParameterSymbol>.Empty
+        }
+
+        // Keep the entire signature in declaration order. Constraints can refer to other slots.
+        parameters = Combine(lifted, lexical, declared)
+        if parameters.IsDefaultOrEmpty {
+            return null
+        }
+
+        let names = string[](parameters.Length)
+        for i in 0..names.Length {
+            names[i] = parameters[i].Name
+        }
+
+        return builder.DefineGenericParameters(names)
+    }
+
+    private static func HasPrefix(parameters: ImmutableArray<TypeParameterSymbol>, prefix: ImmutableArray<TypeParameterSymbol>) -> bool {
+        if parameters.Length < prefix.Length {
+            return false
+        }
+
+        for i in 0..prefix.Length {
+            if parameters[i].Name != prefix[i].Name {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func Combine(lifted: ImmutableArray<TypeParameterSymbol>, lexical: ImmutableArray<TypeParameterSymbol>,
+        declared: ImmutableArray<TypeParameterSymbol>) -> ImmutableArray<TypeParameterSymbol> {
+        if lifted.IsEmpty {
+            return if lexical.IsEmpty then declared else lexical.AddRange(declared)
+        }
+        if lexical.IsEmpty {
+            return lifted.AddRange(declared)
+        }
+
+        let all = ImmutableArray.CreateBuilder<TypeParameterSymbol>(lifted.Length + lexical.Length + declared.Length)
+        all.AddRange(lifted)
+        all.AddRange(lexical)
+        all.AddRange(declared)
+        return all.MoveToImmutable()
+    }
+}

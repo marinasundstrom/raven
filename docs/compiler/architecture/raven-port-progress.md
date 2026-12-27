@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method type parameter emission (2026-12-27)
+
+MethodTypeParameterEmission keeps extension, enclosing method and declared
+type parameters in signature order. It excludes closure aliases and avoids
+adding an extension prefix already supplied by the method or its owner.
+MethodGenerator keeps the original builder array and registers all slots
+before applying constraints. This removes the separate arrays for lifted and
+declared parameters, the LINQ prefix comparisons and repeated extension lookup.
+The binding cleanup now covers lambda lowering as well as body emission.
+
+A shared C# test checks the return type, parameter types and constraint of a
+local function whose U implements IComparable<T> for the enclosing method's T.
+It closes and invokes the emitted method. This also passed on the previous host.
+The updated .NET 11 compiler, hybrid and hybrid rebuild matched on 412 focused
+tests and 7,648 parity cases each. Both Raven builds passed IL verification
+and forwarding checks. This slice covers .NET Reflection.Emit only.
+
 ## Port .NET P/Invoke declarations (2026-12-27)
 
 PInvokeImport and the ordinary custom attribute emitter now encode .NET

@@ -20,8 +20,6 @@ internal class MethodGenerator
     private bool _interfaceDeclarationOnly;
     private Compilation _compilation;
     private LambdaClosure? _lambdaClosure;
-    private ImmutableArray<TypeParameterSymbol> _liftedExtensionParameters = ImmutableArray<TypeParameterSymbol>.Empty;
-    private GenericTypeParameterBuilder[]? _liftedExtensionBuilders;
     private ImmutableArray<TypeParameterSymbol> _methodTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
     private GenericTypeParameterBuilder[]? _methodTypeBuilders;
 
@@ -54,9 +52,8 @@ internal class MethodGenerator
         var methodAttributes = MethodSymbol.GetAttributes();
         var targetTypeBuilder = _lambdaClosure?.TypeBuilder ?? TypeGenerator.TypeBuilder
             ?? throw new InvalidOperationException("Type builder must be defined before creating method builders.");
-        LiftedLexicalParameters = TypeGenerator.GetLexicalMethodTypeParameters(MethodSymbol)
-            .Except<TypeParameterSymbol>(GetClosureAliasTypeParameters(), SymbolEqualityComparer.Default).ToImmutableArray();
         var closureAliasParameters = GetClosureAliasTypeParameters();
+        LiftedLexicalParameters = MethodTypeParameterEmission.LexicalParameters(TypeGenerator, MethodSymbol, closureAliasParameters);
         var closureAliasTypes = _lambdaClosure?.AliasRuntimeTypes;
 
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
@@ -90,11 +87,12 @@ internal class MethodGenerator
 
                 MethodBuilder methodBuilder;
                 var sharedSignatureDefined = false;
+                var extensionParameters = TypeGenerator.GetExtensionTypeParameters();
                 // Generic declarations use the registration below before resolving their signatures;
                 // their bodies can still use the shared target-neutral plan.
                 if (!neverReturnsVoid && _lambdaClosure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
                     MethodSymbol.MethodKind is (MethodKind.Ordinary or MethodKind.Function) &&
-                    LiftedLexicalParameters.IsEmpty && TypeGenerator.GetExtensionTypeParameters().IsDefaultOrEmpty &&
+                    LiftedLexicalParameters.IsEmpty && extensionParameters.IsDefaultOrEmpty &&
                     Portable.SourceCallablePlan.TryCreate(MethodSymbol, out var declaration, Portable.ReflectionEmitCapabilities.Shared))
                 {
                     var builder = new Portable.ReflectionEmitCallableDefinitionBuilder(targetTypeBuilder, attributes,
@@ -112,51 +110,13 @@ internal class MethodGenerator
                     MethodBase = methodBuilder;
                 }
 
-                var liftedTypeParameters = TypeGenerator.GetExtensionTypeParameters();
-                var methodTypeParameters = MethodSymbol.TypeParameters;
-                if (!liftedTypeParameters.IsDefaultOrEmpty &&
-                    methodTypeParameters.Length >= liftedTypeParameters.Length &&
-                    methodTypeParameters.Take(liftedTypeParameters.Length)
-                        .Select(tp => tp.Name)
-                        .SequenceEqual(liftedTypeParameters.Select(tp => tp.Name), StringComparer.Ordinal))
-                {
-                    liftedTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
-                }
-                if (!liftedTypeParameters.IsDefaultOrEmpty &&
-                    MethodSymbol.ContainingType is NamedTypeSymbol containingType &&
-                    containingType.IsGenericType &&
-                    containingType.TypeParameters.Length >= liftedTypeParameters.Length &&
-                    containingType.TypeParameters.Take(liftedTypeParameters.Length)
-                        .Select(tp => tp.Name)
-                        .SequenceEqual(liftedTypeParameters.Select(tp => tp.Name), StringComparer.Ordinal))
-                {
-                    liftedTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
-                }
-                liftedTypeParameters = liftedTypeParameters.AddRange(LiftedLexicalParameters);
-                if (!liftedTypeParameters.IsDefaultOrEmpty || !methodTypeParameters.IsDefaultOrEmpty)
-                {
-                    var allParameters = liftedTypeParameters.AddRange(methodTypeParameters);
-                    var genericBuilders = methodBuilder.DefineGenericParameters(allParameters.Select(tp => tp.Name).ToArray());
-
-                    if (!liftedTypeParameters.IsDefaultOrEmpty)
-                    {
-                        var liftedBuilders = genericBuilders.Take(liftedTypeParameters.Length).ToArray();
-                        _liftedExtensionParameters = liftedTypeParameters;
-                        _liftedExtensionBuilders = liftedBuilders;
-                        TypeGenerator.CodeGen.RegisterGenericParameters(liftedTypeParameters, liftedBuilders);
-                    }
-
-                    if (!methodTypeParameters.IsDefaultOrEmpty)
-                    {
-                        var methodBuilders = genericBuilders.Skip(liftedTypeParameters.Length).ToArray();
-                        _methodTypeParameters = methodTypeParameters;
-                        _methodTypeBuilders = methodBuilders;
-                        TypeGenerator.CodeGen.RegisterGenericParameters(methodTypeParameters, methodBuilders);
-                    }
-                }
-
+                _methodTypeBuilders = MethodTypeParameterEmission.Define(methodBuilder, extensionParameters,
+                    LiftedLexicalParameters, MethodSymbol, out _methodTypeParameters);
                 try
                 {
+                    if (_methodTypeBuilders is not null)
+                        TypeGenerator.CodeGen.RegisterGenericParameters(_methodTypeParameters, _methodTypeBuilders);
+
                     if (!sharedSignatureDefined)
                     {
                         var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
@@ -186,8 +146,6 @@ internal class MethodGenerator
                 }
                 finally
                 {
-                    if (!_liftedExtensionParameters.IsDefaultOrEmpty)
-                        TypeGenerator.CodeGen.UnregisterGenericParameters(_liftedExtensionParameters);
                     if (!_methodTypeParameters.IsDefaultOrEmpty)
                         TypeGenerator.CodeGen.UnregisterGenericParameters(_methodTypeParameters);
                 }
@@ -326,9 +284,7 @@ internal class MethodGenerator
             return;
         }
 
-        if (!_liftedExtensionParameters.IsDefaultOrEmpty && _liftedExtensionBuilders is not null)
-            TypeGenerator.CodeGen.RegisterGenericParameters(_liftedExtensionParameters, _liftedExtensionBuilders);
-        if (!_methodTypeParameters.IsDefaultOrEmpty && _methodTypeBuilders is not null)
+        if (_methodTypeBuilders is not null)
             TypeGenerator.CodeGen.RegisterGenericParameters(_methodTypeParameters, _methodTypeBuilders);
         var closureAliasParameters = GetClosureAliasTypeParameters();
         var closureAliasTypes = _lambdaClosure?.AliasRuntimeTypes;
@@ -344,8 +300,6 @@ internal class MethodGenerator
         {
             if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
-            if (!_liftedExtensionParameters.IsDefaultOrEmpty)
-                TypeGenerator.CodeGen.UnregisterGenericParameters(_liftedExtensionParameters);
             if (!_methodTypeParameters.IsDefaultOrEmpty)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(_methodTypeParameters);
         }
@@ -357,67 +311,65 @@ internal class MethodGenerator
         if (_bodyEmitted)
             return;
 
-        if (!_liftedExtensionParameters.IsDefaultOrEmpty && _liftedExtensionBuilders is not null)
-            TypeGenerator.CodeGen.RegisterGenericParameters(_liftedExtensionParameters, _liftedExtensionBuilders);
-        if (!_methodTypeParameters.IsDefaultOrEmpty && _methodTypeBuilders is not null)
+        if (_methodTypeBuilders is not null)
             TypeGenerator.CodeGen.RegisterGenericParameters(_methodTypeParameters, _methodTypeBuilders);
         var closureAliasParameters = closure?.AliasTypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty;
         var closureAliasTypes = closure?.AliasRuntimeTypes;
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
             TypeGenerator.CodeGen.RegisterGenericParameterAliases(closureAliasParameters, closureAliasTypes);
 
-        BoundBlockStatement? rewrittenBody = null;
-        TypeSymbol? closureSelfType = null;
-
-        if (lambda.Symbol is SourceLambdaSymbol sourceLambda && sourceLambda.IsIterator)
-        {
-            var block = ConvertToBlockStatement(sourceLambda, lambda.Body);
-            if (closure is not null)
-            {
-                closureSelfType = closure.Symbol;
-            }
-
-            rewrittenBody = IteratorLowerer.Rewrite(sourceLambda, block, closureSelfType);
-        }
-        else if (!Compilation.IsRuntimeAsyncEnabled &&
-                 lambda.Symbol is SourceLambdaSymbol sourceAsyncLambda &&
-                 sourceAsyncLambda.IsAsync)
-        {
-            var block = ConvertToBlockStatement(sourceAsyncLambda, lambda.Body);
-            if (closure is not null)
-            {
-                closureSelfType = closure.Symbol;
-            }
-
-            var rewritten = AsyncLowerer.Rewrite(
-                sourceAsyncLambda,
-                block,
-                sourceAsyncLambda.AsyncStateMachine,
-                closureSelfType);
-            if (rewritten.StateMachine is not null)
-            {
-                if (TypeGenerator.CodeGen.TryGetRuntimeTypeForSymbol(rewritten.StateMachine, out var runtimeType))
-                {
-                    if (runtimeType is TypeBuilder builder)
-                    {
-                        PrintDebug($"Async lambda state machine builder: {builder.FullName ?? builder.Name} (IsCreated={builder.IsCreated()})");
-                    }
-                }
-                else
-                {
-                    var stateMachineGenerator = TypeGenerator.CodeGen.GetOrCreateTypeGenerator(rewritten.StateMachine);
-                    stateMachineGenerator.DefineTypeBuilder();
-                    stateMachineGenerator.DefineMemberBuilders();
-                    stateMachineGenerator.EmitMemberILBodies();
-                    stateMachineGenerator.CreateType();
-                }
-            }
-
-            rewrittenBody = rewritten.Body;
-        }
-
         try
         {
+            BoundBlockStatement? rewrittenBody = null;
+            TypeSymbol? closureSelfType = null;
+
+            if (lambda.Symbol is SourceLambdaSymbol sourceLambda && sourceLambda.IsIterator)
+            {
+                var block = ConvertToBlockStatement(sourceLambda, lambda.Body);
+                if (closure is not null)
+                {
+                    closureSelfType = closure.Symbol;
+                }
+
+                rewrittenBody = IteratorLowerer.Rewrite(sourceLambda, block, closureSelfType);
+            }
+            else if (!Compilation.IsRuntimeAsyncEnabled &&
+                     lambda.Symbol is SourceLambdaSymbol sourceAsyncLambda &&
+                     sourceAsyncLambda.IsAsync)
+            {
+                var block = ConvertToBlockStatement(sourceAsyncLambda, lambda.Body);
+                if (closure is not null)
+                {
+                    closureSelfType = closure.Symbol;
+                }
+
+                var rewritten = AsyncLowerer.Rewrite(
+                    sourceAsyncLambda,
+                    block,
+                    sourceAsyncLambda.AsyncStateMachine,
+                    closureSelfType);
+                if (rewritten.StateMachine is not null)
+                {
+                    if (TypeGenerator.CodeGen.TryGetRuntimeTypeForSymbol(rewritten.StateMachine, out var runtimeType))
+                    {
+                        if (runtimeType is TypeBuilder builder)
+                        {
+                            PrintDebug($"Async lambda state machine builder: {builder.FullName ?? builder.Name} (IsCreated={builder.IsCreated()})");
+                        }
+                    }
+                    else
+                    {
+                        var stateMachineGenerator = TypeGenerator.CodeGen.GetOrCreateTypeGenerator(rewritten.StateMachine);
+                        stateMachineGenerator.DefineTypeBuilder();
+                        stateMachineGenerator.DefineMemberBuilders();
+                        stateMachineGenerator.EmitMemberILBodies();
+                        stateMachineGenerator.CreateType();
+                    }
+                }
+
+                rewrittenBody = rewritten.Body;
+            }
+
             new MethodBodyGenerator(this).EmitLambda(lambda, closure, rewrittenBody);
             _bodyEmitted = true;
         }
@@ -425,8 +377,6 @@ internal class MethodGenerator
         {
             if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
-            if (!_liftedExtensionParameters.IsDefaultOrEmpty)
-                TypeGenerator.CodeGen.UnregisterGenericParameters(_liftedExtensionParameters);
             if (!_methodTypeParameters.IsDefaultOrEmpty)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(_methodTypeParameters);
         }
