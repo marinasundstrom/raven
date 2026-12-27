@@ -17,7 +17,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-internal partial class MethodBodyGenerator
+internal class MethodBodyGenerator
 {
     private TypeBuilder _typeBuilder;
     private MethodBase _methodBase;
@@ -80,60 +80,7 @@ internal partial class MethodBodyGenerator
     /// <summary>The IL local that holds the shared outer-method closure instance.</summary>
     internal IILocal? OuterMethodClosureLocal => _outerMethodClosureLocal;
 
-    internal bool TryGetCapturedField(Symbol symbol, out FieldInfo fieldInfo)
-        => TryGetCapturedField(symbol, out fieldInfo, out _);
-
-    internal bool TryGetCapturedField(Symbol symbol, out FieldInfo fieldInfo, out bool fromStateMachine)
-    {
-        fromStateMachine = false;
-
-        // Check the shared outer-method closure first (reference-based capture).
-        if (_outerMethodClosure is not null && _outerMethodClosure.TryGetField(symbol, out var outerField))
-        {
-            var runtimeType = _outerMethodClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen);
-            fieldInfo = runtimeType == _outerMethodClosure.TypeBuilder
-                ? outerField
-                : TypeBuilder.GetField(runtimeType, outerField);
-            return true;
-        }
-
-        if (_lambdaClosure is null)
-        {
-            if (symbol is LocalSymbol localSymbol &&
-                MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine &&
-                asyncStateMachine.TryGetHoistedLocalField(localSymbol, out var hoistedField) &&
-                MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(hoistedField) is FieldBuilder hoistedBuilder)
-            {
-                fieldInfo = hoistedBuilder;
-                fromStateMachine = true;
-                return true;
-            }
-
-            if (symbol is LocalSymbol iteratorLocal &&
-                MethodSymbol.ContainingType is SynthesizedIteratorTypeSymbol iteratorStateMachine &&
-                iteratorStateMachine.TryGetHoistedLocalField(iteratorLocal, out var iteratorField) &&
-                MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(iteratorField) is FieldBuilder iteratorBuilder)
-            {
-                fieldInfo = iteratorBuilder;
-                fromStateMachine = true;
-                return true;
-            }
-
-            fieldInfo = default!;
-            return false;
-        }
-
-        for (var frame = _lambdaClosure; frame is not null; frame = frame.Parent)
-        {
-            if (frame.TryGetField(symbol, out var field))
-            {
-                fieldInfo = frame.ResolveField(field, MethodGenerator.TypeGenerator.CodeGen);
-                return true;
-            }
-        }
-        fieldInfo = default!;
-        return false;
-    }
+    internal CapturedField? GetCapturedField(Symbol symbol) => ClosureStorage.Find(this, symbol);
 
     internal ILLabel GetOrCreateLabel(LabelSymbol labelSymbol)
     {
@@ -960,74 +907,11 @@ internal partial class MethodBodyGenerator
         }
     }
 
-    internal bool TryEmitLoadClosure(TypeGenerator.LambdaClosure target)
-    {
-        if (ReferenceEquals(target, _outerMethodClosure) && _outerMethodClosureLocal is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-            return true;
-        }
-        for (var frame = _lambdaClosure; frame is not null; frame = frame.Parent)
-        {
-            if (!ReferenceEquals(frame, target))
-                continue;
-            EmitLoadClosure();
-            for (var current = _lambdaClosure!; current != target; current = current.Parent!)
-                ILGenerator.Emit(OpCodes.Ldfld, current.ResolveField(current.ParentField!, MethodGenerator.TypeGenerator.CodeGen));
-            return true;
-        }
-        return false;
-    }
+    internal bool TryEmitLoadClosure(TypeGenerator.LambdaClosure target) => ClosureStorage.TryLoad(this, target);
 
-    internal void EmitLoadCaptureOwner(Symbol symbol, bool fromStateMachine)
-    {
-        if (fromStateMachine)
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            return;
-        }
+    internal void EmitLoadCaptureOwner(CapturedField capture) => ClosureStorage.LoadOwner(this, capture.Owner);
 
-        if (_outerMethodClosureLocal is not null && _outerMethodClosure!.TryGetField(symbol, out _))
-            ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-        else
-        {
-            EmitLoadClosure();
-            for (var frame = _lambdaClosure; frame?.Parent is not null && !frame.TryGetField(symbol, out _); frame = frame.Parent)
-                ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(frame.ParentField!, MethodGenerator.TypeGenerator.CodeGen));
-        }
-    }
-
-    internal void EmitLoadClosure()
-    {
-        // Outer method with a shared hoisted closure: load the closure local variable.
-        if (_lambdaClosure is null && _outerMethodClosure is not null && _outerMethodClosureLocal is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-            return;
-        }
-
-        if (_lambdaClosure is null)
-            throw new InvalidOperationException("No closure parameter available for this lambda.");
-
-        var closureField = MethodSymbol.ContainingType switch
-        {
-            SynthesizedAsyncStateMachineTypeSymbol asyncMachine => asyncMachine.GetConstructedMembers(asyncMachine.AsyncMethod).ThisField,
-            SynthesizedIteratorTypeSymbol iterator => iterator.ClosureField,
-            _ => null
-        };
-        if (closureField is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(
-                OpCodes.Ldfld,
-                MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(closureField));
-            if (MethodSymbol.ContainingType is SynthesizedIteratorTypeSymbol)
-                ILGenerator.Emit(OpCodes.Castclass, _lambdaClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen));
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-    }
+    internal void EmitLoadClosure() => ClosureStorage.LoadReceiver(this);
 
     public void Emit()
     {
@@ -1879,7 +1763,7 @@ internal partial class MethodBodyGenerator
         }
 
         if (iteratorType.ClosureField is not null)
-            _lambdaClosure ??= GetStateMachineLambdaClosure(iteratorType.IteratorMethod);
+            _lambdaClosure ??= ClosureStorage.GetStateMachineLambdaClosure(MethodGenerator, iteratorType.IteratorMethod);
 
         var body = GetIteratorBody(iteratorType);
         if (body is null)
@@ -1891,7 +1775,8 @@ internal partial class MethodBodyGenerator
         if (SymbolEqualityComparer.Default.Equals(MethodSymbol, iteratorType.MoveNextMethod))
         {
             RegisterStateMachineSyntaxMappings(body, iteratorType.IteratorMethod);
-            body = PrepareIteratorMethodClosure(iteratorType, body);
+            body = MethodLocalEmission.PrepareStateMachine(this, iteratorType.IteratorMethod,
+                iteratorType.OriginalBody, body, iteratorType);
         }
         DeclareLocals(body);
         EmitMethodBlock(body);
@@ -1902,7 +1787,7 @@ internal partial class MethodBodyGenerator
         var previousClosure = _lambdaClosure;
 
         if (_lambdaClosure is null)
-            _lambdaClosure = GetStateMachineLambdaClosure(asyncStateMachine.AsyncMethod);
+            _lambdaClosure = ClosureStorage.GetStateMachineLambdaClosure(MethodGenerator, asyncStateMachine.AsyncMethod);
 
         if (SymbolEqualityComparer.Default.Equals(MethodSymbol, asyncStateMachine.Constructor))
         {
@@ -1947,7 +1832,8 @@ internal partial class MethodBodyGenerator
             if (SymbolEqualityComparer.Default.Equals(MethodSymbol, asyncStateMachine.MoveNextMethod))
             {
                 RegisterStateMachineSyntaxMappings(body, asyncStateMachine.AsyncMethod);
-                body = PrepareAsyncMethodClosure(asyncStateMachine, body);
+                body = MethodLocalEmission.PrepareStateMachine(this, asyncStateMachine.AsyncMethod,
+                    asyncStateMachine.OriginalBody, body, asyncStateMachine);
             }
             DeclareLocals(body);
             EmitMethodBlock(body);
@@ -1966,34 +1852,6 @@ internal partial class MethodBodyGenerator
 
         var semanticModel = Compilation.GetSemanticModel(syntaxTree);
         semanticModel.RegisterLoweredSyntaxMappings(body, syntaxReference.GetSyntax());
-    }
-
-    private TypeGenerator.LambdaClosure? GetStateMachineLambdaClosure(MethodSymbol method)
-    {
-        if (method is not SourceLambdaSymbol { HasCaptures: true } lambda)
-            return null;
-
-        if (MethodGenerator.LambdaClosure is { } existing)
-            return existing;
-
-        if (lambda.ContainingType is null)
-            return null;
-
-        var containingType = lambda.ContainingType;
-        var containingGenerator = MethodGenerator.TypeGenerator.CodeGen
-            .GetOrCreateTypeGenerator(containingType);
-
-        var lambdaMethodGenerator = containingGenerator.GetMethodGenerator(lambda);
-        if (lambdaMethodGenerator?.LambdaClosure is { } lambdaClosure)
-            return lambdaClosure;
-
-        if (containingGenerator.TryGetLambdaClosure(lambda, out var closure))
-            return closure;
-
-        if (containingGenerator.TypeBuilder is null)
-            return null;
-
-        return containingGenerator.EnsureLambdaClosure(lambda);
     }
 
     private BoundBlockStatement? GetAsyncStateMachineBody(SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine)

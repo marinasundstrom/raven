@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port capture lookup and closure receiver emission (2026-12-27)
+
+ClosureStorage resolves the field and owner as a single CapturedField value.
+Reads, assignments, pattern stores and iteration initialization reuse the
+owner without repeating symbol lookups. The emitter passes the machine
+directly instead of allocating a storage lookup delegate for each method.
+Async and iterator parameter mapping gives an explicit parameter priority
+over the receiver fallback.
+
+Verified the Raven IL with both collectors, MethodLocalEmission and
+StateMachineClosure. The C# and hybrid .NET 11 hosts matched 577 focused
+cases and 7,638 parity cases by name, including a new execution test for
+callbacks sharing a grandparent variable while retaining independent
+parameters. Native neoCLR was not exercised.
+
 ## Port method local allocation and shared closure setup (2026-12-27)
 
 MethodLocalEmission declares local slots, reuses nested scope storage and

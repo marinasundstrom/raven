@@ -7553,6 +7553,13 @@ captures from the enclosing closure before falling back to arguments or
 local slots. Only locals declared in source with non-generated names receive
 debug names.
 
+`ClosureStorage` resolves a captured field and its owning closure together.
+Reads, writes and address loads reuse that owner. A missing owner on a
+resolved field means the state machine itself holds the value. The shared
+method closure takes precedence over an enclosing lambda frame or a hoisted
+machine field. When initializing a machine closure, a mapped parameter
+takes precedence over the receiver fallback for the name `self`.
+
 On .NET, `HoistedLocalsCollector` follows nested lambdas but reads local
 function captures from their method symbols. Compiler-generated iteration
 temporaries stay outside the shared closure so each callback can retain its

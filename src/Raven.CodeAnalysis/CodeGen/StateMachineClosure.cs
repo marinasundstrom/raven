@@ -9,7 +9,7 @@ internal static class StateMachineClosure
 {
     internal static BoundBlockStatement Emit(MethodBodyGenerator host, TypeGenerator.LambdaClosure closure,
         Type closureType, IILocal storage, HashSet<Symbol> captures, BoundBlockStatement body,
-        Func<Symbol, FieldSymbol?> getCaptureStorage)
+        NamedTypeSymbol machine)
     {
         var il = host.ILGenerator;
         var resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver;
@@ -37,7 +37,7 @@ internal static class StateMachineClosure
         {
             if (captured is LocalSymbol local)
             {
-                if (getCaptureStorage(local) is { } field)
+                if (ClosureStorage.GetStorage(machine, local) is { } field)
                 {
                     locals ??= new(SymbolEqualityComparer.Default);
                     locals.Add(field, local);
@@ -48,7 +48,7 @@ internal static class StateMachineClosure
             if (!closure.TryGetField(captured, out var target))
                 continue;
 
-            var source = getCaptureStorage(captured);
+            var source = ClosureStorage.GetStorage(machine, captured);
             if (source is null)
                 throw new InvalidOperationException($"No state-machine storage for captured symbol '{captured}'.");
 

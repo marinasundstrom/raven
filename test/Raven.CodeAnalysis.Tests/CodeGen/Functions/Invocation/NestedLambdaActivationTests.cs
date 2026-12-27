@@ -63,6 +63,25 @@ class Runner {
     }
 
     [Fact]
+    public void NestedCallbacksMutateTheSharedGrandparentAndReadTheirOwnParameters()
+    {
+        Assert.Equal(121527, Execute("""
+            class Runner {
+                static func Run() -> int {
+                    var total = 0
+                    let make: (int) -> (int) -> () -> int = step => extra => () => {
+                        total += step + extra
+                        return total
+                    }
+                    let first = make(10)(2)
+                    let second = make(1)(2)
+                    return first() * 10000 + second() * 100 + first()
+                }
+            }
+            """));
+    }
+
+    [Fact]
     public void ReturnedClosuresKeepGenericParameterValues()
     {
         Assert.Equal(23, Execute("""

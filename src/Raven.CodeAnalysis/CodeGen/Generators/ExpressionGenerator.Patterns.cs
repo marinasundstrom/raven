@@ -2758,13 +2758,13 @@ internal partial class ExpressionGenerator
     private void EmitDesignationFromStack(BoundDesignator designation, Generator scope)
     {
         if (designation is BoundSingleVariableDesignator single &&
-            MethodBodyGenerator.TryGetCapturedField(single.Local, out var field, out var fromStateMachine))
+            MethodBodyGenerator.GetCapturedField(single.Local) is { } capture)
         {
             var valueLocal = ILGenerator.DeclareLocal(ResolveClrType(single.Local.Type));
             ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-            MethodBodyGenerator.EmitLoadCaptureOwner(single.Local, fromStateMachine);
+            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
             ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-            ILGenerator.Emit(OpCodes.Stfld, field);
+            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
             return;
         }
 
@@ -2781,11 +2781,11 @@ internal partial class ExpressionGenerator
             return;
 
         if (designator is BoundSingleVariableDesignator single &&
-            MethodBodyGenerator.TryGetCapturedField(single.Local, out var field, out var fromStateMachine))
+            MethodBodyGenerator.GetCapturedField(single.Local) is { } capture)
         {
-            MethodBodyGenerator.EmitLoadCaptureOwner(single.Local, fromStateMachine);
+            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
             ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
-            ILGenerator.Emit(OpCodes.Stfld, field);
+            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
             return;
         }
 

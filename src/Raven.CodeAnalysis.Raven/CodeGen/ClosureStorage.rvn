@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// A null owner means the field lives directly on the state machine.
+internal readonly record struct CapturedField(val Field: FieldInfo, val Owner: TypeGenerator.LambdaClosure?)
+
+internal static class ClosureStorage {
+    internal static func GetStorage(machine: NamedTypeSymbol, symbol: Symbol) -> SourceFieldSymbol? {
+        return machine match {
+            SynthesizedAsyncStateMachineTypeSymbol asyncMachine => {
+                if symbol is LocalSymbol local && asyncMachine.TryGetHoistedLocalField(local, out let hoisted) {
+                    hoisted
+                } else {
+                    GetInput(symbol, asyncMachine.ParameterFieldMap, asyncMachine.ThisField)
+                }
+            }
+            SynthesizedIteratorTypeSymbol iterator => {
+                if symbol is LocalSymbol local && iterator.TryGetHoistedLocalField(local, out let hoisted) {
+                    hoisted
+                } else {
+                    GetInput(symbol, iterator.ParameterFieldMap, iterator.ThisField)
+                }
+            }
+            _ => null
+        }
+    }
+
+    private static func GetInput(symbol: Symbol, parameters: ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>,
+        receiver: SourceFieldSymbol?) -> SourceFieldSymbol? => symbol match {
+        ParameterSymbol parameter when parameters.TryGetValue(parameter, out let storage) => storage
+        TypeSymbol or ParameterSymbol { Name: "self" } => receiver
+        _ => null
+    }
+
+    internal static func Find(host: MethodBodyGenerator, symbol: Symbol) -> CapturedField? {
+        if host.OuterMethodClosure is TypeGenerator.LambdaClosure outer && outer.TryGetField(symbol, out let target) {
+            return CapturedField(outer.ResolveField(target, host.MethodGenerator.TypeGenerator.CodeGen), outer)
+        }
+
+        if host.LambdaClosure is not null {
+            return FindEnclosing(host, symbol)
+        }
+
+        if symbol is LocalSymbol && host.MethodSymbol.ContainingType is NamedTypeSymbol machine &&
+            GetStorage(machine, symbol) is SourceFieldSymbol hoisted &&
+            host.MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(hoisted) is FieldBuilder builder {
+            return CapturedField(builder, null)
+        }
+
+        return null
+    }
+
+    internal static func FindEnclosing(host: MethodBodyGenerator, symbol: Symbol) -> CapturedField? {
+        var current = host.LambdaClosure
+        while let frame: TypeGenerator.LambdaClosure = current {
+            if frame.TryGetField(symbol, out let target) {
+                return CapturedField(frame.ResolveField(target, host.MethodGenerator.TypeGenerator.CodeGen), frame)
+            }
+            current = frame.Parent
+        }
+
+        return null
+    }
+
+    internal static func TryLoad(host: MethodBodyGenerator, target: TypeGenerator.LambdaClosure) -> bool {
+        // Check reachability before emitting any receiver loads.
+        if ReferenceEquals(target, host.OuterMethodClosure) && host.OuterMethodClosureLocal is IILocal storage {
+            host.ILGenerator.Emit(OpCodes.Ldloc, storage)
+            return true
+        }
+
+        var current = host.LambdaClosure
+        while let frame: TypeGenerator.LambdaClosure = current {
+            if ReferenceEquals(frame, target) {
+                LoadOwner(host, target)
+                return true
+            }
+            current = frame.Parent
+        }
+
+        return false
+    }
+
+    internal static func LoadOwner(host: MethodBodyGenerator, owner: TypeGenerator.LambdaClosure?) {
+        let il = host.ILGenerator
+        if owner is null {
+            il.Emit(OpCodes.Ldarg_0)
+            return
+        }
+
+        if ReferenceEquals(owner, host.OuterMethodClosure) && host.OuterMethodClosureLocal is IILocal storage {
+            il.Emit(OpCodes.Ldloc, storage)
+            return
+        }
+
+        LoadReceiver(host)
+        var frame = host.LambdaClosure!
+        while !ReferenceEquals(frame, owner) {
+            il.Emit(OpCodes.Ldfld, frame.ResolveField(frame.ParentField!, host.MethodGenerator.TypeGenerator.CodeGen))
+            frame = frame.Parent!
+        }
+    }
+
+    internal static func LoadReceiver(host: MethodBodyGenerator) {
+        let il = host.ILGenerator
+        let closure: TypeGenerator.LambdaClosure = host.LambdaClosure else {
+            let storage: IILocal = host.OuterMethodClosureLocal else {
+                throw InvalidOperationException("No closure parameter available for this lambda.")
+            }
+
+            il.Emit(OpCodes.Ldloc, storage)
+            return
+        }
+
+        let ownerType = host.MethodSymbol.ContainingType
+        let receiver: FieldSymbol? = ownerType match {
+            SynthesizedAsyncStateMachineTypeSymbol machine => machine.GetConstructedMembers(machine.AsyncMethod).ThisField
+            SynthesizedIteratorTypeSymbol iterator => iterator.ClosureField
+            _ => null
+        }
+        il.Emit(OpCodes.Ldarg_0)
+        let target: FieldSymbol = receiver else {
+            return
+        }
+
+        let codeGen = host.MethodGenerator.TypeGenerator.CodeGen
+        il.Emit(OpCodes.Ldfld, codeGen.RuntimeSymbolResolver.GetFieldInfo(target))
+        if ownerType is SynthesizedIteratorTypeSymbol {
+            il.Emit(OpCodes.Castclass, closure.GetRuntimeType(codeGen))
+        }
+    }
+
+    internal static func GetStateMachineLambdaClosure(generator: MethodGenerator, method: MethodSymbol) -> TypeGenerator.LambdaClosure? {
+        if method is not SourceLambdaSymbol { HasCaptures: true } lambda {
+            return null
+        }
+        if let existing: TypeGenerator.LambdaClosure = generator.LambdaClosure {
+            return existing
+        }
+        let containingType: NamedTypeSymbol = lambda.ContainingType else {
+            return null
+        }
+
+        let owner = generator.TypeGenerator.CodeGen.GetOrCreateTypeGenerator(containingType)
+        if let methodClosure: TypeGenerator.LambdaClosure = owner.GetMethodGenerator(lambda)?.LambdaClosure {
+            return methodClosure
+        }
+        if owner.TryGetLambdaClosure(lambda, out let closure) {
+            return closure
+        }
+
+        return if owner.TypeBuilder is null then null else owner.EnsureLambdaClosure(lambda)
+    }
+}

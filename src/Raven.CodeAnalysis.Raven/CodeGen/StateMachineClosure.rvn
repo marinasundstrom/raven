@@ -10,7 +10,7 @@ import Raven.CodeAnalysis.Symbols.*
 internal static class StateMachineClosure {
     internal static func Emit(host: MethodBodyGenerator, closure: TypeGenerator.LambdaClosure,
         closureType: Type, storage: IILocal, captures: HashSet<Symbol>, body: BoundBlockStatement,
-        getCaptureStorage: (Symbol) -> FieldSymbol?) -> BoundBlockStatement {
+        machine: NamedTypeSymbol) -> BoundBlockStatement {
         let il = host.ILGenerator
         let resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver
         let isDefinition = closureType == closure.TypeBuilder
@@ -37,7 +37,7 @@ internal static class StateMachineClosure {
         var locals: Dictionary<FieldSymbol, LocalSymbol>? = null
         for captured in captures {
             if let local: LocalSymbol = captured {
-                if let sourceField: FieldSymbol = getCaptureStorage(local) {
+                if let sourceField: FieldSymbol = ClosureStorage.GetStorage(machine, local) {
                     locals ??= Dictionary<FieldSymbol, LocalSymbol>(SymbolEqualityComparer.Default)
                     locals!.Add(sourceField, local)
                 }
@@ -48,7 +48,7 @@ internal static class StateMachineClosure {
                 continue
             }
 
-            let source: FieldSymbol = getCaptureStorage(captured) else {
+            let source: FieldSymbol = ClosureStorage.GetStorage(machine, captured) else {
                 throw InvalidOperationException("No state-machine storage for captured symbol '${captured}'.")
             }
             il.Emit(OpCodes.Ldloc, storage)

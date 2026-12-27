@@ -62,16 +62,16 @@ internal static class MethodLocalEmission
     }
 
     internal static BoundBlockStatement PrepareStateMachine(MethodBodyGenerator host, MethodSymbol method,
-        BoundBlockStatement? originalBody, BoundBlockStatement body, Func<Symbol, FieldSymbol?> getStorage)
+        BoundBlockStatement? originalBody, BoundBlockStatement body, NamedTypeSymbol machine)
     {
         if (host.LambdaClosure is not null || method is not SourceMethodSymbol || originalBody is null)
             return body;
 
-        return PrepareClosure(host, method, originalBody, body, getStorage);
+        return PrepareClosure(host, method, originalBody, body, machine);
     }
 
     private static BoundBlockStatement PrepareClosure(MethodBodyGenerator host, MethodSymbol method,
-        BoundBlockStatement originalBody, BoundBlockStatement body, Func<Symbol, FieldSymbol?>? getStorage)
+        BoundBlockStatement originalBody, BoundBlockStatement body, NamedTypeSymbol? machine)
     {
         var captures = new HoistedLocalsCollector(method);
         captures.Visit(originalBody);
@@ -81,13 +81,13 @@ internal static class MethodLocalEmission
         var generator = host.MethodGenerator.TypeGenerator;
         var codeGen = generator.CodeGen;
         // MoveNext belongs to a generated type. The source method owns the closure.
-        var owner = getStorage is null ? generator : codeGen.GetOrCreateTypeGenerator(method.ContainingType!);
+        var owner = machine is null ? generator : codeGen.GetOrCreateTypeGenerator(method.ContainingType!);
         var closure = owner.EnsureSharedMethodClosure(method, captures.CapturedSymbols.ToImmutableArray(),
             captures.LambdaSymbols, captures.LocalFunctionSymbols);
         var runtimeType = closure.GetRuntimeType(codeGen);
         var storage = host.RegisterSharedClosure(closure, runtimeType, captures.CapturedSymbols);
-        if (getStorage is not null)
-            return StateMachineClosure.Emit(host, closure, runtimeType, storage, captures.CapturedSymbols, body, getStorage);
+        if (machine is not null)
+            return StateMachineClosure.Emit(host, closure, runtimeType, storage, captures.CapturedSymbols, body, machine);
 
         var il = host.ILGenerator;
         var isDefinition = runtimeType == closure.TypeBuilder;
@@ -133,16 +133,11 @@ internal static class MethodLocalEmission
     private static bool TryLoadEnclosingCapture(MethodBodyGenerator host, Symbol symbol)
     {
         // The incoming receiver of a lambda is its closure, not the source instance.
-        for (var frame = host.LambdaClosure; frame is not null; frame = frame.Parent)
-        {
-            if (!frame.TryGetField(symbol, out var field))
-                continue;
+        if (ClosureStorage.FindEnclosing(host, symbol) is not { } capture)
+            return false;
 
-            host.TryEmitLoadClosure(frame);
-            host.ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(field, host.MethodGenerator.TypeGenerator.CodeGen));
-            return true;
-        }
-
-        return false;
+        host.EmitLoadCaptureOwner(capture);
+        host.ILGenerator.Emit(OpCodes.Ldfld, capture.Field);
+        return true;
     }
 }

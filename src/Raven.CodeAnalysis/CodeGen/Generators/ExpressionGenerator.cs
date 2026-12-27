@@ -1123,20 +1123,20 @@ internal partial class ExpressionGenerator : Generator
         if (symbol is null)
             return false;
 
-        if (!MethodBodyGenerator.TryGetCapturedField(symbol, out var fieldBuilder, out var fromStateMachine))
+        if (MethodBodyGenerator.GetCapturedField(symbol) is not { } capture)
             return false;
 
-        MethodBodyGenerator.EmitLoadCaptureOwner(symbol, fromStateMachine);
-        ILGenerator.Emit(address ? OpCodes.Ldflda : OpCodes.Ldfld, fieldBuilder);
+        MethodBodyGenerator.EmitLoadCaptureOwner(capture);
+        ILGenerator.Emit(address ? OpCodes.Ldflda : OpCodes.Ldfld, capture.Field);
         return true;
     }
 
     private bool TryEmitCapturedAssignment(Symbol symbol, BoundExpression value)
     {
-        if (!MethodBodyGenerator.TryGetCapturedField(symbol, out var fieldBuilder, out var fromStateMachine))
+        if (MethodBodyGenerator.GetCapturedField(symbol) is not { } capture)
             return false;
 
-        MethodBodyGenerator.EmitLoadCaptureOwner(symbol, fromStateMachine);
+        MethodBodyGenerator.EmitLoadCaptureOwner(capture);
         EmitExpression(value);
 
         if (symbol is LocalSymbol localSymbol &&
@@ -1147,7 +1147,7 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(value.Type));
         }
 
-        ILGenerator.Emit(OpCodes.Stfld, fieldBuilder);
+        ILGenerator.Emit(OpCodes.Stfld, capture.Field);
         return true;
     }
 
@@ -5771,7 +5771,7 @@ internal partial class ExpressionGenerator : Generator
         if (pattern is not BoundDeclarationPattern { Designator: BoundSingleVariableDesignator single })
             return false;
 
-        if (MethodBodyGenerator.TryGetCapturedField(single.Local, out _))
+        if (MethodBodyGenerator.GetCapturedField(single.Local) is not null)
             return false;
 
         var localBuilder = GetLocal(single.Local);
@@ -5800,9 +5800,9 @@ internal partial class ExpressionGenerator : Generator
         var normalizedSource = GetPatternValueType(sourceType);
         var normalizedTarget = GetPatternValueType(targetType);
 
-        if (MethodBodyGenerator.TryGetCapturedField(localSymbol, out var fieldBuilder, out var fromStateMachine))
+        if (MethodBodyGenerator.GetCapturedField(localSymbol) is { } capture)
         {
-            MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol, fromStateMachine);
+            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
             var storedType = LoadValueWithConversion(valueLocal, normalizedSource, normalizedTarget);
 
             if (storedType is not null && storedType.IsValueType &&
@@ -5812,7 +5812,7 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Box, ResolveClrType(storedType));
             }
 
-            ILGenerator.Emit(OpCodes.Stfld, fieldBuilder);
+            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
             return;
         }
 
@@ -7185,7 +7185,7 @@ internal partial class ExpressionGenerator : Generator
                 return CanReEmitInvocationReceiverAddress(dereference.Reference);
 
             case BoundLocalAccess localAccess:
-                if (MethodBodyGenerator.TryGetCapturedField(localAccess.Local, out _))
+                if (MethodBodyGenerator.GetCapturedField(localAccess.Local) is not null)
                     return true;
 
                 return GetLocal(localAccess.Local) is not null;
@@ -8754,7 +8754,7 @@ internal partial class ExpressionGenerator : Generator
                 // Captured locals live in closure fields; their local slots are not authoritative.
                 if (resultExpression is BoundLocalAccess localAccess &&
                     resultExpression.Type?.TypeKind != TypeKind.Null &&
-                    !MethodBodyGenerator.TryGetCapturedField(localAccess.Local, out _) &&
+                    MethodBodyGenerator.GetCapturedField(localAccess.Local) is null &&
                     !block.LocalsToDispose.Any(local => SymbolEqualityComparer.Default.Equals(local, localAccess.Local)) &&
                     scope.GetLocal(localAccess.Local) is { } existingLocal)
                 {

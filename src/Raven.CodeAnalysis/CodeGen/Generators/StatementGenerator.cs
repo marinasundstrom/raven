@@ -508,14 +508,14 @@ internal class StatementGenerator : Generator
     private void EmitStoreForIterationVariable(LocalSymbol local, IILocal storage)
     {
         ILGenerator.Emit(OpCodes.Stloc, storage);
-        if (!MethodBodyGenerator.TryGetCapturedField(local, out var field, out var fromStateMachine))
+        if (MethodBodyGenerator.GetCapturedField(local) is not { } capture)
             return;
 
         // Body reads and callbacks use the capture field. Enumeration must
         // initialize that same storage before the first read in each iteration.
-        MethodBodyGenerator.EmitLoadCaptureOwner(local, fromStateMachine);
+        MethodBodyGenerator.EmitLoadCaptureOwner(capture);
         ILGenerator.Emit(OpCodes.Ldloc, storage);
-        ILGenerator.Emit(OpCodes.Stfld, field);
+        ILGenerator.Emit(OpCodes.Stfld, capture.Field);
     }
 
     private void EmitForStatement(BoundForStatement forStatement)
@@ -1406,12 +1406,12 @@ internal class StatementGenerator : Generator
             // We load the closure *before* emitting the initializer so the IL stack is:
             //   [closure_ref] [value] → stfld  (no temp needed).
             if (localBuilder is null &&
-                MethodBodyGenerator.TryGetCapturedField(localSymbol, out var hoistedField, out var fromSm))
+                MethodBodyGenerator.GetCapturedField(localSymbol) is { } capture)
             {
                 var initType = declarator.Initializer.Type;
                 if (initType?.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit))
                 {
-                    MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol, fromSm);
+                    MethodBodyGenerator.EmitLoadCaptureOwner(capture);
 
                     new ExpressionGenerator(this, declarator.Initializer, preserveResult: true).Emit2();
 
@@ -1426,7 +1426,7 @@ internal class StatementGenerator : Generator
                             EmitConversion(exprType, localSymbol.Type, conv);
                     }
 
-                    ILGenerator.Emit(OpCodes.Stfld, hoistedField);
+                    ILGenerator.Emit(OpCodes.Stfld, capture.Field);
                 }
                 return;
             }

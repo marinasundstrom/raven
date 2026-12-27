@@ -61,7 +61,7 @@ internal static class MethodLocalEmission {
     }
 
     internal static func PrepareStateMachine(host: MethodBodyGenerator, method: MethodSymbol,
-        originalBody: BoundBlockStatement?, body: BoundBlockStatement, getStorage: (Symbol) -> FieldSymbol?) -> BoundBlockStatement {
+        originalBody: BoundBlockStatement?, body: BoundBlockStatement, machine: NamedTypeSymbol) -> BoundBlockStatement {
         if host.LambdaClosure is not null || method is not SourceMethodSymbol {
             return body
         }
@@ -69,11 +69,11 @@ internal static class MethodLocalEmission {
             return body
         }
 
-        return PrepareClosure(host, method, source, body, getStorage)
+        return PrepareClosure(host, method, source, body, machine)
     }
 
     private static func PrepareClosure(host: MethodBodyGenerator, method: MethodSymbol,
-        originalBody: BoundBlockStatement, body: BoundBlockStatement, getStorage: ((Symbol) -> FieldSymbol?)?) -> BoundBlockStatement {
+        originalBody: BoundBlockStatement, body: BoundBlockStatement, machine: NamedTypeSymbol?) -> BoundBlockStatement {
         let captures = HoistedLocalsCollector(method)
         captures.Visit(originalBody)
         if captures.CapturedSymbols.Count == 0 {
@@ -83,13 +83,13 @@ internal static class MethodLocalEmission {
         let generator = host.MethodGenerator.TypeGenerator
         let codeGen = generator.CodeGen
         // MoveNext belongs to a generated type. The source method owns the closure.
-        let owner = if getStorage is null then generator else codeGen.GetOrCreateTypeGenerator(method.ContainingType!)
+        let owner = if machine is null then generator else codeGen.GetOrCreateTypeGenerator(method.ContainingType!)
         let closure = owner.EnsureSharedMethodClosure(method, captures.CapturedSymbols.ToImmutableArray(),
             captures.LambdaSymbols, captures.LocalFunctionSymbols)
         let runtimeType = closure.GetRuntimeType(codeGen)
         let storage = host.RegisterSharedClosure(closure, runtimeType, captures.CapturedSymbols)
-        if let lookup: (Symbol) -> FieldSymbol? = getStorage {
-            return StateMachineClosure.Emit(host, closure, runtimeType, storage, captures.CapturedSymbols, body, lookup)
+        if let stateMachine: NamedTypeSymbol = machine {
+            return StateMachineClosure.Emit(host, closure, runtimeType, storage, captures.CapturedSymbols, body, stateMachine)
         }
 
         let il = host.ILGenerator
@@ -132,16 +132,12 @@ internal static class MethodLocalEmission {
 
     private static func TryLoadEnclosingCapture(host: MethodBodyGenerator, symbol: Symbol) -> bool {
         // The incoming receiver of a lambda is its closure, not the source instance.
-        var current = host.LambdaClosure
-        while let frame: TypeGenerator.LambdaClosure = current {
-            if frame.TryGetField(symbol, out let source) {
-                host.TryEmitLoadClosure(frame)
-                host.ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(source, host.MethodGenerator.TypeGenerator.CodeGen))
-                return true
-            }
-            current = frame.Parent
+        let capture: CapturedField = ClosureStorage.FindEnclosing(host, symbol) else {
+            return false
         }
 
-        return false
+        ClosureStorage.LoadOwner(host, capture.Owner)
+        host.ILGenerator.Emit(OpCodes.Ldfld, capture.Field)
+        return true
     }
 }
