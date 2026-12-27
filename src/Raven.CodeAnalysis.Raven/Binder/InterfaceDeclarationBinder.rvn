@@ -1,6 +1,27 @@
 namespace Raven.CodeAnalysis
 
+import System.Linq.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal class InterfaceDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: InterfaceDeclarationSyntax)
-    : TypeDeclarationBinder(parent, containingType, syntax) { }
+internal class InterfaceDeclarationBinder : TypeDeclarationBinder {
+    init(parent: Binder, containingType: NamedTypeSymbol, syntax: InterfaceDeclarationSyntax)
+        : base(parent, containingType, syntax) {
+        if let parameters: TypeParameterListSyntax = syntax.TypeParameterList {
+            if parameters.Parameters.Any(func(parameter) => parameter.Identifier.ValueText == "Self") {
+                return
+            }
+        }
+
+        var seenReceiver = false
+        for clause in syntax.ConstraintClauses {
+            if clause.TypeParameter.Identifier.ValueText != "Self" {
+                continue
+            }
+            if !Compilation.HasNativeSelfContract || seenReceiver ||
+                clause.Constraints.Count != 1 || clause.Constraints[0] is not StructConstraintSyntax {
+                DiagnosticBagExtensions.ReportInvalidSelfReceiverConstraint(Diagnostics, clause.GetLocation())
+            }
+            seenReceiver = true
+        }
+    }
+}

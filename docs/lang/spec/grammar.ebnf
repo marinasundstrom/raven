@@ -57,6 +57,8 @@ Declaration              ::= NamespaceDeclaration
                            | DelegateDeclaration ;
 
 (* neoCLR native Self contracts use the contextual type name `Self`.
+   An interface may use one existing constraint clause `where Self: struct`
+   for its receiver (neoCLR only). A declared parameter named Self takes precedence.
    Lowercase `self` remains the shared instance receiver. *)
 NamespaceDeclaration     ::= ('namespace' | 'module') QualifiedName ('{' {ImportDirective} {AliasDirective} {TopLevelItem} '}' | {ImportDirective} {AliasDirective} {TopLevelItem}) ;
 

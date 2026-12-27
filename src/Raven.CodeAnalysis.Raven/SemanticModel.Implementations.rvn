@@ -109,6 +109,15 @@ public open partial class SemanticModel {
         declaration: BaseTypeDeclarationSyntax,
         diagnostics: DiagnosticBag
     ) {
+        if Compilation.HasNativeSelfContract && typeSymbol.TypeKind == TypeKind.Class {
+            for contract in typeSymbol.Interfaces {
+                if RuntimeSelfTypes.RequiresStructReceiver(contract) {
+                    diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(typeSymbol.Name, "struct", "Self",
+                        contract.ToDisplayString(), declaration.GetLocation())
+                }
+            }
+        }
+
         if typeSymbol.IsAbstract {
             return
         }

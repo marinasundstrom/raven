@@ -1,11 +1,36 @@
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal interface IImportedSelfConstraint
+{
+    bool RequiresStructReceiver { get; }
+}
+
 internal static class RuntimeSelfTypes
 {
+    internal const string StructReceiverMarker = "RequiresStructReceiverAttribute";
+
+    internal static bool DeclaresStructReceiver(NamedTypeSymbol contract)
+    {
+        if (contract.OriginalDefinition is not NamedTypeSymbol { TypeKind: TypeKind.Interface } definition)
+            return false;
+        if (definition is IImportedSelfConstraint imported)
+            return imported.RequiresStructReceiver;
+        if (definition.TypeParameters.Any(parameter => parameter.Name == "Self"))
+            return false;
+        return definition.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax() is InterfaceDeclarationSyntax declaration &&
+            declaration.ConstraintClauses.Any(clause => clause.TypeParameter.Identifier.ValueText == "Self"
+                && clause.Constraints.Count == 1 && clause.Constraints[0] is StructConstraintSyntax));
+    }
+
+    internal static bool RequiresStructReceiver(NamedTypeSymbol contract)
+        => DeclaresStructReceiver(contract) || contract.AllInterfaces.Any(DeclaresStructReceiver);
+
     internal static NamedTypeSymbol ConformanceOwner(NamedTypeSymbol type, NamedTypeSymbol contract)
     {
         for (var current = type; current is not null; current = current.BaseType)

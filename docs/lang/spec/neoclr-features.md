@@ -40,6 +40,32 @@ The same rule applies to explicit interface implementations. For example, when
 `Derived`. A `Self` parameter, property or indexer key also refers to the type
 declaring conformance.
 
+### Requiring a struct receiver
+
+An interface can require every implementing type to be a struct.
+
+```raven
+module Example
+
+public interface ValueContract<E> where Self: struct {}
+
+public interface ReadingContract : ValueContract<int> {}
+
+public struct Reading : ReadingContract {}
+```
+
+A class cannot implement either interface. A generic caller with
+`where T: ReadingContract` can pass `T` to a function requiring
+`where T: struct`. The requirement survives native metadata import
+without adding a generic parameter to the interface.
+
+The receiver accepts a single `where Self: struct` clause. Other receiver
+constraints and repeated receiver clauses produce RAV0399. On .NET the
+receiver clause is unavailable. An explicit type parameter named `Self`
+remains an ordinary type parameter on either target.
+
+### Native Self implementation status
+
 **Experimental implementation limits:** semantic analysis enforces these rules,
 but the native metadata writer currently rejects inherited-only Self conformance
 when validating the derived class. Explicit derived reimplementation has native

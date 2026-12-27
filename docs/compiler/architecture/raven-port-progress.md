@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile neoCLR struct receiver constraints (2026-12-27)
+
+Integrated the receiver and closed primitive bound changes from the published
+port and main. Source type parameters query the native Self capability through
+the declaration services and recompute the effective constraint kind from
+the declared flags on each resolution. The port uses its current symbol names.
+
+The .NET 11 reference and hybrid matched 105 target and symbol cases and
+7,647 compiler parity cases. The hybrid replaced RuntimeSelfTypes, the
+imported constraint interface, InterfaceDeclarationBinder,
+SourceTypeParameterSymbol and CallableSignature. The semantic model still
+used the C# conformance reporting path. The corresponding Raven partial
+and the generated diagnostics received syntax checks.
+
+Both drivers built the three-assembly neoCLR self-struct fixture. The
+interpreter and JIT produced 42, 73 and 91. Both drivers rejected direct
+and inherited class conformance and a mismatched closed interface argument.
+This run did not exercise rejection of an older producer at load time.
+
 ## Port .NET for-loop emission (2026-12-27)
 
 `ForLoopEmission` handles indexed arrays and spans, ranges and synchronous

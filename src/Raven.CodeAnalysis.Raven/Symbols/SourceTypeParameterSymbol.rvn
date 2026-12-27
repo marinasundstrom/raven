@@ -6,6 +6,8 @@ import System.Linq.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
+    private readonly field _declaredConstraintKind: TypeParameterConstraintKind
+
     private field _constraintTypes: ImmutableArray<TypeSymbol>
 
     init(name: string, containingSymbol: Symbol, containingType: NamedTypeSymbol?,
@@ -14,6 +16,7 @@ internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
         constraintTypeReferences: ImmutableArray<SyntaxReference>, variance: VarianceKind)
         : base(SymbolKind.TypeParameter, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences) {
         Ordinal = ordinal
+        _declaredConstraintKind = constraintKind
         ConstraintKind = constraintKind
         ConstraintTypeReferences = constraintTypeReferences
         Variance = variance
@@ -39,7 +42,7 @@ internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
         null
     }
 
-    val ConstraintKind: TypeParameterConstraintKind { get; }
+    val ConstraintKind: TypeParameterConstraintKind { get; private set; }
 
     internal val ConstraintTypeReferences: ImmutableArray<SyntaxReference> { get; }
 
@@ -91,6 +94,11 @@ internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
             ImmutableArray<TypeSymbol>.Empty
         } else {
             constraintTypes
+        }
+        ConstraintKind = _declaredConstraintKind
+        if GetDeclaringServices() is RuntimeSelfTypeServices { HasNativeSelfContract: true } &&
+            _constraintTypes.OfType<NamedTypeSymbol>().Any(RuntimeSelfTypes.RequiresStructReceiver) {
+            ConstraintKind |= TypeParameterConstraintKind.ValueType
         }
     }
 

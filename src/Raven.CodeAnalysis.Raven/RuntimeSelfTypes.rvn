@@ -2,8 +2,37 @@ namespace Raven.CodeAnalysis
 
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IImportedSelfConstraint {
+    val RequiresStructReceiver: bool { get; }
+}
 
 internal static class RuntimeSelfTypes {
+    internal const StructReceiverMarker: string = "RequiresStructReceiverAttribute"
+
+    internal static func DeclaresStructReceiver(contract: NamedTypeSymbol) -> bool {
+        let definition: NamedTypeSymbol = contract.OriginalDefinition else {
+            return false
+        }
+        if definition.TypeKind != TypeKind.Interface {
+            return false
+        }
+        if let imported: IImportedSelfConstraint = definition {
+            return imported.RequiresStructReceiver
+        }
+        if definition.TypeParameters.Any(func(parameter) => parameter.Name == "Self") {
+            return false
+        }
+        return definition.DeclaringSyntaxReferences.Any(func(reference) =>
+            reference.GetSyntax() is InterfaceDeclarationSyntax declaration &&
+            declaration.ConstraintClauses.Any(func(clause) => clause.TypeParameter.Identifier.ValueText == "Self" &&
+                clause.Constraints.Count == 1 && clause.Constraints[0] is StructConstraintSyntax))
+    }
+
+    internal static func RequiresStructReceiver(contract: NamedTypeSymbol) -> bool =>
+        DeclaresStructReceiver(contract) || contract.AllInterfaces.Any(DeclaresStructReceiver)
+
     internal static func ConformanceOwner(type: NamedTypeSymbol, contract: NamedTypeSymbol) -> NamedTypeSymbol {
         var current: NamedTypeSymbol? = type
         while let owner: NamedTypeSymbol = current {

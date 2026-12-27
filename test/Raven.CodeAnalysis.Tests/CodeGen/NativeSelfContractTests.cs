@@ -58,6 +58,56 @@ public class NativeSelfContractTests
             MetadataReference.CreateFromImage(image.ToArray())];
     }
 
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("ValueContract")]
+    [InlineData("Inherited")]
+    public void NeoClr_StructReceiverRequiresValueImplementationsAndConstrainsCallers(string bound)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            interface ValueContract where Self: struct {}
+            interface Inherited : ValueContract {}
+            struct Value : {{bound}} {}
+            class Reference : {{bound}} {}
+            class Caller {
+                static func Copy<T>(item: T) -> T where T: {{bound}} => item
+            }
+            """);
+        var compilation = Compilation.Create("ReceiverBounds", [tree], References(), SelfOptions());
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0320", error.Id);
+        Assert.Contains("Reference", error.GetMessage());
+        var caller = compilation.GetTypeByMetadataName("Caller")!;
+        var parameter = Assert.Single(Assert.Single(caller.GetMembers("Copy").OfType<MethodSymbol>()).TypeParameters);
+        Assert.True(parameter.IsValueType);
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("where Self: class")]
+    [InlineData("where Self: struct where Self: struct")]
+    public void NeoClr_InvalidReceiverClauseIsDiagnosed(string clauses)
+    {
+        var tree = SyntaxTree.ParseText($"interface Contract {clauses} {{}}");
+        var compilation = Compilation.Create("InvalidReceiver", [tree], References(), SelfOptions());
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0399");
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StructReceiverRequiresNativeSelfButExplicitTypeParameterIsOrdinary()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Native where Self: struct {}
+            interface Ordinary<Self> where Self: struct {}
+            """);
+        var compilation = Compilation.Create("ReceiverScope", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0399", diagnostic.Id);
+        Assert.Equal(0, diagnostic.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
     const string InheritanceSource = """
         public interface Cloneable { func Clone() -> Self }
         public open class Base : Cloneable {

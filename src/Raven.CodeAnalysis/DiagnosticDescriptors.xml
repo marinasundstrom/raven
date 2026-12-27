@@ -1373,6 +1373,10 @@
     Title="Unsupported function-kind constraint"
     Message="The 'func' constraint requires the neoCLR target and cannot be combined with other constraints"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0399" Identifier="InvalidSelfReceiverConstraint"
+    Title="Unsupported interface receiver constraint"
+    Message="The neoCLR target supports one receiver requirement: 'where Self: struct'"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0368" Identifier="TruthOperatorInvalidSignature"
     Title="Invalid truth operator signature" Message="Operator '{operatorToken}' must return bool and take one by-value operand of the containing type."
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
