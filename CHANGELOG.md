@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission marking ordinary class methods virtual when their
+  signatures matched private or sealed interface helpers.
+
 - Fixed .NET generic extension markers missing their type parameters.
   Reflection can now close the marker and read its receiver signature.
 

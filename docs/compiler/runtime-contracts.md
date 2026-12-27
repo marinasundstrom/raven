@@ -3466,6 +3466,17 @@ success, unconfigured rejection, symbol/hash equality and actual interface dispa
 on .NET 11. Existing unit storage, no-result and target-shadowing tests remain the
 compatibility checks. No .NET Framework or NanoFramework execution is claimed.
 
+### Interface implementation slots (.NET only)
+
+For each type, emission projects its interfaces through the configured
+`Self` contract and selects implementations once. Explicit implementations
+take precedence. Implicit matches require public members on both sides
+and exclude final interface members. Property and event accessors participate
+as methods. The same selection controls implicit virtual slots and method
+overrides. An ordinary class method matching a private or sealed interface
+helper keeps its declared flags. Inherited source slots, imported forwarders
+and the union value getter still use their respective emission paths.
+
 ### Imported array interface identity (2026-09-23)
 
 Array symbol identity is structural: element type, rank and fixed length. The

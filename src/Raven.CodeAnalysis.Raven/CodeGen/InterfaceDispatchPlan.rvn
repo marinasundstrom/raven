@@ -1,0 +1,197 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct InterfaceDispatchSlot(val Contract: MethodSymbol, val Implementation: MethodSymbol?)
+
+internal class InterfaceDispatchPlan(slots: ImmutableArray<InterfaceDispatchSlot>, implementations: HashSet<MethodSymbol>) {
+    internal val Slots: ImmutableArray<InterfaceDispatchSlot> => slots
+
+    internal func Implements(method: MethodSymbol) -> bool => implementations.Contains(method)
+
+    internal static func Collect(type: NamedTypeSymbol, runtime: RuntimeSelfTypeServices?) -> ImmutableArray<NamedTypeSymbol> {
+        let direct = type.Interfaces
+        let all = type.AllInterfaces
+        if direct.IsDefaultOrEmpty && all.IsDefaultOrEmpty {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        let ordered = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for contract in direct {
+            Visit(contract, seen, ordered)
+        }
+        if !all.IsDefaultOrEmpty {
+            for contract in all {
+                Visit(contract, seen, ordered)
+            }
+        }
+
+        let services: RuntimeSelfTypeServices = runtime else {
+            return ordered.ToImmutable()
+        }
+
+        // Distinct contracts can project to the same interface after Self substitution.
+        seen.Clear()
+        var count = 0
+        for i in 0..ordered.Count {
+            let projected = (NamedTypeSymbol)RuntimeSelfTypes.Substitute(services, ordered[i], type)
+            if seen.Add(projected) {
+                ordered[count] = projected
+                count += 1
+            }
+        }
+        ordered.Count = count
+        return ordered.ToImmutable()
+    }
+
+    private static func Visit(contract: NamedTypeSymbol, seen: HashSet<NamedTypeSymbol>, ordered: ImmutableArray<NamedTypeSymbol>.Builder) {
+        if !seen.Add(contract) {
+            return
+        }
+
+        ordered.Add(contract)
+        for parent in contract.Interfaces {
+            Visit(parent, seen, ordered)
+        }
+    }
+
+    internal static func Create(type: NamedTypeSymbol, interfaces: ImmutableArray<NamedTypeSymbol>) -> InterfaceDispatchPlan {
+        let explicitMethods = List<MethodSymbol>()
+        let byName = Dictionary<string, List<MethodSymbol>>(StringComparer.Ordinal)
+        let methods = List<MethodSymbol>()
+        let seen = HashSet<MethodSymbol>(ReferenceEqualityComparer.Instance)
+        CollectMethods(type, methods, seen)
+        for method in methods {
+            if !method.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
+                explicitMethods.Add(method)
+            } else if method.DeclaredAccessibility == Accessibility.Public {
+                if byName.TryGetValue(method.Name, out let overloads) {
+                    overloads.Add(method)
+                } else {
+                    let candidates = List<MethodSymbol>()
+                    candidates.Add(method)
+                    byName.Add(method.Name, candidates)
+                }
+            }
+        }
+
+        let result = ImmutableArray.CreateBuilder<InterfaceDispatchSlot>()
+        let selected = HashSet<MethodSymbol>(ReferenceEqualityComparer.Instance)
+        let contracts = HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+        for contract in interfaces {
+            methods.Clear()
+            contracts.Clear()
+            CollectMethods(contract, methods, contracts)
+            for member in methods {
+                let implementation = Find(member, explicitMethods, byName)
+                result.Add(InterfaceDispatchSlot(member, implementation))
+                if let target: MethodSymbol = implementation {
+                    selected.Add(target)
+                }
+            }
+        }
+
+        return InterfaceDispatchPlan(result.ToImmutable(), selected)
+    }
+
+    private static func CollectMethods(type: NamedTypeSymbol, methods: List<MethodSymbol>, seen: HashSet<MethodSymbol>) {
+        for member in type.GetMembers() {
+            match member {
+                MethodSymbol method => {
+                    Add(method, methods, seen)
+                }
+                PropertySymbol property => {
+                    Add(property.GetMethod, methods, seen)
+                    Add(property.SetMethod, methods, seen)
+                }
+                EventSymbol ev => {
+                    Add(ev.AddMethod, methods, seen)
+                    Add(ev.RemoveMethod, methods, seen)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    private static func Add(method: MethodSymbol?, methods: List<MethodSymbol>, seen: HashSet<MethodSymbol>) {
+        if let candidate: MethodSymbol = method {
+            if seen.Add(candidate) {
+                methods.Add(candidate)
+            }
+        }
+    }
+
+    private static func Find(contract: MethodSymbol, explicitMethods: List<MethodSymbol>,
+        byName: Dictionary<string, List<MethodSymbol>>) -> MethodSymbol? {
+        for candidate in explicitMethods {
+            for implemented in candidate.ExplicitInterfaceImplementations {
+                if SymbolEqualityComparer.Default.Equals(implemented, contract) ||
+                    (SymbolEqualityComparer.Default.Equals(implemented.OriginalDefinition ?? implemented, contract.OriginalDefinition ?? contract) &&
+                     SymbolEqualityComparer.Default.Equals(implemented.ContainingType, contract.ContainingType)) {
+                    return candidate
+                }
+            }
+        }
+
+        if !contract.IsFinal && contract.DeclaredAccessibility == Accessibility.Public &&
+            byName.TryGetValue(contract.Name, out let candidates) {
+            for candidate in candidates {
+                if Matches(candidate, contract) {
+                    return candidate
+                }
+            }
+        }
+
+        return null
+    }
+
+    internal static func Matches(candidate: MethodSymbol, contract: MethodSymbol) -> bool {
+        if candidate.Name != contract.Name || candidate.Arity != contract.Arity || candidate.IsStatic != contract.IsStatic ||
+            candidate.Parameters.Length != contract.Parameters.Length {
+            return false
+        }
+
+        // Compare method parameters by ordinal across different owners.
+        let signature = if contract.Arity > 0 {
+            let arguments = TypeSymbol[](candidate.Arity)
+            for i in 0..arguments.Length {
+                arguments[i] = candidate.TypeParameters[i]
+            }
+            contract.Construct(arguments)
+        } else {
+            contract
+        }
+
+        let left = Strip(candidate.ReturnType)
+        let right = Strip(signature.ReturnType)
+        if !SymbolEqualityComparer.Default.Equals(left, right) &&
+            !(left.SpecialType == SpecialType.System_Unit && right.SpecialType == SpecialType.System_Void) &&
+            !(left.SpecialType == SpecialType.System_Void && right.SpecialType == SpecialType.System_Unit) {
+            return false
+        }
+
+        let parameters = candidate.Parameters
+        let required = signature.Parameters
+        for i in 0..parameters.Length {
+            if parameters[i].RefKind != required[i].RefKind ||
+                !SymbolEqualityComparer.Default.Equals(Strip(parameters[i].Type), Strip(required[i].Type)) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func Strip(type: TypeSymbol) -> TypeSymbol {
+        var current = type
+        while current is NullableTypeSymbol { AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType } nullable {
+            current = nullable.UnderlyingType
+        }
+        return current
+    }
+}

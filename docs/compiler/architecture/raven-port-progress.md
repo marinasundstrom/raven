@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET interface dispatch selection (2026-12-27)
+
+`InterfaceDispatchPlan` collects interfaces in declaration order, projects
+`Self` for implementations and indexes methods and accessors once per
+implementing type. `TypeGenerator` reuses the selected slots for inherited
+member preparation, method flags and explicit override emission. The plan
+belongs to one emission. Generic methods still compare parameters by ordinal,
+and nullable reference annotations remain distinct from nullable value storage.
+
+Two strengthened runtime tests failed on the original seed. A private or
+sealed default interface helper gave a matching ordinary class method a
+virtual slot. The tests now check both call results and the class method flags.
+Both emitters use the selected implementation to determine implicit slots.
+
+The .NET 11 seed and both hybrid runs passed the same 240 focused and 148
+adjacent cases (367 distinct), plus 7,648 parity cases each. Both Raven
+assemblies passed IL verification and dispatch forwarding checks. Coverage
+includes neoCLR interface pattern analysis. Native neoCLR was not run.
+
 ## Port .NET extension containers, groups and markers (2026-12-27)
 
 `ExtensionGroupEmission` creates the container and nested discovery types,

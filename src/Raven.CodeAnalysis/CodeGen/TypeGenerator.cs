@@ -217,7 +217,7 @@ internal class TypeGenerator
 
                 if (!nt.Interfaces.IsDefaultOrEmpty)
                 {
-                    foreach (var iface in GetAllInterfaces(nt))
+                    foreach (var iface in InterfaceDispatchPlan.Collect(nt, null))
                         TypeBuilder.AddInterfaceImplementation(ResolveClrType(iface));
                 }
 
@@ -369,7 +369,7 @@ internal class TypeGenerator
 
         if (TypeSymbol is NamedTypeSymbol nt2 && !nt2.Interfaces.IsDefaultOrEmpty)
         {
-            foreach (var iface in GetAllInterfaces(nt2).Select(iface => RuntimeSelfTypes.Substitute(Compilation, iface, nt2)).Distinct<TypeSymbol>(SymbolEqualityComparer.Default))
+            foreach (var iface in GetProjectedInterfaces(nt2))
                 TypeBuilder.AddInterfaceImplementation(ResolveClrType(iface));
         }
 
@@ -1440,26 +1440,38 @@ internal class TypeGenerator
         }
     }
 
+    private ImmutableArray<NamedTypeSymbol> _projectedInterfaces;
+    private InterfaceDispatchPlan? _dispatch;
+
+    private ImmutableArray<NamedTypeSymbol> GetProjectedInterfaces(NamedTypeSymbol named)
+    {
+        if (_projectedInterfaces.IsDefault)
+            _projectedInterfaces = InterfaceDispatchPlan.Collect(named, Compilation);
+        return _projectedInterfaces;
+    }
+
+    private InterfaceDispatchPlan? GetDispatch(NamedTypeSymbol named)
+    {
+        var interfaces = GetProjectedInterfaces(named);
+        return interfaces.IsEmpty ? null : _dispatch ??= InterfaceDispatchPlan.Create(named, interfaces);
+    }
+
     internal void PrepareInheritedInterfaceSlots()
     {
         if (TypeSymbol is not NamedTypeSymbol { TypeKind: TypeKind.Class, BaseType: { } parent } named ||
-            named.Interfaces.IsDefaultOrEmpty)
+            named.Interfaces.IsDefaultOrEmpty || GetDispatch(named) is not { } dispatch)
             return;
 
-        foreach (var contract in GetAllInterfaces(named))
+        var inherited = parent.AllInterfaces;
+        foreach (var slot in dispatch.Slots)
         {
-            if (parent.AllInterfaces.Contains(contract, SymbolEqualityComparer.Default))
+            var method = slot.Contract;
+            if (slot.Implementation is not null || method.IsStatic || method.IsFinal ||
+                method.DeclaredAccessibility != Accessibility.Public ||
+                inherited.Contains(method.ContainingType, SymbolEqualityComparer.Default))
                 continue;
 
-            var projected = (NamedTypeSymbol)RuntimeSelfTypes.Substitute(Compilation, contract, named);
-            foreach (var method in GetInterfaceContractMethods(projected))
-            {
-                if (method.IsStatic || method.IsFinal || method.DeclaredAccessibility != Accessibility.Public ||
-                    TryFindImplementation(method, out _))
-                    continue;
-
-                RegisterInheritedSlot(parent, method);
-            }
+            RegisterInheritedSlot(parent, method);
         }
     }
 
@@ -1470,7 +1482,7 @@ internal class TypeGenerator
             foreach (var member in current.GetMembers(contract.Name))
             {
                 if (member is not MethodSymbol { DeclaredAccessibility: Accessibility.Public } candidate ||
-                    !SignaturesMatch(candidate, contract))
+                    !InterfaceDispatchPlan.Matches(candidate, contract))
                     continue;
 
                 if (!candidate.IsVirtual && !candidate.IsOverride && !candidate.IsAbstract &&
@@ -1508,34 +1520,7 @@ internal class TypeGenerator
             return true;
         }
 
-        var interfaces = GetAllInterfaces(named)
-            .Select(iface => (NamedTypeSymbol)RuntimeSelfTypes.Substitute(Compilation, iface, named))
-            .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).ToImmutableArray();
-        if (interfaces.IsDefaultOrEmpty)
-            return false;
-
-        if (!methodSymbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
-        {
-            foreach (var implemented in methodSymbol.ExplicitInterfaceImplementations)
-            {
-                if (implemented.ContainingType is NamedTypeSymbol containingInterface &&
-                    interfaces.Contains(containingInterface, SymbolEqualityComparer.Default))
-                    return true;
-            }
-
-            return false;
-        }
-
-        foreach (var interfaceType in interfaces)
-        {
-            foreach (var interfaceMethod in GetInterfaceContractMethods(interfaceType))
-            {
-                if (SignaturesMatch(methodSymbol, interfaceMethod))
-                    return true;
-            }
-        }
-
-        return false;
+        return GetDispatch(named)?.Implements(methodSymbol) == true;
     }
 
     internal void CompleteInterfaceImplementations()
@@ -1580,30 +1565,18 @@ internal class TypeGenerator
         if (TypeBuilder is null)
             return;
 
-        var interfaces = GetAllInterfaces(named)
-            .Select(iface => (NamedTypeSymbol)RuntimeSelfTypes.Substitute(Compilation, iface, named))
-            .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).ToImmutableArray();
-        if (interfaces.IsDefaultOrEmpty)
+        if (GetDispatch(named) is not { } dispatch)
             return;
 
-        foreach (var interfaceType in interfaces)
+        foreach (var slot in dispatch.Slots)
         {
-            foreach (var interfaceMethod in GetInterfaceContractMethods(interfaceType))
-            {
-                if (!TryFindImplementation(interfaceMethod, out var implementation))
-                    continue;
+            if (slot.Implementation is not { } implementation ||
+                !_methodGenerators.TryGetValue(implementation, out var generator) ||
+                generator.MethodBase is not MethodBuilder builder ||
+                !TryGetInterfaceMethodInfo(slot.Contract, out var declaration))
+                continue;
 
-                if (!_methodGenerators.TryGetValue(implementation, out var implementationGenerator))
-                    continue;
-
-                if (implementationGenerator.MethodBase is not MethodBuilder methodBuilder)
-                    continue;
-
-                if (!TryGetInterfaceMethodInfo(interfaceMethod, out var interfaceMethodInfo))
-                    continue;
-
-                TypeBuilder.DefineMethodOverride(methodBuilder, interfaceMethodInfo);
-            }
+            TypeBuilder.DefineMethodOverride(builder, declaration);
         }
 
         if (_importedInterfaceForwarders is null)
@@ -1619,37 +1592,6 @@ internal class TypeGenerator
                 MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
                 contract, CodeGen.GetMethodInfoOrMetadataProxy(target));
             TypeBuilder.DefineMethodOverride(bridge, declaration);
-        }
-    }
-
-    private static IEnumerable<MethodSymbol> GetInterfaceContractMethods(NamedTypeSymbol interfaceType)
-    {
-        var seen = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-
-        bool Add(MethodSymbol? method)
-            => method is not null && seen.Add(method);
-
-        foreach (var member in interfaceType.GetMembers())
-        {
-            switch (member)
-            {
-                case MethodSymbol method:
-                    if (Add(method))
-                        yield return method;
-                    break;
-                case PropertySymbol property:
-                    if (Add(property.GetMethod))
-                        yield return property.GetMethod;
-                    if (Add(property.SetMethod))
-                        yield return property.SetMethod;
-                    break;
-                case EventSymbol eventSymbol:
-                    if (Add(eventSymbol.AddMethod))
-                        yield return eventSymbol.AddMethod;
-                    if (Add(eventSymbol.RemoveMethod))
-                        yield return eventSymbol.RemoveMethod;
-                    break;
-            }
         }
     }
 
@@ -1688,105 +1630,6 @@ internal class TypeGenerator
                     CodeGen.RuntimeSymbolResolver.GetConstructorInfo(constructor), []));
             }
         }
-    }
-
-    private static ImmutableArray<NamedTypeSymbol> GetAllInterfaces(NamedTypeSymbol named)
-    {
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-
-        void AddInterface(NamedTypeSymbol interfaceType)
-        {
-            if (builder.Contains(interfaceType, SymbolEqualityComparer.Default))
-                return;
-
-            builder.Add(interfaceType);
-
-            foreach (var inheritedInterface in interfaceType.Interfaces)
-                AddInterface(inheritedInterface);
-        }
-
-        foreach (var interfaceType in named.Interfaces)
-            AddInterface(interfaceType);
-
-        if (!named.AllInterfaces.IsDefaultOrEmpty)
-        {
-            foreach (var interfaceType in named.AllInterfaces)
-                AddInterface(interfaceType);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private bool TryFindImplementation(MethodSymbol interfaceMethod, out MethodSymbol implementation)
-    {
-        foreach (var candidate in GetImplementationMethodCandidates())
-        {
-            if (candidate.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
-                continue;
-
-            if (ExplicitInterfaceImplementationsContain(candidate, interfaceMethod))
-            {
-                implementation = candidate;
-                return true;
-            }
-
-        }
-
-        foreach (var candidate in TypeSymbol.GetMembers(interfaceMethod.Name).OfType<MethodSymbol>())
-        {
-            if (!interfaceMethod.IsFinal && interfaceMethod.DeclaredAccessibility == Accessibility.Public &&
-                candidate.DeclaredAccessibility == Accessibility.Public &&
-                SignaturesMatch(candidate, interfaceMethod))
-            {
-                implementation = candidate;
-                return true;
-            }
-        }
-
-        implementation = null!;
-        return false;
-
-        IEnumerable<MethodSymbol> GetImplementationMethodCandidates()
-        {
-            foreach (var member in TypeSymbol.GetMembers())
-            {
-                switch (member)
-                {
-                    case MethodSymbol method:
-                        yield return method;
-                        break;
-                    case PropertySymbol property:
-                        if (property.GetMethod is not null)
-                            yield return property.GetMethod;
-                        if (property.SetMethod is not null)
-                            yield return property.SetMethod;
-                        break;
-                    case EventSymbol eventSymbol:
-                        if (eventSymbol.AddMethod is not null)
-                            yield return eventSymbol.AddMethod;
-                        if (eventSymbol.RemoveMethod is not null)
-                            yield return eventSymbol.RemoveMethod;
-                        break;
-                }
-            }
-        }
-    }
-
-    private static bool ExplicitInterfaceImplementationsContain(MethodSymbol candidate, MethodSymbol interfaceMethod)
-    {
-        foreach (var implemented in candidate.ExplicitInterfaceImplementations)
-        {
-            if (SymbolEqualityComparer.Default.Equals(implemented, interfaceMethod))
-                return true;
-
-            var implementedDefinition = implemented.OriginalDefinition ?? implemented;
-            var interfaceDefinition = interfaceMethod.OriginalDefinition ?? interfaceMethod;
-            if (SymbolEqualityComparer.Default.Equals(implementedDefinition, interfaceDefinition) &&
-                SymbolEqualityComparer.Default.Equals(implemented.ContainingType, interfaceMethod.ContainingType))
-                return true;
-        }
-
-        return false;
     }
 
     private bool TryGetInterfaceMethodInfo(MethodSymbol interfaceMethod, out MethodInfo methodInfo)
@@ -2020,65 +1863,4 @@ internal class TypeGenerator
     private static bool IsClosureFrameType(TypeSymbol typeSymbol)
         => typeSymbol.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) ||
            typeSymbol.MetadataName.StartsWith("<>c__DisplayClass", StringComparison.Ordinal);
-
-    private static bool SignaturesMatch(MethodSymbol candidate, MethodSymbol interfaceMethod)
-    {
-        if (!string.Equals(candidate.Name, interfaceMethod.Name, StringComparison.Ordinal))
-            return false;
-
-        return SignatureTypesMatch(candidate, interfaceMethod);
-    }
-
-    private static bool SignatureTypesMatch(MethodSymbol candidate, MethodSymbol interfaceMethod)
-    {
-        if (candidate.Arity != interfaceMethod.Arity || candidate.IsStatic != interfaceMethod.IsStatic)
-            return false;
-
-        // Method type parameters belong to different owners. Compare the contract
-        // after substituting its parameters by ordinal with the implementation's.
-        if (interfaceMethod.Arity > 0)
-            interfaceMethod = interfaceMethod.Construct(candidate.TypeParameters.Cast<TypeSymbol>().ToArray());
-
-        if (!ReturnTypesMatch(candidate.ReturnType, interfaceMethod.ReturnType))
-            return false;
-
-        if (candidate.Parameters.Length != interfaceMethod.Parameters.Length)
-            return false;
-
-        for (var i = 0; i < candidate.Parameters.Length; i++)
-        {
-            var candidateParameter = candidate.Parameters[i];
-            var interfaceParameter = interfaceMethod.Parameters[i];
-
-            if (candidateParameter.RefKind != interfaceParameter.RefKind)
-                return false;
-
-            if (!SymbolEqualityComparer.Default.Equals(StripNullableAnnotation(candidateParameter.Type), StripNullableAnnotation(interfaceParameter.Type)))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static TypeSymbol StripNullableAnnotation(TypeSymbol type)
-        => type is NullableTypeSymbol { AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType } nullable
-            ? StripNullableAnnotation(nullable.UnderlyingType) : type;
-
-    private static bool ReturnTypesMatch(TypeSymbol candidateReturnType, TypeSymbol interfaceReturnType)
-    {
-        candidateReturnType = StripNullableAnnotation(candidateReturnType);
-        interfaceReturnType = StripNullableAnnotation(interfaceReturnType);
-        if (SymbolEqualityComparer.Default.Equals(candidateReturnType, interfaceReturnType))
-            return true;
-
-        if (candidateReturnType.SpecialType == SpecialType.System_Unit
-            && interfaceReturnType.SpecialType == SpecialType.System_Void)
-            return true;
-
-        if (candidateReturnType.SpecialType == SpecialType.System_Void
-            && interfaceReturnType.SpecialType == SpecialType.System_Unit)
-            return true;
-
-        return false;
-    }
 }

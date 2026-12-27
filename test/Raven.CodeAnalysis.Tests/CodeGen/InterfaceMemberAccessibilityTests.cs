@@ -154,7 +154,8 @@ public class InterfaceMemberAccessibilityTests
     [Theory]
     [InlineData("private")]
     [InlineData("sealed")]
-    public void NonVirtualHelper_IsCallableInsideDefaultImplementation(string modifier)
+    [Trait("Target", "DotNet")]
+    public void DotNet_NonVirtualHelper_DoesNotClaimMatchingClassMethod(string modifier)
     {
         var compilation = Compile($$"""
             public interface Contract {
@@ -168,8 +169,12 @@ public class InterfaceMemberAccessibilityTests
         var result = compilation.Emit(image);
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var assembly = Assembly.Load(image.ToArray());
-        var instance = Activator.CreateInstance(assembly.GetType("Provider")!);
+        var provider = assembly.GetType("Provider")!;
+        var instance = Activator.CreateInstance(provider);
         Assert.Equal(42, assembly.GetType("Contract")!.GetMethod("Read")!.Invoke(instance, null));
+        var helper = provider.GetMethod("Helper")!;
+        Assert.Equal(1, helper.Invoke(instance, null));
+        Assert.False(helper.IsVirtual);
     }
 
     [Fact]
