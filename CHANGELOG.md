@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed open ranges such as `let tail = 2..` consuming the next statement
+  after a newline or semicolon.
+
 - Fixed method groups returned by expression-bodied methods losing their
   declared delegate type. On .NET, delegate adapters now preserve by-reference
   arguments when another argument or the result needs boxing.

@@ -493,7 +493,9 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
     {
         var next = PeekToken();
 
-        if (next.IsKind(SyntaxKind.CloseBracketToken) ||
+        if (IsNewLineLike(next) || HasLeadingNewLine(next) ||
+            next.IsKind(SyntaxKind.SemicolonToken) ||
+            next.IsKind(SyntaxKind.CloseBracketToken) ||
             next.IsKind(SyntaxKind.CloseParenToken) ||
             next.IsKind(SyntaxKind.CloseBraceToken) ||
             next.IsKind(SyntaxKind.CommaToken) ||

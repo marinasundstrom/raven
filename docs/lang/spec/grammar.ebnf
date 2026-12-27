@@ -658,7 +658,7 @@ RangeExpression          ::= RangeStart '..' RangeEnd
                            | ShiftExpression ;
 
 RangeStart               ::= RangeIndex? ;
-RangeEnd                 ::= RangeIndex? ;
+RangeEnd                 ::= RangeIndex? ; (* A newline or semicolon after `..` omits this endpoint. *)
 
 RangeIndex               ::= '^'? AdditiveExpression ;
 

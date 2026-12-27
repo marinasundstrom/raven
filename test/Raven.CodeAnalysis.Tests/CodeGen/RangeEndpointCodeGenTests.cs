@@ -6,6 +6,30 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class RangeEndpointCodeGenTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StoredRangesEvaluateEndpointsOnceInSourceOrder()
+    {
+        Assert.Equal(121224, Run("""
+class Probe {
+    private static var trace: int = 0
+
+    private static func Mark(n: int) -> int {
+        trace = trace * 10 + n
+        return n
+    }
+
+    public static func Run() -> int {
+        let values = [|10, 20, 30, 40|]
+        let middle = Mark(1)..=^Mark(2)
+        let first = ..=Mark(1)
+        let last = ^Mark(2)..
+        return trace * 100 + values[middle].Length * 10 + values[first].Length + values[last].Length
+    }
+}
+"""));
+    }
+
     [Theory]
     [InlineData("1..3", 250)]
     [InlineData("1..=2", 250)]

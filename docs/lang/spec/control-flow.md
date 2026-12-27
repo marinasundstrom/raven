@@ -107,6 +107,15 @@ binary operator, or before member access with `.` or `->`. Two or more
 consecutive newlines always end the current expression statement. Indentation
 on the continued line is whitespace and does not change its meaning.
 
+A range ending in `..` is complete. A newline or semicolon immediately
+after `..` leaves the upper bound open. Start an explicit upper bound on
+the same line. The inclusive form `..=` always requires an upper bound.
+
+```raven
+let tail = 2..
+return values[tail]
+```
+
 ## Control-flow topics
 
 * [Assignment and expression statements](assignment-and-expression-statements.md)

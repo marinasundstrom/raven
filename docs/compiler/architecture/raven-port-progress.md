@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Terminate open range expressions at statement boundaries (2026-12-27)
+
+A stored range ending in `..` consumed the following return as its upper
+bound. Both expression parsers now leave the optional endpoint empty at
+a newline or semicolon. The inclusive form still requires an endpoint.
+Four syntax cases cover omitted starts, comments and line endings. A .NET
+runtime case checks that a sequence of stored ranges evaluates each endpoint
+once, left to right, and preserves from-end and inclusive bounds.
+
+The .NET 11 C# and hybrid hosts matched 184 range, slice and newline cases.
+The hybrid used the IL-verified Raven expression parser. The shared parser
+change applies to both targets. No native neoCLR execution was performed.
+
 ## Port .NET method-group emission and local function targets (2026-12-27)
 
 `MethodGroupEmission` resolves local functions with lifted type arguments,
