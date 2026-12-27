@@ -1,3 +1,11 @@
+> **Native integer constant patterns, 2026-12-28.** LinearConstantPattern
+> converts an accepted Int32 literal to the native signed or unsigned type
+> of the subject before testing equality. The native backend already
+> supports both conversions. No bridge encoding, metadata change or new
+> runtime instruction is required. The [constant pattern fixture](../../test/fixtures/neoclr/constant-pattern)
+> checks both matches and misses. Nullable native integers are covered
+> separately on .NET.
+
 > **Guarded patterns, 2026-12-28.** Portable lowering now tests the inner
 > pattern before evaluating a pattern or expression guard. Existing local
 > storage and branches suffice. Guard operands remain subject to ordinary

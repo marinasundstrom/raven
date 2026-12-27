@@ -71,7 +71,7 @@ internal static class TuplePatternEmission {
             null
         }
 
-        if ExpressionGenerator.RequiresValueTypeHandling(input) && input.TypeKind != TypeKind.Error {
+        if PatternTypeFacts.RequiresValueTypeHandling(input) && input.TypeKind != TypeKind.Error {
             il.Emit(OpCodes.Box, host.ResolveClrType(input))
         }
         let receiver = il.DeclareLocal(contract)

@@ -25,7 +25,7 @@ internal static class ConstantPatternEmission
             il.Emit(OpCodes.Stloc, original);
         }
 
-        if (ExpressionGenerator.IsNullConstantPattern(pattern))
+        if (PatternTypeFacts.IsNullConstantPattern(pattern))
             Null(host, input);
         else if (input is NamedTypeSymbol carrier && input.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Class })
         {
@@ -90,7 +90,7 @@ internal static class ConstantPatternEmission
             type.SpecialType is not (SpecialType.System_Boolean or SpecialType.System_Decimal or SpecialType.System_Char))
         {
             Box(host, input);
-            host.EmitConstantAsObject(source, value);
+            PatternOperandEmission.Boxed(host, source, value);
             il.Emit(OpCodes.Call, ObjectEquals);
             return;
         }
@@ -133,7 +133,7 @@ internal static class ConstantPatternEmission
             il.Emit(OpCodes.Ldc_I4_0);
         }
         else
-            host.EmitLiteralInTargetType(value, type, source);
+            PatternOperandEmission.Typed(host, value, type, source);
         il.Emit(OpCodes.Ceq);
     }
 
@@ -148,7 +148,7 @@ internal static class ConstantPatternEmission
 
     private static void Box(ExpressionGenerator host, TypeSymbol type)
     {
-        if (ExpressionGenerator.RequiresValueTypeHandling(type) && type.TypeKind != TypeKind.Error)
+        if (PatternTypeFacts.RequiresValueTypeHandling(type) && type.TypeKind != TypeKind.Error)
             host.ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(host.ResolveClrType(type)));
     }
 

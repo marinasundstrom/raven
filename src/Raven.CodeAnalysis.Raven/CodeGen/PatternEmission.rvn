@@ -102,7 +102,7 @@ internal static class PatternEmission {
         if conjunction && binary.Left is BoundDeclarationPattern declaration &&
             binary.Right is (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) &&
             !SymbolEqualityComparer.Default.Equals(input, declaration.DeclaredType) {
-            if ExpressionGenerator.RequiresValueTypeHandling(input) {
+            if PatternTypeFacts.RequiresValueTypeHandling(input) {
                 il.Emit(OpCodes.Box, host.ResolveClrType(input))
             }
             let target = host.ResolveClrType(declaration.DeclaredType)
@@ -137,7 +137,7 @@ internal static class PatternEmission {
             // Exact non-nullable reference tests must still reject a runtime null.
             let actual = Generator.InstantiateType(host.ResolveClrType(input))
             if (declared.IsNullable || actual.IsValueType) &&
-                ExpressionGenerator.ClrTypesMatch(actual, Generator.InstantiateType(host.ResolveClrType(declared))) {
+                PatternTypeFacts.ClrTypesMatch(actual, Generator.InstantiateType(host.ResolveClrType(declared))) {
                 PatternCaptureEmission.FromStack(host, declaration.Designator, scope)
                 return
             }

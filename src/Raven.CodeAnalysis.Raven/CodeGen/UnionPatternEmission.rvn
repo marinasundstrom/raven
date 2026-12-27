@@ -149,7 +149,7 @@ internal static class UnionPatternEmission {
         let isStruct = carrier.IsValueType
 
         if isStruct && inputType.TypeKind != TypeKind.Error &&
-            (object.ReferenceEquals(inputType, owner) || ExpressionGenerator.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)) {
+            (object.ReferenceEquals(inputType, owner) || PatternTypeFacts.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)) {
             let receiver = existingLocal ?? il.DeclareLocal(carrier)
             if existingLocal is null {
                 il.Emit(OpCodes.Stloc, receiver)
@@ -158,7 +158,7 @@ internal static class UnionPatternEmission {
             }
             il.Emit(OpCodes.Ldloca, receiver)
         } else {
-            if inputType.TypeKind != TypeKind.Error && ExpressionGenerator.RequiresValueTypeHandling(inputType) {
+            if inputType.TypeKind != TypeKind.Error && PatternTypeFacts.RequiresValueTypeHandling(inputType) {
                 il.Emit(OpCodes.Box, host.ResolveClrType(inputType))
             }
 

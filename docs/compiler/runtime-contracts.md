@@ -8667,6 +8667,21 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Native integer constant patterns
+
+Binding validates integral constants against the non-nullable subject
+before emission. Fixed-width integers use the existing constant conversion
+limits. For native integers the binder checks the signed or unsigned
+64-bit range regardless of the compiler process's pointer size. The
+runtime determines native width. Validation on 64-bit hosts does not
+establish behavior for literals beyond the range of a 32-bit target.
+
+On .NET, PatternOperandEmission loads the constant and converts it to the
+subject's native representation before equality. A nullable subject still
+requires a value. A boxed subject still uses object equality. For neoCLR,
+LinearConstantPattern plans the existing native conversion for an accepted
+Int32 literal. This does not widen arbitrary runtime operands.
+
 ## Decimal constants and defaults (.NET only)
 
 The CLI constant table cannot store a decimal. FieldMetadataEmission emits

@@ -40,6 +40,8 @@ internal readonly record struct LinearConstantPattern(TypeSymbol? EnumType, Line
                 return false;
             conversion = (scalar.SpecialType, input.SpecialType) switch
             {
+                (SpecialType.System_Int32, SpecialType.System_IntPtr) => LinearInstructionKind.ConvertNativeInt,
+                (SpecialType.System_Int32, SpecialType.System_UIntPtr) => LinearInstructionKind.ConvertNativeUInt,
                 (SpecialType.System_Int32, SpecialType.System_Int64) => LinearInstructionKind.Convert64,
                 (SpecialType.System_Int32 or SpecialType.System_Int64, SpecialType.System_Single) => LinearInstructionKind.ConvertSingle,
                 (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single, SpecialType.System_Double) => LinearInstructionKind.ConvertDouble,

@@ -130,13 +130,13 @@ internal static class ComparisonPatternEmission
         switch (endpoint)
         {
             case BoundConstantPattern { LiteralType: { } literal, ConstantValue: { } value }:
-                host.EmitLiteralInTargetType(value, type, literal);
+                PatternOperandEmission.Typed(host, value, type, literal);
                 break;
             case BoundLiteralExpression { Value: { } value, Type: { } source }:
-                host.EmitLiteralInTargetType(value, type, source);
+                PatternOperandEmission.Typed(host, value, type, source);
                 break;
             case BoundFieldAccess field when field.Field.GetConstantValue() is { } value:
-                host.EmitLiteralInTargetType(value, type, field.Field.Type);
+                PatternOperandEmission.Typed(host, value, type, field.Field.Type);
                 break;
             default:
                 new ExpressionGenerator(scope, endpoint).Emit();
@@ -152,7 +152,7 @@ internal static class ComparisonPatternEmission
         {
             if (host.Compilation.Options.UseGraphemeChar || host.Compilation.Options.UseUnicodeScalarChar)
             {
-                host.EmitProjectedCharacterCompare(type);
+                PatternOperandEmission.CompareCharacters(host, type);
                 il.Emit(OpCodes.Ldc_I4_0);
             }
             width = SpecialType.System_Int32;

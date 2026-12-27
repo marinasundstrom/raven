@@ -376,6 +376,24 @@ internal static class ConstantValueEvaluator {
         return false
     }
 
+    internal static func FitsIntegralPattern(input: TypeSymbol, value: object?) -> bool {
+        let number: object = value else {
+            return true
+        }
+        if !IsIntegralConstant(number) {
+            return true
+        }
+
+        let target = input.GetNonNullableType()
+        // Native width belongs to the target, independent of the compiler process.
+        return target.SpecialType match {
+            SpecialType.System_IntPtr => TryConvertSignedIntegral(number, long.MinValue, long.MaxValue, out _)
+            SpecialType.System_UIntPtr => TryConvertUnsignedIntegral(number, ulong.MaxValue, out _)
+            _ when NumericConversion.IsFixedIntegral(target.SpecialType) => TryConvert(target, number, out _)
+            _ => true
+        }
+    }
+
     private static func TryConvertSignedIntegral(value: object, min: long, max: long, out result: long) -> bool {
         match value {
             sbyte sb => {

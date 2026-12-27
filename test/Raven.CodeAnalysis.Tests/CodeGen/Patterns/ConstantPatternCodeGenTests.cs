@@ -16,6 +16,21 @@ public sealed class ConstantPatternCodeGenTests
     public void DotNetIntegerLiteralUsesSubjectRepresentation(string type, object equal, object different)
         => Check(type, "42", equal, different);
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("nint")]
+    [InlineData("nint?")]
+    [InlineData("nuint")]
+    [InlineData("nuint?")]
+    public void DotNetIntegerLiteralMatchesNativeWidth(string type)
+    {
+        var different = IntPtr.Size == 8 ? 4294967338L : 43L;
+        if (type.StartsWith("nuint", StringComparison.Ordinal))
+            Check(type, "42", (nuint)42, (nuint)different);
+        else
+            Check(type, "42", (nint)42, (nint)different);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNetIntegerLiteralMatchesDecimalByValue()

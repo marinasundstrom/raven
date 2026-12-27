@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pattern operands and runtime type checks (2026-12-28)
+
+PatternOperandEmission handles typed and boxed operands and projected
+character ordering. Boxed operands reuse LiteralEmission. PatternTypeFacts
+centralizes null pattern recognition, generic value handling and CLR type
+comparisons. Explicit bindings establish non-null types in Raven, and a
+tuple returns the comparer methods without uninitialized local variables.
+
+Before this change a native integer equal to 42 failed `is 42` on .NET.
+The native neoCLR driver rejected the same pattern with NEOMETA001. Both
+emitters now convert the accepted integer literal to native width. Nullable
+.NET subjects still reject null, and a 64-bit value sharing only the low
+32 bits no longer risks comparing equal. A separate range probe exposed
+an overflow during unsigned emission. Both binders now diagnose negative
+unsigned and out-of-range fixed-width integral patterns with RAV2102.
+
+Two parity tests caught an unnecessary constant field read during
+binding. When the declared type already matches the subject, binding
+can skip that lookup. The .NET 11 C# host and both hybrids matched
+576 focused and adjacent compiler cases and 7,666 parity cases by name.
+The hybrids ran the Raven constant binder, evaluator, pattern operands,
+type facts, constant and comparison emitters and portable constant plan.
+Both the seed-built and rebuilt Raven assemblies passed IL verification.
+All three hosts passed the neoCLR constant pattern fixture on interpreter
+and JIT and diagnosed the negative unsigned probe. Native nullable
+integers and 32-bit execution were not tested.
+
 ## Port .NET literal emission and preserve decimal metadata (2026-12-28)
 
 LiteralEmission now handles expressions, constant fields and boxed pattern

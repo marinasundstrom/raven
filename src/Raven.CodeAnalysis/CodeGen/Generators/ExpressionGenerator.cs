@@ -5075,8 +5075,8 @@ internal partial class ExpressionGenerator : Generator
                 }
 
                 if (finalType is not null &&
-                    RequiresValueTypeHandling(finalType) &&
-                    !RequiresValueTypeHandling(paramType))
+                    PatternTypeFacts.RequiresValueTypeHandling(finalType) &&
+                    !PatternTypeFacts.RequiresValueTypeHandling(paramType))
                 {
                     ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
                 }
@@ -5283,8 +5283,8 @@ internal partial class ExpressionGenerator : Generator
 
         // Box value types when passing to reference-type parameters
         if (finalType is not null &&
-            RequiresValueTypeHandling(finalType) &&
-            !RequiresValueTypeHandling(paramType))
+            PatternTypeFacts.RequiresValueTypeHandling(finalType) &&
+            !PatternTypeFacts.RequiresValueTypeHandling(paramType))
         {
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
         }

@@ -15,6 +15,14 @@ func Run(zero: double) -> int {
     return Check(zero / zero) + Check(42.0) + Check(42.5)
 }
 
+func Signed(value: nint) -> bool => value is 42
+
+func Unsigned(value: nuint) -> bool => value is 42
+
 func Main() {
-    WriteLine(Run(0.0))
+    if Signed((nint)42) && !Signed((nint)43) && Unsigned((nuint)42) && !Unsigned((nuint)43) {
+        WriteLine(Run(0.0))
+    } else {
+        WriteLine(0)
+    }
 }

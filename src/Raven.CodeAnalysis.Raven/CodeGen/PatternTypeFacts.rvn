@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PatternTypeFacts {
+    internal static func IsNullConstantPattern(pattern: BoundConstantPattern) -> bool {
+        if pattern.LiteralType is not null {
+            return false
+        }
+        let expression: BoundExpression = pattern.Expression else {
+            return pattern.ConstantValue is null
+        }
+        return expression is BoundTypeExpression { Type: NullTypeSymbol }
+            or BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
+    }
+
+    internal static func RequiresValueTypeHandling(typeSymbol: TypeSymbol) -> bool {
+        // An annotated unconstrained T still uses the runtime representation of T.
+        let type = if typeSymbol.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            typeSymbol.GetNonNullableType()
+        } else {
+            typeSymbol
+        }
+        return type.IsValueType || type is TypeParameterSymbol { IsReferenceType: false }
+    }
+
+    internal static func ClrTypesMatch(first: Type?, second: Type?) -> bool {
+        if first == second {
+            return true
+        }
+        let left: Type = first else {
+            return false
+        }
+        let right: Type = second else {
+            return false
+        }
+
+        if left.IsArray || right.IsArray {
+            if !RuntimeMethodSignature.SameArrayShape(left, right) {
+                return false
+            }
+            return ClrTypesMatch(left.GetElementType(), right.GetElementType())
+        }
+
+        if left.IsByRef != right.IsByRef || left.IsPointer != right.IsPointer {
+            return false
+        }
+        if left.IsByRef || left.IsPointer {
+            return ClrTypesMatch(left.GetElementType(), right.GetElementType())
+        }
+
+        if left.IsGenericType || right.IsGenericType {
+            if !left.IsGenericType || !right.IsGenericType {
+                return false
+            }
+            let leftDefinition = left.GetGenericTypeDefinition()
+            let rightDefinition = right.GetGenericTypeDefinition()
+            if !object.ReferenceEquals(leftDefinition, rightDefinition) && leftDefinition != rightDefinition {
+                return false
+            }
+
+            let leftArgs = left.GetGenericArguments()
+            let rightArgs = right.GetGenericArguments()
+            if leftArgs.Length != rightArgs.Length {
+                return false
+            }
+            for i in 0..leftArgs.Length {
+                if !ClrTypesMatch(leftArgs[i], rightArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        if left.IsGenericParameter || right.IsGenericParameter {
+            if !left.IsGenericParameter || !right.IsGenericParameter {
+                return false
+            }
+            return left.GenericParameterPosition == right.GenericParameterPosition &&
+                string.Equals(left.Name, right.Name, StringComparison.Ordinal)
+        }
+
+        return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
+            object.Equals(left.Assembly, right.Assembly)
+    }
+}

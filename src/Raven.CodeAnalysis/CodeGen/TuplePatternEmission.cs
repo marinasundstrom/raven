@@ -73,7 +73,7 @@ internal static class TuplePatternEmission
             il.Emit(OpCodes.Stloc, original);
         }
 
-        if (ExpressionGenerator.RequiresValueTypeHandling(input) && input.TypeKind != TypeKind.Error)
+        if (PatternTypeFacts.RequiresValueTypeHandling(input) && input.TypeKind != TypeKind.Error)
             il.Emit(OpCodes.Box, host.ResolveClrType(input));
         var receiver = il.DeclareLocal(contract);
         il.Emit(OpCodes.Isinst, contract);

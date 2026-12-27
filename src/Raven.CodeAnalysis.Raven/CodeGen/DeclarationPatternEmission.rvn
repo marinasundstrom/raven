@@ -22,7 +22,7 @@ internal static class DeclarationPatternEmission {
         let il = host.ILGenerator
         let declared = host.ResolveClrType(type)
         let actual: Type? = if input.TypeKind == TypeKind.Error { null } else { host.ResolveClrType(input) }
-        let exact = actual is Type resolved && ExpressionGenerator.ClrTypesMatch(
+        let exact = actual is Type resolved && PatternTypeFacts.ClrTypesMatch(
             Generator.InstantiateType(resolved), Generator.InstantiateType(declared))
         if exact && (type.IsNullable || actual is { IsValueType: true }) {
             PatternCaptureEmission.FromStack(host, pattern.Designator, scope)
@@ -31,7 +31,7 @@ internal static class DeclarationPatternEmission {
         }
 
         if !exact {
-            if actual is Type boxed && ExpressionGenerator.RequiresValueTypeHandling(input) {
+            if actual is Type boxed && PatternTypeFacts.RequiresValueTypeHandling(input) {
                 il.Emit(OpCodes.Box, boxed)
             }
             il.Emit(OpCodes.Isinst, declared)

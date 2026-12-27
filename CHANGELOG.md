@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Integer constant patterns now compare `nint` and `nuint` values at native
+  width on .NET and neoCLR. Invalid integral constants such as `-1` for
+  `nuint` and `256` for `byte` produce RAV2102 during binding.
 - .NET now emits decimal constant fields and optional decimal parameter
   defaults without crashing. Reflection and separately compiled Raven
   consumers preserve the sign, scale and all 96 bits of the significand.

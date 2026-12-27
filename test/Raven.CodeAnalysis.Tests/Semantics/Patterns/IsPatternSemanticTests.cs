@@ -13,6 +13,21 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IsPatternSemanticTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("nuint", "-1")]
+    [InlineData("nuint?", "-1")]
+    [InlineData("uint", "-1")]
+    [InlineData("byte", "256")]
+    [InlineData("short", "-32769")]
+    public void ConstantPatternOutsideIntegralRangeReportsDiagnostic(string type, string literal)
+    {
+        var verifier = CreateVerifier(
+            $"func Test(value: {type}) -> bool => value is {literal}",
+            [new DiagnosticResult("RAV2102").WithAnySpan().WithArguments("int", type.Replace("nuint", "UIntPtr"))]);
+        verifier.Verify();
+    }
+
     [Fact]
     public void IsPattern_WithQualifiedMetadataType_BindsDeclaredType()
     {

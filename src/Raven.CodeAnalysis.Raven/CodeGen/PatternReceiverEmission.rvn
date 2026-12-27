@@ -11,9 +11,9 @@ internal static class PatternReceiverEmission {
         let il = host.ILGenerator
         let actual = host.ResolveClrType(input)
         let target = host.ResolveClrType(type)
-        let exact = ExpressionGenerator.ClrTypesMatch(actual, target)
+        let exact = PatternTypeFacts.ClrTypesMatch(actual, target)
         if !exact {
-            if ExpressionGenerator.RequiresValueTypeHandling(input) {
+            if PatternTypeFacts.RequiresValueTypeHandling(input) {
                 il.Emit(OpCodes.Box, actual)
             }
             il.Emit(OpCodes.Isinst, target)
@@ -38,7 +38,7 @@ internal static class PatternReceiverEmission {
         il.Emit(OpCodes.Stloc, receiver)
         capture = receiver
         // Getters and Deconstruct may mutate a struct. Capture the original on success.
-        if preserve && ExpressionGenerator.RequiresValueTypeHandling(type) {
+        if preserve && PatternTypeFacts.RequiresValueTypeHandling(type) {
             capture = il.DeclareLocal(target)
             il.Emit(OpCodes.Ldloc, receiver)
             il.Emit(OpCodes.Stloc, capture)

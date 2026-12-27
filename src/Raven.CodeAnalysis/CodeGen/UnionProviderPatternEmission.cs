@@ -46,7 +46,7 @@ internal static class UnionProviderPatternEmission
             il.MarkLabel(present);
         }
 
-        var isNull = pattern is BoundConstantPattern constant && ExpressionGenerator.IsNullConstantPattern(constant) ||
+        var isNull = pattern is BoundConstantPattern constant && PatternTypeFacts.IsNullConstantPattern(constant) ||
             pattern is BoundDeclarationPattern { Type.TypeKind: TypeKind.Null };
         if (isNull && FindHasValue(provider) is { } hasValue)
         {

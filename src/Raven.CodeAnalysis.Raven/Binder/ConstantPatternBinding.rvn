@@ -89,7 +89,12 @@ internal static class ConstantPatternBinding {
             return BoundConstantPattern(expression, designator, BoundExpressionReason.TypeMismatch)
         }
 
-        if !services.HasConversion(type, input) {
+        let constant: object? = expression match {
+            BoundLiteralExpression literal => literal.Value
+            _ when !object.ReferenceEquals(type, input) && symbol is FieldSymbol { IsConst: true } member => member.GetConstantValue()
+            _ => null
+        }
+        if !services.HasConversion(type, input) || !ConstantValueEvaluator.FitsIntegralPattern(input, constant) {
             DiagnosticBagExtensions.ReportMatchExpressionArmPatternInvalid(diagnostics, Display(type), Display(input), syntax.GetLocation())
             return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
         }

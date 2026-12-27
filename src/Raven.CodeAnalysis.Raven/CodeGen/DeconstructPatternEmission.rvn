@@ -49,7 +49,7 @@ internal static class DeconstructPatternEmission {
         let isExtension = method.IsExtensionMethod
         let offset = if isExtension then 1 else 0
         let outputs = IILocal[](parameters.Length - offset)
-        let address = !isExtension && ExpressionGenerator.RequiresValueTypeHandling(type)
+        let address = !isExtension && PatternTypeFacts.RequiresValueTypeHandling(type)
         il.Emit(if address then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
         if isExtension && !SymbolEqualityComparer.Default.Equals(type, pattern.ReceiverType) {
             host.EmitConversion(type, pattern.ReceiverType, host.Compilation.ClassifyConversion(type, pattern.ReceiverType))

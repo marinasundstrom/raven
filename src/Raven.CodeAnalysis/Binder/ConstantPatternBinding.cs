@@ -86,7 +86,13 @@ internal static class ConstantPatternBinding
         if (type.TypeKind == TypeKind.Error || input.TypeKind == TypeKind.Error)
             return new BoundConstantPattern(expression, designator, BoundExpressionReason.TypeMismatch);
 
-        if (!services.HasConversion(type, input))
+        var constant = expression switch
+        {
+            BoundLiteralExpression literal => literal.Value,
+            _ when !ReferenceEquals(type, input) && symbol is FieldSymbol { IsConst: true } field => field.GetConstantValue(),
+            _ => null
+        };
+        if (!services.HasConversion(type, input) || !ConstantValueEvaluator.FitsIntegralPattern(input, constant))
         {
             diagnostics.ReportMatchExpressionArmPatternInvalid(Display(type), Display(input), syntax.GetLocation());
             return new BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch);

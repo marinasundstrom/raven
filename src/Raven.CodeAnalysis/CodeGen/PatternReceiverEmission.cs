@@ -13,10 +13,10 @@ internal static class PatternReceiverEmission
         var il = host.ILGenerator;
         var actual = host.ResolveClrType(input);
         var target = host.ResolveClrType(type);
-        var exact = ExpressionGenerator.ClrTypesMatch(actual, target);
+        var exact = PatternTypeFacts.ClrTypesMatch(actual, target);
         if (!exact)
         {
-            if (ExpressionGenerator.RequiresValueTypeHandling(input))
+            if (PatternTypeFacts.RequiresValueTypeHandling(input))
                 il.Emit(OpCodes.Box, actual);
             il.Emit(OpCodes.Isinst, target);
         }
@@ -39,7 +39,7 @@ internal static class PatternReceiverEmission
         il.Emit(OpCodes.Stloc, receiver);
         capture = receiver;
         // Getters and Deconstruct may mutate a struct. Capture the original on success.
-        if (preserve && ExpressionGenerator.RequiresValueTypeHandling(type))
+        if (preserve && PatternTypeFacts.RequiresValueTypeHandling(type))
         {
             capture = il.DeclareLocal(target);
             il.Emit(OpCodes.Ldloc, receiver);

@@ -51,7 +51,7 @@ internal static class DeconstructPatternEmission
         var extension = method.IsExtensionMethod;
         var offset = extension ? 1 : 0;
         var outputs = new IILocal[parameters.Length - offset];
-        var address = !extension && ExpressionGenerator.RequiresValueTypeHandling(type);
+        var address = !extension && PatternTypeFacts.RequiresValueTypeHandling(type);
         il.Emit(address ? OpCodes.Ldloca : OpCodes.Ldloc, receiver);
         if (extension && !SymbolEqualityComparer.Default.Equals(type, pattern.ReceiverType))
             host.EmitConversion(type, pattern.ReceiverType, host.Compilation.ClassifyConversion(type, pattern.ReceiverType));

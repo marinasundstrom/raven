@@ -23,7 +23,7 @@ internal static class DeclarationPatternEmission
         var il = host.ILGenerator;
         var declared = host.ResolveClrType(type);
         var actual = input.TypeKind == TypeKind.Error ? null : host.ResolveClrType(input);
-        var exact = actual is not null && ExpressionGenerator.ClrTypesMatch(
+        var exact = actual is not null && PatternTypeFacts.ClrTypesMatch(
             Generator.InstantiateType(actual), Generator.InstantiateType(declared));
         if (exact && (type.IsNullable || actual is { IsValueType: true }))
         {
@@ -34,7 +34,7 @@ internal static class DeclarationPatternEmission
 
         if (!exact)
         {
-            if (actual is not null && ExpressionGenerator.RequiresValueTypeHandling(input))
+            if (actual is not null && PatternTypeFacts.RequiresValueTypeHandling(input))
                 il.Emit(OpCodes.Box, actual);
             il.Emit(OpCodes.Isinst, declared);
         }

@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Globalization.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PatternOperandEmission {
+    internal static func Typed(host: ExpressionGenerator, value: object, targetType: TypeSymbol, sourceType: TypeSymbol) {
+        let il = host.ILGenerator
+        let target = Storage(host, targetType)
+        match target.SpecialType {
+            SpecialType.System_Boolean => il.Emit(if (bool)value { OpCodes.Ldc_I4_1 } else { OpCodes.Ldc_I4_0 })
+            SpecialType.System_Char when host.Compilation.Options.UseGraphemeChar => LiteralEmission.Grapheme(host, value.ToString()!)
+            SpecialType.System_Char => {
+                let code = if let scalar: Rune = value { scalar.Value } else { (int)Convert.ToChar(value) }
+                il.Emit(OpCodes.Ldc_I4, code)
+            }
+            SpecialType.System_SByte => il.Emit(OpCodes.Ldc_I4, (int)Convert.ToSByte(value))
+            SpecialType.System_Byte => il.Emit(OpCodes.Ldc_I4, (int)Convert.ToByte(value))
+            SpecialType.System_Int16 => il.Emit(OpCodes.Ldc_I4, (int)Convert.ToInt16(value))
+            SpecialType.System_UInt16 => il.Emit(OpCodes.Ldc_I4, (int)Convert.ToUInt16(value))
+            SpecialType.System_Int32 => il.Emit(OpCodes.Ldc_I4, Convert.ToInt32(value))
+            SpecialType.System_UInt32 => il.Emit(OpCodes.Ldc_I4, unchecked((int)Convert.ToUInt32(value)))
+            SpecialType.System_Int64 => il.Emit(OpCodes.Ldc_I8, Convert.ToInt64(value))
+            SpecialType.System_UInt64 => il.Emit(OpCodes.Ldc_I8, unchecked((long)Convert.ToUInt64(value)))
+            SpecialType.System_IntPtr => {
+                let bits = if let signed: IntPtr = value { signed.ToInt64() } else { Convert.ToInt64(value) }
+                il.Emit(OpCodes.Ldc_I8, bits)
+                il.Emit(OpCodes.Conv_I)
+            }
+            SpecialType.System_UIntPtr => {
+                let bits = if let unsigned: UIntPtr = value { unsigned.ToUInt64() } else { Convert.ToUInt64(value) }
+                il.Emit(OpCodes.Ldc_I8, unchecked((long)bits))
+                il.Emit(OpCodes.Conv_U)
+            }
+            SpecialType.System_Single => il.Emit(OpCodes.Ldc_R4, Convert.ToSingle(value, CultureInfo.InvariantCulture))
+            SpecialType.System_Double => il.Emit(OpCodes.Ldc_R8, Convert.ToDouble(value, CultureInfo.InvariantCulture))
+            SpecialType.System_String => il.Emit(OpCodes.Ldstr, (string)value)
+            _ => Boxed(host, Storage(host, sourceType), value)
+        }
+    }
+
+    private static func Storage(host: ExpressionGenerator, type: TypeSymbol) -> TypeSymbol {
+        let underlying = if let literal: LiteralTypeSymbol = type { literal.UnderlyingType } else { type }
+        return if underlying is NamedTypeSymbol { TypeKind: TypeKind.Enum } named {
+            named.EnumUnderlyingType ?? host.Compilation.GetSpecialType(SpecialType.System_Int32)
+        } else {
+            underlying
+        }
+    }
+
+    internal static func Boxed(host: ExpressionGenerator, sourceType: TypeSymbol, value: object) {
+        let il = host.ILGenerator
+        LiteralEmission.Value(host, value)
+        if value is string {
+            return
+        }
+        if value is decimal {
+            il.Emit(OpCodes.Box, typeof(decimal))
+        } else if value is bool {
+            il.Emit(OpCodes.Box, typeof(bool))
+        } else if sourceType.IsValueType || value is char or Rune {
+            il.Emit(OpCodes.Box, host.ResolveClrType(sourceType))
+        }
+    }
+
+    internal static func CompareCharacters(host: ExpressionGenerator, type: TypeSymbol) {
+        let il = host.ILGenerator
+        let clr = Generator.InstantiateType(host.ResolveClrType(type))
+        let right = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, right)
+        let left = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, left)
+
+        let (defaultGetter, compareMethod) = ComparerMethods(clr)
+        il.Emit(OpCodes.Call, defaultGetter)
+        il.Emit(OpCodes.Ldloc, left)
+        il.Emit(OpCodes.Ldloc, right)
+        il.Emit(OpCodes.Callvirt, compareMethod)
+    }
+
+    private static func ComparerMethods(clr: Type) -> (MethodInfo, MethodInfo) {
+        let definition = typeof(Comparer<>)
+        let comparerType = definition.MakeGenericType(clr)
+        try {
+            return (comparerType.GetProperty("Default")!.GetGetMethod()!,
+                comparerType.GetMethod("Compare", [clr, clr])!)
+        } catch (NotSupportedException) {
+            // Source types still being emitted require mapping the definition members.
+            return (TypeBuilder.GetMethod(comparerType, definition.GetProperty("Default")!.GetGetMethod()!),
+                TypeBuilder.GetMethod(comparerType, definition.GetMethod("Compare")!))
+        }
+    }
+}

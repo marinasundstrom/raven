@@ -374,6 +374,22 @@ internal static class ConstantValueEvaluator
         return false;
     }
 
+    internal static bool FitsIntegralPattern(TypeSymbol input, object? value)
+    {
+        if (value is null || !IsIntegralConstant(value))
+            return true;
+
+        var target = input.GetNonNullableType();
+        // Native width belongs to the target, independent of the compiler process.
+        return target.SpecialType switch
+        {
+            SpecialType.System_IntPtr => TryConvertSignedIntegral(value, long.MinValue, long.MaxValue, out _),
+            SpecialType.System_UIntPtr => TryConvertUnsignedIntegral(value, ulong.MaxValue, out _),
+            var width when NumericConversion.IsFixedIntegral(width) => TryConvert(target, value, out _),
+            _ => true
+        };
+    }
+
     private static bool TryConvertSignedIntegral(object value, long min, long max, out long result)
     {
         switch (value)

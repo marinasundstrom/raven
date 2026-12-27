@@ -56,7 +56,7 @@ internal static class DictionaryPatternEmission
         var receiver = il.DeclareLocal(receiverType);
         if (!address && clr != receiverType)
         {
-            if (ExpressionGenerator.RequiresValueTypeHandling(input))
+            if (PatternTypeFacts.RequiresValueTypeHandling(input))
                 il.Emit(OpCodes.Box, clr);
             il.Emit(OpCodes.Castclass, receiverType);
         }

@@ -122,7 +122,12 @@ The shared syntax does not add function variance or dynamic invocation semantics
 
   An accepted numeric literal is compared in the subject's numeric type.
   For example, a double value of 42.0 matches the literal `42`, while
-  42.5 does not. A NaN constant such as `Double.NaN` matches a NaN of
+  42.5 does not. The same literal matches a `nint` or `nuint` whose full
+  value is 42. An integer pattern outside the range of a fixed-width
+  integer subject, or a negative integer pattern for an unsigned subject,
+  is invalid (RAV2102).
+
+  A NaN constant such as `Double.NaN` matches a NaN of
   that type. This differs from a floating-point `==` comparison, which
   is false when either operand is NaN.
 

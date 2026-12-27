@@ -49,6 +49,19 @@ public sealed class LinearConstantPatternTests
     }
 
     [Theory]
+    [InlineData(SpecialType.System_IntPtr)]
+    [InlineData(SpecialType.System_UIntPtr)]
+    public void NativeWidthAcceptsIntegerLiteralsButNotRuntimeIntegers(SpecialType width)
+    {
+        var integer = Primitive(SpecialType.System_Int32);
+        var input = Primitive(width);
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 42, integer);
+        Assert.True(LinearConstantPattern.TryScalar(input, literal, out var plan));
+        Assert.NotNull(plan.Conversion);
+        Assert.False(LinearConstantPattern.TryScalar(input, new BoundDefaultValueExpression(integer), out _));
+    }
+
+    [Theory]
     [InlineData(SpecialType.System_Single)]
     [InlineData(SpecialType.System_Double)]
     public void FloatingPointSubjectsAcceptIntegerLiteralsButNotRuntimeIntegers(SpecialType width)

@@ -149,7 +149,7 @@ internal static class UnionPatternEmission
         var isStruct = carrier.IsValueType;
 
         if (isStruct && inputType.TypeKind != TypeKind.Error &&
-            (ReferenceEquals(inputType, owner) || ExpressionGenerator.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)))
+            (ReferenceEquals(inputType, owner) || PatternTypeFacts.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)))
         {
             var receiver = existingLocal ?? il.DeclareLocal(carrier);
             if (existingLocal is null)
@@ -160,7 +160,7 @@ internal static class UnionPatternEmission
         }
         else
         {
-            if (inputType.TypeKind != TypeKind.Error && ExpressionGenerator.RequiresValueTypeHandling(inputType))
+            if (inputType.TypeKind != TypeKind.Error && PatternTypeFacts.RequiresValueTypeHandling(inputType))
                 il.Emit(OpCodes.Box, host.ResolveClrType(inputType));
 
             var present = il.DefineLabel();
