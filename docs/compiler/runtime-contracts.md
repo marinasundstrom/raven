@@ -7229,6 +7229,21 @@ rejects the inclusive maximum still reaches the endpoint check before
 incrementing. The .NET emitter caches decimal comparison and zero members.
 Portable range lowering remains independent of these .NET member lookups.
 
+## .NET statement dispatch and local initialization
+
+`StatementGenerator` emits the sequence point before dispatching each bound
+statement. Protected regions share the method return label. A catch filter
+checks the incoming object against `System.Exception` before evaluating the
+guard. Only a pattern needs a temporary for reloading the exception. The
+filter and handler share storage for the bound catch variable.
+
+For a local represented by `Nullable<T>`, a null initializer clears the
+destination, an existing nullable value copies directly and a present
+underlying value constructs the wrapper on the evaluation stack. This
+also applies when `T` is a struct-constrained generic parameter. Submission
+storage is updated after initialization. These are CLI emission choices
+and do not require native neoCLR catch support.
+
 ## .NET statement values and exits
 
 `StatementValueEmission` handles explicit returns, throws and discarded

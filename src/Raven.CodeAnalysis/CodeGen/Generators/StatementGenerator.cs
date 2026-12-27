@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
@@ -10,25 +9,20 @@ using static Raven.CodeAnalysis.CodeGen.DebugUtils;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-internal class StatementGenerator : Generator
+internal sealed class StatementGenerator(Generator parent, BoundStatement statement,
+    ImmutableArray<LabelSymbol> activeLoopLabels = default) : Generator(parent)
 {
-    private readonly BoundStatement _statement;
-    private readonly ImmutableArray<LabelSymbol> _activeLoopLabels;
-
-    public StatementGenerator(Generator parent, BoundStatement statement, ImmutableArray<LabelSymbol> activeLoopLabels = default) : base(parent)
-    {
-        _statement = statement;
-        _activeLoopLabels = activeLoopLabels.IsDefault ? ImmutableArray<LabelSymbol>.Empty : activeLoopLabels;
-    }
+    private readonly ImmutableArray<LabelSymbol> _activeLoopLabels =
+        activeLoopLabels.IsDefault ? ImmutableArray<LabelSymbol>.Empty : activeLoopLabels;
 
     public override void Emit()
     {
         if (CodeGenFlags.PrintDebug && CodeGenFlags.PrintEmittedBoundNodes)
-            PrintDebug($"Emitting bound statement: {_statement}");
+            PrintDebug($"Emitting bound statement: {statement}");
 
-        MethodBodyGenerator.EmitSequencePoint(_statement);
+        MethodBodyGenerator.EmitSequencePoint(statement);
 
-        switch (_statement)
+        switch (statement)
         {
             case BoundReturnStatement returnStatement:
                 StatementValueEmission.EmitReturn(this, returnStatement.Expression);
@@ -47,7 +41,8 @@ internal class StatementGenerator : Generator
                 break;
 
             case BoundLocalDeclarationStatement localDeclarationStatement:
-                EmitDeclarationStatement(localDeclarationStatement);
+                foreach (var declarator in localDeclarationStatement.Declarators)
+                    EmitDeclarator(declarator);
                 break;
 
             case BoundIfStatement ifStatement:
@@ -91,337 +86,243 @@ internal class StatementGenerator : Generator
         }
     }
 
-    private void EmitTryStatement(BoundTryStatement tryStatement)
+    private void EmitTryStatement(BoundTryStatement node)
     {
-        ILGenerator.BeginExceptionBlock();
+        var il = ILGenerator;
+        il.BeginExceptionBlock();
+        var exit = MethodBodyGenerator.GetOrCreateReturnLabel();
+        new StatementGenerator(CreateRegion(exit), node.TryBlock).Emit();
 
-        var exitLabel = MethodBodyGenerator.GetOrCreateReturnLabel();
-        var exceptionBaseType = Compilation.GetSpecialType(SpecialType.System_Exception);
-
-        static bool IsExceptionLike(TypeSymbol type, TypeSymbol exceptionBaseType)
+        if (!node.CatchClauses.IsEmpty)
         {
-            for (var current = type; current is not null; current = current.BaseType)
-            {
-                if (SymbolEqualityComparer.Default.Equals(current, exceptionBaseType))
-                    return true;
-            }
-
-            return false;
+            var exception = Compilation.GetSpecialType(SpecialType.System_Exception);
+            foreach (var clause in node.CatchClauses)
+                EmitCatch(clause, exception, exit);
         }
 
-        var tryScope = new Scope(this);
-        tryScope.EnterExceptionRegion(exitLabel);
-        new StatementGenerator(tryScope, tryStatement.TryBlock).Emit();
-
-        foreach (var catchClause in tryStatement.CatchClauses)
+        if (node.FinallyBlock is { } finallyBlock)
         {
-            var requestedCatchType = catchClause.ExceptionType;
-            if (requestedCatchType.TypeKind == TypeKind.Error)
-                requestedCatchType = exceptionBaseType;
+            il.BeginFinallyBlock();
+            new StatementGenerator(CreateRegion(exit), finallyBlock).Emit();
+        }
+        il.EndExceptionBlock();
+    }
 
-            var emittedCatchType = IsExceptionLike(requestedCatchType, exceptionBaseType)
-                ? requestedCatchType
-                : exceptionBaseType;
+    private Scope CreateRegion(ILLabel exit)
+    {
+        var scope = new Scope(this);
+        scope.EnterExceptionRegion(exit);
+        return scope;
+    }
 
-            var catchScope = new Scope(this);
-            catchScope.EnterExceptionRegion(exitLabel);
-            IILocal? catchLocalBuilder = null;
+    private static bool IsExceptionLike(TypeSymbol type, TypeSymbol exception)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, exception))
+                return true;
+        }
+        return false;
+    }
 
-            if (catchClause.Local is { } localSymbol)
+    private void EmitCatch(BoundCatchClause clause, TypeSymbol exception, ILLabel exit)
+    {
+        var il = ILGenerator;
+        var requested = clause.ExceptionType.TypeKind == TypeKind.Error ? exception : clause.ExceptionType;
+        var valid = IsExceptionLike(requested, exception);
+        var scope = CreateRegion(exit);
+        var localType = clause.Local?.Type is { TypeKind: not TypeKind.Error } type ? type : exception;
+        IILocal? storage = null;
+        if (clause.Local is { } local)
+        {
+            storage = il.DeclareLocal(ResolveClrType(localType));
+            scope.AddLocal(local, storage);
+        }
+
+        if (clause.Guard is { } guard)
+        {
+            EmitCatchFilter(clause, guard, storage, exception, exit);
+            il.BeginCatchBlock(null);
+        }
+        else
+        {
+            il.BeginCatchBlock(ResolveClrType(valid ? requested : exception));
+        }
+
+        if (!valid)
+        {
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Rethrow);
+            return;
+        }
+
+        if (clause.Guard is null && storage is not null)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(localType, requested))
             {
-                var localType = localSymbol.Type;
-                if (localType.TypeKind == TypeKind.Error)
-                    localType = exceptionBaseType;
+                var conversion = Compilation.ClassifyConversion(requested, localType);
+                if (!conversion.Exists)
+                {
+                    il.Emit(OpCodes.Pop);
+                    il.Emit(OpCodes.Rethrow);
+                    return;
+                }
+                if (!conversion.IsIdentity)
+                    EmitConversion(requested, localType, conversion);
+            }
+            il.Emit(OpCodes.Stloc, storage);
+        }
+        else
+        {
+            il.Emit(OpCodes.Pop);
+        }
 
-                catchLocalBuilder = ILGenerator.DeclareLocal(ResolveClrType(localType));
-                catchScope.AddLocal(localSymbol, catchLocalBuilder);
+        new StatementGenerator(scope, clause.Block).Emit();
+    }
+
+    private void EmitCatchFilter(BoundCatchClause clause, BoundExpression guard, IILocal? storage,
+        TypeSymbol exception, ILLabel exit)
+    {
+        var il = ILGenerator;
+        il.BeginExceptFilterBlock();
+        var reject = il.DefineLabel();
+        var scope = CreateRegion(exit);
+        if (clause.Local is { } local && storage is not null)
+            scope.AddLocal(local, storage);
+
+        // A CLI filter receives an object. Only a pattern needs to reload the exception.
+        var clr = ResolveClrType(exception);
+        il.Emit(OpCodes.Isinst, clr);
+        if (clause.Pattern is { } pattern)
+        {
+            var raw = il.DeclareLocal(clr);
+            il.Emit(OpCodes.Stloc, raw);
+            il.Emit(OpCodes.Ldloc, raw);
+            il.Emit(OpCodes.Brfalse, reject);
+            var method = MethodSymbol;
+            var symbol = new SourceLocalSymbol("<>filterEx", exception, true, method,
+                method.ContainingType, method.ContainingNamespace, [], [], isImplicitlyDeclared: true);
+            scope.AddLocal(symbol, raw);
+            var test = new BoundIsPatternExpression(new BoundLocalAccess(symbol), pattern,
+                Compilation.GetSpecialType(SpecialType.System_Boolean));
+            new ExpressionGenerator(scope, test).EmitBranchOpForCondition(test, reject);
+        }
+        else
+        {
+            il.Emit(OpCodes.Brfalse, reject);
+        }
+
+        new ExpressionGenerator(scope, guard).Emit();
+        var end = il.DefineLabel();
+        il.Emit(OpCodes.Br, end);
+        il.MarkLabel(reject);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.MarkLabel(end);
+    }
+
+    private void EmitDeclarator(BoundVariableDeclarator declarator)
+    {
+        var local = declarator.Local;
+        var storage = GetLocal(local);
+        var il = ILGenerator;
+        if (declarator.FixedPinnedLocal is { } pinned && declarator.FixedAddressInitializer is { } address)
+        {
+            if (storage is not null && GetLocal(pinned) is { } pointer)
+            {
+                new ExpressionGenerator(this, address).Emit();
+                il.Emit(OpCodes.Stloc, pointer);
+                il.Emit(OpCodes.Ldloc, pointer);
+                il.Emit(OpCodes.Conv_U);
+                il.Emit(OpCodes.Stloc, storage);
+            }
+            return;
+        }
+
+        var target = local.Type;
+        if (declarator.Initializer is not { } initializer)
+        {
+            if (storage is null || !target.IsValueType)
+                return;
+            // Addressed value locals must be initialized on every path.
+            il.Emit(OpCodes.Ldloca, storage);
+            il.Emit(OpCodes.Initobj, ResolveClrType(target));
+        }
+        else
+        {
+            var source = initializer.Type;
+            if (storage is null)
+            {
+                EmitUnstoredInitializer(local, initializer, source);
+                return;
             }
 
-            if (catchClause.Guard is not null)
+            new ExpressionGenerator(this, initializer).Emit();
+            if (target is NullableTypeSymbol nullable &&
+                nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
             {
-                EmitCatchFilter(catchClause, catchScope, exceptionBaseType);
-                ILGenerator.BeginCatchBlock(null);
+                EmitNullableStore(storage, nullable, source);
             }
             else
             {
-                ILGenerator.BeginCatchBlock(ResolveClrType(emittedCatchType));
+                var result = EmitInitializerConversion(source, target);
+                if (result?.IsValueType == true && target.SpecialType == SpecialType.System_Object)
+                    il.Emit(OpCodes.Box, ResolveClrType(result));
+                il.Emit(OpCodes.Stloc, storage);
             }
-
-            if (!IsExceptionLike(requestedCatchType, exceptionBaseType))
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-                ILGenerator.Emit(OpCodes.Rethrow);
-                continue;
-            }
-
-            if (catchClause.Guard is not null)
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-            }
-            else if (catchClause.Local is { } catchLocalSymbol)
-            {
-                var localType = catchLocalSymbol.Type;
-                if (localType.TypeKind == TypeKind.Error)
-                    localType = exceptionBaseType;
-
-                if (!SymbolEqualityComparer.Default.Equals(localType, emittedCatchType))
-                {
-                    var conversion = Compilation.ClassifyConversion(emittedCatchType, localType);
-                    if (!conversion.Exists)
-                    {
-                        ILGenerator.Emit(OpCodes.Pop);
-                        ILGenerator.Emit(OpCodes.Rethrow);
-                        continue;
-                    }
-
-                    if (!conversion.IsIdentity)
-                        EmitConversion(emittedCatchType, localType, conversion);
-                }
-
-                Debug.Assert(catchLocalBuilder is not null);
-                ILGenerator.Emit(OpCodes.Stloc, catchLocalBuilder!);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-            }
-
-            new StatementGenerator(catchScope, catchClause.Block).Emit();
         }
 
-        if (tryStatement.FinallyBlock is { } finallyBlock)
-        {
-            ILGenerator.BeginFinallyBlock();
-            var finallyScope = new Scope(this);
-            finallyScope.EnterExceptionRegion(exitLabel);
-            new StatementGenerator(finallyScope, finallyBlock).Emit();
-        }
-
-        ILGenerator.EndExceptionBlock();
+        SubmissionCodeGenerator.TryEmitCurrentVariableStore(this, local, storage);
     }
 
-    private void EmitCatchFilter(
-        BoundCatchClause catchClause,
-        Scope catchScope,
-        TypeSymbol exceptionBaseType)
+    private void EmitUnstoredInitializer(LocalSymbol local, BoundExpression initializer, TypeSymbol? source)
     {
-        ILGenerator.BeginExceptFilterBlock();
-
-        // A CLI filter receives an object. Reject non-exceptions before evaluating the guard.
-        var exceptionType = ResolveClrType(exceptionBaseType);
-        var rawExceptionLocal = ILGenerator.DeclareLocal(exceptionType);
-        var guardFalseLabel = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Isinst, exceptionType);
-        ILGenerator.Emit(OpCodes.Stloc, rawExceptionLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, rawExceptionLocal);
-        ILGenerator.Emit(OpCodes.Brfalse, guardFalseLabel);
-
-        var filterScope = new Scope(this);
-        filterScope.EnterExceptionRegion(MethodBodyGenerator.GetOrCreateReturnLabel());
-
-        var rawExceptionSymbol = CreateSynthesizedFilterLocal("<>filterEx", exceptionBaseType);
-        filterScope.AddLocal(rawExceptionSymbol, rawExceptionLocal);
-
-        if (catchClause.Local is { } localSymbol && catchScope.GetLocal(localSymbol) is { } catchLocalBuilder)
-            filterScope.AddLocal(localSymbol, catchLocalBuilder);
-
-        if (catchClause.Pattern is { } pattern)
+        var noValue = source?.SpecialType is SpecialType.System_Void or SpecialType.System_Unit;
+        if (MethodBodyGenerator.GetCapturedField(local) is { } capture && !noValue)
         {
-            var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-            var patternTest = new BoundIsPatternExpression(new BoundLocalAccess(rawExceptionSymbol), pattern, boolType);
-            new ExpressionGenerator(filterScope, patternTest).EmitBranchOpForCondition(patternTest, guardFalseLabel);
-        }
-
-        Debug.Assert(catchClause.Guard is not null);
-        new ExpressionGenerator(filterScope, catchClause.Guard, preserveResult: true).Emit2();
-        var filterEndLabel = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Br, filterEndLabel);
-        ILGenerator.MarkLabel(guardFalseLabel);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.MarkLabel(filterEndLabel);
-    }
-
-    private SourceLocalSymbol CreateSynthesizedFilterLocal(string name, TypeSymbol type)
-    {
-        return new SourceLocalSymbol(
-            name,
-            type,
-            isMutable: true,
-            MethodSymbol,
-            MethodSymbol.ContainingType,
-            MethodSymbol.ContainingNamespace,
-            Array.Empty<Location>(),
-            Array.Empty<SyntaxReference>());
-    }
-
-    private void EmitDeclarationStatement(BoundLocalDeclarationStatement localDeclarationStatement)
-    {
-        foreach (var declarator in localDeclarationStatement.Declarators)
-        {
-            EmitDeclarator(localDeclarationStatement, declarator);
-        }
-    }
-
-    private void EmitDeclarator(BoundLocalDeclarationStatement localDeclarationStatement, BoundVariableDeclarator declarator)
-    {
-        var localSymbol = declarator.Local;
-        var localBuilder = GetLocal(localSymbol);
-
-        if (declarator.FixedPinnedLocal is not null && declarator.FixedAddressInitializer is not null)
-        {
-            EmitFixedDeclarator(localSymbol, localBuilder, declarator);
+            // Load the owner first so the initializer can be stored directly in the closure.
+            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
+            new ExpressionGenerator(this, initializer).Emit();
+            EmitInitializerConversion(source, local.Type);
+            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
             return;
         }
 
-        if (declarator.Initializer is not null)
+        var alias = local is SourceFunctionValueSymbol && initializer is BoundFunctionExpression;
+        new ExpressionGenerator(this, initializer, preserveResult: !noValue && !alias).Emit();
+        if (source is not null && !noValue)
+            ILGenerator.Emit(OpCodes.Pop);
+    }
+
+    private TypeSymbol? EmitInitializerConversion(TypeSymbol? source, TypeSymbol target)
+    {
+        if (source is null || SymbolEqualityComparer.Default.Equals(source, target))
+            return source;
+
+        var conversion = Compilation.ClassifyConversion(source, target);
+        if (!conversion.Exists || conversion.IsIdentity)
+            return source;
+
+        EmitConversion(source, target, conversion);
+        return target;
+    }
+
+    private void EmitNullableStore(IILocal storage, NullableTypeSymbol target, TypeSymbol? source)
+    {
+        var il = ILGenerator;
+        if (source?.TypeKind == TypeKind.Null)
         {
-            // If the local is hoisted into the shared outer-method closure (reference-based capture),
-            // store the initializer value directly into the closure field instead of a stack slot.
-            // We load the closure *before* emitting the initializer so the IL stack is:
-            //   [closure_ref] [value] → stfld  (no temp needed).
-            if (localBuilder is null &&
-                MethodBodyGenerator.GetCapturedField(localSymbol) is { } capture)
-            {
-                var initType = declarator.Initializer.Type;
-                if (initType?.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit))
-                {
-                    MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-
-                    new ExpressionGenerator(this, declarator.Initializer, preserveResult: true).Emit2();
-
-                    var exprType = declarator.Initializer.Type;
-
-                    // Apply implicit conversion if the expression and local types differ.
-                    if (exprType is not null && localSymbol.Type is not null &&
-                        !SymbolEqualityComparer.Default.Equals(exprType, localSymbol.Type))
-                    {
-                        var conv = Compilation.ClassifyConversion(exprType, localSymbol.Type);
-                        if (conv.Exists && !conv.IsIdentity)
-                            EmitConversion(exprType, localSymbol.Type, conv);
-                    }
-
-                    ILGenerator.Emit(OpCodes.Stfld, capture.Field);
-                }
-                return;
-            }
-
-            var initType2 = declarator.Initializer.Type;
-            var discardValue = localBuilder is null && initType2?.SpecialType is (SpecialType.System_Void or SpecialType.System_Unit);
-            var preserveResult = !discardValue;
-            if (localBuilder is null &&
-                localSymbol is SourceFunctionValueSymbol &&
-                declarator.Initializer is BoundFunctionExpression)
-            {
-                // Function-value aliases keep method semantics and avoid delegate materialization.
-                preserveResult = false;
-            }
-
-            new ExpressionGenerator(this, declarator.Initializer, preserveResult).Emit2();
-
-            var expressionType = declarator.Initializer.Type;
-
-            // If the local wasn't declared (e.g., the initializer returns early or is a discard),
-            // there's nothing to store.
-            if (localBuilder is null)
-            {
-                if (expressionType is null ||
-                    expressionType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-                {
-                    return;
-                }
-
-                ILGenerator.Emit(OpCodes.Pop);
-                return;
-            }
-
-            if (localSymbol.Type is NullableTypeSymbol nullableLocal &&
-                nullableLocal.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-            {
-                var localClr = ResolveClrType(localSymbol.Type);
-                if (expressionType?.TypeKind == TypeKind.Null)
-                {
-                    ILGenerator.Emit(OpCodes.Pop);
-                    ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
-                    ILGenerator.Emit(OpCodes.Initobj, localClr);
-                    EmitSubmissionVariableStore(localSymbol, localBuilder);
-                    return;
-                }
-
-                if (expressionType is NullableTypeSymbol)
-                {
-                    ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-                    EmitSubmissionVariableStore(localSymbol, localBuilder);
-                    return;
-                }
-
-                var underlyingClr = ResolveClrType(nullableLocal.UnderlyingType);
-                var temp = ILGenerator.DeclareLocal(underlyingClr);
-                ILGenerator.Emit(OpCodes.Stloc, temp);
-                ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
-                ILGenerator.Emit(OpCodes.Ldloc, temp);
-
-                var ctor = ValueConversionEmission.GetNullableConstructor(localClr, underlyingClr);
-                ILGenerator.Emit(OpCodes.Call, ctor);
-                EmitSubmissionVariableStore(localSymbol, localBuilder);
-                return;
-            }
-
-            var finalType = expressionType;
-
-            if (expressionType is not null &&
-                localSymbol.Type is not null &&
-                !SymbolEqualityComparer.Default.Equals(expressionType, localSymbol.Type))
-            {
-                var conversion = Compilation.ClassifyConversion(expressionType, localSymbol.Type);
-                if (conversion.Exists && !conversion.IsIdentity)
-                {
-                    EmitConversion(expressionType, localSymbol.Type, conversion);
-                    finalType = localSymbol.Type;
-                }
-            }
-
-            if (finalType is not null &&
-                localSymbol.Type is not null &&
-                finalType.IsValueType &&
-                localSymbol.Type.SpecialType is SpecialType.System_Object)
-            {
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
-            }
-
-            ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-            EmitSubmissionVariableStore(localSymbol, localBuilder);
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Ldloca, storage);
+            il.Emit(OpCodes.Initobj, ResolveClrType(target));
             return;
         }
 
-        if (localBuilder is null || localSymbol.Type is null || !localSymbol.Type.IsValueType)
-            return;
-
-        // Value-type locals that are later addressed (ldloca) must be explicitly initialized
-        // to satisfy IL verification in all control-flow shapes.
-        ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
-        ILGenerator.Emit(OpCodes.Initobj, ResolveClrType(localSymbol.Type));
-        EmitSubmissionVariableStore(localSymbol, localBuilder);
+        if (source is not NullableTypeSymbol)
+        {
+            var ctor = ValueConversionEmission.GetNullableConstructor(
+                ResolveClrType(target), ResolveClrType(target.UnderlyingType));
+            il.Emit(OpCodes.Newobj, ctor);
+        }
+        il.Emit(OpCodes.Stloc, storage);
     }
-
-    private void EmitSubmissionVariableStore(LocalSymbol localSymbol, IILocal localBuilder)
-    {
-        _ = SubmissionCodeGenerator.TryEmitCurrentVariableStore(this, localSymbol, localBuilder);
-    }
-
-    private void EmitFixedDeclarator(LocalSymbol localSymbol, IILocal? localBuilder, BoundVariableDeclarator declarator)
-    {
-        if (localBuilder is null || declarator.FixedPinnedLocal is null || declarator.FixedAddressInitializer is null)
-            return;
-
-        var pinnedLocalBuilder = GetLocal(declarator.FixedPinnedLocal);
-        if (pinnedLocalBuilder is null)
-            return;
-
-        new ExpressionGenerator(this, declarator.FixedAddressInitializer, preserveResult: true).Emit2();
-        ILGenerator.Emit(OpCodes.Stloc, pinnedLocalBuilder);
-        ILGenerator.Emit(OpCodes.Ldloc, pinnedLocalBuilder);
-        ILGenerator.Emit(OpCodes.Conv_U);
-        ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-    }
-
 }

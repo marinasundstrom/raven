@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET statement dispatch, exception handling and locals (2026-12-27)
+
+`StatementGenerator` now dispatches bound statements in Raven. The two
+implementations reuse the exception type and return label across handlers,
+share catch storage with filters and only synthesize a filter local for a
+pattern. Nullable locals wrap present values directly on the stack. A shared
+runtime test exercises initialization, copying and null with a generic
+`Guid` value.
+
+The .NET 11 C# reference, hybrid and hybrid recompilation matched 278
+focused and adjacent cases, seven event tests and 7,647 compiler parity
+cases by name. Both Raven images passed IL verification. The host excludes
+the C# statement generator, and metadata checks confirmed that the C#
+expression generator constructs the Raven implementation. Native neoCLR
+was outside this CLI emission slice.
+
 ## Reconcile neoCLR struct receiver constraints (2026-12-27)
 
 Integrated the receiver and closed primitive bound changes from the published
