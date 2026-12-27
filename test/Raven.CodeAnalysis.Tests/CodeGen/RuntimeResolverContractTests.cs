@@ -1,11 +1,45 @@
 using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    private sealed class ValueBound<T> where T : struct
+    {
+        public static void Check<U>() where U : struct { }
+    }
+
+    [Fact]
+    public void ValueTypeBoundsMatchCSharpOnOwnersAndMethods()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class ValueBound<T> where T: struct {
+                public static func Check<U>() -> unit where U: struct { }
+            }
+            """);
+        var compilation = Compilation.Create("ValueBounds", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        var emitted = System.Reflection.Assembly.Load(image.ToArray()).GetType("ValueBound`1")!;
+        var reference = typeof(ValueBound<>);
+        Compare(reference.GetGenericArguments(), emitted.GetGenericArguments());
+        Compare(reference.GetMethod("Check")!.GetGenericArguments(), emitted.GetMethod("Check")!.GetGenericArguments());
+
+        static void Compare(Type[] expected, Type[] actual)
+        {
+            var csharp = Assert.Single(expected);
+            var raven = Assert.Single(actual);
+            Assert.Equal(csharp.GenericParameterAttributes, raven.GenericParameterAttributes);
+            Assert.Equal(csharp.GetGenericParameterConstraints(), raven.GetGenericParameterConstraints());
+        }
+    }
+
     [Fact]
     public void BodyResolutionSkipsSignaturePlaceholdersWithoutReplacingConcreteAliases()
     {

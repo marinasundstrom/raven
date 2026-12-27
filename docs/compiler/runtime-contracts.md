@@ -3936,6 +3936,14 @@ and a miss never falls back to the definition.
 The resolver and the async method builder check use
 the same cycle-safe traversal of type arguments and element types.
 
+On .NET, `GenericParameterEmission` writes variance, special constraint
+flags, custom attributes, nullability and named bounds for both type and
+method parameters. A `struct` constraint carries the non-nullable value
+type and default constructor flags. As in C#, reflection also exposes
+`System.ValueType` through `GetGenericParameterConstraints()`. The emitter
+resolves that bound through the selected runtime contract when no explicit
+base bound is present. Native neoCLR constraint kinds are unchanged.
+
 `RuntimeGenericBindings` tracks .NET generic parameter bindings during
 emission. A closure or state machine pushes one binding per alias, even
 when it repeats the enclosing type. Exiting that scope restores the

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET generic parameter emission (2026-12-27)
+
+Extracted and ported variance, special constraints, custom attributes,
+nullability and named bounds. Both emitters avoid allocating a set for
+a single named constraint. A reflection test against a C# reference type
+exposed a missing System.ValueType bound for struct constraints. Both
+implementations now resolve that bound through the runtime contract.
+
+The C# and Raven-backed .NET hosts passed identical sets of 434 focused
+tests and 7,629 parity tests. The Raven assembly passed IL verification.
+These runs did not exercise native neoCLR or standalone self-hosting.
+
 ## Port .NET runtime type parameter resolution (2026-12-27)
 
 Moved generic parameter lookup from `CodeGenerator` into matching C#

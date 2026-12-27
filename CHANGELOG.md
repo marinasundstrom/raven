@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission of `where T: struct` on types and methods so reflection
+  reports the `System.ValueType` bound alongside the existing constraint flags.
+
 - Fixed .NET generic method bodies losing concrete aliases beneath signature
   placeholders or reusing an earlier method's runtime type argument.
 

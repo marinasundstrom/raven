@@ -130,7 +130,7 @@ internal class CodeGenerator
         for (var i = 0; i < count; i++)
         {
             if (applyConstraints[i])
-                ApplyGenericParameterConstraints(parameters[i], builders[i]);
+                GenericParameterEmission.Apply(this, parameters[i], builders[i]);
         }
     }
 
@@ -143,80 +143,6 @@ internal class CodeGenerator
 
     internal void UnregisterGenericParameters(ImmutableArray<TypeParameterSymbol> parameters)
         => _bindings.Pop(parameters);
-
-    private void ApplyGenericParameterConstraints(TypeParameterSymbol parameter, GenericTypeParameterBuilder builder)
-    {
-        var attributes = GenericParameterAttributes.None;
-
-        attributes |= parameter.Variance switch
-        {
-            VarianceKind.Out => GenericParameterAttributes.Covariant,
-            VarianceKind.In => GenericParameterAttributes.Contravariant,
-            _ => GenericParameterAttributes.None,
-        };
-
-        if ((parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0)
-            attributes |= GenericParameterAttributes.ReferenceTypeConstraint;
-
-        if ((parameter.ConstraintKind & TypeParameterConstraintKind.ValueType) != 0)
-            attributes |= GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint;
-
-        if ((parameter.ConstraintKind & TypeParameterConstraintKind.Constructor) != 0)
-            attributes |= GenericParameterAttributes.DefaultConstructorConstraint;
-
-        if ((parameter.ConstraintKind & TypeParameterConstraintKind.AllowByRefLike) != 0)
-            attributes |= GenericParameterAttributes.AllowByRefLike;
-
-        builder.SetGenericParameterAttributes(attributes);
-        ApplyCustomAttributes(parameter.GetAttributes(), builder.SetCustomAttribute);
-
-        // A non-nullable context would otherwise imply "notnull" to C# callers.
-        // Named constraints carry their own nullability independently of the parameter.
-        if ((parameter.ConstraintKind & TypeParameterConstraintKind.NotNull) != 0)
-            ApplyNullableAnnotationAttribute(isNullable: false, builder.SetCustomAttribute);
-        else if ((parameter.ConstraintKind & (TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.ValueType)) == 0)
-        {
-            if (parameter.ConstraintTypes.IsDefaultOrEmpty)
-                ApplyNullableAnnotationAttribute(isNullable: true, builder.SetCustomAttribute);
-            else
-            {
-                EnsureNullableAttributeType();
-                builder.SetCustomAttribute(_nullableCtor!, CreateNullableByteAttributeBlob(0));
-            }
-        }
-
-        if (parameter.ConstraintTypes.IsDefaultOrEmpty)
-            return;
-
-        Type? baseType = null;
-        List<Type>? interfaces = null;
-        var seenConstraintTypes = new HashSet<TypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var constraintType in parameter.ConstraintTypes)
-        {
-            if (!seenConstraintTypes.Add(constraintType))
-                continue;
-
-            var constraintClrType = TypeSymbolExtensionsForCodeGen.GetClrType(constraintType, this);
-
-            if (constraintType.TypeKind == TypeKind.Interface)
-            {
-                interfaces ??= new List<Type>();
-                if (!interfaces.Contains(constraintClrType))
-                    interfaces.Add(constraintClrType);
-            }
-            else
-            {
-                baseType = constraintClrType;
-            }
-        }
-
-        if (baseType is not null)
-            builder.SetBaseTypeConstraint(baseType);
-
-        if (interfaces is { Count: > 0 })
-            builder.SetInterfaceConstraints(interfaces.ToArray());
-    }
 
     private readonly Compilation _compilation;
 
@@ -567,12 +493,10 @@ internal class CodeGenerator
     private static byte[] CreateNullableByteAttributeBlob(byte flag)
         => [0x01, 0x00, flag, 0x00, 0x00];
 
-    internal void ApplyNullableAnnotationAttribute(
-        bool isNullable,
-        Action<ConstructorInfo, byte[]> apply)
+    internal void ApplyGenericParameterNullability(GenericTypeParameterBuilder builder, byte flag)
     {
         EnsureNullableAttributeType();
-        apply(_nullableCtor!, CreateNullableByteAttributeBlob(isNullable ? (byte)2 : (byte)1));
+        builder.SetCustomAttribute(_nullableCtor!, CreateNullableByteAttributeBlob(flag));
     }
 
     internal void ApplyNullableContextAttribute(Action<ConstructorInfo, byte[]> apply)
