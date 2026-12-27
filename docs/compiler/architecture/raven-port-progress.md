@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET inherited interface slot selection (2026-12-27)
+
+`InterfaceSlotEmission` finds the nearest matching public base method for
+an unimplemented interface slot. A source base can supply the virtual slot
+on its own definition. An imported nonvirtual method needs a forwarder on
+the derived type. Consecutive slots from one interface reuse the result of
+the base interface lookup. The type generator retains per-type registrations
+and the existing override emitter writes the mappings.
+
+Two C# cases invoke the same method through two interfaces on a class derived
+from `Storage<int>`. They check the target of each interface mapping and
+verify that the unrelated string overload stays nonvirtual. Both passed
+before extraction. The .NET 11 seed and both hybrid runs matched on 244
+focused and 195 adjacent cases (416 distinct), plus 7,648 parity cases each.
+The original and hybrid-rebuilt Raven assemblies passed IL verification and
+forwarding checks. Native neoCLR was not run.
+
 ## Port .NET closure construction and generic parameter lifting (2026-12-27)
 
 `ClosureFrameEmission` creates or reuses the owner's frame, defines its

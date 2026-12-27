@@ -8,6 +8,55 @@ public sealed class InheritedInterfaceSlotTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void DotNet_ConstructedBaseSuppliesBothInterfaceSlots(bool imported)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var storage = SyntaxTree.ParseText("""
+            public abstract class Storage<T> {
+                func Echo(value: T) -> T => value
+                func Echo(value: string) -> string => value
+            }
+            """);
+        var contracts = SyntaxTree.ParseText("""
+            public interface First {
+                func Echo(value: int) -> int
+            }
+            public interface Second {
+                func Echo(value: int) -> int
+            }
+            public class Consumer : Storage<int>, First, Second { }
+            """);
+        var library = Compilation.Create("GenericStorage", [storage], TestMetadataReferences.Default, options);
+        using var libraryImage = new MemoryStream();
+        var emitted = library.Emit(libraryImage);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+
+        var consumer = Compilation.Create("GenericSlotConsumer", imported ? [contracts] : [storage, contracts],
+            imported ? [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(libraryImage.ToArray())]
+                     : TestMetadataReferences.Default, options);
+        using var image = new MemoryStream();
+        var result = consumer.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(libraryImage, library.References);
+        var context = System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(loaded.Assembly)!;
+        image.Position = 0;
+        var assembly = context.LoadFromStream(image);
+        var derived = assembly.GetType("Consumer", throwOnError: true)!;
+        var instance = Activator.CreateInstance(derived);
+        Assert.False(derived.BaseType!.GetMethod("Echo", [typeof(string)])!.IsVirtual);
+        foreach (var name in new[] { "First", "Second" })
+        {
+            var contract = assembly.GetType(name, throwOnError: true)!;
+            Assert.Equal(42, contract.GetMethod("Echo")!.Invoke(instance, [42]));
+            var target = Assert.Single(derived.GetInterfaceMap(contract).TargetMethods);
+            Assert.Equal(imported ? derived : derived.BaseType, target.DeclaringType);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void DotNet_DerivedClassUsesInheritedPublicMembers(bool derivedFirst)
     {
         var contracts = SyntaxTree.ParseText("""

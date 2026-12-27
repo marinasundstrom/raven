@@ -822,78 +822,22 @@ internal class TypeGenerator
         return _projectedInterfaces;
     }
 
-    private InterfaceDispatchPlan? GetDispatch(NamedTypeSymbol named)
+    internal InterfaceDispatchPlan? GetDispatch(NamedTypeSymbol named)
     {
         var interfaces = GetProjectedInterfaces(named);
         return interfaces.IsEmpty ? null : _dispatch ??= InterfaceDispatchPlan.Create(named, interfaces);
     }
 
-    internal void PrepareInheritedInterfaceSlots()
-    {
-        if (TypeSymbol is not NamedTypeSymbol { TypeKind: TypeKind.Class, BaseType: { } parent } named ||
-            named.Interfaces.IsDefaultOrEmpty || GetDispatch(named) is not { } dispatch)
-            return;
+    internal void PrepareInheritedInterfaceSlots() => InterfaceSlotEmission.Prepare(this);
 
-        var inherited = parent.AllInterfaces;
-        foreach (var slot in dispatch.Slots)
-        {
-            var method = slot.Contract;
-            if (slot.Implementation is not null || method.IsStatic || method.IsFinal ||
-                method.DeclaredAccessibility != Accessibility.Public ||
-                inherited.Contains(method.ContainingType, SymbolEqualityComparer.Default))
-                continue;
+    internal void AddInheritedSlot(MethodSymbol definition) =>
+        (_inheritedInterfaceSlots ??= new(SymbolEqualityComparer.Default)).Add(definition);
 
-            RegisterInheritedSlot(parent, method);
-        }
-    }
+    internal void AddInterfaceForwarder(InterfaceForwarder forwarder) =>
+        (_importedInterfaceForwarders ??= []).Add(forwarder);
 
-    private void RegisterInheritedSlot(NamedTypeSymbol parent, MethodSymbol contract)
-    {
-        for (var current = parent; current is not null; current = current.BaseType)
-        {
-            foreach (var member in current.GetMembers(contract.Name))
-            {
-                if (member is not MethodSymbol { DeclaredAccessibility: Accessibility.Public } candidate ||
-                    !InterfaceDispatchPlan.Matches(candidate, contract))
-                    continue;
-
-                if (!candidate.IsVirtual && !candidate.IsOverride && !candidate.IsAbstract &&
-                    candidate.OriginalDefinition is MethodSymbol definition)
-                {
-                    if (current.OriginalDefinition is SourceNamedTypeSymbol)
-                    {
-                        var generator = CodeGen.GetOrCreateTypeGenerator(current);
-                        (generator._inheritedInterfaceSlots ??= new(SymbolEqualityComparer.Default)).Add(definition);
-                    }
-                    else
-                    {
-                        // An imported method cannot gain a virtual slot in its defining assembly.
-                        (_importedInterfaceForwarders ??= []).Add(new InterfaceForwarder(contract, candidate));
-                    }
-                }
-
-                return;
-            }
-        }
-    }
-
-    internal bool ImplementsInterfaceMethod(MethodSymbol methodSymbol)
-    {
-        if (TypeSymbol is not NamedTypeSymbol named || named.TypeKind == TypeKind.Interface)
-            return false;
-
-        if (_inheritedInterfaceSlots?.Contains(methodSymbol) == true)
-            return true;
-
-        if (TypeSymbol is SourceUnionSymbol &&
-            methodSymbol.MethodKind == MethodKind.PropertyGet &&
-            string.Equals(methodSymbol.Name, "get_Value", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        return GetDispatch(named)?.Implements(methodSymbol) == true;
-    }
+    internal bool ImplementsInterfaceMethod(MethodSymbol methodSymbol) =>
+        InterfaceSlotEmission.Implements(this, methodSymbol, _inheritedInterfaceSlots);
 
     internal void CompleteInterfaceImplementations()
     {
