@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET debugger sequence point emission (2026-12-27)
+
+SequencePointEmission emits visible points and hidden debug entries in
+both implementations. Each method reuses its last document, resolves
+hidden entries directly from the declaring tree and uses binary search
+over accepted ranges to reject overlaps without scanning all prior points.
+Statement-to-syntax selection remains in MethodBodyGenerator.
+
+The C# and hybrid .NET 11 hosts passed the same 106 focused cases and
+7,642 parity cases. The 104 baseline cases were joined by tests for
+out-of-order and touching ranges and for shared document checksums.
+Raven IL verification and the rebuilt C# CLI's ASP.NET minimal API PDB
+test passed. Native neoCLR was not exercised.
+
 ## Port .NET entry-point bridge emission (2026-12-27)
 
 EntryPointEmission forwards arguments, awaits tasks and maps result cases to

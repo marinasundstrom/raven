@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `SequencePointEmission` owns portable PDB document reuse, hidden
+debug entries and visible source ranges. A hidden entry needs only the
+declaring tree, including the original method's tree for synthesized
+state-machine bodies. Visible points use authored macro origins and keep
+distinct IL offsets even in Release. The emitter indexes accepted ranges
+by document path and source position without changing emission order.
+Adjacent ranges are allowed. A later overlapping point is suppressed.
+
 On .NET, `EntryPointEmission` adapts the selected implementation to the
 synchronous process entry point. For `Task` and `Task<int>` it checks the
 compilation's cached runtime async decision before looking up the exact

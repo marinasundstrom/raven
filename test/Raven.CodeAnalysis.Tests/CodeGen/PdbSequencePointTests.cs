@@ -16,6 +16,35 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class PdbSequencePointTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void MethodsInOneTreeShareTheSourceDocumentAndChecksum()
+    {
+        const string code = """
+            class C {
+                func First() -> int {
+                    let value = 42
+                    return value
+                }
+
+                func Second() -> int => 7
+            }
+            """;
+        var (peReader, metadata, pdb) = EmitWithPortablePdb(code);
+        using var image = peReader;
+        var handle = Assert.Single(pdb.Documents);
+        var document = pdb.GetDocument(handle);
+        Assert.Equal(new Guid("8829d00f-11b8-4213-878b-770e8597ac16"), pdb.GetGuid(document.HashAlgorithm));
+        Assert.Equal(SyntaxTree.ParseText(code).GetText().GetChecksum().ToArray(), pdb.GetBlobBytes(document.Hash));
+
+        foreach (var name in new[] { "First", "Second" })
+        {
+            var method = FindMethod(metadata, (type, member) => type == "C" && member == name);
+            var debug = pdb.GetMethodDebugInformation(method);
+            Assert.Contains(debug.GetSequencePoints(), point => !point.IsHidden && point.Document == handle);
+        }
+    }
+
+    [Fact]
     public void ReleaseLinearStaticBodyRetainsSequencePointsWhenPdbRequested()
     {
         const string code = """

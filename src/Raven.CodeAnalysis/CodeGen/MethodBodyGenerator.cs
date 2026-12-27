@@ -1,16 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Diagnostics.SymbolStore;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
-using System.Text;
 
 using Raven.CodeAnalysis;
-using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
@@ -33,15 +28,9 @@ internal class MethodBodyGenerator
     private readonly Dictionary<LabelSymbol, Scope> _labelScopes = new(ReferenceEqualityComparer.Instance);
     private ILLabel? _returnLabel;
     private IILocal? _returnValueLocal;
-    private static readonly ConditionalWeakTable<ModuleBuilder, Dictionary<string, ISymbolDocumentWriter>> s_documentsByModule = new();
     private SemanticModel[]? _allSemanticModels;
-    private readonly HashSet<SequencePointSignature> _emittedSequencePoints = new();
-    private bool _emittedMethodEntrySequencePoint;
-    private static readonly Guid CSharpLanguageId = new("3f5162f8-07c6-11d3-9053-00c04fa302a1");
-    private static readonly Guid DocumentTypeId = new("5a869d0b-6611-11d3-bd2a-0000f80849bd");
-    private static readonly Guid DocumentVendorId = new("994b45c4-e6e9-11d2-903f-00c04fa302a1");
-    private static readonly Guid Sha256AlgorithmId = new("8829d00f-11b8-4213-878b-770e8597ac16");
-    private const int HiddenSequencePointLine = 0xFEEFEE;
+    private SequencePointEmission? _sequencePoints;
+    private SequencePointEmission SequencePoints => _sequencePoints ??= new(this);
 
     public MethodBodyGenerator(MethodGenerator methodGenerator)
     {
@@ -129,40 +118,6 @@ internal class MethodBodyGenerator
             : null;
     }
 
-    private ISymbolDocumentWriter GetOrAddDocument(SyntaxTree syntaxTree)
-    {
-        var key = GetDocumentKey(syntaxTree);
-        var moduleBuilder = MethodGenerator.TypeGenerator.CodeGen.ModuleBuilder;
-        var documentMap = s_documentsByModule.GetValue(
-            moduleBuilder,
-            static _ => new Dictionary<string, ISymbolDocumentWriter>(StringComparer.OrdinalIgnoreCase));
-
-        lock (documentMap)
-        {
-            if (documentMap.TryGetValue(key, out var cachedDocument))
-                return cachedDocument;
-
-            var document = moduleBuilder.DefineDocument(syntaxTree.FilePath, CSharpLanguageId, DocumentVendorId, DocumentTypeId);
-
-            var checksum = syntaxTree.GetText().GetChecksum();
-            if (!checksum.IsDefaultOrEmpty)
-                document.SetCheckSum(Sha256AlgorithmId, checksum.ToArray());
-
-            documentMap[key] = document;
-            return document;
-        }
-    }
-
-    private static string GetDocumentKey(SyntaxTree syntaxTree)
-    {
-        var filePath = syntaxTree.FilePath;
-        if (!string.IsNullOrWhiteSpace(filePath))
-            return Path.GetFullPath(filePath);
-
-        // Fallback for synthetic trees without a stable file path.
-        return $"<tree:{RuntimeHelpers.GetHashCode(syntaxTree)}>";
-    }
-
     internal void EmitSequencePoint(BoundStatement statement)
     {
         var syntax = TryGetSequencePointSyntax(statement);
@@ -179,187 +134,9 @@ internal class MethodBodyGenerator
         EmitSequencePoint(syntax);
     }
 
-    internal void EmitSequencePoint(SyntaxNode syntax)
-    {
-        if (syntax is BlockStatementSyntax or BlockSyntax)
-            return;
+    internal void EmitSequencePoint(SyntaxNode syntax) => SequencePoints.Emit(syntax);
 
-        syntax = ResolveMacroSequencePointSyntax(syntax);
-        syntax = NormalizeSequencePointSyntaxForEmission(syntax);
-        if (syntax is BlockStatementSyntax or BlockSyntax)
-            return;
-        if (ShouldSuppressStateMachineContainerSequencePoint(syntax))
-            return;
-
-        SyntaxTree sourceTree;
-        Location location;
-        if (MacroSyntaxOrigin.TryGetSourceSpan(syntax, Compilation, out sourceTree, out var macroSourceSpan) ||
-            (MacroSyntaxOrigin.IsHidden(syntax) &&
-             MacroSyntaxOrigin.TryGetFirstAuthoredSourceSpan(syntax, Compilation, out sourceTree, out macroSourceSpan)))
-        {
-            location = sourceTree.GetLocation(macroSourceSpan);
-        }
-        else
-        {
-            if (MacroSyntaxOrigin.IsHidden(syntax))
-                return;
-
-            if (syntax.SyntaxTree is null)
-                return;
-
-            sourceTree = syntax.SyntaxTree;
-            location = syntax switch
-            {
-                MatchExpressionSyntax matchExpression => matchExpression.MatchKeyword.GetLocation(),
-                PostfixMatchExpressionSyntax matchExpression => matchExpression.MatchKeyword.GetLocation(),
-                MatchStatementSyntax matchStatement => matchStatement.MatchKeyword.GetLocation(),
-                _ => syntax.GetLocation()
-            };
-        }
-        var span = location.SourceSpan;
-
-        if (span.Length == 0 || !location.IsInSource)
-            return;
-
-        var document = GetOrAddDocument(sourceTree);
-
-        var lineSpan = location.GetLineSpan();
-        var (startLine, startColumn, endLine, endColumn) = NormalizeSequencePoint(lineSpan, sourceTree);
-        var signature = new SequencePointSignature(
-            sourceTree.FilePath ?? string.Empty,
-            startLine,
-            startColumn,
-            endLine,
-            endColumn);
-        if (_emittedSequencePoints.Contains(signature))
-            return;
-        if (_emittedSequencePoints.Any(existing => SequencePointsOverlap(existing, signature)))
-            return;
-
-        if (string.Equals(Environment.GetEnvironmentVariable("RAVEN_SEQ_LOG"), "1", StringComparison.Ordinal))
-        {
-            var spanLines = lineSpan.EndLinePosition.Line - lineSpan.StartLinePosition.Line;
-            if (spanLines >= 8)
-            {
-                Console.Error.WriteLine(
-                    $"[SEQ-WIDE] method={MethodSymbol.Name} syntax={syntax.GetType().Name} span={startLine}:{startColumn}-{endLine}:{endColumn} file={sourceTree.FilePath}");
-            }
-        }
-
-        // Every visible sequence point needs a stable IL offset. In Release,
-        // adjacent points can otherwise collapse onto the same offset and
-        // produce a portable PDB that symbol rewriters cannot round-trip.
-        ILGenerator.Emit(OpCodes.Nop);
-        try
-        {
-            ILGenerator.MarkSequencePoint(document, startLine, startColumn, endLine, endColumn);
-        }
-        catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "endColumn")
-        {
-            throw new InvalidOperationException(
-                $"Invalid sequence point for {syntax.GetType().Name} in {sourceTree.FilePath}: {startLine}:{startColumn}-{endLine}:{endColumn} (text length: {sourceTree.GetText()?.Length ?? 0})",
-                ex);
-        }
-        _emittedSequencePoints.Add(signature);
-    }
-
-    private SyntaxNode ResolveMacroSequencePointSyntax(SyntaxNode syntax)
-    {
-        if (syntax is not FreestandingMacroExpressionSyntax || syntax.SyntaxTree is null)
-            return syntax;
-
-        var semanticModel = Compilation.GetSemanticModel(syntax.SyntaxTree);
-        return semanticModel.TryGetMacroReplacementSyntax(syntax, out var replacement) &&
-            MacroSyntaxOrigin.ContainsAuthoredOrigin(replacement)
-            ? replacement
-            : syntax;
-    }
-
-    private bool ShouldSuppressStateMachineContainerSequencePoint(SyntaxNode syntax)
-    {
-        if (MethodSymbol.ContainingType is not SynthesizedAsyncStateMachineTypeSymbol &&
-            MethodSymbol.ContainingType is not SynthesizedIteratorTypeSymbol)
-        {
-            return false;
-        }
-
-        if (syntax is not ExpressionStatementSyntax and not InvocationExpressionSyntax)
-            return false;
-
-        return syntax.DescendantNodes()
-            .OfType<FunctionExpressionSyntax>()
-            .Any(lambda => lambda.Body is not null || lambda.ExpressionBody is not null);
-    }
-
-    private readonly record struct SequencePointSignature(
-        string FilePath,
-        int StartLine,
-        int StartColumn,
-        int EndLine,
-        int EndColumn);
-
-    private static bool SequencePointsOverlap(SequencePointSignature left, SequencePointSignature right)
-    {
-        if (!string.Equals(left.FilePath, right.FilePath, StringComparison.Ordinal))
-            return false;
-
-        return ComparePosition(left.StartLine, left.StartColumn, right.EndLine, right.EndColumn) < 0 &&
-               ComparePosition(right.StartLine, right.StartColumn, left.EndLine, left.EndColumn) < 0;
-    }
-
-    private static int ComparePosition(int leftLine, int leftColumn, int rightLine, int rightColumn)
-    {
-        if (leftLine != rightLine)
-            return leftLine.CompareTo(rightLine);
-
-        return leftColumn.CompareTo(rightColumn);
-    }
-
-    private static (int startLine, int startColumn, int endLine, int endColumn) NormalizeSequencePoint(
-        FileLinePositionSpan lineSpan,
-        SyntaxTree syntaxTree)
-    {
-        var text = syntaxTree.GetText();
-
-        var startLine = Math.Max(1, lineSpan.StartLinePosition.Line + 1);
-        var endLine = Math.Max(1, lineSpan.EndLinePosition.Line + 1);
-
-        var startColumn = Math.Max(1, lineSpan.StartLinePosition.Character + 1);
-        var endColumn = Math.Max(1, lineSpan.EndLinePosition.Character + 1);
-
-        var endLineLength = 0;
-        if (text is not null)
-        {
-            startLine = Math.Min(startLine, Math.Max(1, text.GetLineCount()));
-            endLine = Math.Min(endLine, Math.Max(1, text.GetLineCount()));
-
-            var startLineLength = text.GetLineLength(startLine - 1);
-            endLineLength = text.GetLineLength(endLine - 1);
-
-            startColumn = Math.Min(startColumn, Math.Max(1, startLineLength + 1));
-            endColumn = Math.Min(endColumn, Math.Max(1, endLineLength + 1));
-        }
-
-        if (endLine < startLine)
-            endLine = startLine;
-
-        if (endLine == startLine && endColumn <= startColumn)
-        {
-            if (endLineLength > 0)
-            {
-                startColumn = Math.Min(startColumn, endLineLength);
-                endColumn = Math.Min(endLineLength + 1, startColumn + 1);
-            }
-            else
-            {
-                endColumn = startColumn + 1;
-            }
-        }
-
-        return (startLine, startColumn, endLine, endColumn);
-    }
-
-    private static SyntaxNode NormalizeSequencePointSyntaxForEmission(SyntaxNode syntax)
+    internal static SyntaxNode NormalizeSequencePointSyntaxForEmission(SyntaxNode syntax)
     {
         return syntax switch
         {
@@ -1234,88 +1011,8 @@ internal class MethodBodyGenerator
 
     private void EmitMethodEntrySequencePointOnce()
     {
-        if (_emittedMethodEntrySequencePoint ||
-            Compilation.Options.OptimizationLevel == OptimizationLevel.Release)
-        {
-            return;
-        }
-
-        var syntax = GetMethodEntrySequencePointSyntax();
-        if (syntax is null)
-            return;
-
-        _emittedMethodEntrySequencePoint = true;
-        EmitHiddenEntrySequencePoint(syntax);
-    }
-
-    private void EmitHiddenEntrySequencePoint(SyntaxNode syntax)
-    {
-        if (syntax.SyntaxTree is null)
-            return;
-
-        var document = GetOrAddDocument(syntax.SyntaxTree);
-
-        EmitDebugNop();
-        ILGenerator.MarkSequencePoint(document, HiddenSequencePointLine, 0, HiddenSequencePointLine, 0);
-    }
-
-    private SyntaxNode? GetMethodEntrySequencePointSyntax()
-    {
-        static SyntaxNode? SelectBodySyntax(SyntaxNode? syntax)
-        {
-            static SyntaxNode SelectFirstStatementOr(SyntaxNode fallback, SyntaxList<StatementSyntax> statements)
-                => statements.Count > 0 ? statements[0] : fallback;
-
-            return syntax switch
-            {
-                MethodDeclarationSyntax method => method.Body is { } methodBody
-                    ? SelectFirstStatementOr(methodBody, methodBody.Statements)
-                    : (SyntaxNode?)method.ExpressionBody?.Expression ?? method,
-                FunctionStatementSyntax function => function.Body is { } functionBody
-                    ? SelectFirstStatementOr(functionBody, functionBody.Statements)
-                    : (SyntaxNode?)function.ExpressionBody?.Expression ?? function,
-                AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? (SyntaxNode?)accessor.ExpressionBody?.Expression ?? accessor,
-                BaseConstructorDeclarationSyntax ctor => (SyntaxNode?)ctor.Body ?? (SyntaxNode?)ctor.ExpressionBody?.Expression ?? ctor,
-                ParameterlessConstructorDeclarationSyntax initDecl => (SyntaxNode?)initDecl.Body ?? (SyntaxNode?)initDecl.ExpressionBody?.Expression ?? initDecl,
-                FinallyDeclarationSyntax finalDecl => finalDecl.Body,
-                ArrowExpressionClauseSyntax arrow => arrow.Expression,
-                FunctionExpressionSyntax lambda => (SyntaxNode?)lambda.Body ?? lambda.ExpressionBody?.Expression ?? lambda,
-                CompilationUnitSyntax compilationUnit => GetTopLevelStatements(compilationUnit).FirstOrDefault() is { } topLevelStatement
-                    ? topLevelStatement
-                    : compilationUnit,
-                _ => syntax
-            };
-        }
-
-        var syntax = MethodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (syntax is not null)
-            return SelectBodySyntax(syntax);
-
-        if (MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(MethodSymbol, asyncStateMachine.MoveNextMethod))
-                return null;
-
-            var asyncSyntax = asyncStateMachine.AsyncMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-            if (asyncSyntax is not null)
-                return SelectBodySyntax(asyncSyntax);
-        }
-
-        if (MethodSymbol.ContainingType is SynthesizedIteratorTypeSymbol iteratorType)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(MethodSymbol, iteratorType.MoveNextMethod) &&
-                (iteratorType.AsyncMoveNextMethod is null ||
-                 !SymbolEqualityComparer.Default.Equals(MethodSymbol, iteratorType.AsyncMoveNextMethod)))
-            {
-                return null;
-            }
-
-            var iteratorSyntax = iteratorType.IteratorMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-            if (iteratorSyntax is not null)
-                return SelectBodySyntax(iteratorSyntax);
-        }
-
-        return null;
+        if (Compilation.Options.OptimizationLevel != OptimizationLevel.Release)
+            SequencePoints.EmitEntry();
     }
 
     internal TypeSymbol GetEffectiveReturnTypeForEmission()
