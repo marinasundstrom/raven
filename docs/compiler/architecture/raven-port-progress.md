@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET statement branches and nested blocks (2026-12-27)
+
+`StatementGenerator` delegates conditionals, blocks, labels, jumps and
+loop transfers to `StatementBranchEmission`. Both versions share one
+transfer routine for conditional and unconditional jumps. Indexed passes
+over the block's stored statements avoid allocating an enumerator for
+each pass. The new .NET test places two labels on a loop and checks
+the order and count of `finally` executions when continuing through
+one label and breaking through the other.
+
+Both IL-verified images received all seven calls from the C# dispatcher.
+The C# reference, first hybrid and hybrid recompilation matched 189
+focused and adjacent tests and 7,647 compiler parity cases by name
+on .NET 11. Portable branch lowering had separate contract coverage.
+Native neoCLR execution was outside this slice.
+
 ## Port the shared .NET generator base (2026-12-27)
 
 `Generator` now lives alongside the Raven root, scope and method body.

@@ -9,6 +9,36 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class LoopStatementCodeGenTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StackedLoopLabelsShareDestinationsAcrossFinally()
+    {
+        const string code = """
+            class Runner {
+                static func Run() -> int {
+                    var log = 0
+                    first: second: for i in 1..4 {
+                        for j in 0..2 {
+                            try {
+                                if i == 1 {
+                                    continue first
+                                }
+                                break second
+                            } finally {
+                                log = log * 10 + i
+                            }
+                        }
+                    }
+                    return log
+                }
+            }
+            """;
+
+        using var loaded = EmitAssembly(code);
+        var run = loaded.Assembly.GetType("Runner", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(12, run.Invoke(null, null));
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("break", 1)]

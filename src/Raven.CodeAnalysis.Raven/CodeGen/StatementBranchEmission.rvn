@@ -1,0 +1,142 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StatementBranchEmission {
+    internal static func EmitIf(host: Generator, statement: BoundIfStatement) {
+        let scope = Scope(host)
+        let il = host.ILGenerator
+        let alternative = statement.ElseNode
+        let end = il.DefineLabel()
+        let otherwise = if alternative is null then end else il.DefineLabel()
+
+        ExpressionGenerator(scope, statement.Condition).EmitBranchOpForCondition(statement.Condition, otherwise)
+        StatementGenerator(scope, statement.ThenNode).Emit()
+
+        if let branch: BoundStatement = alternative {
+            let thenTerminates = MethodBlockEmission.Terminates(statement.ThenNode)
+            if !thenTerminates {
+                il.Emit(OpCodes.Br, end)
+            }
+
+            il.MarkLabel(otherwise)
+            StatementGenerator(Scope(host), branch).Emit()
+            if thenTerminates && MethodBlockEmission.Terminates(branch) {
+                return
+            }
+        }
+
+        il.MarkLabel(end)
+        host.MethodBodyGenerator.EmitDebugNop()
+    }
+
+    internal static func EmitLoopBranch(host: Generator, target: LabelSymbol?, isContinue: bool) {
+        var source: Scope? = null
+        var current = host.Parent
+        while let node: Generator = current {
+            current = node.Parent
+            let scope: Scope = node else {
+                continue
+            }
+
+            let start = source ?? scope
+            source = start
+            let label: ILLabel = scope.GetLoopTarget(target, isContinue) else {
+                continue
+            }
+
+            DisposalEmission.EmitExit(start, scope)
+            let sameRegion = object.ReferenceEquals(start.ExceptionRegion, scope.ExceptionRegion)
+            host.ILGenerator.Emit(if sameRegion then OpCodes.Br else OpCodes.Leave, label)
+            return
+        }
+    }
+
+    internal static func EmitBlock(host: Generator, block: BoundBlockStatement) {
+        let scope = Scope(host, block.LocalsToDispose)
+        let explicitScope = block.IntroduceILScope && !host.IsInsideExceptionHandler
+        let body = host.MethodBodyGenerator
+        if explicitScope {
+            body.ILGenerator.BeginScope()
+        }
+
+        try {
+            // Forward branches need the destination's protected region and disposal scope.
+            let statements: IReadOnlyList<BoundStatement> = block.Statements as IReadOnlyList<BoundStatement> ?? block.Statements.ToArray()
+            for i in 0..statements.Count {
+                if let labeled: BoundLabeledStatement = statements[i] {
+                    body.RegisterLabelScope(labeled.Label, scope)
+                }
+            }
+
+            for i in 0..statements.Count {
+                StatementGenerator(scope, statements[i]).Emit()
+            }
+
+            DisposalEmission.EmitLocals(scope, block.LocalsToDispose)
+        } finally {
+            if explicitScope {
+                body.ILGenerator.EndScope()
+            }
+        }
+    }
+
+    internal static func EmitLabeled(host: Generator, statement: BoundLabeledStatement, activeLabels: ImmutableArray<LabelSymbol>) {
+        let scope: Scope = host.Parent else {
+            throw InvalidOperationException("Labeled statements require an enclosing scope.")
+        }
+
+        let body = host.MethodBodyGenerator
+        body.RegisterLabelScope(statement.Label, scope)
+        body.ILGenerator.MarkLabel(body.GetOrCreateLabel(statement.Label))
+        body.EmitDebugNop()
+
+        var nested = statement.Statement
+        while let labeled: BoundLabeledStatement = nested {
+            nested = labeled.Statement
+        }
+
+        let labels = if nested is BoundForStatement or BoundWhileStatement or BoundLoopStatement {
+            activeLabels.Add(statement.Label)
+        } else {
+            activeLabels
+        }
+        StatementGenerator(scope, statement.Statement, labels).Emit()
+    }
+
+    internal static func EmitGoto(host: Generator, statement: BoundGotoStatement) {
+        let scope: Scope = host.Parent else {
+            throw InvalidOperationException("Goto statements require an enclosing scope.")
+        }
+
+        EmitTransfer(scope, statement.Target)
+    }
+
+    internal static func EmitConditionalGoto(host: Generator, statement: BoundConditionalGotoStatement) {
+        let scope: Scope = host.Parent else {
+            throw InvalidOperationException("Conditional goto statements require an enclosing scope.")
+        }
+
+        let il = host.ILGenerator
+        let skip = il.DefineLabel()
+        ExpressionGenerator(scope, statement.Condition).Emit()
+        il.Emit(if statement.JumpIfTrue then OpCodes.Brfalse else OpCodes.Brtrue, skip)
+        EmitTransfer(scope, statement.Target)
+        il.MarkLabel(skip)
+    }
+
+    private static func EmitTransfer(scope: Scope, target: LabelSymbol) {
+        let body = scope.MethodBodyGenerator
+        let destination = body.GetLabelScope(target)
+        DisposalEmission.EmitExit(scope, destination)
+        let leave = target is AsyncProtectedRegionExitLabelSymbol ||
+            (destination is Scope region && !object.ReferenceEquals(scope.ExceptionRegion, region.ExceptionRegion))
+        body.ILGenerator.Emit(if leave then OpCodes.Leave else OpCodes.Br, body.GetOrCreateLabel(target))
+    }
+}

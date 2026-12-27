@@ -56,7 +56,7 @@ internal class StatementGenerator : Generator
                 break;
 
             case BoundIfStatement ifStatement:
-                EmitIfStatement(ifStatement);
+                StatementBranchEmission.EmitIf(this, ifStatement);
                 break;
 
             case BoundForStatement forStatement:
@@ -64,11 +64,11 @@ internal class StatementGenerator : Generator
                 break;
 
             case BoundBreakStatement breakStatement:
-                EmitBreakStatement(breakStatement);
+                StatementBranchEmission.EmitLoopBranch(this, breakStatement.TargetLabel, isContinue: false);
                 break;
 
             case BoundContinueStatement continueStatement:
-                EmitContinueStatement(continueStatement);
+                StatementBranchEmission.EmitLoopBranch(this, continueStatement.TargetLabel, isContinue: true);
                 break;
 
             case BoundTryStatement tryStatement:
@@ -76,84 +76,23 @@ internal class StatementGenerator : Generator
                 break;
 
             case BoundBlockStatement blockStatement:
-                EmitBlockStatement(blockStatement);
+                StatementBranchEmission.EmitBlock(this, blockStatement);
                 break;
 
             case BoundLabeledStatement labeledStatement:
-                EmitLabeledStatement(labeledStatement);
+                StatementBranchEmission.EmitLabeled(this, labeledStatement, _activeLoopLabels);
                 break;
 
             case BoundGotoStatement gotoStatement:
-                EmitGotoStatement(gotoStatement);
+                StatementBranchEmission.EmitGoto(this, gotoStatement);
                 break;
 
             case BoundConditionalGotoStatement conditionalGotoStatement:
-                EmitConditionalGotoStatement(conditionalGotoStatement);
+                StatementBranchEmission.EmitConditionalGoto(this, conditionalGotoStatement);
                 break;
 
             case BoundMatchStatement:
                 throw new InvalidOperationException("BoundMatchStatement should be lowered before code generation.");
-        }
-    }
-
-    private void EmitIfStatement(BoundIfStatement ifStatement)
-    {
-        var scope = new Scope(this);
-        var hasElse = ifStatement.ElseNode is not null;
-        var thenTerminates = hasElse && MethodBlockEmission.Terminates(ifStatement.ThenNode);
-        var bothBranchesTerminate = thenTerminates && MethodBlockEmission.Terminates(ifStatement.ElseNode!);
-        var endLabel = ILGenerator.DefineLabel();
-        var elseLabel = hasElse
-            ? ILGenerator.DefineLabel()
-            : endLabel;
-
-        new ExpressionGenerator(scope, ifStatement.Condition)
-            .EmitBranchOpForCondition(ifStatement.Condition, elseLabel);
-
-        new StatementGenerator(scope, ifStatement.ThenNode).Emit();
-
-        if (hasElse)
-        {
-            if (!thenTerminates)
-                ILGenerator.Emit(OpCodes.Br, endLabel);
-
-            ILGenerator.MarkLabel(elseLabel);
-            new StatementGenerator(new Scope(this), ifStatement.ElseNode!).Emit();
-
-            if (bothBranchesTerminate)
-                return;
-        }
-
-        ILGenerator.MarkLabel(endLabel);
-        MethodBodyGenerator.EmitDebugNop();
-    }
-
-    private void EmitBreakStatement(BoundBreakStatement breakStatement)
-    {
-        EmitLoopBranch(breakStatement.TargetLabel, isContinue: false);
-    }
-
-    private void EmitContinueStatement(BoundContinueStatement continueStatement)
-    {
-        EmitLoopBranch(continueStatement.TargetLabel, isContinue: true);
-    }
-
-    private void EmitLoopBranch(LabelSymbol? targetLabel, bool isContinue)
-    {
-        Scope? sourceScope = null;
-        for (Generator? current = this; current is not null; current = current.Parent)
-        {
-            if (current is not Scope scope)
-                continue;
-
-            sourceScope ??= scope;
-            if (scope.GetLoopTarget(targetLabel, isContinue) is not { } label)
-                continue;
-
-            DisposalEmission.EmitExit(sourceScope, scope);
-            ILGenerator.Emit(ReferenceEquals(sourceScope.ExceptionRegion, scope.ExceptionRegion)
-                ? OpCodes.Br : OpCodes.Leave, label);
-            return;
         }
     }
 
@@ -1221,103 +1160,6 @@ internal class StatementGenerator : Generator
             MethodSymbol.ContainingNamespace,
             Array.Empty<Location>(),
             Array.Empty<SyntaxReference>());
-    }
-
-    private void EmitBlockStatement(BoundBlockStatement blockStatement)
-    {
-        var scope = new Scope(this, blockStatement.LocalsToDispose);
-        var emitILScope = blockStatement.IntroduceILScope && !IsInsideExceptionHandler;
-
-        if (emitILScope)
-            ILGenerator.BeginScope();
-        try
-        {
-            // Forward branches need the destination's protected region as well as
-            // its lexical disposal scope before their IL opcode is selected.
-            foreach (var statement in blockStatement.Statements)
-            {
-                if (statement is BoundLabeledStatement labeled)
-                    MethodBodyGenerator.RegisterLabelScope(labeled.Label, scope);
-            }
-
-            foreach (var s in blockStatement.Statements)
-                new StatementGenerator(scope, s).Emit();
-
-            DisposalEmission.EmitLocals(scope, blockStatement.LocalsToDispose);
-        }
-        finally
-        {
-            if (emitILScope)
-                ILGenerator.EndScope();
-        }
-    }
-
-    private void EmitLabeledStatement(BoundLabeledStatement labeledStatement)
-    {
-        if (Parent is not Scope scope)
-            throw new InvalidOperationException("Labeled statements require an enclosing scope.");
-
-        MethodBodyGenerator.RegisterLabelScope(labeledStatement.Label, scope);
-
-        var ilLabel = MethodBodyGenerator.GetOrCreateLabel(labeledStatement.Label);
-        ILGenerator.MarkLabel(ilLabel);
-        MethodBodyGenerator.EmitDebugNop();
-
-        var activeLoopLabels = IsLabeledLoopStatement(labeledStatement.Statement)
-            ? _activeLoopLabels.Add(labeledStatement.Label)
-            : _activeLoopLabels;
-
-        new StatementGenerator(scope, labeledStatement.Statement, activeLoopLabels).Emit();
-    }
-
-    private static bool IsLabeledLoopStatement(BoundStatement statement)
-    {
-        while (statement is BoundLabeledStatement labeled)
-            statement = labeled.Statement;
-
-        return statement is BoundForStatement or BoundWhileStatement or BoundLoopStatement;
-    }
-
-    private void EmitGotoStatement(BoundGotoStatement gotoStatement)
-    {
-        if (Parent is not Scope scope)
-            throw new InvalidOperationException("Goto statements require an enclosing scope.");
-
-        var targetScope = MethodBodyGenerator.GetLabelScope(gotoStatement.Target);
-        DisposalEmission.EmitExit(scope, targetScope);
-
-        var ilLabel = MethodBodyGenerator.GetOrCreateLabel(gotoStatement.Target);
-        ILGenerator.Emit(
-            gotoStatement.Target is AsyncProtectedRegionExitLabelSymbol ||
-                (targetScope is not null && !ReferenceEquals(scope.ExceptionRegion, targetScope.ExceptionRegion))
-                    ? OpCodes.Leave : OpCodes.Br,
-            ilLabel);
-    }
-
-    private void EmitConditionalGotoStatement(BoundConditionalGotoStatement conditionalGotoStatement)
-    {
-        if (Parent is not Scope scope)
-            throw new InvalidOperationException("Conditional goto statements require an enclosing scope.");
-
-        var skipLabel = ILGenerator.DefineLabel();
-        new ExpressionGenerator(scope, conditionalGotoStatement.Condition).Emit();
-
-        if (conditionalGotoStatement.JumpIfTrue)
-            ILGenerator.Emit(OpCodes.Brfalse, skipLabel);
-        else
-            ILGenerator.Emit(OpCodes.Brtrue, skipLabel);
-
-        var targetScope = MethodBodyGenerator.GetLabelScope(conditionalGotoStatement.Target);
-        DisposalEmission.EmitExit(scope, targetScope);
-
-        var targetLabel = MethodBodyGenerator.GetOrCreateLabel(conditionalGotoStatement.Target);
-        ILGenerator.Emit(
-            conditionalGotoStatement.Target is AsyncProtectedRegionExitLabelSymbol ||
-                (targetScope is not null && !ReferenceEquals(scope.ExceptionRegion, targetScope.ExceptionRegion))
-                    ? OpCodes.Leave : OpCodes.Br,
-            targetLabel);
-
-        ILGenerator.MarkLabel(skipLabel);
     }
 
     private void EmitLoadElement(TypeSymbol elementType)

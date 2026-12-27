@@ -7213,6 +7213,19 @@ ranges check for overflow before incrementing, including a step equal to
 the minimum signed value. Portable neoCLR lowering retains its own range
 implementation.
 
+## .NET statement branches
+
+`StatementBranchEmission` registers forward labels before emitting nested
+blocks. Each label on a loop identifies the same pair of destinations for
+`break` and `continue`. A transfer disposes the scopes it exits and uses
+`leave` when crossing a protected region, so the runtime executes the
+intervening `finally` handlers. Async protected-region exits also require
+`leave`. A conditional jump skips both cleanup and transfer on fallthrough.
+
+This is the .NET implementation of control flow. Portable lowering uses
+`LinearStatementLowering` for labels and branches and does not depend on
+Reflection.Emit or the .NET protected-region representation.
+
 ## .NET union conversion emission
 
 Shared binding selects the factory or constructor. For conversions that
