@@ -8629,6 +8629,19 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET managed resource emission
+
+The emitter opens each resource once per emission and disposes the stream
+before opening the next one. It reserves a length prefix in the resource
+blob, reads until end of stream and fills the prefix with the actual byte
+count. Resources start at eight-byte boundaries. This supports short reads
+and non-seekable streams without staging entire payloads in memory before
+copying them into the final blob.
+
+An emission with resources rents one scratch buffer and returns it cleared
+even when the provider fails. Resource failures propagate independently of
+method body emission. Output and symbol streams remain caller-owned.
+
 ## .NET portable PDB emission
 
 The .NET emitter serializes the portable PDB to obtain the CodeView content

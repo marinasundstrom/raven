@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Buffers.*
+import System.IO.*
+import System.Reflection.*
+import System.Reflection.Metadata.*
+import System.Reflection.Metadata.Ecma335.*
+import Raven.CodeAnalysis.*
+
+internal static class ManagedResourceEmission {
+    internal static func Create(metadata: MetadataBuilder, options: EmitOptions?) -> BlobBuilder? {
+        let config: EmitOptions = options else {
+            return null
+        }
+        if config.ManifestResources.IsDefaultOrEmpty {
+            return null
+        }
+
+        let resources = BlobBuilder()
+        let buffer = ArrayPool<byte>.Shared.Rent(8192)
+        try {
+            for resource in config.ManifestResources {
+                use input = resource.OpenStream()
+                if input is null || !input.CanRead {
+                    throw InvalidOperationException("Resource '${resource.ResourceName}' must supply a readable stream.")
+                }
+
+                // Backpatch the length so non-seekable streams need no full-size copy.
+                resources.Align(8)
+                let offset = resources.Count
+                let length = BlobWriter(resources.ReserveBytes(4))
+                let start = resources.Count
+                loop {
+                    let count = input.Read(buffer, 0, buffer.Length)
+                    if count == 0 {
+                        break
+                    }
+                    resources.WriteBytes(buffer, 0, count)
+                }
+
+                length.WriteInt32(checked(resources.Count - start))
+                let visibility = if resource.IsPublic then ManifestResourceAttributes.Public else ManifestResourceAttributes.Private
+                metadata.AddManifestResource(visibility, metadata.GetOrAddString(resource.ResourceName), default, checked((uint)offset))
+            }
+        } finally {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true)
+        }
+
+        return resources
+    }
+}

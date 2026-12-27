@@ -23,6 +23,43 @@ public sealed class ManagedResourceEmissionTests
         Assert.True(image.CanWrite);
     }
 
+    [Fact]
+    public void DotNet_ResourceShortReadsPreserveContentAndFollowingOffsets()
+    {
+        var compilation = Compilation.Create("ChunkedResources", [SyntaxTree.ParseText("class Marker { }")],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var payload = new byte[131_075];
+        new Random(42).NextBytes(payload);
+        var stream = new ShortReadStream(payload);
+        var options = new EmitOptions().WithManifestResources([
+            new ResourceDescription("payload", () => stream, false),
+            new ResourceDescription("tail", () => new MemoryStream([1, 2, 3]), true)
+        ]);
+
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output, null, options);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        Assert.False(stream.CanRead);
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        Assert.Equal(payload, Read("payload"));
+        Assert.Equal(new byte[] { 1, 2, 3 }, Read("tail"));
+
+        byte[] Read(string name)
+        {
+            using var input = loaded.Assembly.GetManifestResourceStream(name)!;
+            using var contents = new MemoryStream();
+            input.CopyTo(contents);
+            return contents.ToArray();
+        }
+    }
+
+    private sealed class ShortReadStream(byte[] payload) : MemoryStream(payload)
+    {
+        public override bool CanSeek => false;
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(count, 97));
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]

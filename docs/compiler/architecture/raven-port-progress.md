@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET managed resource emission (2026-12-27)
+
+ManagedResourceEmission streams each payload into the metadata blob through
+one pooled buffer per emission. Both sources reserve four bytes for the
+length and fill it in after reading, preserving eight-byte alignment without
+a per-resource MemoryStream. A C# regression reads a 131,075-byte resource
+in short chunks and checks its contents, disposal and the following payload.
+
+The original C# host passed 29 resource and option cases including the new
+test. On .NET 11 the updated C# host, hybrid and rebuilt hybrid matched 87
+focused and 7,648 parity cases by name and count. Both Raven assemblies
+passed IL verification and forwarded all eight emission types, including
+the resource and PDB helpers. PE normalization remained in C#. Allocation
+savings were not benchmarked and native neoCLR execution was not tested.
+
 ## Port .NET portable PDB emission (2026-12-27)
 
 PortablePdbEmission serializes the debug directory and aligns portable
