@@ -137,11 +137,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundIndexExpression indexExpression:
-                EmitIndexExpression(indexExpression);
+                MethodGenerator.TypeGenerator.CodeGen.Ranges.EmitIndex(this, indexExpression);
                 break;
 
             case BoundRangeExpression rangeExpression:
-                EmitRangeExpression(rangeExpression);
+                MethodGenerator.TypeGenerator.CodeGen.Ranges.EmitRange(this, rangeExpression);
                 break;
 
             case BoundAddressOfExpression addressOfExpression:
@@ -1016,120 +1016,6 @@ internal partial class ExpressionGenerator : Generator
         // the generic stack type before joining a path that produces T directly.
         if (target.IsGenericParameter && asExpression.Type.GetNonNullableType().IsReferenceType)
             ILGenerator.Emit(OpCodes.Unbox_Any, target);
-    }
-
-    private void EmitIndexExpression(BoundIndexExpression indexExpression)
-    {
-        if (indexExpression.Type.TypeKind == TypeKind.Error)
-        {
-            EmitDefaultValue(indexExpression.Type);
-            return;
-        }
-
-        EmitExpression(indexExpression.Value);
-
-        ILGenerator.Emit(indexExpression.IsFromEnd ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Newobj, GetIndexConstructor(indexExpression.Type));
-    }
-
-    private ConstructorInfo GetIndexConstructor(TypeSymbol indexType)
-    {
-        var constructor = ((NamedTypeSymbol)indexType).Constructors.FirstOrDefault(static method =>
-            !method.IsStatic && method.Parameters is
-                [{ Type.SpecialType: SpecialType.System_Int32 }, { Type.SpecialType: SpecialType.System_Boolean }])
-            ?? throw new InvalidOperationException("Missing System.Index constructor.");
-        return GetConstructorInfo(constructor);
-    }
-
-    private void EmitRangeEnd(BoundIndexExpression end, bool exclusive)
-    {
-        if (exclusive)
-        {
-            EmitIndexExpression(end);
-            return;
-        }
-
-        // Construct the original index first so negative distances are not
-        // accidentally admitted by the inclusive-end adjustment.
-        EmitIndexExpression(end);
-        var indexType = ResolveClrType(end.Type);
-        var index = ILGenerator.DeclareLocal(indexType);
-        ILGenerator.Emit(OpCodes.Stloc, index);
-        ILGenerator.Emit(OpCodes.Ldloca, index);
-        ILGenerator.Emit(OpCodes.Call, indexType.GetProperty(nameof(Index.Value))!.GetMethod!);
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(end.IsFromEnd ? OpCodes.Sub_Ovf : OpCodes.Add_Ovf);
-        ILGenerator.Emit(end.IsFromEnd ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Newobj, GetIndexConstructor(end.Type));
-    }
-
-    private void EmitRangeExpression(BoundRangeExpression rangeExpression)
-    {
-        if (rangeExpression.Type.TypeKind == TypeKind.Error)
-        {
-            EmitDefaultValue(rangeExpression.Type);
-            return;
-        }
-
-        var rangeClrType = ResolveClrType(rangeExpression.Type);
-
-        if (rangeExpression.Left is null && rangeExpression.Right is null)
-        {
-            var allProperty = rangeClrType.GetProperty(nameof(Range.All), BindingFlags.Public | BindingFlags.Static)
-                ?? throw new InvalidOperationException("Missing System.Range.All property.");
-            var getter = allProperty.GetMethod ?? throw new InvalidOperationException("Missing System.Range.All getter.");
-            ILGenerator.Emit(OpCodes.Call, getter);
-            return;
-        }
-
-        if (rangeExpression.Left is null && rangeExpression.Right is { } end)
-        {
-            EmitRangeEnd(end, rangeExpression.IsUpperExclusive);
-
-            var endAt = rangeClrType.GetMethod(
-                nameof(Range.EndAt),
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                new[] { ResolveClrType(end.Type) },
-                modifiers: null)
-                ?? throw new InvalidOperationException("Missing System.Range.EndAt method.");
-
-            ILGenerator.Emit(OpCodes.Call, endAt);
-            return;
-        }
-
-        if (rangeExpression.Left is { } start && rangeExpression.Right is null)
-        {
-            EmitIndexExpression(start);
-
-            var startAt = rangeClrType.GetMethod(
-                nameof(Range.StartAt),
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                new[] { ResolveClrType(start.Type) },
-                modifiers: null)
-                ?? throw new InvalidOperationException("Missing System.Range.StartAt method.");
-
-            ILGenerator.Emit(OpCodes.Call, startAt);
-            return;
-        }
-
-        if (rangeExpression.Left is null || rangeExpression.Right is null)
-        {
-            EmitDefaultValue(rangeExpression.Type);
-            return;
-        }
-
-        EmitIndexExpression(rangeExpression.Left);
-        EmitRangeEnd(rangeExpression.Right, rangeExpression.IsUpperExclusive);
-
-        var ctor = rangeClrType.GetConstructor(new[]
-        {
-            ResolveClrType(rangeExpression.Left.Type),
-            ResolveClrType(rangeExpression.Right.Type)
-        }) ?? throw new InvalidOperationException("Missing System.Range constructor.");
-
-        ILGenerator.Emit(OpCodes.Newobj, ctor);
     }
 
     private void EmitUnaryExpression(BoundUnaryExpression node)

@@ -8,6 +8,8 @@ internal partial class BoundRangeExpression : BoundExpression {
         IsUpperExclusive = isUpperExclusive
     }
 
+    override val Type: TypeSymbol => base.Type ?? throw System.InvalidOperationException("A bound range must have a type.")
+
     val Left: BoundIndexExpression? { get; }
 
     val Right: BoundIndexExpression? { get; }

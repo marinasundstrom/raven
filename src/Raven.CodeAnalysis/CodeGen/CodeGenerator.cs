@@ -27,6 +27,9 @@ internal class CodeGenerator
     private DelegateConstructorResolver? _delegateConstructors;
     internal DelegateConstructorResolver DelegateConstructors => _delegateConstructors ??= new();
 
+    private RangeEmission? _ranges;
+    internal RangeEmission Ranges => _ranges ??= new();
+
     private readonly MemberBuilderCache _memberBuilders = new();
     private readonly RuntimeGenericBindings _bindings = new();
     readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();

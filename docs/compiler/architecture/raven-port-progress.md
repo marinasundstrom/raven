@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET index and range emission (2026-12-27)
+
+`RangeEmission` resolves the System.Index and System.Range constructors,
+getters and factories lazily for one output. An inclusive end constructs
+the original index first, then adjusts its distance with checked arithmetic.
+The adjustment reuses the constructor without evaluating the operand again.
+
+The index and range bound nodes in both implementations now expose the
+non-null type required by their constructors. The base expression still
+permits an absent type. A separate generated bound-tree subset passed IL
+verification and a C# probe confirmed type identity through the base
+property for both implementations.
+
+The .NET 11 reference, hybrid and hybrid recompilation matched 105 focused
+cases and 7,648 parity cases by name. Both emitter images passed IL
+verification and forwarding checks. This covers neoCLR slice binding
+diagnostics, with no native neoCLR execution. The generator and compiler
+build passed with RavenDoc generation disabled.
+
+Follow-up for metadata import performance. A stack sample while compiling
+Raven.Macros reached `PEModuleSymbol.ResolveTypeFromAssembly` through import
+lookup. Measure repeated misses before considering a per-module negative
+cache. Verify forwarded types and namespace fallback before changing it.
+
 ## Terminate open range expressions at statement boundaries (2026-12-27)
 
 A stored range ending in `..` consumed the following return as its upper

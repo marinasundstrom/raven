@@ -6,6 +6,8 @@ internal partial class BoundIndexExpression : BoundExpression {
         IsFromEnd = isFromEnd
     }
 
+    override val Type: TypeSymbol => base.Type ?? throw System.InvalidOperationException("A bound index must have a type.")
+
     val Value: BoundExpression { get; }
 
     val IsFromEnd: bool { get; }

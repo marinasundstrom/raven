@@ -16,6 +16,8 @@ internal sealed partial class BoundRangeExpression : BoundExpression
         IsUpperExclusive = isUpperExclusive;
     }
 
+    public override TypeSymbol Type => base.Type ?? throw new System.InvalidOperationException("A bound range must have a type.");
+
     public BoundIndexExpression? Left { get; }
 
     public BoundIndexExpression? Right { get; }

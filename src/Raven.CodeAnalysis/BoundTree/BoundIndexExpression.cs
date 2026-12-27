@@ -11,6 +11,8 @@ internal sealed partial class BoundIndexExpression : BoundExpression
         IsFromEnd = isFromEnd;
     }
 
+    public override TypeSymbol Type => base.Type ?? throw new System.InvalidOperationException("A bound index must have a type.");
+
     public BoundExpression Value { get; }
 
     public bool IsFromEnd { get; }
