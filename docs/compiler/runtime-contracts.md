@@ -8667,6 +8667,22 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Typed tuple patterns
+
+Both backends evaluate a typed tuple once and test elements in order with
+their declared types. Discards need no field read. A whole-tuple capture
+uses the original value after all element tests succeed.
+
+On .NET, matching and assignment share the field path through nested
+`ValueTuple.Rest` storage. Matching a statically known value tuple avoids
+boxing it or its elements through `ITuple`. Dynamic inputs retain the
+runtime interface and length checks.
+
+On neoCLR, portable lowering requires structural tuple storage and the
+target's `LoadTupleElement` capability. It uses the tuple's logical indices
+and the existing payload matcher. This covers fixed-arity matching.
+It does not add dynamic tuple discovery or rest patterns.
+
 ## Constant pattern equality
 
 `ConstantPatternEmission` uses the bound subject type for numeric literals.

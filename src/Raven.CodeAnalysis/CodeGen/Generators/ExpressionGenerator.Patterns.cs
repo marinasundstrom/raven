@@ -475,6 +475,9 @@ internal partial class ExpressionGenerator
             if (isSequencePattern && SequencePatternEmission.TryMatch(this, tuplePattern, inputType, scope))
                 return;
 
+            if (!isSequencePattern && TuplePatternEmission.TryMatch(this, tuplePattern, inputType, scope))
+                return;
+
             IILocal? matchedInputLocal = null;
             if (tuplePattern.Designator is not null && inputType.TypeKind != TypeKind.Error)
             {

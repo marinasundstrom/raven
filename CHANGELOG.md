@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Tuple patterns preserve declared element types when comparing numeric
+  constants. For example, `(42, 42)` matches `(42L, 42.0)`. Native neoCLR
+  emission now supports fixed-arity structural tuple patterns.
+
 - Numeric constant patterns now match compatible integer literals against
   floating-point values and, on .NET, nullable integers and decimals.
   A NaN constant matches a NaN of its type, including boxed and nullable

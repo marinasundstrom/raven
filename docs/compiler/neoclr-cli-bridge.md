@@ -1,3 +1,10 @@
+> **Structural tuple matching, 2026-12-27.** Portable pattern lowering
+> stores the input once and reads each required element by logical index.
+> It uses existing native tuple signatures, locals and tuple reads without
+> a new CLI encoding or runtime API. The [native fixture](../../test/fixtures/neoclr/tuple-pattern)
+> checks fixed-arity numeric comparisons, a discard and a capture on the
+> interpreter and JIT. Dynamic tuple discovery remains outside this path.
+
 > **Numeric constant patterns, 2026-12-27.** Portable lowering converts
 > compatible integer literals to floating-point storage before testing
 > equality. A NaN constant tests whether the subject differs from itself.

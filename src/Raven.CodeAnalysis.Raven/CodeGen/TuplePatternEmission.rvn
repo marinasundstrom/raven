@@ -1,0 +1,92 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TuplePatternEmission {
+    internal static func TryMatch(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol, scope: Generator) -> bool {
+        let tuple: NamedTypeSymbol = input else {
+            return false
+        }
+        if pattern.RestIndex >= 0 || !tuple.IsValueType {
+            return false
+        }
+
+        let fields = tuple.TupleElements
+        if fields.IsDefaultOrEmpty || fields.Length != pattern.Elements.Length {
+            return false
+        }
+
+        let il = host.ILGenerator
+        let source = il.DeclareLocal(host.ResolveClrType(input))
+        il.Emit(OpCodes.Stloc, source)
+        let failed = il.DefineLabel()
+        let done = il.DefineLabel()
+        for i in 0..fields.Length {
+            let element = pattern.Elements[i]
+            if element is BoundDiscardPattern {
+                continue
+            }
+
+            Load(host, source, fields[i])
+            host.EmitPatternTestBranchFalse(element, fields[i].Type.UnwrapLiteralType() ?? fields[i].Type, scope, failed)
+        }
+
+        PatternCaptureEmission.FromLocal(host, pattern.Designator, source, scope)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+        return true
+    }
+
+    internal static func Assign(host: ExpressionGenerator, pattern: BoundPositionalPattern, source: IILocal, input: TypeSymbol) {
+        // Imported ValueTuple types can expose elements without a tuple projection.
+        let tuple: NamedTypeSymbol = input.UnwrapLiteralType() else {
+            return
+        }
+
+        let fields = tuple.TupleElements
+        if fields.IsDefaultOrEmpty {
+            return
+        }
+
+        let count = Math.Min(pattern.Elements.Length, fields.Length)
+        for i in 0..count {
+            let element = pattern.Elements[i]
+            if element is null or BoundDiscardPattern {
+                continue
+            }
+
+            let type = fields[i].Type.UnwrapLiteralType() ?? fields[i].Type
+            if type.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            Load(host, source, fields[i])
+            if host.TryEmitDirectPatternStoreFromStack(element, type) {
+                continue
+            }
+
+            let local = host.ILGenerator.DeclareLocal(host.ResolveClrType(type))
+            host.ILGenerator.Emit(OpCodes.Stloc, local)
+            host.EmitPatternAssignment(element, local, type)
+        }
+    }
+
+    private static func Load(host: ExpressionGenerator, source: IILocal, member: FieldSymbol) {
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Ldloca, source)
+        if let physical: TupleFieldSymbol = member {
+            if !physical.StoragePath.IsDefaultOrEmpty {
+                for rest in physical.StoragePath {
+                    il.Emit(OpCodes.Ldflda, host.GetField(rest))
+                }
+            }
+        }
+        il.Emit(OpCodes.Ldfld, host.GetField(member))
+    }
+}

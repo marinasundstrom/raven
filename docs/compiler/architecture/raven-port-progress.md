@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port typed tuple pattern emission (2026-12-27)
+
+The .NET emitter previously passed typed tuples through `ITuple`. Boxing
+lost the element types needed to match `(42, 42)` against `(42L, 42.0)`.
+TuplePatternEmission now shares direct field reads between matching and
+assignment, including nested `Rest` paths. The dynamic fallback stays in
+the C# expression generator. Portable lowering now matches fixed-arity
+neoCLR tuples using logical element reads and the existing payload rules.
+
+The C# host, Raven hybrid and rebuilt hybrid matched 142 focused, 142
+adjacent and 7,664 parity cases by name on .NET 11. Both hybrid builds
+verified the Raven IL for tuple emission, pattern captures, constants and
+portable patterns. All three hosts compiled the neoCLR tuple fixture and
+its output passed on the interpreter and JIT.
+
 ## Port constant pattern emission (2026-12-27)
 
 `ConstantPatternEmission` handles constant, runtime and null comparisons

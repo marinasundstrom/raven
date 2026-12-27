@@ -229,6 +229,10 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   Positional patterns destructure by position. Each element is itself a pattern and
   may introduce bindings. For example:
 
+  * For a statically typed tuple, each element pattern uses the corresponding
+    element's declared type. For example, `(42, 42)` matches `(42L, 42.0)`
+    because each integer constant is compatible with its element type.
+
   * If the scrutinee type exposes a `Deconstruct` method with matching arity
     (including as an extension method), the positional pattern uses that method
     to obtain positional values. Both positional and nominal patterns

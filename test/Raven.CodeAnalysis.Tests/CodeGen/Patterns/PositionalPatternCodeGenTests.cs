@@ -12,6 +12,31 @@ namespace Raven.CodeAnalysis.Tests;
 public class PositionalPatternCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetTuplePatternsCompareNumericConstantsUsingDeclaredElementTypes()
+    {
+        const string code = """
+            import System.*
+            func Check(value: (long, double)) -> int {
+                let (42, 42) = value else { return -1 }
+                return 42
+            }
+            func Wide(value: (int, int, int, int, int, int, int, (long, double), int)) -> int {
+                let (_, _, _, _, _, _, _, (42, 42), last) = value else { return -1 }
+                return last
+            }
+            func Main() {
+                Console.WriteLine(Check((42L, 42.0)))
+                Console.WriteLine(Check((43L, 42.0)))
+                Console.WriteLine(Check((42L, 42.5)))
+                Console.WriteLine(Wide((0, 0, 0, 0, 0, 0, 0, (42L, 42.0), 9)))
+                Console.WriteLine(Wide((0, 0, 0, 0, 0, 0, 0, (42L, 43.0), 9)))
+            }
+            """;
+        Assert.Equal("42\n-1\n-1\n9\n-1", CompileAndRun(code, "typed_tuple_constants"));
+    }
+
+    [Fact]
     public void RecordStructEqualityHandlesTypedBoxedNullAndWrongType()
     {
         const string code = """

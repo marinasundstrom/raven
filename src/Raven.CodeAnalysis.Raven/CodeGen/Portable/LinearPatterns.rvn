@@ -216,6 +216,37 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             return true
         }
 
+        if pattern is BoundPositionalPattern positional && !positional.IsSequence && positional.RestIndex < 0 &&
+            input is TupleTypeSymbol tuple && types.Capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true {
+            let fields = tuple.TupleElements
+            if fields.Length != positional.Elements.Length {
+                return emitter.RejectPattern("unexpected tuple pattern arity", syntax)
+            }
+            let source = StorePatternLocal(input, syntax)
+            if source < 0 {
+                return emitter.RejectPattern("unsupported tuple pattern receiver", syntax)
+            }
+
+            for i in 0..fields.Length {
+                let element = positional.Elements[i]
+                if element is BoundDiscardPattern {
+                    continue
+                }
+
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, source)
+                builder.Add(LinearInstruction(LinearInstructionKind.LoadTupleElement, syntax, i, Type: tuple))
+                if !Payload<T>(ref emitter, fields[i].Type, element, fail, syntax) {
+                    return false
+                }
+            }
+
+            let whole: BoundDesignator = positional.Designator else {
+                return true
+            }
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, source)
+            return emitter.BindPattern(whole, input, syntax)
+        }
+
         if pattern is BoundAndPattern narrowed && narrowed.Left is BoundDeclarationPattern narrowing &&
             narrowed.Right is (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) &&
             Receiver.UsesReferenceStorage(input) && narrowing.DeclaredType.IsReferenceType {

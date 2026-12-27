@@ -3276,44 +3276,7 @@ internal partial class ExpressionGenerator : Generator
         if (tuplePattern.IsSequence && SequencePatternEmission.TryAssign(this, tuplePattern, valueType, valueLocal))
             return;
 
-        // Imported ValueTuple types can expose elements without a tuple projection.
-        if (GetPatternValueType(valueType) is not NamedTypeSymbol { TupleElements: { IsDefaultOrEmpty: false } tupleElements })
-            return;
-
-        var elements = tuplePattern.Elements;
-        var count = Math.Min(elements.Length, tupleElements.Length);
-
-        for (var i = 0; i < count; i++)
-        {
-            var elementPattern = elements[i];
-            if (elementPattern is null)
-                continue;
-            if (elementPattern is BoundDiscardPattern)
-                continue;
-
-            var tupleElement = tupleElements[i];
-            var elementValueType = GetPatternValueType(tupleElement.Type);
-
-            ILGenerator.Emit(OpCodes.Ldloca, valueLocal);
-            if (tupleElement is TupleFieldSymbol { StoragePath.IsDefaultOrEmpty: false } physical)
-                foreach (var rest in physical.StoragePath)
-                    ILGenerator.Emit(OpCodes.Ldflda, GetField(rest));
-            ILGenerator.Emit(OpCodes.Ldfld, GetField(tupleElement));
-
-            if (elementValueType is null || elementValueType.TypeKind == TypeKind.Error)
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-                continue;
-            }
-
-            if (TryEmitDirectPatternStoreFromStack(elementPattern, elementValueType))
-                continue;
-
-            var elementLocal = ILGenerator.DeclareLocal(ResolveClrType(elementValueType));
-            ILGenerator.Emit(OpCodes.Stloc, elementLocal);
-
-            EmitPatternAssignment(elementPattern, elementLocal, elementValueType);
-        }
+        TuplePatternEmission.Assign(this, tuplePattern, valueLocal, valueType);
     }
 
     private void EmitDeclarationPatternAssignment(BoundDeclarationPattern declarationPattern, IILocal valueLocal, TypeSymbol valueType)
