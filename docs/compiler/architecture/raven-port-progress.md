@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recheck discovered .NET script references (2026-12-27)
+
+The conversion parity run exposed a deleted ArrayFixture reference in
+ScriptOptions.Default. In an isolated process a temporary assembly was
+loaded before default options initialization and removed before submission.
+The old compiler passed the stale path to compilation. Both updated hosts
+omit it while retaining the immutable snapshot and explicit appends.
+
+The C# and hybrid .NET 11 hosts passed the same 44 focused and 7,643 parity
+cases. The hybrid forwarded all six scripting API, resolver and session
+types to the IL-verified Raven component. The test covers duplicate explicit
+paths and order. The check runs at submission creation, so hosts still
+need to retain files while compilation reads them. No native neoCLR run.
+
 ## Port .NET boxing and nullable conversions (2026-12-27)
 
 ValueConversionEmission shares a single boxing predicate and nullable

@@ -42,4 +42,26 @@ internal static class RuntimeMetadataReferenceResolver {
 
         return references.DrainToImmutable()
     }
+
+    // Only the discovered prefix is optional. Preserve explicit references in caller order.
+    internal static func ForSubmission(references: ImmutableArray<MetadataReference>, discoveredCount: int) -> MetadataReference[] {
+        var result = references.ToArray()
+        var count = 0
+        for i in 0..result.Length {
+            let reference = result[i]
+            if i < discoveredCount && reference is PortableExecutableReference file && !File.Exists(file.FilePath) {
+                continue
+            }
+
+            if count != i {
+                result[count] = reference
+            }
+            count += 1
+        }
+
+        if count != result.Length {
+            Array.Resize(ref result, count)
+        }
+        return result
+    }
 }

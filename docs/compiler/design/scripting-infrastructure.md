@@ -168,6 +168,13 @@ the load context is not a security boundary and unload remains cooperative.
 The host mechanism stays internal so it can evolve without leaking runtime
 loader details into compiler APIs.
 
+On .NET, `ScriptOptions.Default` takes a snapshot of platform and loaded
+assembly paths. Each submission rechecks those paths before compilation.
+A temporary assembly that has disappeared since discovery is omitted from
+the submission without modifying the options. References supplied through
+`AddReferences` remain in caller order, including duplicates and missing
+files. Hosts must keep explicitly supplied files available while in use.
+
 Each submission also includes the standard generated Raven prelude as a
 separate syntax tree. This gives scripts and the REPL the same common namespace,
 LINQ extension, `Result`, and `Optional` imports as a regular Raven project while

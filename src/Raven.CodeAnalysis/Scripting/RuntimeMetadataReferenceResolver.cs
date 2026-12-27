@@ -44,4 +44,25 @@ internal static class RuntimeMetadataReferenceResolver
 
         return references.DrainToImmutable();
     }
+
+    // Only the discovered prefix is optional. Preserve explicit references in caller order.
+    internal static MetadataReference[] ForSubmission(ImmutableArray<MetadataReference> references, int discoveredCount)
+    {
+        var result = references.ToArray();
+        var count = 0;
+        for (var i = 0; i < result.Length; i++)
+        {
+            var reference = result[i];
+            if (i < discoveredCount && reference is PortableExecutableReference file && !File.Exists(file.FilePath))
+                continue;
+
+            if (count != i)
+                result[count] = reference;
+            count++;
+        }
+
+        if (count != result.Length)
+            Array.Resize(ref result, count);
+        return result;
+    }
 }

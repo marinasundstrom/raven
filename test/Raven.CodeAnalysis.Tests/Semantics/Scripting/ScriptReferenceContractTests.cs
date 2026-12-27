@@ -40,6 +40,28 @@ public sealed class ScriptReferenceContractTests
     }
 
     [Fact]
+    public void SubmissionSkipsVanishedRuntimePathsButKeepsExplicitReferences()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "transient.dll");
+        File.WriteAllBytes(path, []);
+        var transient = MetadataReference.CreateFromFile(path);
+        var platform = MetadataReference.CreateFromFile(typeof(object).Assembly.Location);
+        var appended = MetadataReference.CreateFromFile(path);
+        var snapshot = System.Collections.Immutable.ImmutableArray.Create<MetadataReference>(
+            transient, platform, appended, appended);
+        Assert.Equal(snapshot.ToArray(), RuntimeMetadataReferenceResolver.ForSubmission(snapshot, 2));
+
+        File.Delete(path);
+        var current = RuntimeMetadataReferenceResolver.ForSubmission(snapshot, 2);
+        Assert.Equal(3, current.Length);
+        Assert.Same(platform, current[0]);
+        Assert.Same(appended, current[1]);
+        Assert.Same(appended, current[2]);
+        Assert.Same(transient, snapshot[0]);
+    }
+
+    [Fact]
     public void AppendingReferencesPreservesOrderDuplicatesAndOriginalOptions()
     {
         var original = ScriptOptions.Default;

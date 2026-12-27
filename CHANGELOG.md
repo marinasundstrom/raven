@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET script submissions failing when an automatically discovered
+  assembly disappeared after default options were initialized. Explicit
+  references are still passed through unchanged.
+
 - Fixed .NET emission of lifted conversions from nullable source-defined
   structs. Converting `Measure?` to `int?` now calls the conversion operator
   only when the source has a value.

@@ -2,7 +2,6 @@ namespace Raven.CodeAnalysis.Scripting
 
 import System.*
 import System.Collections.Immutable.*
-import System.Linq.*
 import System.Threading.*
 import System.Threading.Tasks.*
 import Raven.CodeAnalysis.Syntax.*
@@ -43,7 +42,8 @@ public class Script {
             path: "Raven.Script.Prelude.g.rvn")
 
         return Compilation.CreateScriptCompilation("Raven.Script.${Guid.NewGuid():N}",
-            syntaxTree, Options.MetadataReferences.ToArray(),
+            syntaxTree,
+            RuntimeMetadataReferenceResolver.ForSubmission(Options.MetadataReferences, ScriptOptions.Default.MetadataReferences.Length),
             CompilationOptions(OutputKind.ConsoleApplication), previousCompilation, previousReference)
             .AddSyntaxTrees(preludeTree)
     }
