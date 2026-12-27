@@ -25688,3 +25688,14 @@ names from ordinary CLI generic parameters. The native emitter and metadata read
 own that mapping. Compiler contract tests cover qualified and unqualified bindings
 in reversed source order and rejection of associated types on the default .NET
 target. These tests use a synthetic reference and do not execute a native image.
+
+### Associated propagation payloads (2026-12-27)
+
+Native runtime contracts select the propagation interface by assembly and metadata name. Raven reads the associated requirements named `Output` and `Residual` from that interface, validates both extraction methods and resolves the carrier's static `FromResidual` factory. The .NET and existing CLI bridge contracts continue to use their three explicit parameters. Native generic method signatures may constrain a parameter to an associated interface declared in the same source file, including a two-member interface.
+
+Using the existing neoCLR bootstrap SDK and metadata project at `462e96248`,
+`docs/validation/associated-types/verify_sdk_candidates.py` in neoCLR passed
+with both the C# compiler and the hybrid containing the Raven binder. The
+interpreter and JIT ran a consumer through a forwarding library with reversed
+associated requirements, plus Result and Optional propagation. DAM2004 still
+warns that reflection in dynamic dispatch bodies may need explicit retention.

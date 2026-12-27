@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile native associated propagation (2026-12-27)
+
+Integrated the port adaptation `b0a00f149` of main `d87c11514`. Both compilers
+read a configured two-member interface's associated names once and select
+the output and residual by name. The .NET and existing CLI bridge paths
+retain their explicit carrier parameter. Portable signatures also admit
+associated interface constraints declared alongside a generic method.
+
+The shared fixture now provides the native Self contract. Without it,
+projection errors obscured the propagation result. On the old seed both
+valid orders failed with RAV0023. Both now produce an integer without
+errors. Missing either requirement still produces RAV0023.
+
+The .NET 11 seed, hybrid with Raven propagation binding, associated type
+lookup, contract matching and callable signatures, and its rebuild matched
+on 249 focused and 7,648 parity cases each. Both Raven assemblies passed
+IL verification and forwarding checks.
+
+Loading the neoCLR adapter exposed missing friend declarations in the Raven
+assembly. The runtime rejected NativeNamedTypeSymbol because it implemented
+inaccessible interfaces. AssemblyInfo.rvn now grants the same internal access
+as the C# host. A separate adapter contract test failed on the earlier hybrid
+and passed on all three corrected builds, bringing the focused total to 250.
+
+The C# and hybrid drivers both compiled the neoCLR SDK candidate fixture.
+The interpreter and JIT ran the cross-library consumer with reversed
+requirements and the Result and Optional example. This used an existing
+bootstrap SDK and exercised emitted applications, not a native compiler host.
+
 ## Port the .NET type generator (2026-12-27)
 
 `TypeGenerator` coordinates type construction, members, closures, dispatch,

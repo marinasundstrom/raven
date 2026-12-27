@@ -1,4 +1,18 @@
 namespace Raven.CodeAnalysis
 
-/// <summary>Selects an alternative target's three-parameter propagation interface.</summary>
-public record class RuntimePropagationContract(AssemblyName: string, InterfaceTypeName: string)
+/// Selects the assembly and metadata name of the propagation interface.
+public record class RuntimePropagationContract(val AssemblyName: string, val InterfaceTypeName: string) {
+    internal func Matches(candidate: NamedTypeSymbol) -> bool {
+        if candidate.ContainingAssembly?.Name != AssemblyName || candidate.ContainingType is not null {
+            return false
+        }
+
+        var name = candidate.MetadataName
+        var scope = candidate.ContainingNamespace
+        while scope is NamespaceSymbol { IsGlobalNamespace: false } current {
+            name = current.Name + "." + name
+            scope = current.ContainingNamespace
+        }
+        return name == InterfaceTypeName
+    }
+}

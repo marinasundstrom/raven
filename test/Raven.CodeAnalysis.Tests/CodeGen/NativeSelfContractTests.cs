@@ -1,7 +1,10 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
 
-using Mono.Cecil;
+using static Raven.CodeAnalysis.Tests.NativeSelfFixture;
 
 namespace Raven.CodeAnalysis.Tests;
 
@@ -34,28 +37,15 @@ public class NativeSelfContractTests
         }
         """;
 
-    private static CompilationOptions SelfOptions() => CompilationOptions.NeoCLR
-        .WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
-        .WithRuntimeTypeOfContract(null)
-        .WithRuntimeSelfTypeContract(new("NativeSelfReference", "NativeSelfMarker"));
-
-    private static MetadataReference[] References()
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClr_MetadataAdapterCanImplementImportedContracts()
     {
-        var marker = Compilation.Create("NativeSelfReference", [SyntaxTree.ParseText("public sealed class NativeSelfMarker {}")],
-            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        using var image = new MemoryStream();
-        Assert.True(marker.Emit(image).Success);
-        // A synthetic CLI core keeps these compiler/metadata tests independent of
-        // external neoCLR bundles. Native execution is verified in the runtime repo.
-        var corePath = TestMetadataReferences.Default.OfType<PortableExecutableReference>()
-            .Single(reference => Path.GetFileName(reference.FilePath) == "System.Runtime.dll").FilePath!;
-        using var core = AssemblyDefinition.ReadAssembly(corePath);
-        core.Name.Name = "NeoCLR.CoreProbe";
-        core.Name.PublicKey = [];
-        using var coreImage = new MemoryStream();
-        core.Write(coreImage);
-        return [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(coreImage.ToArray()),
-            MetadataReference.CreateFromImage(image.ToArray())];
+        foreach (var contract in new[] { typeof(IImportedAssociatedType), typeof(IImportedSelfConstraint) })
+        {
+            var friends = contract.Assembly.GetCustomAttributes<InternalsVisibleToAttribute>();
+            Assert.Contains(friends, friend => friend.AssemblyName == "Raven.CodeAnalysis.NeoClr");
+        }
     }
 
     [Fact]

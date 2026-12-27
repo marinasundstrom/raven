@@ -95,11 +95,17 @@ public struct Text : Source {
 ```
 
 Inside the interface, `Self::Item` names its requirement. For a type parameter
-`T` constrained to a compiled interface, `T::Item` selects that interface's
-binding. If multiple bounds declare `Item`, qualify the owner with
+`T` constrained to an interface, `T::Item` selects that interface's
+binding. The interface can be declared in the same file or imported from
+another assembly. If multiple bounds declare `Item`, qualify the owner with
 `<T as Contracts.Source>::Item`. In a conformance, use `type Item = string`
 when the name is unambiguous or qualify it as above. Missing, duplicate
 and conflicting bindings are errors.
+
+The native propagation protocol uses two associated types. Postfix `?`
+extracts the value of type `Output` on success and forwards the value of
+type `Residual` on failure. The names determine these roles even when the
+interface declares `Residual` first.
 
 The current native implementation supports one or two distinct requirements
 on a non-generic interface. The declarations have no modifiers, attributes

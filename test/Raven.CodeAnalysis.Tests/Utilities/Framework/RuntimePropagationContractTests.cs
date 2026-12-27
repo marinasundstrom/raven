@@ -87,6 +87,54 @@ public class RuntimePropagationContractTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("Output", "Residual", false, true)]
+    [InlineData("Output", "Residual", true, true)]
+    [InlineData("Output", "Other", true, false)]
+    [InlineData("Other", "Residual", false, false)]
+    public void NeoClr_NativeContractResolvesPayloadsByAssociatedName(string outputName, string residualName, bool reversed, bool accepted)
+    {
+        var first = reversed ? residualName : outputName;
+        var second = reversed ? outputName : residualName;
+        var arguments = reversed ? "string, int" : "int, string";
+        var tree = SyntaxTree.ParseText($$"""
+            public interface Outcome {
+                type {{first}}
+                type {{second}}
+                func TryGetOutput(out item: Self::{{outputName}}) -> bool
+                func TryGetResidual(out reason: Self::{{residualName}}) -> bool
+            }
+            public struct Attempt : Outcome<{{arguments}}> {
+                func TryGetOutput(out item: int) -> bool { item = 42; return true }
+                func TryGetResidual(out reason: string) -> bool { reason = ""; return false }
+                static func FromResidual(reason: string) -> Attempt => Attempt()
+            }
+            func Forward(input: Attempt) -> Attempt {
+                let item: int = input?
+                return input
+            }
+            """);
+        var references = NativeSelfFixture.References();
+        var options = NativeSelfFixture.SelfOptions()
+            .WithRuntimeDisposalContract(null).WithRuntimeIterationContract(null)
+            .WithRuntimePropagationContract(new("NativeProtocol", "Outcome`2"));
+        var compilation = Compilation.Create("NativeProtocol", [tree], references, options);
+        var diagnostics = compilation.GetDiagnostics();
+        var node = Assert.Single(tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>());
+        var type = compilation.GetSemanticModel(tree).GetTypeInfo(node).Type;
+        if (accepted)
+        {
+            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            Assert.Equal(SpecialType.System_Int32, type?.SpecialType);
+        }
+        else
+        {
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "RAV0023");
+            Assert.NotEqual(SpecialType.System_Int32, type?.SpecialType);
+        }
+    }
+
     [Fact]
     public void CopiesPreserveTheContractAndResetRestoresDefault()
     {

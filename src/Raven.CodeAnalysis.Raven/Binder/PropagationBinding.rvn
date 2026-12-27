@@ -31,40 +31,41 @@ internal static class PropagationBinding {
 
     internal static func Resolve(carrier: NamedTypeSymbol, contract: RuntimePropagationContract?) -> PropagationInfo? {
         var protocol: NamedTypeSymbol? = null
+        var slots: (Output: int, Residual: int) = default
         for candidate in carrier.AllInterfaces {
             if let selected: RuntimePropagationContract = contract {
-                if candidate.ContainingAssembly?.Name != selected.AssemblyName ||
-                    candidate.ContainingNamespace?.ToDisplayString() + "." + candidate.MetadataName != selected.InterfaceTypeName {
+                if !selected.Matches(candidate) {
                     continue
                 }
             } else if candidate.MetadataName != "IPropagatable`3" || candidate.ContainingNamespace?.ToDisplayString() != "System" {
                 continue
             }
-            let arguments = candidate.TypeArguments
-            if arguments.Length != 3 || !SymbolEqualityComparer.Default.Equals(arguments[0], carrier) {
+            let found: (Output: int, Residual: int) = AssociatedTypeBinding.PropagationSlots(candidate, carrier, contract is not null) else {
                 continue
             }
             if protocol is not null {
                 return null
             }
             protocol = candidate
+            slots = found
             if contract is null {
                 break
             }
         }
 
         if let found: NamedTypeSymbol = protocol {
-            if let info: PropagationInfo = ResolveProtocol(carrier, found, contract is not null) {
+            if let info: PropagationInfo = ResolveProtocol(carrier, found, slots, contract is not null) {
                 return info
             }
         }
         return if contract is null then ResolveUnion(carrier) else null
     }
 
-    private static func ResolveProtocol(carrier: NamedTypeSymbol, protocol: NamedTypeSymbol, strict: bool) -> PropagationInfo? {
+    private static func ResolveProtocol(carrier: NamedTypeSymbol, protocol: NamedTypeSymbol,
+        slots: (Output: int, Residual: int), strict: bool) -> PropagationInfo? {
         let arguments = protocol.TypeArguments
-        let output = arguments[1]
-        let residual = arguments[2]
+        let output = arguments[slots.Output]
+        let residual = arguments[slots.Residual]
         if strict && (Extraction(protocol, "TryGetOutput", output, true, true) is null ||
             Extraction(protocol, "TryGetResidual", residual, true, true) is null) {
             return null

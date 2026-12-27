@@ -16,6 +16,29 @@ internal static class AssociatedTypeBinding {
         AssociatedTypeProjectionInfo(receiver, AssociatedTypeRequirement((NamedTypeSymbol)view.OriginalDefinition, name),
             view, view.TypeArguments[Slot(view, name)])
 
+    internal static func PropagationSlots(protocol: NamedTypeSymbol, carrier: NamedTypeSymbol, configured: bool) -> (Output: int, Residual: int)? {
+        let arguments = protocol.TypeArguments
+        if configured && arguments.Length == 2 {
+            let names = DeclarationNames((NamedTypeSymbol)protocol.OriginalDefinition)
+            if names.Length != 2 {
+                return null
+            }
+
+            return match (names[0], names[1]) {
+                ("Output", "Residual") => (0, 1)
+                ("Residual", "Output") => (1, 0)
+                _ => null
+            }
+        }
+
+        // CLR and earlier bridge contracts explicitly include the carrier type.
+        return if arguments.Length == 3 && SymbolEqualityComparer.Default.Equals(arguments[0], carrier) {
+            (1, 2)
+        } else {
+            null
+        }
+    }
+
     internal static func Slot(view: NamedTypeSymbol, name: string) -> int =>
         DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name)
 

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restored internal access for the neoCLR metadata adapter when the Raven
+  compiler assembly supplies the imported Self and associated type contracts.
+
 - Fixed .NET emission dropping methods from classes whose base type has a
   name such as `Example.System.Enum`.
 
@@ -60,6 +63,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fixed .NET 11 runtime async returning incorrect values or throwing when
   awaiting `Task<int?>`, `ValueTask<int?>` and their configured forms.
   Await helpers now preserve nullable value types.
+
+- 2026-12-27: Native propagation binds the configured interface’s associated Output and Residual by name. Native emission supports associated interface bounds defined in the same source file as a generic method.
 
 - 2026-12-27: RavenDoc type-page signatures include public visibility, the declared base class and direct interfaces before any generic constraints. Implicit Object is omitted (#1297).
 

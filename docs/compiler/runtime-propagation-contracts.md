@@ -9,14 +9,24 @@ Workspace builds and the language server read the same project properties:
 <RavenPropagationInterfaceType>System.Propagatable`3</RavenPropagationInterfaceType>
 ```
 
-With this option, postfix `?` requires exactly one matching self/output/residual
-interface. Public nongeneric `TryGetOutput(out output)` and `TryGetResidual(out residual)`
+With this option, postfix `?` requires exactly one matching interface.
+The .NET and CLI bridge form above has three explicit arguments. The first
+identifies the carrier, followed by its output and residual.
+
+**Native neoCLR only** uses the metadata name ``System.Propagatable`2``.
+Its associated members `Output` and `Residual` can appear in either order.
+The compiler matches
+the configured assembly and fully qualified name, then looks up the
+two requirements by name. An unrelated two-parameter interface or a
+missing requirement does not satisfy the contract.
+
+Public nongeneric `TryGetOutput(out output)` and `TryGetResidual(out residual)`
 return Boolean; a public static nongeneric `FromResidual(residual)` returns the carrier.
 Both default discovery and configured protocols pass the residual by value.
 A factory with a by-reference parameter does not satisfy this contract.
 Lookup skips it and continues to look for a by-value overload. If the
 configured protocol has no usable factory, postfix `?` reports RAV0023.
-The compiler checks the self argument and compatible residuals. Missing or partial
+The compiler checks residual compatibility. Missing or partial
 configuration does not silently fall back to union naming conventions.
 
 The binder requires an implicit conversion from the operand residual to
