@@ -5,6 +5,7 @@ namespace Raven.CodeAnalysis;
 
 internal interface ConditionalAccessServices : CarrierOperatorServices
 {
+    NamedTypeSymbol? CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right);
     BoundExpression BindContinuation(ExpressionSyntax syntax, BoundExpression receiver, TypeSymbol? lookup);
     BoundExpression EventReceiver(EventSymbol symbol, BoundMemberAccessExpression access, ExpressionSyntax syntax);
 }
@@ -93,6 +94,13 @@ internal static class ConditionalAccessBinding
             SymbolEqualityComparer.Default.Equals(returned.OriginalDefinition ?? returned, carrier.OriginalDefinition ?? carrier) &&
             (error is null || SymbolEqualityComparer.Default.Equals(returned.TypeArguments[1], error));
         var result = compose ? output : error is null ? carrier.Construct(output) : carrier.Construct(output, error);
+        if (!compose && member && error is not null && output is NamedTypeSymbol nested &&
+            SymbolEqualityComparer.Default.Equals(nested.OriginalDefinition, carrier.OriginalDefinition) &&
+            services.CommonResultError(carrier, error, nested.TypeArguments[1]) is { } common)
+        {
+            result = carrier.Construct(nested.TypeArguments[0], common);
+            error = common;
+        }
         ValidateReturn(services, diagnostics, syntax, kind, result, error);
         if (result is not NamedTypeSymbol mapped)
             return new BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, result);

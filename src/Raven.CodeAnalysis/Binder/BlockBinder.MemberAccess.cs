@@ -2408,6 +2408,28 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         return ApplyConditionalCallPolicy(ConditionalAccessBinding.Bind(this, _diagnostics, syntax, receiver), syntax);
     }
 
+    NamedTypeSymbol? ConditionalAccessServices.CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right)
+    {
+        static IEnumerable<NamedTypeSymbol> Interfaces(TypeSymbol type) =>
+            type is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract
+                ? type.AllInterfaces.Prepend(contract)
+                : type.AllInterfaces;
+
+        if (Compilation.Options.MetadataImportOptions?.UseNativeMetadata != true ||
+            !SymbolEqualityComparer.Default.Equals(carrier.OriginalDefinition, Compilation.GetTypeByMetadataName("System.Result`2")))
+            return null;
+
+        var comparer = SymbolEqualityComparer.Default;
+        if (Compilation.GetTypeByMetadataName("System.Error") is not NamedTypeSymbol errorInterface)
+            return null;
+
+        var rightInterfaces = Interfaces(right).ToHashSet(comparer);
+        var common = Interfaces(left).Where(i => rightInterfaces.Contains(i) &&
+            (comparer.Equals(i, errorInterface) || i.AllInterfaces.Contains(errorInterface, comparer))).ToArray();
+        return common.FirstOrDefault(candidate =>
+            common.All(other => comparer.Equals(candidate, other) || candidate.AllInterfaces.Contains(other, comparer)));
+    }
+
     BoundExpression ConditionalAccessServices.BindContinuation(ExpressionSyntax syntax, BoundExpression receiver, TypeSymbol? lookup)
         => ConditionalChainBinding.Bind(this, _diagnostics, syntax, receiver, lookup);
 
