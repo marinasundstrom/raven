@@ -21,7 +21,10 @@ internal static class FieldMetadataEmission
             _ => FieldAttributes.Private
         };
 
-        if (symbol.IsConst)
+        var constant = symbol.IsConst ? symbol.GetConstantValue() : null;
+        if (constant is decimal)
+            attributes |= FieldAttributes.Static | FieldAttributes.InitOnly;
+        else if (symbol.IsConst)
             attributes |= FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault;
         else
         {
@@ -41,8 +44,10 @@ internal static class FieldMetadataEmission
                 builder.SetOffset(UnionFieldUtilities.PayloadFieldOffset);
         }
 
-        if (symbol.IsConst)
-            builder.SetConstant(symbol.GetConstantValue());
+        if (constant is decimal number)
+            builder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number));
+        else if (symbol.IsConst)
+            builder.SetConstant(constant);
 
         var codeGen = host.CodeGen;
         ApplyTypeAttributes(codeGen, builder, type);

@@ -1,0 +1,95 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Globalization.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LiteralEmission {
+    private static readonly field DecimalConstructor: ConstructorInfo =
+        typeof(decimal).GetConstructor([typeof(int), typeof(int), typeof(int), typeof(bool), typeof(byte)])!
+
+    private static readonly field DateConstructor: ConstructorInfo =
+        typeof(DateTime).GetConstructor([typeof(long), typeof(DateTimeKind)])!
+
+    internal static func Expression(host: ExpressionGenerator, literal: BoundLiteralExpression) {
+        match literal.Kind {
+            BoundLiteralExpressionKind.NullLiteral => {
+                // Synthesized null guards may carry the storage type without a conversion.
+                if let type: TypeSymbol = literal.GetConvertedType() ?? literal.Type {
+                    host.EmitDefaultValue(type)
+                } else {
+                    host.ILGenerator.Emit(OpCodes.Ldnull)
+                }
+            }
+            BoundLiteralExpressionKind.TrueLiteral => host.ILGenerator.Emit(OpCodes.Ldc_I4_1)
+            BoundLiteralExpressionKind.FalseLiteral => host.ILGenerator.Emit(OpCodes.Ldc_I4_0)
+            _ => Value(host, literal.Value)
+        }
+    }
+
+    internal static func Value(host: ExpressionGenerator, value: object?) {
+        let il = host.ILGenerator
+        match value {
+            null => il.Emit(OpCodes.Ldnull)
+            string text => il.Emit(OpCodes.Ldstr, text)
+            bool flag => il.Emit(if flag { OpCodes.Ldc_I4_1 } else { OpCodes.Ldc_I4_0 })
+            GraphemeLiteralValue grapheme => Grapheme(host, grapheme.Text)
+            Rune scalar when host.Compilation.Options.UseGraphemeChar => Grapheme(host, scalar.ToString())
+            char ch when host.Compilation.Options.UseGraphemeChar => Grapheme(host, ch.ToString())
+            Rune scalar => il.Emit(OpCodes.Ldc_I4, scalar.Value)
+            char ch => il.Emit(OpCodes.Ldc_I4, (int)ch)
+            sbyte i => il.Emit(OpCodes.Ldc_I4, (int)i)
+            byte i => il.Emit(OpCodes.Ldc_I4, (int)i)
+            short i => il.Emit(OpCodes.Ldc_I4, (int)i)
+            ushort i => il.Emit(OpCodes.Ldc_I4, (int)i)
+            int i => il.Emit(OpCodes.Ldc_I4, i)
+            uint i => il.Emit(OpCodes.Ldc_I4, unchecked((int)i))
+            long i => il.Emit(OpCodes.Ldc_I8, i)
+            ulong i => il.Emit(OpCodes.Ldc_I8, unchecked((long)i))
+            float number => il.Emit(OpCodes.Ldc_R4, number)
+            double number => il.Emit(OpCodes.Ldc_R8, number)
+            decimal number => EmitDecimal(il, number)
+            IntPtr native => {
+                il.Emit(OpCodes.Ldc_I8, native.ToInt64())
+                il.Emit(OpCodes.Conv_I)
+            }
+            UIntPtr native => {
+                il.Emit(OpCodes.Ldc_I8, unchecked((long)native.ToUInt64()))
+                il.Emit(OpCodes.Conv_U)
+            }
+            Enum member => {
+                Value(host, Convert.ChangeType(member, Enum.GetUnderlyingType(member.GetType()), CultureInfo.InvariantCulture))
+            }
+            DateTime date => {
+                il.Emit(OpCodes.Ldc_I8, date.Ticks)
+                il.Emit(OpCodes.Ldc_I4, (int)date.Kind)
+                il.Emit(OpCodes.Newobj, DateConstructor)
+            }
+            _ => throw NotSupportedException("Unsupported literal type '" + value!.GetType().ToString() + "'.")
+        }
+    }
+
+    internal static func Grapheme(host: ExpressionGenerator, text: string) {
+        let factory = host.Compilation.GetSpecialType(SpecialType.System_Char).GetMembers("FromString")
+            .OfType<MethodSymbol>().Single(m => m.IsStatic && m.Parameters.Length == 1)
+        host.ILGenerator.Emit(OpCodes.Ldstr, text)
+        host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(factory))
+    }
+
+    internal static func EmitDecimal(il: IILBuilder, value: decimal) {
+        let bits: Span<int> = stackalloc int[4]
+        decimal.GetBits(value, bits)
+        il.Emit(OpCodes.Ldc_I4, bits[0])
+        il.Emit(OpCodes.Ldc_I4, bits[1])
+        il.Emit(OpCodes.Ldc_I4, bits[2])
+        il.Emit(if bits[3] < 0 { OpCodes.Ldc_I4_1 } else { OpCodes.Ldc_I4_0 })
+        il.Emit(OpCodes.Ldc_I4, (bits[3] >> 16) & 255)
+        il.Emit(OpCodes.Newobj, DecimalConstructor)
+    }
+}

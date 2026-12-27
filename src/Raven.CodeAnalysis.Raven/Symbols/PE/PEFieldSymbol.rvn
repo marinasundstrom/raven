@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis.Symbols
 import System.Collections.Immutable.*
 import System.Linq.*
 import System.Reflection.*
+import Raven.CodeAnalysis.CodeGen.*
 import Raven.CodeAnalysis.Documentation.*
 import Raven.CodeAnalysis.Metadata.*
 
@@ -86,12 +87,26 @@ internal partial open class PEFieldSymbol : PESymbol, FieldSymbol {
 
     override val IsStatic: bool => _fieldInfo.IsStatic
 
-    virtual val IsConst: bool => _fieldInfo.IsLiteral
+    private field _decimalConstant: object? = null
+
+    private val DecimalConstant: object {
+        get {
+            if !_fieldInfo.IsStatic || !_fieldInfo.IsInitOnly {
+                return Missing.Value
+            }
+            _decimalConstant ??= DecimalConstantMetadata.Read(_fieldInfo) ?? Missing.Value
+            return _decimalConstant!
+        }
+    }
+
+    virtual val IsConst: bool => _fieldInfo.IsLiteral || DecimalConstant is decimal
 
     virtual val IsReadOnly: bool => _fieldInfo is null || _fieldInfo.IsInitOnly || _fieldInfo.IsLiteral
 
-    func GetConstantValue() -> object? => if IsConst {
+    func GetConstantValue() -> object? => if _fieldInfo.IsLiteral {
         _fieldInfo.GetRawConstantValue()
+    } else if let number: decimal = DecimalConstant {
+        number
     } else {
         null
     }

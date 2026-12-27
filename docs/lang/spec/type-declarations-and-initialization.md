@@ -129,8 +129,11 @@ class MathConstants {
 }
 ```
 
-They remain compile-time constants and are emitted as metadata constants
-(implicitly static), similar to other .NET languages.
+These fields are implicitly static and remain compile-time constants.
+On .NET, most constants use the CLI constant table. A `decimal` constant
+uses a static readonly field with `DecimalConstantAttribute` and an
+initializer for runtime reads. Optional `decimal` parameters use the same
+attribute to preserve the exact default value.
 
 Qualified constant fields from referenced assemblies can initialize other constants.
 Their declared numeric type and value are preserved, including floating-point NaN

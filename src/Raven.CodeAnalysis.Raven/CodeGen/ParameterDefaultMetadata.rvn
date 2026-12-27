@@ -15,7 +15,7 @@ internal static class ParameterDefaultMetadata {
             return ParameterAttributes.None
         }
 
-        return if parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing {
+        return if parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing or decimal {
             ParameterAttributes.Optional
         } else {
             ParameterAttributes.Optional | ParameterAttributes.HasDefault
@@ -37,6 +37,11 @@ internal static class ParameterDefaultMetadata {
 
         // Missing denotes an absent constant. An explicit null is a real default.
         if defaultValue is Missing {
+            return
+        }
+
+        if let number: decimal = defaultValue {
+            parameterBuilder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number))
             return
         }
 

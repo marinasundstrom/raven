@@ -18,7 +18,10 @@ internal static class FieldMetadataEmission {
             _ => FieldAttributes.Private
         }
 
-        if symbol.IsConst {
+        let constant: object? = if symbol.IsConst { symbol.GetConstantValue() } else { null }
+        if constant is decimal {
+            attributes |= FieldAttributes.Static | FieldAttributes.InitOnly
+        } else if symbol.IsConst {
             attributes |= FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault
         } else {
             if symbol.IsReadOnly {
@@ -39,8 +42,10 @@ internal static class FieldMetadataEmission {
             }
         }
 
-        if symbol.IsConst {
-            builder.SetConstant(symbol.GetConstantValue())
+        if let number: decimal = constant {
+            builder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number))
+        } else if symbol.IsConst {
+            builder.SetConstant(constant)
         }
 
         let codeGen = host.CodeGen

@@ -74,7 +74,7 @@ internal partial class ExpressionGenerator
                 return;
 
             case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                EmitGraphemeLiteral(value.ToString()!);
+                LiteralEmission.Grapheme(this, value.ToString()!);
                 return;
             case SpecialType.System_Char:
                 ILGenerator.Emit(OpCodes.Ldc_I4, value is System.Text.Rune scalar ? scalar.Value : (int)Convert.ToChar(value));
@@ -133,7 +133,7 @@ internal partial class ExpressionGenerator
     {
         if (Compilation.Options.UseGraphemeChar && sourceType.SpecialType == SpecialType.System_Char)
         {
-            EmitGraphemeLiteral(value.ToString()!);
+            LiteralEmission.Grapheme(this, value.ToString()!);
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(sourceType));
             return;
         }
@@ -165,7 +165,7 @@ internal partial class ExpressionGenerator
                 return;
 
             default:
-                EmitLiteral(value);
+                LiteralEmission.Value(this, value);
                 if (sourceType.IsValueType)
                     ILGenerator.Emit(OpCodes.Box, ResolveClrType(sourceType));
                 return;
@@ -257,36 +257,6 @@ internal partial class ExpressionGenerator
 
         return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) &&
                Equals(left.Assembly, right.Assembly);
-    }
-
-    // Helpers
-
-    private void EmitDefaultValue(TypeSymbol type, EmitContext context)
-    {
-        if (type is PointerTypeSymbol)
-        {
-            EmitDefaultValue(type);
-            return;
-        }
-
-        if (type.TypeKind == TypeKind.Error)
-        {
-            ILGenerator.Emit(OpCodes.Ldnull);
-            return;
-        }
-
-        var clr = ResolveClrType(type);
-
-        if (!clr.IsValueType)
-        {
-            ILGenerator.Emit(OpCodes.Ldnull);
-            return;
-        }
-
-        var tmp = ILGenerator.DeclareLocal(clr);
-        ILGenerator.Emit(OpCodes.Ldloca_S, tmp);
-        ILGenerator.Emit(OpCodes.Initobj, clr);
-        ILGenerator.Emit(OpCodes.Ldloc, tmp);
     }
 
     internal void EmitProjectedCharacterCompare(TypeSymbol type)

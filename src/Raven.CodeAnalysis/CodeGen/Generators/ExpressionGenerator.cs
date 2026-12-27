@@ -189,7 +189,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundLiteralExpression literalExpression:
-                EmitLiteralExpression(literalExpression);
+                LiteralEmission.Expression(this, literalExpression);
                 break;
 
             case BoundDefaultValueExpression defaultValueExpression:
@@ -4154,7 +4154,7 @@ internal partial class ExpressionGenerator : Generator
 
                 if (fieldSymbol.IsConst)
                 {
-                    EmitLiteral(fieldSymbol.GetConstantValue());
+                    LiteralEmission.Value(this, fieldSymbol.GetConstantValue());
                 }
                 else
                 {
@@ -4700,77 +4700,6 @@ internal partial class ExpressionGenerator : Generator
         var tmp = ILGenerator.DeclareLocal(clrType);
         ILGenerator.Emit(OpCodes.Stloc, tmp);
         ILGenerator.Emit(OpCodes.Ldloca, tmp);
-    }
-
-    private void EmitGraphemeLiteral(string text)
-    {
-        var factory = Compilation.GetSpecialType(SpecialType.System_Char).GetMembers("FromString")
-            .OfType<MethodSymbol>().Single(m => m.IsStatic && m.Parameters.Length == 1);
-        ILGenerator.Emit(OpCodes.Ldstr, text);
-        ILGenerator.Emit(OpCodes.Call, GetMethodInfo(factory));
-    }
-
-    private void EmitLiteral(object? constant)
-    {
-        switch (constant)
-        {
-            case sbyte i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case byte i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case short i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case ushort i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case int i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case uint i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, unchecked((int)i));
-                break;
-            case long i:
-                ILGenerator.Emit(OpCodes.Ldc_I8, i);
-                break;
-            case ulong i:
-                ILGenerator.Emit(OpCodes.Ldc_I8, unchecked((long)i));
-                break;
-            case GraphemeLiteralValue grapheme:
-                EmitGraphemeLiteral(grapheme.Text);
-                break;
-            case System.Text.Rune scalar when Compilation.Options.UseGraphemeChar:
-                EmitGraphemeLiteral(scalar.ToString());
-                break;
-            case char c when Compilation.Options.UseGraphemeChar:
-                EmitGraphemeLiteral(c.ToString());
-                break;
-            case System.Text.Rune scalar:
-                ILGenerator.Emit(OpCodes.Ldc_I4, scalar.Value);
-                break;
-            case char c:
-                ILGenerator.Emit(OpCodes.Ldc_I4, c);
-                break;
-            case float i:
-                ILGenerator.Emit(OpCodes.Ldc_R4, i);
-                break;
-            case double i:
-                ILGenerator.Emit(OpCodes.Ldc_R8, i);
-                break;
-            case string s:
-                ILGenerator.Emit(OpCodes.Ldstr, s);
-                break;
-            case bool b:
-                ILGenerator.Emit(b ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-                break;
-            case null:
-                ILGenerator.Emit(OpCodes.Ldnull);
-                break;
-            default:
-                throw new NotSupportedException($"Literal value type not supported: {constant?.GetType()}");
-        }
     }
 
     private void EmitInvocationExpression(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
@@ -5673,95 +5602,7 @@ internal partial class ExpressionGenerator : Generator
         }
         if (fieldSymbol.IsConst)
         {
-            var constant = fieldSymbol.GetConstantValue();
-            switch (constant)
-            {
-                case sbyte sb:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, (int)sb);
-                    break;
-
-                case byte b:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, (int)b);
-                    break;
-
-                case short s:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, (int)s);
-                    break;
-
-                case ushort us:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, (int)us);
-                    break;
-
-                case int i:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                    break;
-
-                case uint ui:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, unchecked((int)ui));
-                    break;
-
-                case long l:
-                    ILGenerator.Emit(OpCodes.Ldc_I8, l);
-                    break;
-
-                case ulong ul:
-                    ILGenerator.Emit(OpCodes.Ldc_I8, unchecked((long)ul));
-                    break;
-
-                case float f:
-                    ILGenerator.Emit(OpCodes.Ldc_R4, f);
-                    break;
-
-                case double d:
-                    ILGenerator.Emit(OpCodes.Ldc_R8, d);
-                    break;
-
-                case decimal dec:
-                    {
-                        // decimal has no IL literal — must construct it
-                        var bits = decimal.GetBits(dec);
-
-                        ILGenerator.Emit(OpCodes.Ldc_I4, bits[0]);
-                        ILGenerator.Emit(OpCodes.Ldc_I4, bits[1]);
-                        ILGenerator.Emit(OpCodes.Ldc_I4, bits[2]);
-                        ILGenerator.Emit(OpCodes.Ldc_I4, (bits[3] >> 16) & 0x7F); // scale
-                        ILGenerator.Emit(((bits[3] & unchecked((int)0x80000000)) != 0)
-                            ? OpCodes.Ldc_I4_1
-                            : OpCodes.Ldc_I4_0);
-
-                        var ctor = typeof(decimal).GetConstructor(new[]
-                        {
-            typeof(int), typeof(int), typeof(int), typeof(bool), typeof(byte)
-        })!;
-
-                        ILGenerator.Emit(OpCodes.Newobj, ctor);
-                        break;
-                    }
-
-                case bool b:
-                    ILGenerator.Emit(b ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-                    break;
-
-                case System.Text.Rune scalar:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, scalar.Value);
-                    break;
-                case char ch:
-                    ILGenerator.Emit(OpCodes.Ldc_I4, (int)ch);
-                    break;
-
-                case string s:
-                    ILGenerator.Emit(OpCodes.Ldstr, s);
-                    break;
-
-                case null:
-                    ILGenerator.Emit(OpCodes.Ldnull);
-                    break;
-
-                default:
-                    throw new NotSupportedException(
-                        $"Literal value type not supported: {constant?.GetType()}"
-                    );
-            }
+            LiteralEmission.Value(this, fieldSymbol.GetConstantValue());
             return EmitInfo.ForValue(fieldSymbol);
         }
 
@@ -5874,159 +5715,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(callOpCode, getter);
     }
 
-    private void EmitLiteralExpression(BoundLiteralExpression literalExpression)
-    {
-        switch (literalExpression.Kind)
-        {
-            case BoundLiteralExpressionKind.NumericLiteral:
-                EmitNumericConstant(literalExpression.Value);
-                break;
-
-            case BoundLiteralExpressionKind.StringLiteral:
-                {
-                    var v = literalExpression.Value;
-                    ILGenerator.Emit(OpCodes.Ldstr, (string)v);
-                    break;
-                }
-
-            case BoundLiteralExpressionKind.CharLiteral:
-                {
-                    if (Compilation.Options.UseGraphemeChar)
-                    {
-                        EmitGraphemeLiteral(literalExpression.Value.ToString()!);
-                    }
-                    else if (literalExpression.Value is System.Text.Rune scalar)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldc_I4, scalar.Value);
-                    }
-                    else if (literalExpression.Value is char)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldc_I4, Convert.ToInt32(literalExpression.Value));
-                        ILGenerator.Emit(OpCodes.Conv_U2);
-                    }
-                    break;
-                }
-
-            case BoundLiteralExpressionKind.TrueLiteral:
-                {
-                    ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                    break;
-                }
-
-            case BoundLiteralExpressionKind.FalseLiteral:
-                {
-                    ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                    break;
-                }
-
-            case BoundLiteralExpressionKind.NullLiteral:
-                {
-                    // Synthesized null guards already carry their storage type without a conversion.
-                    var convertedType = literalExpression.GetConvertedType() ?? literalExpression.Type;
-                    if (convertedType is not null &&
-                        (convertedType.IsValueType || convertedType.GetNonNullableType() is TypeParameterSymbol))
-                    {
-                        EmitDefaultValue(convertedType);
-                    }
-                    else
-                    {
-                        ILGenerator.Emit(OpCodes.Ldnull);
-                    }
-                    break;
-                }
-
-            default:
-                throw new Exception("Not supported");
-        }
-    }
-
-    private void EmitNumericConstant(object value)
-    {
-        switch (value)
-        {
-            case nint native:
-                ILGenerator.Emit(OpCodes.Ldc_I8, (long)native);
-                ILGenerator.Emit(OpCodes.Conv_I);
-                break;
-            case nuint native:
-                ILGenerator.Emit(OpCodes.Ldc_I8, unchecked((long)(ulong)native));
-                ILGenerator.Emit(OpCodes.Conv_U);
-                break;
-            case byte b:
-                ILGenerator.Emit(OpCodes.Ldc_I4, b);
-                break;
-            case sbyte sb:
-                ILGenerator.Emit(OpCodes.Ldc_I4, sb);
-                break;
-            case short s:
-                ILGenerator.Emit(OpCodes.Ldc_I4, s);
-                break;
-            case ushort us:
-                ILGenerator.Emit(OpCodes.Ldc_I4, us);
-                break;
-            case int i:
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                break;
-            case uint ui:
-                ILGenerator.Emit(OpCodes.Ldc_I4, unchecked((int)ui));
-                break;
-            case long l:
-                ILGenerator.Emit(OpCodes.Ldc_I8, l);
-                break;
-            case ulong ul:
-                ILGenerator.Emit(OpCodes.Ldc_I8, unchecked((long)ul));
-                break;
-            case float f:
-                ILGenerator.Emit(OpCodes.Ldc_R4, f);
-                break;
-            case double d:
-                ILGenerator.Emit(OpCodes.Ldc_R8, d);
-                break;
-            case decimal dec:
-                EmitDecimalConstant(dec);
-                break;
-            case Enum enumValue:
-                EmitEnumConstant(enumValue);
-                break;
-            case DateTime dateTime:
-                EmitDateTimeConstant(dateTime);
-                break;
-            default:
-                throw new Exception("Not supported literal value");
-        }
-    }
-
-    internal void EmitDecimalConstant(decimal value)
-    {
-        var bits = decimal.GetBits(value);
-        var isNegative = (bits[3] & unchecked((int)0x80000000)) != 0;
-        var scale = (byte)((bits[3] >> 16) & 0x7F);
-
-        ILGenerator.Emit(OpCodes.Ldc_I4, bits[0]);
-        ILGenerator.Emit(OpCodes.Ldc_I4, bits[1]);
-        ILGenerator.Emit(OpCodes.Ldc_I4, bits[2]);
-        ILGenerator.Emit(isNegative ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Ldc_I4_S, scale);
-
-        var constructor = typeof(decimal).GetConstructor(new[] { typeof(int), typeof(int), typeof(int), typeof(bool), typeof(byte) })!;
-        ILGenerator.Emit(OpCodes.Newobj, constructor);
-    }
-
-    private void EmitEnumConstant(Enum value)
-    {
-        var underlying = Enum.GetUnderlyingType(value.GetType());
-        var numericValue = Convert.ChangeType(value, underlying, CultureInfo.InvariantCulture)!;
-        EmitNumericConstant(numericValue);
-    }
-
-    private void EmitDateTimeConstant(DateTime value)
-    {
-        var constructor = typeof(DateTime).GetConstructor(new[] { typeof(long), typeof(DateTimeKind) })!;
-
-        ILGenerator.Emit(OpCodes.Ldc_I8, value.Ticks);
-        ILGenerator.Emit(OpCodes.Ldc_I4, (int)value.Kind);
-        ILGenerator.Emit(OpCodes.Newobj, constructor);
-    }
+    internal void EmitDecimalConstant(decimal value) => LiteralEmission.EmitDecimal(ILGenerator, value);
 
     private void EmitIfExpression(BoundIfExpression ifStatement)
     {

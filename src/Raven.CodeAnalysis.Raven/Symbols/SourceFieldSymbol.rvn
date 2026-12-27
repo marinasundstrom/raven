@@ -29,7 +29,11 @@ internal open partial class SourceFieldSymbol : SourceSymbol, FieldSymbol {
         _isStatic = isStatic
         IsConst = isConst
         _constantValue = constantValue
-        Initializer = initializer
+        Initializer = if isConst && constantValue is decimal {
+            ConstantInitializer(fieldType, constantValue)
+        } else {
+            initializer
+        }
     }
 
     val Type: TypeSymbol { get; private set; }
@@ -54,7 +58,14 @@ internal open partial class SourceFieldSymbol : SourceSymbol, FieldSymbol {
         Type = type
         _constantValue = value
         IsConst = true
-        Initializer = null
+        Initializer = ConstantInitializer(type, value)
+    }
+
+    // Decimal constants also need storage for runtime field reads.
+    private static func ConstantInitializer(type: TypeSymbol, value: object?) -> BoundExpression? => if value is decimal {
+        BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type)
+    } else {
+        null
     }
 
     internal val IsAutoPropertyBackingField: bool => _associatedProperty is not null || _associatedEvent is not null

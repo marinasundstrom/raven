@@ -84,11 +84,19 @@ internal partial class PEFieldSymbol : PESymbol, FieldSymbol
     }
 
     public override bool IsStatic => _fieldInfo.IsStatic;
-    public virtual bool IsConst => _fieldInfo.IsLiteral;
+    private object? _decimalConstant;
+
+    private object? DecimalConstant => _fieldInfo.IsStatic && _fieldInfo.IsInitOnly
+        ? _decimalConstant ??= CodeGen.DecimalConstantMetadata.Read(_fieldInfo) ?? Missing.Value
+        : Missing.Value;
+
+    public virtual bool IsConst => _fieldInfo.IsLiteral || DecimalConstant is decimal;
 
     public virtual bool IsReadOnly => _fieldInfo is null || _fieldInfo.IsInitOnly || _fieldInfo.IsLiteral;
 
-    public object? GetConstantValue() => IsConst ? _fieldInfo.GetRawConstantValue() : null;
+    public object? GetConstantValue() => _fieldInfo.IsLiteral
+        ? _fieldInfo.GetRawConstantValue()
+        : DecimalConstant is decimal value ? value : null;
 
     public virtual FieldInfo GetFieldInfo()
     {

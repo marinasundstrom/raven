@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET literal emission and preserve decimal metadata (2026-12-28)
+
+LiteralEmission now handles expressions, constant fields and boxed pattern
+values in both sources. A single decimal constructor path fixes the reversed
+sign and scale arguments in field reads. Both implementations cache the
+constructors and use a four-word stack buffer for decimal bits.
+
+The original emitter crashed when persisting a decimal field or optional
+parameter. The .NET metadata helpers now write DecimalConstantAttribute.
+SourceFieldSymbol retains a folded initializer for runtime reads, and
+PEFieldSymbol recognizes imported constants. The shared regression checks
+reflection, field reads, a copied constant and an omitted argument in a
+separate assembly, comparing the exact decimal bits.
+
+The C# host and two .NET 11 hybrids (seed-built and rebuilt) matched
+7,664 parity, 111 focused, 151 adjacent, 176 metadata and seven event tests by name.
+Both hybrids used Raven LiteralEmission, DecimalConstantMetadata,
+FieldMetadataEmission and ParameterDefaultMetadata. ILVerify reported
+only the two stack allocations, confirmed at the exact instruction offsets.
+A separate runtime probe exercised both field symbol implementations with
+signed and unsigned attribute words, a nonconstant readonly decimal and
+both paths for initializing a folded constant.
+
+All three hosts compiled a negative scaled decimal comparison for neoCLR.
+The interpreter and JIT both returned the expected result. This checks
+literal behavior only. Native decimal field and parameter metadata remain
+outside the .NET change.
+
 ## Port pattern dispatch, guards and logical patterns (2026-12-28)
 
 PatternEmission now dispatches value and branch tests in C# and Raven.

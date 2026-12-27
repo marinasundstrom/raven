@@ -23,7 +23,7 @@ internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
         _isStatic = isStatic;
         IsConst = isConst;
         _constantValue = constantValue;
-        Initializer = initializer;
+        Initializer = isConst && constantValue is decimal ? ConstantInitializer(fieldType, constantValue) : initializer;
     }
 
     public TypeSymbol Type { get; private set; }
@@ -47,8 +47,12 @@ internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
         Type = type;
         _constantValue = value;
         IsConst = true;
-        Initializer = null;
+        Initializer = ConstantInitializer(type, value);
     }
+
+    // Decimal constants also need storage for runtime field reads.
+    private static BoundExpression? ConstantInitializer(TypeSymbol type, object? value) =>
+        value is decimal ? new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type) : null;
 
 
     internal bool IsAutoPropertyBackingField => _associatedProperty is not null || _associatedEvent is not null;

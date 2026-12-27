@@ -8667,6 +8667,21 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Decimal constants and defaults (.NET only)
+
+The CLI constant table cannot store a decimal. FieldMetadataEmission emits
+a static init-only field and ParameterDefaultMetadata emits an optional
+parameter without the HasDefault flag. Both carry DecimalConstantAttribute
+with scale, sign and the high, middle and low words in that order. The
+initializer for a folded decimal constant provides the same value to runtime
+field readers. LiteralEmission passes the words to the decimal constructor
+in the reverse order, followed by sign and scale.
+
+PEFieldSymbol recognizes the attribute on static readonly decimal fields
+using metadata alone. It accepts both signed and unsigned word signatures.
+An ordinary static readonly field without the attribute stays a runtime
+value. These CLI conventions place no requirements on native neoCLR images.
+
 ## Guarded and logical patterns
 
 Both backends test the inner pattern before evaluating its guard. A

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- .NET now emits decimal constant fields and optional decimal parameter
+  defaults without crashing. Reflection and separately compiled Raven
+  consumers preserve the sign, scale and all 96 bits of the significand.
 - neoCLR now emits nested `when` guards in patterns, including comparisons
   against the matched value and Boolean expressions using earlier captures.
 

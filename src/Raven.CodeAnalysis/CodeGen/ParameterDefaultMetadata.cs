@@ -17,7 +17,7 @@ internal static class ParameterDefaultMetadata
         if (!parameter.HasExplicitDefaultValue)
             return ParameterAttributes.None;
 
-        return parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing
+        return parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing or decimal
             ? ParameterAttributes.Optional
             : ParameterAttributes.Optional | ParameterAttributes.HasDefault;
     }
@@ -42,6 +42,12 @@ internal static class ParameterDefaultMetadata
         // Missing denotes an absent constant. An explicit null is a real default.
         if (defaultValue is Missing)
             return;
+
+        if (defaultValue is decimal number)
+        {
+            parameterBuilder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number));
+            return;
+        }
 
         parameterBuilder.SetConstant(defaultValue);
 
