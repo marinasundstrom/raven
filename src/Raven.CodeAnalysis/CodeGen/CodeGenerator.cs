@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -17,8 +16,6 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal class CodeGenerator
 {
-    readonly Stopwatch _stopwatch = new Stopwatch();
-
     private readonly TypeBuilderEmission _builders;
     private DelegateConstructorResolver? _delegateConstructors;
     internal DelegateConstructorResolver DelegateConstructors => _delegateConstructors ??= new();
@@ -28,10 +25,10 @@ internal class CodeGenerator
 
     private readonly MemberBuilderCache _memberBuilders = new();
     private readonly RuntimeGenericBindings _bindings = new();
-    readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();
-    readonly Dictionary<MethodSymbol, MethodInfo> _runtimeMethodCache = new Dictionary<MethodSymbol, MethodInfo>(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<MethodSymbol, ConstructorInfo> _runtimeConstructorCache = new Dictionary<MethodSymbol, ConstructorInfo>(ReferenceEqualityComparer.Instance);
-    readonly EmitOptions? _emitOptions;
+    private readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();
+    private readonly Dictionary<MethodSymbol, MethodInfo> _runtimeMethodCache = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<MethodSymbol, ConstructorInfo> _runtimeConstructorCache = new(ReferenceEqualityComparer.Instance);
+    private readonly EmitOptions? _emitOptions;
     private readonly MetadataProxyEmission _proxies;
 
     public IILBuilderFactory ILBuilderFactory { get; set; } = ReflectionEmitILBuilderFactory.Instance;
@@ -71,13 +68,13 @@ internal class CodeGenerator
     internal bool HasMemberBuilder(SourceSymbol symbol)
         => _memberBuilders.ContainsDefinition(symbol);
 
-    internal bool TryGetMemberBuilder(SourceSymbol symbol, ImmutableArray<TypeSymbol> substitution, out MemberInfo memberInfo)
-        => _memberBuilders.TryGet(symbol, substitution, out memberInfo!);
+    internal bool TryGetMemberBuilder(SourceSymbol symbol, ImmutableArray<TypeSymbol> substitution, [NotNullWhen(true)] out MemberInfo? memberInfo)
+        => _memberBuilders.TryGet(symbol, substitution, out memberInfo);
 
-    internal bool TryGetMemberBuilder(SourceSymbol symbol, out MemberInfo memberInfo)
-        => TryGetMemberBuilder(symbol, substitution: default, out memberInfo!);
+    internal bool TryGetMemberBuilder(SourceSymbol symbol, [NotNullWhen(true)] out MemberInfo? memberInfo)
+        => TryGetMemberBuilder(symbol, substitution: default, out memberInfo);
 
-    internal bool TryGetRuntimeMethod(MethodSymbol symbol, out MethodInfo methodInfo)
+    internal bool TryGetRuntimeMethod(MethodSymbol symbol, [NotNullWhen(true)] out MethodInfo? methodInfo)
         => _runtimeMethodCache.TryGetValue(symbol, out methodInfo);
 
     internal MethodInfo CacheRuntimeMethod(MethodSymbol symbol, MethodInfo methodInfo)
@@ -86,7 +83,7 @@ internal class CodeGenerator
         return methodInfo;
     }
 
-    internal bool TryGetRuntimeConstructor(MethodSymbol symbol, out ConstructorInfo constructorInfo)
+    internal bool TryGetRuntimeConstructor(MethodSymbol symbol, [NotNullWhen(true)] out ConstructorInfo? constructorInfo)
         => _runtimeConstructorCache.TryGetValue(symbol, out constructorInfo);
 
     internal ConstructorInfo CacheRuntimeConstructor(MethodSymbol symbol, ConstructorInfo constructorInfo)
@@ -98,7 +95,8 @@ internal class CodeGenerator
     internal Type CacheRuntimeTypeParameter(TypeParameterSymbol symbol, Type type)
     {
         _bindings.Set(symbol, type);
-        PrintDebug($"[CodeGen:TypeParam] Cache runtime type parameter {symbol.Name} (ordinal={symbol.Ordinal}) => {type}");
+        if (CodeGenFlags.PrintDebug)
+            PrintDebug($"[CodeGen:TypeParam] Cache runtime type parameter {symbol.Name} (ordinal={symbol.Ordinal}) => {type}");
         return type;
     }
 
@@ -108,13 +106,13 @@ internal class CodeGenerator
             return;
 
         var count = Math.Min(parameters.Length, builders.Length);
-        Span<bool> applyConstraints = count <= 64 ? stackalloc bool[count] : new bool[count];
+
 
         for (var i = 0; i < count; i++)
         {
             var parameter = parameters[i];
             var builder = builders[i];
-            applyConstraints[i] = _bindings.RegisterBuilder(parameter, builder);
+            _bindings.RegisterBuilder(parameter, builder);
 
             if (CodeGenFlags.PrintDebug)
             {
@@ -123,9 +121,10 @@ internal class CodeGenerator
             }
         }
 
+        // Constraints can reference later slots. Claim each builder before resolving its bounds.
         for (var i = 0; i < count; i++)
         {
-            if (applyConstraints[i])
+            if (_bindings.TryBeginConstraints(builders[i]))
                 GenericParameterEmission.Apply(this, parameters[i], builders[i]);
         }
     }
@@ -238,10 +237,7 @@ internal class CodeGenerator
     public void Emit(Stream peStream, Stream? pdbStream)
     {
         HasDebugOutput = pdbStream is not null;
-        _stopwatch.Reset();
-        _stopwatch.Start();
-
-        PrintDebug($"Starting emitting code...");
+        var started = Stopwatch.GetTimestamp();
 
         try
         {
@@ -253,7 +249,7 @@ internal class CodeGenerator
 
             var coreAssembly = _compilation.EmitCoreAssembly ?? typeof(object).Assembly;
             AssemblyBuilder = new PersistedAssemblyBuilder(assemblyName, coreAssembly);
-            ModuleBuilder = DefineDynamicModuleWithSymbols(AssemblyBuilder, _compilation.AssemblyName);
+            ModuleBuilder = AssemblyBuilder.DefineDynamicModule(_compilation.AssemblyName);
 
             if (!_compilation.Options.EmbedCoreTypes)
             {
@@ -275,22 +271,22 @@ internal class CodeGenerator
             var entryPointSymbol = _compilation.GetEntryPoint();
             _builders.DefineMemberBuilders();
             PrintDebug("Member builders defined.");
-            ApplyCustomAttributes(_compilation.Assembly.GetAttributes(), attribute => AssemblyBuilder.SetCustomAttribute(attribute));
+            ApplyCustomAttributes(_compilation.Assembly.GetAttributes(), AssemblyBuilder.SetCustomAttribute);
 
             _builders.EmitMemberILBodies();
             PrintDebug("Member IL bodies emitted.");
 
             _builders.CreateTypes();
-            _proxies.CreateTypes();
-            PrintDebug("All types created.");
-            ApplyCustomAttributes(_compilation.Module.GetAttributes(), attribute => ModuleBuilder.SetCustomAttribute(attribute));
+            ApplyCustomAttributes(_compilation.Module.GetAttributes(), ModuleBuilder.SetCustomAttribute);
 
             _builders.CompleteDeferredTypes();
+            // Attribute emission and deferred owners may still request metadata proxies.
+            _proxies.CreateTypes();
+            PrintDebug("All types created.");
             var entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _builders.Generators);
             if (entryPoint is not null)
                 PrintDebug($"Selected entry point: {entryPoint.Name}");
 
-            PrintUncreatedModuleTypeBuilders();
             PeImageEmission.Write(this, _emitOptions, _proxies, entryPoint, peStream, pdbStream);
         }
         catch (Exception ex)
@@ -302,8 +298,8 @@ internal class CodeGenerator
         }
         finally
         {
-            _stopwatch.Stop();
-            PrintDebug($"Emitted code in {_stopwatch.ElapsedMilliseconds} ms");
+            if (CodeGenFlags.PrintDebug)
+                PrintDebug($"Emitted code in {(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds} ms");
         }
     }
 
@@ -358,78 +354,6 @@ internal class CodeGenerator
         => _runtimeAttributes.ApplyParams(parameter, apply);
 
     internal TypeGenerator GetOrCreateTypeGenerator(TypeSymbol typeSymbol) => _builders.GetOrCreate(typeSymbol);
-
-    private void PrintUncreatedModuleTypeBuilders()
-    {
-        var builders = new HashSet<TypeBuilder>();
-        var moduleType = ModuleBuilder.GetType();
-
-        foreach (var field in moduleType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
-        {
-            var value = field.GetValue(ModuleBuilder);
-            if (value is null)
-                continue;
-
-            if (value is TypeBuilder singleBuilder)
-            {
-                builders.Add(singleBuilder);
-                continue;
-            }
-
-            if (value is string)
-                continue;
-
-            if (value is System.Collections.IEnumerable enumerable)
-            {
-                foreach (var item in enumerable)
-                {
-                    if (item is TypeBuilder builder)
-                        builders.Add(builder);
-                }
-            }
-        }
-
-        var uncreatedBuilders = builders.Where(builder => !builder.IsCreated()).ToArray();
-        if (uncreatedBuilders.Length == 0)
-            return;
-
-        PrintDebug($"Found {uncreatedBuilders.Length} uncreated module type builders.");
-        foreach (var builder in uncreatedBuilders)
-        {
-            PrintDebug($"Uncreated module type builder: {builder.FullName ?? builder.Name}");
-
-            if (string.Equals(builder.Name, "<Module>", StringComparison.Ordinal))
-                continue;
-
-            try
-            {
-                builder.CreateType();
-                PrintDebug($"Created module type builder: {builder.FullName ?? builder.Name}");
-            }
-            catch (Exception ex)
-            {
-                PrintDebug($"Failed to create module type builder: {builder.FullName ?? builder.Name} ({ex.GetType().Name})");
-            }
-        }
-    }
-
-    private static ModuleBuilder DefineDynamicModuleWithSymbols(PersistedAssemblyBuilder assemblyBuilder, string moduleName)
-    {
-        var overload = typeof(PersistedAssemblyBuilder).GetMethod(
-            "DefineDynamicModule",
-            BindingFlags.Instance | BindingFlags.Public,
-            binder: null,
-            types: new[] { typeof(string), typeof(bool) },
-            modifiers: null);
-
-        if (overload is not null &&
-            overload.Invoke(assemblyBuilder, new object[] { moduleName, true }) is ModuleBuilder withSymbols)
-        {
-            return withSymbols;
-        }
-
-        return assemblyBuilder.DefineDynamicModule(moduleName);
-    }
 
     public bool TryGetRuntimeTypeForSymbol(NamedTypeSymbol symbol, [NotNullWhen(true)] out Type? type)
     {

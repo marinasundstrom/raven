@@ -4229,8 +4229,11 @@ when it repeats the enclosing type. Exiting that scope restores the
 previous binding. Disposing a scope twice has no further effect.
 Metadata proxies retain an immutable snapshot of remapped slots, so
 later changes to the active bindings cannot alter earlier signatures.
-Builder registration separately tracks which builders have already
-received their constraints.
+The emitter registers all builders before resolving any constraints, so a
+bound can refer to a later slot. The second pass marks each builder before
+resolving its bounds. Registering another alias for that builder preserves
+its original constraints. This needs no per-call buffer of registration
+flags.
 
 `RuntimeTypeParameterResolver` uses the active binding for a .NET
 signature. Method bodies skip signature-only placeholders and can use
@@ -8649,6 +8652,20 @@ Raven record classes are sealed by default; spelling an explicit closed-hierarch
 modifier would change that contract. Shared C# contracts cover equality, normalized
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
+
+## .NET emission coordinator
+
+`CodeGenerator` creates a persisted assembly and one dynamic module. It
+binds runtime attributes and the unit representation before type discovery.
+Entry-point resolution can synthesize a bridge, so it runs before member
+definition. Assembly attributes precede body emission. Module attributes
+follow type creation. The emitter completes deferred types and then closes
+the metadata proxies so late attribute and member references are included.
+
+Each builder is completed by its owner. The emitter no longer examines
+private fields of the runtime module or attempts to finish arbitrary
+builders after entry-point resolution. The PE writer obtains portable PDB
+metadata from the persisted assembly, independently of module creation.
 
 ## .NET type builder ordering
 

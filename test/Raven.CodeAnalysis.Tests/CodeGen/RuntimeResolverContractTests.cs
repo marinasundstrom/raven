@@ -200,6 +200,54 @@ public sealed class RuntimeResolverContractTests
         Assert.Equal(DayOfWeek.Friday, Assert.IsType<DayOfWeek>(attribute.Day));
     }
 
+    [Theory]
+    [InlineData(64)]
+    [InlineData(65)]
+    public void GenericConstraintCanReferenceLastParameterOfWideOwner(int count)
+    {
+        var parameters = string.Join(", ", Enumerable.Range(0, count).Select(i => $"T{i}"));
+        var source = $"public class Wide<{parameters}> where T0: System.IComparable<T{count - 1}> {{ }}";
+        var compilation = Compilation.Create("WideConstraints", [SyntaxTree.ParseText(source)],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        var owner = System.Reflection.Assembly.Load(image.ToArray()).GetType($"Wide`{count}", throwOnError: true)!;
+        var arguments = owner.GetGenericArguments();
+        var constraint = Assert.Single(arguments[0].GetGenericParameterConstraints());
+        Assert.Equal(typeof(IComparable<>), constraint.GetGenericTypeDefinition());
+        Assert.Same(arguments[^1], Assert.Single(constraint.GetGenericArguments()));
+    }
+
+    [Fact]
+    public void RegisteringAnAliasKeepsTheOriginalBuildersConstraints()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class Original<T> where T: class { }
+            public class Alias<U> { }
+            """);
+        var compilation = Compilation.Create("AliasConstraints", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var original = compilation.GetTypeByMetadataName("Original`1")!.TypeParameters;
+        var alias = compilation.GetTypeByMetadataName("Alias`1")!.TypeParameters;
+        var assembly = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+            new System.Reflection.AssemblyName("AliasOwner"), System.Reflection.Emit.AssemblyBuilderAccess.RunAndCollect);
+        var owner = assembly.DefineDynamicModule("AliasOwner").DefineType("Owner");
+        var builders = owner.DefineGenericParameters("T");
+        var generator = new CodeGenerator(compilation);
+
+        generator.RegisterGenericParameters(original, builders);
+        generator.RegisterGenericParameters(alias, builders);
+
+        Assert.True(generator.TryGetRuntimeTypeForTypeParameter(alias[0], out var resolved));
+        Assert.Same(builders[0], resolved);
+        var parameter = Assert.Single(owner.CreateType()!.GetGenericArguments());
+        Assert.True(parameter.GenericParameterAttributes.HasFlag(System.Reflection.GenericParameterAttributes.ReferenceTypeConstraint));
+    }
+
     [Fact]
     public void ValueTypeBoundsMatchCSharpOnOwnersAndMethods()
     {

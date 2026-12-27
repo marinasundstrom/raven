@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET CodeGenerator coordinator (2026-12-27)
+
+The Raven coordinator now owns the emission sequence, member and generic
+bindings, runtime resolution, attributes and metadata proxies. The C# and
+Raven versions call the public single-argument module factory. Probes on
+.NET 10 and 11 found only that overload and confirmed that the persisted
+module does not support GetTypes. The compiler relies on the existing
+type owners for completion and finishes proxies after deferred work. This
+removes the private field scan, scratch collection and catch-all retry.
+Timing uses a timestamp instead of allocating a Stopwatch for each emitter.
+
+The direct translation of the generic registration buffer passed execution
+at 64 and 65 parameters. IL verification flagged localloc, which both
+compilers emitted for stackalloc. Both sources now register each binding
+first and use the existing set to claim each builder in the constraint pass.
+Shared tests check references from the first to the last slot at both widths
+and preservation of a constraint after alias registration.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched by test name and
+count across 544 focused cases, 72 adjacent cases, seven event runtime
+cases and 7,657 parity cases. Both Raven builds passed IL verification and
+matched all 79 non-private coordinator signatures and access levels. The
+hybrids used Raven for CodeGenerator, RuntimeGenericBindings and seven
+body, type and PE helpers. Other services, including the event accessor
+helper in this run, remained in C#. Fourteen RAV0403 warnings remain,
+including four null assertions after lazy cache initialization. The .NET 10
+probe covered module APIs only. Native neoCLR execution was outside this slice.
+
 ## Port .NET runtime type lookup (2026-12-27)
 
 Moved the registry, runtime type lookup and on-demand builder definition

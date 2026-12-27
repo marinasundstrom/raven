@@ -1,0 +1,412 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Diagnostics.CodeAnalysis.*
+import System.IO.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.Portable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+internal open class CodeGenerator {
+    private readonly field _builders: TypeBuilderEmission
+
+    private field _delegateConstructors: DelegateConstructorResolver?
+
+    private field _ranges: RangeEmission?
+
+    private readonly field _memberBuilders: MemberBuilderCache = MemberBuilderCache()
+
+    private readonly field _bindings: RuntimeGenericBindings = RuntimeGenericBindings()
+
+    private readonly field _resolvingMetadataTypeParameters: HashSet<PETypeParameterIdentity> = HashSet<PETypeParameterIdentity>()
+
+    private readonly field _runtimeMethodCache: Dictionary<MethodSymbol, MethodInfo> =
+        Dictionary<MethodSymbol, MethodInfo>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _runtimeConstructorCache: Dictionary<MethodSymbol, ConstructorInfo> =
+        Dictionary<MethodSymbol, ConstructorInfo>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _emitOptions: EmitOptions?
+
+    private readonly field _proxies: MetadataProxyEmission
+
+    private readonly field _runtimeAttributes: RuntimeAttributeEmission
+
+    private field _unionInterfaceType: Type?
+
+    private field _typeOfBinding: RuntimeTypeOfBinding?
+
+    init(compilation: Compilation, emitOptions: EmitOptions? = null) {
+        Compilation = compilation
+        _runtimeAttributes = RuntimeAttributeEmission(self)
+        _builders = TypeBuilderEmission(self)
+        _emitOptions = emitOptions
+        UsesTargetMetadata = emitOptions?.TargetCoreLibraryIdentity is not null
+        _proxies = MetadataProxyEmission(self, _bindings)
+        LinearCallReferences = CallableReferenceTable<MethodInfo>(GetMethodInfoOrMetadataProxy)
+        RuntimeTypeMap = RuntimeTypeMap(self)
+        RuntimeSymbolResolver = RuntimeSymbolResolver(self)
+    }
+
+    val Compilation: Compilation { get; }
+
+    internal val UsesTargetMetadata: bool { get; }
+
+    internal val DelegateConstructors: DelegateConstructorResolver {
+        get {
+            _delegateConstructors ??= DelegateConstructorResolver()
+            return _delegateConstructors!
+        }
+    }
+
+    internal val Ranges: RangeEmission {
+        get {
+            _ranges ??= RangeEmission()
+            return _ranges!
+        }
+    }
+
+    var ILBuilderFactory: IILBuilderFactory { get; set; } = ReflectionEmitILBuilderFactory.Instance
+
+    internal val LinearCallReferences: CallableReferenceTable<MethodInfo> { get; }
+
+    internal val RuntimeTypeMap: RuntimeTypeMap { get; }
+
+    internal val RuntimeSymbolResolver: IRuntimeSymbolResolver { get; }
+
+    internal var CurrentEmittingMethod: MethodSymbol? { get; set; }
+
+    func AddMemberBuilder(symbol: SourceSymbol, memberInfo: MemberInfo) -> unit =>
+        AddMemberBuilder(symbol, memberInfo, default(ImmutableArray<TypeSymbol>))
+
+    func AddMemberBuilder(symbol: SourceSymbol, memberInfo: MemberInfo, substitution: ImmutableArray<TypeSymbol>) -> unit =>
+        _memberBuilders.Add(symbol, memberInfo, substitution)
+
+    func GetMemberBuilder(symbol: SourceSymbol) -> MemberInfo {
+        if _memberBuilders.TryGet(symbol, default, out let memberInfo) && memberInfo is MemberInfo member {
+            return member
+        }
+
+        let source: SourceFieldSymbol = symbol else {
+            throw KeyNotFoundException("Missing member builder for '${symbol.Name}'.")
+        }
+        let owner: NamedTypeSymbol = source.ContainingType else {
+            throw KeyNotFoundException("Missing containing type for field '${source.Name}'.")
+        }
+        let generator = GetOrCreateTypeGenerator(owner)
+        if generator.TypeBuilder is null {
+            generator.DefineTypeBuilder()
+        }
+        return generator.EnsureFieldBuilder(source)
+    }
+
+    internal func HasMemberBuilder(symbol: SourceSymbol) -> bool => _memberBuilders.ContainsDefinition(symbol)
+
+    internal func TryGetMemberBuilder(symbol: SourceSymbol, substitution: ImmutableArray<TypeSymbol>,
+        [NotNullWhen(true)] out memberInfo: MemberInfo?) -> bool =>
+        _memberBuilders.TryGet(symbol, substitution, out memberInfo)
+
+    internal func TryGetMemberBuilder(symbol: SourceSymbol, [NotNullWhen(true)] out memberInfo: MemberInfo?) -> bool =>
+        TryGetMemberBuilder(symbol, default, out memberInfo)
+
+    internal func TryGetRuntimeMethod(symbol: MethodSymbol, [NotNullWhen(true)] out methodInfo: MethodInfo?) -> bool =>
+        _runtimeMethodCache.TryGetValue(symbol, out methodInfo)
+
+    internal func CacheRuntimeMethod(symbol: MethodSymbol, methodInfo: MethodInfo) -> MethodInfo {
+        _runtimeMethodCache[symbol] = methodInfo
+        return methodInfo
+    }
+
+    internal func TryGetRuntimeConstructor(symbol: MethodSymbol, [NotNullWhen(true)] out constructorInfo: ConstructorInfo?) -> bool =>
+        _runtimeConstructorCache.TryGetValue(symbol, out constructorInfo)
+
+    internal func CacheRuntimeConstructor(symbol: MethodSymbol, constructorInfo: ConstructorInfo) -> ConstructorInfo {
+        _runtimeConstructorCache[symbol] = constructorInfo
+        return constructorInfo
+    }
+
+    internal func CacheRuntimeTypeParameter(symbol: TypeParameterSymbol, type: Type) -> Type {
+        _bindings.Set(symbol, type)
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:TypeParam] Cache runtime type parameter ${symbol.Name} (ordinal=${symbol.Ordinal}) => ${type}")
+        }
+        return type
+    }
+
+    internal func RegisterGenericParameters(parameters: ImmutableArray<TypeParameterSymbol>, builders: GenericTypeParameterBuilder[]) {
+        if parameters.IsDefaultOrEmpty || builders.Length == 0 {
+            return
+        }
+
+        let count = Math.Min(parameters.Length, builders.Length)
+
+        for i in 0..count {
+            let parameter = parameters[i]
+            let builder = builders[i]
+            _bindings.RegisterBuilder(parameter, builder)
+            if CodeGenFlags.PrintDebug {
+                let owner = if builder.DeclaringMethod is null then "type" else "method"
+                DebugUtils.PrintDebug("[CodeGen:TypeParam] Register generic parameter ${parameter.Name} (ordinal=${parameter.Ordinal}, symbolOwner=${parameter.OwnerKind}) => ${builder} (owner=${owner}, isMethodParam=${builder.IsGenericMethodParameter}, isTypeParam=${builder.IsGenericTypeParameter})")
+            }
+        }
+
+        // Constraints can reference later slots. Claim each builder before resolving its bounds.
+        for i in 0..count {
+            if _bindings.TryBeginConstraints(builders[i]) {
+                GenericParameterEmission.Apply(self, parameters[i], builders[i])
+            }
+        }
+    }
+
+    internal func RegisterGenericParameterAliases(parameters: ImmutableArray<TypeParameterSymbol>, runtimeTypes: Type[]) -> unit =>
+        _bindings.RegisterAliases(parameters, runtimeTypes)
+
+    internal func PushGenericParameterAliases(parameters: ImmutableArray<TypeParameterSymbol>, runtimeTypes: Type[]) -> IDisposable =>
+        _bindings.PushAliases(parameters, runtimeTypes)
+
+    internal func UnregisterGenericParameters(parameters: ImmutableArray<TypeParameterSymbol>) -> unit =>
+        _bindings.Pop(parameters)
+
+    // Cache validated symbols for this emission. The runtime context is read at each use.
+    internal val TypeOfBinding: RuntimeTypeOfBinding {
+        get {
+            _typeOfBinding ??= Compilation.ResolveRuntimeTypeOfContract() ?? throw InvalidOperationException("Missing validated typeof contract.")
+            return _typeOfBinding!
+        }
+    }
+
+    val AssemblyBuilder: PersistedAssemblyBuilder { get; private set; }
+
+    val ModuleBuilder: ModuleBuilder { get; private set; }
+
+    val UnitType: Type? { get; private set; }
+
+    internal val HasDebugOutput: bool { get; private set; }
+
+    internal var HasNonVectorArrayAccessors: bool { get; set; }
+
+    val ExtensionMarkerNameAttributeType: Type? => _runtimeAttributes.ExtensionMarkerNameAttributeType
+
+    val FixedLengthArrayAttributeType: Type? => _runtimeAttributes.FixedLengthArrayAttributeType
+
+    val NullableAttributeType: Type? => _runtimeAttributes.NullableAttributeType
+
+    val NullableContextAttributeType: Type? => _runtimeAttributes.NullableContextAttributeType
+
+    val TupleElementNamesAttributeType: Type? => _runtimeAttributes.TupleElementNamesAttributeType
+
+    val DiscriminatedUnionAttributeType: Type? => _runtimeAttributes.DiscriminatedUnionAttributeType
+
+    val RavenUnionCaseAttributeType: Type? => _runtimeAttributes.RavenUnionCaseAttributeType
+
+    val RavenUnionCompanionAttributeType: Type? => _runtimeAttributes.RavenUnionCompanionAttributeType
+
+    val RavenOptionNoneDefaultValueAttributeType: Type? => _runtimeAttributes.RavenOptionNoneDefaultValueAttributeType
+
+    val ExtensionAttributeType: Type? => _runtimeAttributes.ExtensionAttributeType
+
+    val ClosedHierarchyAttributeType: Type? => _runtimeAttributes.ClosedHierarchyAttributeType
+
+    val TopLevelAttributeType: Type? => _runtimeAttributes.TopLevelAttributeType
+
+    internal func ApplyCustomAttributes(attributes: ImmutableArray<AttributeData>,
+        apply: (CustomAttributeBuilder) -> unit) -> unit =>
+        CustomAttributeEmission.Apply(self, attributes, apply)
+
+    internal func ResolveAttributeConstructor(attributeClass: NamedTypeSymbol,
+        constructorSymbol: MethodSymbol) -> ConstructorInfo? =>
+        CustomAttributeEmission.ResolveConstructor(self, attributeClass, constructorSymbol)
+
+    internal func ApplyNullableAttribute(type: TypeSymbol, apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyNullableAttribute(type, apply)
+
+    internal func ApplyGenericParameterNullability(builder: GenericTypeParameterBuilder, flag: byte) -> unit =>
+        _runtimeAttributes.ApplyGenericParameterNullability(builder, flag)
+
+    internal func ApplyNullableContextAttribute(apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyNullableContextAttribute(apply)
+
+    internal func CreateTupleElementNamesAttribute(type: TypeSymbol) -> CustomAttributeBuilder? =>
+        _runtimeAttributes.CreateTupleElementNamesAttribute(type)
+
+    internal func ApplyDiscriminatedUnionAttribute(apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyDiscriminatedUnionAttribute(apply)
+
+    internal func ApplyRavenUnionCaseAttribute(caseTypeMetadataName: string,
+        name: string,
+        ordinal: int,
+        apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyRavenUnionCaseAttribute(caseTypeMetadataName, name, ordinal, apply)
+
+    internal func ApplyRavenUnionCompanionAttribute(unionTypeMetadataName: string,
+        apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyRavenUnionCompanionAttribute(unionTypeMetadataName, apply)
+
+    internal func ApplyRavenOptionNoneDefaultValueAttribute(apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyRavenOptionNoneDefaultValueAttribute(apply)
+
+    internal func ApplyClosedHierarchyAttribute(typeKind: TypeKind,
+        permittedTypes: ImmutableArray<NamedTypeSymbol>,
+        apply: (ConstructorInfo, byte[]) -> unit) -> unit =>
+        _runtimeAttributes.ApplyClosedHierarchyAttribute(typeKind, permittedTypes, apply)
+
+    internal func CreatePatternParameterAttribute(parameter: ParameterSymbol) -> CustomAttributeBuilder? =>
+        _runtimeAttributes.CreatePatternParameterAttribute(parameter)
+
+    internal func IsMetadataConstructorProxy(constructor: ConstructorInfo) -> bool =>
+        _proxies.IsConstructorProxy(constructor)
+
+    internal func GetConstructorInfoOrMetadataProxy(constructor: MethodSymbol) -> ConstructorInfo =>
+        _proxies.ResolveConstructor(constructor)
+
+    internal func CreateExtensionMarkerNameAttribute(markerName: string) -> CustomAttributeBuilder? =>
+        _runtimeAttributes.ExtensionMarker(markerName)
+
+    internal func CreateFixedLengthArrayAttribute(type: TypeSymbol) -> CustomAttributeBuilder? =>
+        _runtimeAttributes.FixedLength(type)
+
+    internal func CreateExtensionAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.Extension()
+
+    internal func CreateCompilerGeneratedAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.CompilerGenerated()
+
+    internal func CreateIsByRefLikeAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.IsByRefLike()
+
+    internal func CreateIsReadOnlyAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.IsReadOnly()
+
+    internal func CreateScopedRefAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.ScopedRef()
+
+    internal func CreateTopLevelAttributeBuilder() -> CustomAttributeBuilder? =>
+        _runtimeAttributes.TopLevel()
+
+    internal func ApplyParamsAttribute(parameter: ParameterSymbol, apply: (CustomAttributeBuilder) -> unit) -> unit =>
+        _runtimeAttributes.ApplyParams(parameter, apply)
+
+    internal func GetOrCreateTypeGenerator(typeSymbol: TypeSymbol) -> TypeGenerator =>
+        _builders.GetOrCreate(typeSymbol)
+
+    internal func GetUnionInterfaceType() -> Type {
+        _unionInterfaceType ??= EmbeddedCoreTypes.ResolveUnionInterface(self)
+        return _unionInterfaceType!
+    }
+
+    func GetTypeBuilder(namedTypeSymbol: NamedTypeSymbol) -> Type? => _builders.GetTypeBuilder(namedTypeSymbol)
+
+    func Emit(peStream: Stream, pdbStream: Stream?) {
+        HasDebugOutput = pdbStream is not null
+        let started = Stopwatch.GetTimestamp()
+        try {
+            DebugUtils.PrintDebug("Starting code generation emission.")
+            let assemblyName = AssemblyName(Compilation.AssemblyName)
+            assemblyName.Version = Version(1, 0, 0, 0)
+            let coreAssembly = Compilation.EmitCoreAssembly ?? typeof(object).Assembly
+            AssemblyBuilder = PersistedAssemblyBuilder(assemblyName, coreAssembly)
+            ModuleBuilder = AssemblyBuilder.DefineDynamicModule(Compilation.AssemblyName)
+
+            if !Compilation.Options.EmbedCoreTypes {
+                _runtimeAttributes.BindRuntimeTypes()
+                _runtimeAttributes.BindUnionAttribute()
+            }
+            _runtimeAttributes.PrepareExtensionMarker()
+            UnitType ??= EmbeddedCoreTypes.ResolveUnit(self)
+
+            _builders.DefineTypes()
+            DebugUtils.PrintDebug("Type builders defined.")
+            _builders.ApplyDeferredTypeBuilderAttributes()
+            DebugUtils.PrintDebug("Deferred type builder attributes applied.")
+
+            // Synthesize the entry-point bridge before freezing the member set.
+            let entryPointSymbol = Compilation.GetEntryPoint()
+            _builders.DefineMemberBuilders()
+            DebugUtils.PrintDebug("Member builders defined.")
+            ApplyCustomAttributes(Compilation.Assembly.GetAttributes(), AssemblyBuilder.SetCustomAttribute)
+
+            _builders.EmitMemberILBodies()
+            DebugUtils.PrintDebug("Member IL bodies emitted.")
+            _builders.CreateTypes()
+            ApplyCustomAttributes(Compilation.Module.GetAttributes(), ModuleBuilder.SetCustomAttribute)
+            _builders.CompleteDeferredTypes()
+            // Attribute emission and deferred owners may still request metadata proxies.
+            _proxies.CreateTypes()
+            DebugUtils.PrintDebug("All types created.")
+            let entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _builders.Generators)
+            if let entry: MethodBase = entryPoint {
+                DebugUtils.PrintDebug("Selected entry point: ${entry.Name}")
+            }
+            PeImageEmission.Write(self, _emitOptions, _proxies, entryPoint, peStream, pdbStream)
+        } catch (Exception ex) {
+            if let method: MethodSymbol = CurrentEmittingMethod {
+                throw InvalidOperationException("Emission failed while processing method '${method.ToDisplayString()}'", ex)
+            }
+            throw
+        } finally {
+            if CodeGenFlags.PrintDebug {
+                let elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                DebugUtils.PrintDebug("Emitted code in ${elapsed} ms")
+            }
+        }
+    }
+
+    internal func TryGetMetadataFieldProxy(@field: FieldSymbol, [NotNullWhen(true)] out proxy: FieldInfo?) -> bool {
+        proxy = _proxies.GetFieldProxy(@field)
+        return proxy is not null
+    }
+
+    internal func GetMethodInfoOrMetadataProxy(methodSymbol: MethodSymbol) -> MethodInfo {
+        if (UsesTargetMetadata || methodSymbol.MethodKind == MethodKind.InitOnly) &&
+            MetadataProxyEmission.FindMethod(methodSymbol) is MethodSymbol target {
+            return _proxies.CreateMethod(target)
+        }
+
+        try {
+            return RuntimeSymbolResolver.GetMethodInfo(methodSymbol)
+        } catch (InvalidOperationException) when MetadataProxyEmission.FindMethod(methodSymbol) is { IsGenericMethod: false } imported {
+            return _proxies.CreateMethod(imported)
+        }
+    }
+
+    func TryGetRuntimeTypeForSymbol(symbol: NamedTypeSymbol, [NotNullWhen(true)] out type: Type?) -> bool {
+        type = _builders.ResolveRuntimeType(symbol)
+        return type is not null
+    }
+
+    internal func TryEnsureRuntimeTypeForSymbol(symbol: NamedTypeSymbol, [NotNullWhen(true)] out type: Type?) -> bool {
+        type = _builders.EnsureRuntimeType(symbol)
+        return type is not null
+    }
+
+    internal func TryGetRuntimeTypeForTypeParameter(symbol: TypeParameterSymbol, [NotNullWhen(true)] out type: Type?) -> bool =>
+        RuntimeTypeMap.TryResolveTypeParameter(symbol, RuntimeTypeUsage.Signature, out type)
+
+    internal func TryResolveRuntimeTypeParameter(symbol: TypeParameterSymbol, usage: RuntimeTypeUsage,
+        [NotNullWhen(true)] out type: Type?) -> bool {
+        let normalized = (TypeParameterSymbol)(symbol.OriginalDefinition ?? symbol)
+        if CodeGenFlags.PrintDebug {
+            let identity = normalized.OwnerKind match {
+                TypeParameterOwnerKind.Method => RuntimeTypeParameterKey.GetMethodOwnerIdentity(
+                    RuntimeTypeParameterKey.NormalizeMethodOwner(normalized.DeclaringMethodParameterOwner))
+                TypeParameterOwnerKind.Type => RuntimeTypeParameterKey.GetTypeOwnerIdentity(
+                    RuntimeTypeParameterKey.NormalizeTypeOwner(normalized.DeclaringTypeParameterOwner))
+                _ => null
+            }
+            let owner = identity ?? "<null>"
+            DebugUtils.PrintDebug("[CodeGen:TypeParam] Lookup ${symbol.Name} (ordinal=${symbol.Ordinal}, owner=${symbol.OwnerKind}, ownerId=${owner})")
+        }
+
+        type = RuntimeTypeParameterResolver.Resolve(self, _bindings, _resolvingMetadataTypeParameters, symbol, normalized, usage)
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:TypeParam] Lookup result ${symbol.Name} -> ${type}")
+        }
+        return type is not null
+    }
+}

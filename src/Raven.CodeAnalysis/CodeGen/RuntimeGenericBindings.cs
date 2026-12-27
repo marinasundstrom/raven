@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis.CodeGen;
 internal sealed class RuntimeGenericBindings
 {
     private readonly Dictionary<RuntimeTypeParameterKey, Stack<Type>> _stacks = new();
-    private readonly HashSet<GenericTypeParameterBuilder> _registered = new();
+    private readonly HashSet<GenericTypeParameterBuilder> _constrained = new();
 
     public ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot> Aliases { get; private set; } =
         ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty;
@@ -27,7 +27,7 @@ internal sealed class RuntimeGenericBindings
         UpdateAlias(key, type);
     }
 
-    public bool RegisterBuilder(TypeParameterSymbol parameter, GenericTypeParameterBuilder builder)
+    public void RegisterBuilder(TypeParameterSymbol parameter, GenericTypeParameterBuilder builder)
     {
         var key = RuntimeTypeParameterKey.Create(parameter);
         var stack = GetOrCreate(key);
@@ -36,9 +36,9 @@ internal sealed class RuntimeGenericBindings
             stack.Push(builder);
             UpdateAlias(key, builder);
         }
-
-        return _registered.Add(builder);
     }
+
+    public bool TryBeginConstraints(GenericTypeParameterBuilder builder) => _constrained.Add(builder);
 
     public void RegisterAliases(ImmutableArray<TypeParameterSymbol> parameters, Type[] types)
     {
