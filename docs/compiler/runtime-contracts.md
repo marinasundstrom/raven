@@ -7229,6 +7229,19 @@ rejects the inclusive maximum still reaches the endpoint check before
 incrementing. The .NET emitter caches decimal comparison and zero members.
 Portable range lowering remains independent of these .NET member lookups.
 
+## .NET variable and indirect access
+
+`VariableAccessEmission` uses the parameter builder position for both reads
+and address requests. Instance methods reserve argument zero for the receiver.
+For a by-reference parameter, an address request forwards the managed pointer
+and a value read loads through it. Captured variables use the closure field
+and its owner for both operations. Constructors use their original receiver
+when initializing readonly storage.
+
+`IndirectAccessEmission` selects loads and stores using the element type and
+the configured character representation. Generic parameters retain their
+runtime type when reading and writing through a managed pointer.
+
 ## .NET statement dispatch and local initialization
 
 `StatementGenerator` emits the sequence point before dispatching each bound

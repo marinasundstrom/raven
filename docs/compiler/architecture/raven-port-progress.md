@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET variable and indirect access (2026-12-27)
+
+`VariableAccessEmission` handles local reads and addresses, parameter
+access, captured storage and constructor receivers. Both implementations
+scan the declared parameters without materializing a temporary array when
+a capture needs a unique match. `IndirectAccessEmission` handles reads and
+writes through managed pointers. Raven calls `RefKindFacts.IsByRef` directly
+because the component build does not expose the C# extension property.
+A shared instance-method test returns a captured generic `Guid` and verifies
+a forwarded by-reference update in the same call.
+
+The .NET 11 C# reference, hybrid and hybrid recompilation matched 299
+focused and adjacent tests and 7,647 compiler parity cases by name.
+Both images passed IL verification. Metadata checks confirmed that the
+C# expression generator calls the Raven implementations of both helpers.
+This slice did not exercise native neoCLR.
+
 ## Port .NET statement dispatch, exception handling and locals (2026-12-27)
 
 `StatementGenerator` now dispatches bound statements in Raven. The two

@@ -168,11 +168,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundParameterAccess parameterAccess:
-                info = EmitParameterAccess(parameterAccess);
+                info = VariableAccessEmission.EmitParameter(this, parameterAccess.Parameter);
                 break;
 
             case BoundLocalAccess localAccess:
-                info = EmitLocalAccess(localAccess, context);
+                info = VariableAccessEmission.EmitLocal(this, localAccess.Local);
                 break;
 
             case BoundPropertyAccess propertyAccess:
@@ -288,11 +288,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundSelfExpression selfExpression:
-                EmitSelfExpression(selfExpression, context);
+                VariableAccessEmission.EmitSelf(this, selfExpression);
                 break;
 
             case BoundBaseExpression baseExpression:
-                EmitBaseExpression(baseExpression, context);
+                EmitBaseExpression(baseExpression);
                 break;
 
             case BoundTypeOfExpression typeOfExpression:
@@ -525,18 +525,10 @@ internal partial class ExpressionGenerator : Generator
                 return EmitInfo.ForAddress(pField);
 
             case BoundLocalAccess localAccess:
-                if (TryEmitCapturedVariableLoad(localAccess.Local, address: true))
-                    return EmitInfo.ForAddress(localAccess.Local, wasCaptured: true);
-
-                var localBuilder = GetLocal(localAccess.Local);
-                if (localBuilder is null)
-                    throw new InvalidOperationException($"Missing local builder for '{localAccess.Local.Name}'");
-
-                ILGenerator.Emit(OpCodes.Ldloca_S, localBuilder);
-                return EmitInfo.ForAddress(localAccess.Local, localBuilder);
+                return VariableAccessEmission.EmitLocal(this, localAccess.Local, address: true);
 
             case BoundParameterAccess parameterAccess:
-                EmitParameterForByRefUse(parameterAccess.Parameter);
+                VariableAccessEmission.EmitParameterAddress(this, parameterAccess.Parameter);
                 return EmitInfo.ForAddress(parameterAccess.Parameter);
 
             case BoundSelfExpression when !MethodSymbol.IsStatic && MethodSymbol.ContainingType?.IsValueType == true:
@@ -613,21 +605,7 @@ internal partial class ExpressionGenerator : Generator
     private void EmitUnionCaseExpression(BoundUnionCaseExpression node)
         => EmitObjectCreationExpression(UnionLowering.CreateCase(node, visitor: null));
 
-    private void EmitSelfExpression(BoundSelfExpression selfExpression, EmitContext context)
-    {
-        // A constructor must initialize readonly storage through its own receiver.
-        // Only the nested function should read self from the closure.
-        if (MethodSymbol.MethodKind != MethodKind.Constructor &&
-            TryEmitCapturedVariableLoad(selfExpression.Symbol ?? selfExpression.Type))
-            return;
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-
-        if (!MethodSymbol.IsStatic && MethodSymbol.ContainingType?.IsValueType == true)
-            ILGenerator.Emit(OpCodes.Ldobj, InstantiateType(ResolveClrType(selfExpression.Type)));
-    }
-
-    private void EmitBaseExpression(BoundBaseExpression baseExpression, EmitContext context)
+    private void EmitBaseExpression(BoundBaseExpression baseExpression)
     {
         if (baseExpression.Receiver is { } receiver)
         {
@@ -635,7 +613,7 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        if (TryEmitCapturedVariableLoad(baseExpression.Symbol ?? baseExpression.Type))
+        if (VariableAccessEmission.TryLoadCapture(this, baseExpression.Symbol ?? baseExpression.Type))
             return;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);
@@ -976,7 +954,7 @@ internal partial class ExpressionGenerator : Generator
             var captured = capturedSymbols[i];
 
             ILGenerator.Emit(OpCodes.Ldloc, closureLocal);
-            EmitCapturedValue(captured);
+            VariableAccessEmission.EmitCapturedValue(this, captured);
             var closureField = closure.GetField(captured);
             var runtimeField = runtimeClosureType == closure.TypeBuilder
                 ? closureField
@@ -1021,69 +999,6 @@ internal partial class ExpressionGenerator : Generator
         }
 
         return false;
-    }
-
-    private void EmitCapturedValue(Symbol symbol)
-    {
-        if (TryEmitCapturedVariableLoad(symbol))
-            return;
-
-        switch (symbol)
-        {
-            case LocalSymbol localSymbol:
-                {
-                    var localBuilder = GetLocal(localSymbol)
-                        ?? throw new InvalidOperationException($"Missing local builder for captured local '{localSymbol.Name}'.");
-                    ILGenerator.Emit(OpCodes.Ldloc, localBuilder);
-                    break;
-                }
-            case ParameterSymbol parameterSymbol:
-                {
-                    var declaredParameters = MethodSymbol.Parameters
-                        .Where(parameter =>
-                            SymbolEqualityComparer.Default.Equals(parameter, parameterSymbol) ||
-                            string.Equals(parameter.Name, parameterSymbol.Name, StringComparison.Ordinal))
-                        .ToArray();
-                    if (declaredParameters.Length != 1)
-                    {
-                        if (MethodSymbol.IsStatic)
-                            ILGenerator.Emit(OpCodes.Ldnull);
-                        else
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-                        break;
-                    }
-
-                    var parameterBuilder = MethodGenerator.GetParameterBuilder(declaredParameters[0]);
-                    var position = parameterBuilder.Position;
-                    if (MethodSymbol.IsStatic)
-                        position -= 1;
-                    ILGenerator.Emit(OpCodes.Ldarg, position);
-                    break;
-                }
-            case TypeSymbol:
-                {
-                    if (MethodSymbol.IsStatic)
-                        throw new InvalidOperationException("Cannot capture 'self' in a static context.");
-
-                    ILGenerator.Emit(OpCodes.Ldarg_0);
-                    break;
-                }
-            default:
-                throw new NotSupportedException($"Capturing symbol '{symbol}' is not supported.");
-        }
-    }
-
-    private bool TryEmitCapturedVariableLoad(Symbol? symbol, bool address = false)
-    {
-        if (symbol is null)
-            return false;
-
-        if (MethodBodyGenerator.GetCapturedField(symbol) is not { } capture)
-            return false;
-
-        MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-        ILGenerator.Emit(address ? OpCodes.Ldflda : OpCodes.Ldfld, capture.Field);
-        return true;
     }
 
     private bool TryEmitCapturedAssignment(Symbol symbol, BoundExpression value)
@@ -1882,47 +1797,6 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(constructor));
     }
 
-    private EmitInfo EmitLocalAccess(BoundLocalAccess localAccess, EmitContext context)
-    {
-        if (SubmissionCodeGenerator.TryEmitVariableLoad(this, localAccess.Local, out var submissionEmitInfo))
-            return submissionEmitInfo;
-
-        if (TryEmitCapturedVariableLoad(localAccess.Local))
-            return EmitInfo.ForValue(localAccess.Local, wasCaptured: true);
-
-        var localBuilder = GetLocal(localAccess.Local);
-        if (localBuilder is null)
-            throw new InvalidOperationException($"Missing local builder for '{localAccess.Local.Name}'");
-
-        ILGenerator.Emit(OpCodes.Ldloc, localBuilder);
-        return EmitInfo.ForValue(localAccess.Local, localBuilder);
-    }
-
-    private EmitInfo EmitParameterAccess(BoundParameterAccess parameterAccess)
-    {
-        if (TryEmitCapturedVariableLoad(parameterAccess.Parameter))
-            return EmitInfo.ForValue(parameterAccess.Parameter, wasCaptured: true);
-
-        if (MethodBodyGenerator.LambdaClosure is { } lambdaClosure &&
-            !MethodSymbol.Parameters.Any(parameter =>
-                SymbolEqualityComparer.Default.Equals(parameter, parameterAccess.Parameter) ||
-                string.Equals(parameter.Name, parameterAccess.Parameter.Name, StringComparison.Ordinal)))
-        {
-            lambdaClosure.EnsureFields(ImmutableArray.Create<Symbol>(parameterAccess.Parameter));
-            if (TryEmitCapturedVariableLoad(parameterAccess.Parameter))
-                return EmitInfo.ForValue(parameterAccess.Parameter, wasCaptured: true);
-        }
-
-        int position = MethodGenerator.GetParameterBuilder(parameterAccess.Parameter).Position;
-        if (MethodSymbol.IsStatic)
-            position -= 1;
-
-        ILGenerator.Emit(OpCodes.Ldarg, position);
-        if (parameterAccess.Parameter.IsByRefParameter)
-            EmitLoadIndirect(parameterAccess.Parameter.GetByRefElementType());
-        return EmitInfo.ForValue(parameterAccess.Parameter);
-    }
-
     private void EmitConversionExpression(BoundConversionExpression conversionExpression)
     {
         if (conversionExpression.Expression is BoundTypeExpression typeExpression)
@@ -2121,7 +1995,7 @@ internal partial class ExpressionGenerator : Generator
         switch (addressOf.Symbol)
         {
             case LocalSymbol local:
-                if (TryEmitCapturedVariableLoad(local, address: true))
+                if (VariableAccessEmission.TryLoadCapture(this, local, address: true))
                     break;
                 var localBuilder = GetLocal(local);
                 if (localBuilder is null)
@@ -2137,7 +2011,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case ParameterSymbol param:
-                EmitParameterForByRefUse(param);
+                VariableAccessEmission.EmitParameterAddress(this, param);
                 break;
 
             case FieldSymbol field when field.IsStatic:
@@ -2233,7 +2107,7 @@ internal partial class ExpressionGenerator : Generator
     private void EmitDereferenceExpression(BoundDereferenceExpression dereference)
     {
         EmitExpression(dereference.Reference);
-        EmitLoadIndirect(dereference.ElementType);
+        IndirectAccessEmission.Load(this, dereference.ElementType);
     }
 
     private void EmitCollectionExpression(BoundCollectionExpression collectionExpression)
@@ -4465,7 +4339,7 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Dup);
 
             // Store through the address (stind.* / stobj)
-            EmitStoreIndirect(field.Type);
+            IndirectAccessEmission.Store(this, field.Type);
             return;
         }
 
@@ -4899,7 +4773,7 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Stloc, tempLocal);
         }
 
-        EmitStoreIndirect(elementType);
+        IndirectAccessEmission.Store(this, elementType);
 
         if (needsResult && tempLocal is not null)
         {
@@ -4907,113 +4781,6 @@ internal partial class ExpressionGenerator : Generator
 
             if (needsBox && tempStorageType is not null)
                 ILGenerator.Emit(OpCodes.Box, ResolveClrType(tempStorageType));
-        }
-    }
-
-    private void EmitLoadIndirect(TypeSymbol elementType)
-    {
-        switch (elementType.SpecialType)
-        {
-            case SpecialType.System_SByte:
-                ILGenerator.Emit(OpCodes.Ldind_I1);
-                break;
-            case SpecialType.System_Byte:
-            case SpecialType.System_Boolean:
-                ILGenerator.Emit(OpCodes.Ldind_U1);
-                break;
-            case SpecialType.System_Int16:
-                ILGenerator.Emit(OpCodes.Ldind_I2);
-                break;
-            case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                ILGenerator.Emit(OpCodes.Ldobj, ResolveClrType(elementType));
-                break;
-            case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Ldind_U4);
-                break;
-            case SpecialType.System_UInt16:
-            case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Ldind_U2);
-                break;
-            case SpecialType.System_Int32:
-                ILGenerator.Emit(OpCodes.Ldind_I4);
-                break;
-            case SpecialType.System_UInt32:
-                ILGenerator.Emit(OpCodes.Ldind_U4);
-                break;
-            case SpecialType.System_Int64:
-            case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Ldind_I8);
-                break;
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Ldind_R4);
-                break;
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Ldind_R8);
-                break;
-            case SpecialType.System_IntPtr:
-            case SpecialType.System_UIntPtr:
-                ILGenerator.Emit(OpCodes.Ldind_I);
-                break;
-            default:
-                if (elementType is TypeParameterSymbol)
-                    ILGenerator.Emit(OpCodes.Ldobj, ResolveClrType(elementType));
-                else if (elementType.IsReferenceType || elementType.TypeKind == TypeKind.Pointer)
-                    ILGenerator.Emit(OpCodes.Ldind_Ref);
-                else
-                    ILGenerator.Emit(OpCodes.Ldobj, ResolveClrType(elementType));
-                break;
-        }
-    }
-
-    private void EmitStoreIndirect(TypeSymbol elementType)
-    {
-        switch (elementType.SpecialType)
-        {
-            case SpecialType.System_SByte:
-            case SpecialType.System_Byte:
-            case SpecialType.System_Boolean:
-                ILGenerator.Emit(OpCodes.Stind_I1);
-                break;
-            case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                ILGenerator.Emit(OpCodes.Stobj, ResolveClrType(elementType));
-                break;
-            case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Stind_I4);
-                break;
-            case SpecialType.System_Int16:
-            case SpecialType.System_UInt16:
-            case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Stind_I2);
-                break;
-            case SpecialType.System_Int32:
-            case SpecialType.System_UInt32:
-                ILGenerator.Emit(OpCodes.Stind_I4);
-                break;
-            case SpecialType.System_Int64:
-            case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Stind_I8);
-                break;
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Stind_R4);
-                break;
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Stind_R8);
-                break;
-            case SpecialType.System_IntPtr:
-            case SpecialType.System_UIntPtr:
-                ILGenerator.Emit(OpCodes.Stind_I);
-                break;
-            default:
-                if (elementType is TypeParameterSymbol || elementType.IsValueType)
-                {
-                    ILGenerator.Emit(OpCodes.Stobj, ResolveClrType(elementType));
-                }
-                else
-                {
-                    ILGenerator.Emit(OpCodes.Stind_Ref);
-                }
-
-                break;
         }
     }
 
@@ -6616,7 +6383,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
             case BoundDereferenceExpression dereference:
                 EmitWhenNotNull(dereference.Reference);
-                EmitLoadIndirect(dereference.ElementType);
+                IndirectAccessEmission.Load(this, dereference.ElementType);
                 break;
             case BoundConditionalAccessExpression conditional:
                 EmitWhenNotNull(conditional.Receiver);
@@ -6802,7 +6569,7 @@ internal partial class ExpressionGenerator : Generator
         if (effectiveType is TypeParameterSymbol &&
             receiver is BoundParameterAccess { Parameter.RefKind: RefKind.Ref or RefKind.Out } parameter)
         {
-            EmitParameterForByRefUse(parameter.Parameter);
+            VariableAccessEmission.EmitParameterAddress(this, parameter.Parameter);
             return true;
         }
 
@@ -6865,7 +6632,7 @@ internal partial class ExpressionGenerator : Generator
 
             case BoundLocalAccess localAccess:
                 {
-                    if (TryEmitCapturedVariableLoad(localAccess.Local, address: true))
+                    if (VariableAccessEmission.TryLoadCapture(this, localAccess.Local, address: true))
                         return true;
 
                     var local = GetLocal(localAccess.Local);
@@ -6878,7 +6645,7 @@ internal partial class ExpressionGenerator : Generator
 
             case BoundParameterAccess parameterAccess:
                 {
-                    EmitParameterForByRefUse(parameterAccess.Parameter);
+                    VariableAccessEmission.EmitParameterAddress(this, parameterAccess.Parameter);
                     return true;
                 }
 
@@ -7380,13 +7147,12 @@ internal partial class ExpressionGenerator : Generator
                         break;
 
                     case BoundLocalAccess { Symbol: LocalSymbol local }:
-                        if (!TryEmitCapturedVariableLoad(local, address: true))
-                            ILGenerator.Emit(OpCodes.Ldloca, GetLocal(local));
+                        VariableAccessEmission.EmitLocal(this, local, address: true);
                         break;
 
                     case BoundParameterAccess { Parameter: ParameterSymbol p }:
                         // For by-ref parameters use ldarg; otherwise load parameter address.
-                        EmitParameterForByRefUse(p);
+                        VariableAccessEmission.EmitParameterAddress(this, p);
                         break;
 
                     case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
@@ -7609,7 +7375,7 @@ internal partial class ExpressionGenerator : Generator
         foreach (var captured in closure.CapturedSymbols)
         {
             ILGenerator.Emit(OpCodes.Ldloc, closureLocal);
-            EmitCapturedValue(captured);
+            VariableAccessEmission.EmitCapturedValue(this, captured);
             var closureField = closure.GetField(captured);
             var runtimeField = runtimeClosureType == closure.TypeBuilder
                 ? closureField
@@ -7642,14 +7408,13 @@ internal partial class ExpressionGenerator : Generator
                     return;
 
                 case BoundLocalAccess { Symbol: LocalSymbol local }:
-                    if (!TryEmitCapturedVariableLoad(local, address: true))
-                        ILGenerator.Emit(OpCodes.Ldloca, GetLocal(local));
+                    VariableAccessEmission.EmitLocal(this, local, address: true);
                     return;
 
                 case BoundParameterAccess { Parameter: ParameterSymbol p }:
                     {
                         // For by-ref parameters use ldarg; otherwise load parameter address.
-                        EmitParameterForByRefUse(p);
+                        VariableAccessEmission.EmitParameterAddress(this, p);
                         return;
                     }
 
@@ -7699,23 +7464,6 @@ internal partial class ExpressionGenerator : Generator
         {
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
         }
-    }
-
-    private void EmitParameterForByRefUse(ParameterSymbol parameter)
-    {
-        if (TryEmitCapturedVariableLoad(parameter, address: true))
-            return;
-
-        var paramBuilder = MethodGenerator.GetParameterBuilder(parameter);
-        var position = paramBuilder.Position;
-        if (MethodSymbol.IsStatic)
-            position -= 1;
-
-        // If the parameter itself is by-ref, loading it already yields managed pointer.
-        if (parameter.IsByRefParameter)
-            ILGenerator.Emit(OpCodes.Ldarg, position);
-        else
-            ILGenerator.Emit(OpCodes.Ldarga, position);
     }
 
     private MethodSymbol GetInvocationTarget(BoundInvocationExpression invocationExpression)

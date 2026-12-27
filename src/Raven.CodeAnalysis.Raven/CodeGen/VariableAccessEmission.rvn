@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class VariableAccessEmission {
+    internal static func EmitLocal(host: Generator, local: LocalSymbol, address: bool = false) -> EmitInfo {
+        if !address && SubmissionCodeGenerator.TryEmitVariableLoad(host, local, out let submission) {
+            return submission
+        }
+
+        if TryLoadCapture(host, local, address) {
+            return if address then EmitInfo.ForAddress(local, wasCaptured: true) else EmitInfo.ForValue(local, wasCaptured: true)
+        }
+
+        let slot = host.GetLocal(local) ?? throw InvalidOperationException("Missing local builder for '${local.Name}'")
+        host.ILGenerator.Emit(if address then OpCodes.Ldloca else OpCodes.Ldloc, slot)
+        return if address then EmitInfo.ForAddress(local, slot) else EmitInfo.ForValue(local, slot)
+    }
+
+    internal static func TryLoadCapture(host: Generator, symbol: Symbol?, address: bool = false) -> bool {
+        let target: Symbol = symbol else {
+            return false
+        }
+        let body = host.MethodBodyGenerator
+        let capture: CapturedField = body.GetCapturedField(target) else {
+            return false
+        }
+
+        body.EmitLoadCaptureOwner(capture)
+        host.ILGenerator.Emit(if address then OpCodes.Ldflda else OpCodes.Ldfld, capture.Field)
+        return true
+    }
+
+    internal static func EmitSelf(host: Generator, expression: BoundSelfExpression) {
+        // Constructors must initialize readonly storage through their own receiver.
+        let method = host.MethodSymbol
+        if method.MethodKind != MethodKind.Constructor && TryLoadCapture(host, expression.Symbol ?? expression.Type) {
+            return
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ldarg_0)
+        if !method.IsStatic && method.ContainingType is { IsValueType: true } {
+            host.ILGenerator.Emit(OpCodes.Ldobj, Generator.InstantiateType(host.ResolveClrType(expression.Type!)))
+        }
+    }
+
+    internal static func EmitParameter(host: Generator, parameter: ParameterSymbol) -> EmitInfo {
+        if TryLoadCapture(host, parameter) {
+            return EmitInfo.ForValue(parameter, wasCaptured: true)
+        }
+
+        if host.MethodBodyGenerator.LambdaClosure is TypeGenerator.LambdaClosure closure &&
+            !DeclaresParameter(host.MethodSymbol, parameter) {
+            closure.EnsureFields(ImmutableArray.Create<Symbol>(parameter))
+            if TryLoadCapture(host, parameter) {
+                return EmitInfo.ForValue(parameter, wasCaptured: true)
+            }
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ldarg, ArgumentIndex(host, parameter))
+        if RefKindFacts.IsByRef(parameter.RefKind) {
+            IndirectAccessEmission.Load(host, parameter.GetByRefElementType())
+        }
+        return EmitInfo.ForValue(parameter)
+    }
+
+    internal static func EmitParameterAddress(host: Generator, parameter: ParameterSymbol) {
+        if TryLoadCapture(host, parameter, address: true) {
+            return
+        }
+
+        // A by-ref argument already holds a managed pointer.
+        host.ILGenerator.Emit(if RefKindFacts.IsByRef(parameter.RefKind) then OpCodes.Ldarg else OpCodes.Ldarga, ArgumentIndex(host, parameter))
+    }
+
+    private static func ArgumentIndex(host: Generator, parameter: ParameterSymbol) -> int =>
+        host.MethodGenerator.GetParameterBuilder(parameter).Position - (if host.MethodSymbol.IsStatic then 1 else 0)
+
+    private static func Matches(candidate: ParameterSymbol, parameter: ParameterSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(candidate, parameter) || candidate.Name == parameter.Name
+
+    private static func DeclaresParameter(method: MethodSymbol, parameter: ParameterSymbol) -> bool {
+        for candidate in method.Parameters {
+            if Matches(candidate, parameter) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func UniqueParameter(method: MethodSymbol, parameter: ParameterSymbol) -> ParameterSymbol? {
+        var result: ParameterSymbol? = null
+        for candidate in method.Parameters {
+            if !Matches(candidate, parameter) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = candidate
+        }
+        return result
+    }
+
+    internal static func EmitCapturedValue(host: Generator, symbol: Symbol) {
+        if TryLoadCapture(host, symbol) {
+            return
+        }
+
+        let il = host.ILGenerator
+        match symbol {
+            LocalSymbol local => {
+                let slot = host.GetLocal(local)
+                    ?? throw InvalidOperationException("Missing local builder for captured local '${local.Name}'.")
+                il.Emit(OpCodes.Ldloc, slot)
+            }
+            ParameterSymbol parameter => {
+                if let declared: ParameterSymbol = UniqueParameter(host.MethodSymbol, parameter) {
+                    il.Emit(OpCodes.Ldarg, ArgumentIndex(host, declared))
+                } else {
+                    il.Emit(if host.MethodSymbol.IsStatic then OpCodes.Ldnull else OpCodes.Ldarg_0)
+                }
+            }
+            TypeSymbol => {
+                if host.MethodSymbol.IsStatic {
+                    throw InvalidOperationException("Cannot capture 'self' in a static context.")
+                }
+                il.Emit(OpCodes.Ldarg_0)
+            }
+            _ => throw NotSupportedException("Capturing symbol '${symbol}' is not supported.")
+        }
+    }
+}
