@@ -7347,13 +7347,18 @@ editor token changes are needed.
 
 Checked cast binding retains context on BoundConversionExpression through lowering
 and exposes ConversionOperation.IsChecked. .NET numeric emission uses conv.ovf
-instructions with source signedness, while decimal retains method-based conversions.
+instructions with source signedness. The .NET emitter resolves enum conversions
+through their underlying primitive types. Decimal conversions use the host's
+`System.Decimal` operators, indexed once by both parameter and return type.
+Only those host methods are cached. Emitted assemblies and compilation symbols
+are never keys in this table.
+
 Checked explicit user-defined operators replace their matching ordinary declarations
 in the candidate set; ordinary unpaired and implicit conversions remain eligible.
 This context-specific classification does not reuse the unchecked conversion cache.
 No Runtime Contract switch is added. Built-in conversion expression trees use
 ConvertChecked; checked user-defined conversion trees and nullable/pointer checked
-casts remain diagnosed. Native emission is validated independently on codex/neoclr.
+casts remain diagnosed. Native neoCLR emission requires separate validation.
 
 Validation: 106 focused checked conversion/operator tests and the 421-test
 overload-resolution suite pass on .NET 11. A standalone shared consumer returns 42.

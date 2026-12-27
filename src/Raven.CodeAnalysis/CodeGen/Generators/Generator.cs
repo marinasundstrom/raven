@@ -100,7 +100,7 @@ internal abstract class Generator(Generator? parent = null)
         if (conversion.IsNumeric &&
             (from.TypeKind == TypeKind.Enum || to.TypeKind == TypeKind.Enum))
         {
-            EmitNumericConversion(from, to, isChecked);
+            NumericConversionEmission.Emit(this, from, to, isChecked);
             return;
         }
 
@@ -236,50 +236,16 @@ internal abstract class Generator(Generator? parent = null)
 
         if (conversion.IsNumeric)
         {
-            EmitNumericConversion(from, to, isChecked);
+            NumericConversionEmission.Emit(this, from, to, isChecked);
             return;
         }
 
         if (conversion.IsUnboxing)
         {
-            // Some bound conversions are classified as unboxing even when the emitted
-            // source is already a value type (for example duplicated union arms such as
-            // bool|bool lowering to bool). In that case there is nothing to unbox.
-            if (fromClrType.IsValueType)
-            {
-                if (toClrType == fromClrType)
-                    return;
-
-                if (conversion.IsNumeric)
-                {
-                    EmitNumericConversion(from, to, isChecked);
-                    return;
-                }
-            }
-
+            // Equal runtime types and numeric conversions have already returned.
             ILGenerator.Emit(OpCodes.Unbox_Any, toClrType);
             return;
         }
-
-        /*
-                if (conversion.IsUnboxing)
-                {
-                    if (fromClrType.IsValueType)
-                    {
-                        if (toClrType == fromClrType)
-                            return;
-
-                        if (conversion.IsNumeric)
-                        {
-
-                            EmitNumericConversion(from, to, isChecked);
-                            return;
-                        }
-                    }
-
-                    ILGenerator.Emit(OpCodes.Unbox_Any, toClrType);
-                    return;
-                }*/
 
         if (conversion.IsBoxing)
         {
@@ -326,9 +292,9 @@ internal abstract class Generator(Generator? parent = null)
         if (conversion.IsPointer)
         {
             if (from is PointerTypeSymbol && to is not PointerTypeSymbol)
-                EmitNumericConversion(Compilation.GetSpecialType(SpecialType.System_UIntPtr), to, isChecked);
+                NumericConversionEmission.Emit(this, Compilation.GetSpecialType(SpecialType.System_UIntPtr), to, isChecked);
             else if (from is not PointerTypeSymbol && to is PointerTypeSymbol && from.SpecialType != SpecialType.None)
-                EmitNumericConversion(from, Compilation.GetSpecialType(SpecialType.System_UIntPtr), isChecked);
+                NumericConversionEmission.Emit(this, from, Compilation.GetSpecialType(SpecialType.System_UIntPtr), isChecked);
             else
                 ILGenerator.Emit(OpCodes.Conv_U);
             return;
@@ -505,219 +471,6 @@ internal abstract class Generator(Generator? parent = null)
 
         ILGenerator.MarkLabel(endLabel);
         return true;
-    }
-
-    protected void EmitNumericConversion(TypeSymbol from, TypeSymbol to, bool isChecked = false)
-    {
-        // If you have literal types (e.g. int literal) normalize them.
-        from = from.UnwrapLiteralType() ?? from;
-        to = to.UnwrapLiteralType() ?? to;
-
-        from = NormalizeEnumNumericConversionType(from);
-        to = NormalizeEnumNumericConversionType(to);
-
-        // Numeric conversion should not be called for nullable.
-        // (You already handle nullable earlier, but keep this as a sanity check.)
-        if (from is NullableTypeSymbol || to is NullableTypeSymbol)
-            throw new InvalidOperationException("Numeric conversion called for nullable types; expected nullable lowering earlier.");
-
-        // decimal involved? -> call helper methods
-        if (from.SpecialType == SpecialType.System_Decimal ||
-            to.SpecialType == SpecialType.System_Decimal)
-        {
-            EmitDecimalNumericConversion(from, to);
-            return;
-        }
-
-        if (isChecked)
-        {
-            var unsigned = from.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16
-                or SpecialType.System_Char or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr;
-            OpCode? checkedCode = to.SpecialType switch
-            {
-                SpecialType.System_SByte => unsigned ? OpCodes.Conv_Ovf_I1_Un : OpCodes.Conv_Ovf_I1,
-                SpecialType.System_Byte => unsigned ? OpCodes.Conv_Ovf_U1_Un : OpCodes.Conv_Ovf_U1,
-                SpecialType.System_Int16 => unsigned ? OpCodes.Conv_Ovf_I2_Un : OpCodes.Conv_Ovf_I2,
-                SpecialType.System_UInt16 or SpecialType.System_Char => unsigned ? OpCodes.Conv_Ovf_U2_Un : OpCodes.Conv_Ovf_U2,
-                SpecialType.System_Int32 => unsigned ? OpCodes.Conv_Ovf_I4_Un : OpCodes.Conv_Ovf_I4,
-                SpecialType.System_UInt32 => unsigned ? OpCodes.Conv_Ovf_U4_Un : OpCodes.Conv_Ovf_U4,
-                SpecialType.System_Int64 => unsigned ? OpCodes.Conv_Ovf_I8_Un : OpCodes.Conv_Ovf_I8,
-                SpecialType.System_UInt64 => unsigned ? OpCodes.Conv_Ovf_U8_Un : OpCodes.Conv_Ovf_U8,
-                SpecialType.System_IntPtr => unsigned ? OpCodes.Conv_Ovf_I_Un : OpCodes.Conv_Ovf_I,
-                SpecialType.System_UIntPtr => unsigned ? OpCodes.Conv_Ovf_U_Un : OpCodes.Conv_Ovf_U,
-                _ => null
-            };
-            if (checkedCode is { } code)
-            {
-                ILGenerator.Emit(code);
-                return;
-            }
-        }
-
-        // CLI widening uses the source signedness, independently of whether the
-        // destination stores the resulting 64 bits as signed or unsigned.
-        if (to.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64
-            && from.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte
-                or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char
-                or SpecialType.System_Int32 or SpecialType.System_UInt32)
-        {
-            ILGenerator.Emit(from.SpecialType == SpecialType.System_UInt32 ? OpCodes.Conv_U8 : OpCodes.Conv_I8);
-            return;
-        }
-
-        // Preserve signedness when widening native integers or changing native
-        // storage category; conv.i sign-extends a 32-bit signed stack value.
-        if (to.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt64 &&
-            from.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
-        {
-            ILGenerator.Emit(from.SpecialType == SpecialType.System_UIntPtr ? OpCodes.Conv_U8 : OpCodes.Conv_I8);
-            return;
-        }
-        if (to.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
-        {
-            ILGenerator.Emit(from.SpecialType == SpecialType.System_UInt32 ? OpCodes.Conv_U :
-                to.SpecialType == SpecialType.System_UIntPtr && from.SpecialType is SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32
-                    ? OpCodes.Conv_I : to.SpecialType == SpecialType.System_UIntPtr ? OpCodes.Conv_U : OpCodes.Conv_I);
-            return;
-        }
-
-        // CLI integer stack values have no unsigned tag. Preserve high bits
-        // before rounding to the requested floating storage width.
-        if (from.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64
-            && to.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
-        {
-            ILGenerator.Emit(OpCodes.Conv_R_Un);
-        }
-
-        // existing conv.* path
-        EmitPrimitiveNumericConversion(to);
-    }
-
-    private static TypeSymbol NormalizeEnumNumericConversionType(TypeSymbol type)
-        => type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlyingType }
-            ? underlyingType
-            : type;
-
-    private void EmitPrimitiveNumericConversion(TypeSymbol to)
-    {
-        switch (to.SpecialType)
-        {
-            case SpecialType.System_Int32: ILGenerator.Emit(OpCodes.Conv_I4); break;
-            case SpecialType.System_Int64: ILGenerator.Emit(OpCodes.Conv_I8); break;
-            case SpecialType.System_Single: ILGenerator.Emit(OpCodes.Conv_R4); break;
-            case SpecialType.System_Double: ILGenerator.Emit(OpCodes.Conv_R8); break;
-            case SpecialType.System_Int16: ILGenerator.Emit(OpCodes.Conv_I2); break;
-            case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Conv_U4);
-                var scalarStorage = ILGenerator.DeclareLocal(ResolveClrType(to));
-                ILGenerator.Emit(OpCodes.Stloc, scalarStorage);
-                ILGenerator.Emit(OpCodes.Ldloc, scalarStorage);
-                break;
-            case SpecialType.System_UInt16:
-            case SpecialType.System_Char: ILGenerator.Emit(OpCodes.Conv_U2); break;
-            case SpecialType.System_UInt32: ILGenerator.Emit(OpCodes.Conv_U4); break;
-            case SpecialType.System_UInt64: ILGenerator.Emit(OpCodes.Conv_U8); break;
-            case SpecialType.System_SByte: ILGenerator.Emit(OpCodes.Conv_I1); break;
-            case SpecialType.System_Byte: ILGenerator.Emit(OpCodes.Conv_U1); break;
-            case SpecialType.System_IntPtr: ILGenerator.Emit(OpCodes.Conv_I); break;
-            case SpecialType.System_UIntPtr: ILGenerator.Emit(OpCodes.Conv_U); break;
-            default:
-                throw new NotSupportedException($"Unsupported numeric conversion to {to.ToDisplayString()}");
-        }
-    }
-
-    private void EmitDecimalNumericConversion(TypeSymbol from, TypeSymbol to)
-    {
-        // Stack already contains a value of type `from`.
-        // We must emit a CALL to the right Decimal operator.
-
-        if (from.SpecialType == SpecialType.System_Decimal &&
-            to.SpecialType == SpecialType.System_Decimal)
-        {
-            return;
-        }
-
-        if (to.SpecialType == SpecialType.System_Decimal)
-        {
-            // <primitive> -> decimal
-            var mi = GetDecimalToDecimalOperator(from);
-            ILGenerator.Emit(OpCodes.Call, mi);
-            return;
-        }
-
-        if (from.SpecialType == SpecialType.System_Decimal)
-        {
-            // decimal -> <primitive>
-            var mi = GetDecimalFromDecimalOperator(to);
-            ILGenerator.Emit(OpCodes.Call, mi);
-            return;
-        }
-
-        throw new InvalidOperationException("EmitDecimalNumericConversion called without decimal involvement.");
-    }
-
-    private static MethodInfo GetDecimalToDecimalOperator(TypeSymbol from)
-    {
-        var dec = typeof(decimal);
-
-        // implicit for integral types, explicit for float/double
-        return from.SpecialType switch
-        {
-            SpecialType.System_SByte => dec.GetMethod("op_Implicit", new[] { typeof(sbyte) })!,
-            SpecialType.System_Byte => dec.GetMethod("op_Implicit", new[] { typeof(byte) })!,
-            SpecialType.System_Int16 => dec.GetMethod("op_Implicit", new[] { typeof(short) })!,
-            SpecialType.System_UInt16 => dec.GetMethod("op_Implicit", new[] { typeof(ushort) })!,
-            SpecialType.System_Int32 => dec.GetMethod("op_Implicit", new[] { typeof(int) })!,
-            SpecialType.System_UInt32 => dec.GetMethod("op_Implicit", new[] { typeof(uint) })!,
-            SpecialType.System_Int64 => dec.GetMethod("op_Implicit", new[] { typeof(long) })!,
-            SpecialType.System_UInt64 => dec.GetMethod("op_Implicit", new[] { typeof(ulong) })!,
-            SpecialType.System_Char => dec.GetMethod("op_Implicit", new[] { typeof(char) })!,
-
-            SpecialType.System_Single => dec.GetMethod("op_Explicit", new[] { typeof(float) })!,
-            SpecialType.System_Double => dec.GetMethod("op_Explicit", new[] { typeof(double) })!,
-
-            _ => throw new NotSupportedException($"No numeric conversion from {from.ToDisplayString()} to decimal.")
-        };
-    }
-
-    private static MethodInfo GetDecimalFromDecimalOperator(TypeSymbol to)
-    {
-        // We need: op_Explicit(decimal) -> <target primitive>
-        // Decimal has MANY op_Explicit overloads, so pick by return type.
-
-        Type? returnType = to.SpecialType switch
-        {
-            SpecialType.System_SByte => typeof(sbyte),
-            SpecialType.System_Byte => typeof(byte),
-            SpecialType.System_Int16 => typeof(short),
-            SpecialType.System_UInt16 => typeof(ushort),
-            SpecialType.System_Int32 => typeof(int),
-            SpecialType.System_UInt32 => typeof(uint),
-            SpecialType.System_Int64 => typeof(long),
-            SpecialType.System_UInt64 => typeof(ulong),
-            SpecialType.System_Char => typeof(char),
-            SpecialType.System_Single => typeof(float),
-            SpecialType.System_Double => typeof(double),
-            _ => null
-        };
-
-        if (returnType is null)
-            throw new NotSupportedException($"No numeric conversion from decimal to {to.ToDisplayString()}.");
-
-        var dec = typeof(decimal);
-
-        var mi = dec.GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(m => m.Name == "op_Explicit")
-            .Where(m =>
-            {
-                var ps = m.GetParameters();
-                return ps.Length == 1 &&
-                       ps[0].ParameterType == typeof(decimal) &&
-                       m.ReturnType == returnType;
-            })
-            .FirstOrDefault();
-
-        return mi ?? throw new InvalidOperationException($"Missing decimal.op_Explicit(decimal) -> {returnType}.");
     }
 
     protected void EmitDefaultValue(TypeSymbol type)

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET numeric conversion emission (2026-12-27)
+
+Both sources normalize literal and enum types before selecting checked
+and unchecked conversions. The decimal lookup now indexes host methods
+once by parameter and result type. A shared runtime test exercises both
+directions for eleven primitive types. The generator no longer repeats
+numeric dispatch after handling conversions and identical runtime types.
+
+The C# and hybrid .NET 11 hosts matched all 243 focused cases against
+the baseline and passed the same 7,647 parity cases. Both emission passes
+verified. The hybrid forwarded NumericConversionEmission to the Raven
+component. The portable numeric path already accounts for unsigned
+floating conversion and native widening. Shared native-integer conversion
+restrictions remain unchanged. No native neoCLR execution was performed.
+
 ## Preserve keyword expressions in match arms (2026-12-27)
 
 The numeric emitter port exposed recovery splitting a valid arm at
