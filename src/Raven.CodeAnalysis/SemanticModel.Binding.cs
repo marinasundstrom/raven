@@ -7599,6 +7599,13 @@ public partial class SemanticModel
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
+        if (Compilation.HasNativeSelfContract && typeSymbol.TypeKind == TypeKind.Class)
+        {
+            foreach (var contract in typeSymbol.Interfaces.Where(RuntimeSelfTypes.RequiresStructReceiver))
+                diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(typeSymbol.Name, "struct", "Self",
+                    contract.ToDisplayString(), declaration.GetLocation());
+        }
+
         if (typeSymbol.IsAbstract)
             return;
 

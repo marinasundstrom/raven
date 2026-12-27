@@ -23,6 +23,7 @@ internal sealed class SourceTypeParameterSymbol : SourceSymbol, ITypeParameterSy
         : base(SymbolKind.TypeParameter, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences)
     {
         Ordinal = ordinal;
+        _declaredConstraintKind = constraintKind;
         ConstraintKind = constraintKind;
         ConstraintTypeReferences = constraintTypeReferences;
         Variance = variance;
@@ -42,7 +43,8 @@ internal sealed class SourceTypeParameterSymbol : SourceSymbol, ITypeParameterSy
     public IMethodSymbol? DeclaringMethodParameterOwner =>
         OwnerKind == TypeParameterOwnerKind.Method ? (ContainingSymbol as IMethodSymbol) : null;
 
-    public TypeParameterConstraintKind ConstraintKind { get; }
+    private readonly TypeParameterConstraintKind _declaredConstraintKind;
+    public TypeParameterConstraintKind ConstraintKind { get; private set; }
 
     internal ImmutableArray<SyntaxReference> ConstraintTypeReferences { get; }
 
@@ -93,6 +95,10 @@ internal sealed class SourceTypeParameterSymbol : SourceSymbol, ITypeParameterSy
         _constraintTypes = constraintTypes.IsDefault
             ? ImmutableArray<ITypeSymbol>.Empty
             : constraintTypes;
+        ConstraintKind = _declaredConstraintKind;
+        if (GetDeclaringCompilation()?.HasNativeSelfContract == true &&
+            _constraintTypes.OfType<INamedTypeSymbol>().Any(RuntimeSelfTypes.RequiresStructReceiver))
+            ConstraintKind |= TypeParameterConstraintKind.ValueType;
     }
 
     public override void Accept(SymbolVisitor visitor)
