@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class UnionPatternEmission {
+    internal static func ResolveCase(host: Generator, pattern: BoundCasePattern,
+        out carrier: Type, out payload: Type) -> MethodInfo {
+        let symbol = pattern.TryGetMethod
+        let method = host.GetMethodInfo(symbol)
+        if host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata {
+            // Metadata call proxies supply operands, not guest storage types.
+            carrier = Generator.InstantiateType(host.ResolveClrType(symbol.ContainingType!))
+            payload = Generator.InstantiateType(host.ResolveClrType(symbol.Parameters[0].GetByRefElementType()))
+            return method
+        }
+
+        carrier = method.DeclaringType ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol.Union))
+        payload = RuntimeCarrierProjection.TryGetOutLocalElementType(method, carrier)
+            ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol))
+        return method
+    }
+
+    internal static func EmitMember(host: ExpressionGenerator, pattern: BoundUnionMemberPattern,
+        inputType: TypeSymbol, scope: Generator, existingLocal: IILocal?) {
+        let il = host.ILGenerator
+        let carrier = Generator.InstantiateType(host.ResolveClrType(pattern.UnionType))
+        let method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(pattern.TryGetMethod))
+        let projected: Type? = if host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata {
+            null
+        } else {
+            RuntimeCarrierProjection.TryGetOutLocalElementType(method)
+        }
+        let payload = projected ?? Generator.InstantiateType(host.ResolveClrType(pattern.MemberType))
+        let isStruct = carrier.IsValueType
+        let failed = il.DefineLabel()
+        let done = il.DefineLabel()
+
+        if isStruct && inputType.TypeKind != TypeKind.Error &&
+            ExpressionGenerator.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier) {
+            let receiver = existingLocal ?? il.DeclareLocal(carrier)
+            if existingLocal is null {
+                il.Emit(OpCodes.Stloc, receiver)
+            } else {
+                il.Emit(OpCodes.Pop)
+            }
+            il.Emit(OpCodes.Ldloca, receiver)
+        } else {
+            if inputType.TypeKind != TypeKind.Error && ExpressionGenerator.RequiresValueTypeHandling(inputType) {
+                il.Emit(OpCodes.Box, host.ResolveClrType(inputType))
+            }
+
+            let present = il.DefineLabel()
+            il.Emit(OpCodes.Isinst, carrier)
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Brtrue, present)
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Br, failed)
+            il.MarkLabel(present)
+
+            // A reference receiver is already on the stack. A boxed struct needs
+            // its own typed copy, since the input local can have wider storage.
+            if isStruct {
+                let copy = il.DeclareLocal(carrier)
+                il.Emit(OpCodes.Unbox_Any, carrier)
+                il.Emit(OpCodes.Stloc, copy)
+                il.Emit(OpCodes.Ldloca, copy)
+            }
+        }
+
+        let value = il.DeclareLocal(payload)
+        il.Emit(OpCodes.Ldloca, value)
+        il.Emit(if isStruct then OpCodes.Call else OpCodes.Callvirt, method)
+        il.Emit(OpCodes.Brfalse, failed)
+        il.Emit(OpCodes.Ldloc, value)
+        host.EmitPatternTestBranchFalse(pattern.Pattern, pattern.MemberType, scope, failed, value)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+}

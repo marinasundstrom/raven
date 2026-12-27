@@ -4,6 +4,9 @@ import System.*
 import System.Reflection.*
 
 internal static class RuntimeCarrierProjection {
+    internal static func CloseMethod(carrier: Type, method: MethodInfo) -> MethodInfo =>
+        RuntimeMemberMapping.TryMapMethod(carrier, method) ?? method
+
     internal static func TryGetOutLocalElementType(method: MethodInfo, carrier: Type? = null) -> Type? {
         let parameters = method.GetParameters()
         if parameters.Length != 1 {

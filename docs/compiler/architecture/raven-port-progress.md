@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET union member matching and case resolution (2026-12-27)
+
+`UnionPatternEmission` resolves case extractors and emits member patterns.
+Both sources share one extraction and nested-match path for reference,
+boxed and unboxed receivers. The reference path keeps the checked receiver
+on the stack. The boxed path uses a typed copy. Resolving a case now looks
+up symbol storage only when needed, including for target metadata proxies.
+
+A .NET 11 reproduction showed that the previous builder-only lookup left
+`TryGet(out T)` open for a runtime `Carrier<int>`. Pattern and propagation
+calls now use `RuntimeCarrierProjection.CloseMethod` with the existing
+member mapper. A shared C# regression invokes the projected method and
+checks the closed nested payload, reuse and unrelated-owner fallback.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched all 392 focused,
+152 adjacent and 7,658 parity cases by name and count. The new regression
+was the sole addition to the adjacent and parity runs. Both IL-verified
+Raven components contained the member and provider pattern emitters,
+carrier projection and runtime member mapping. Metadata inspection
+confirmed calls from the C# expression generator to all four case-resolution
+sites and six carrier projections. Two RAV0403 warnings remain for the
+case owner and provider getter. Native neoCLR was outside this slice.
+
 ## Port .NET provider-backed union patterns (2026-12-27)
 
 Extracted `UnionProviderPatternEmission` from `ExpressionGenerator` in C#

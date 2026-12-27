@@ -548,7 +548,7 @@ internal partial class ExpressionGenerator : Generator
         {
             var outputClrType = ResolveClrType(expr.OkType);
             var outputLocal = ILGenerator.DeclareLocal(outputClrType);
-            var tryGetOutput = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetOutputSymbol));
+            var tryGetOutput = RuntimeCarrierProjection.CloseMethod(operandClrType, GetMethodInfo(tryGetOutputSymbol));
 
             if (operandClrType.IsValueType)
                 ILGenerator.Emit(OpCodes.Ldloca_S, tmp);
@@ -578,7 +578,7 @@ internal partial class ExpressionGenerator : Generator
             if (tryGetOkSymbol is null)
                 throw new InvalidOperationException($"Missing compatible TryGetValue(out ...) on '{expr.Operand.Type}' for Ok case '{expr.OkCaseName}'.");
 
-            var tryGetOkOkCase = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetOkSymbol));
+            var tryGetOkOkCase = RuntimeCarrierProjection.CloseMethod(operandClrType, GetMethodInfo(tryGetOkSymbol));
             // --- End semantic-symbol-based method lookup ---
 
             var okCaseClrType = RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetOkOkCase) ?? ResolveClrType(expr.OkCaseType);
@@ -658,7 +658,7 @@ internal partial class ExpressionGenerator : Generator
             if (tryGetOkSymbol is null)
                 throw new InvalidOperationException($"Missing TryGetValue(out {expr.OkType}) on '{expr.Operand.Type}'.");
 
-            var tryGetOk = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetOkSymbol));
+            var tryGetOk = RuntimeCarrierProjection.CloseMethod(operandClrType, GetMethodInfo(tryGetOkSymbol));
             // --- End semantic-symbol-based method lookup ---
 
             if (operandClrType.IsValueType)
@@ -683,31 +683,6 @@ internal partial class ExpressionGenerator : Generator
 
     private IILocal SpillValueToLocalIfNeeded(Type clrType, EmitInfo info, bool keepValueOnStack)
         => StatementValueEmission.Spill(this, clrType, info, keepValueOnStack);
-
-    private static MethodInfo CloseMethodOnRuntimeCarrier(Type carrierType, MethodInfo method)
-    {
-        if (method.DeclaringType is null)
-            return method;
-
-        if (ReferenceEquals(method.DeclaringType, carrierType))
-            return method;
-
-        if (!carrierType.IsGenericType)
-            return method;
-
-        try
-        {
-            return TypeBuilder.GetMethod(carrierType, method);
-        }
-        catch (ArgumentException)
-        {
-            return method;
-        }
-        catch (NotSupportedException)
-        {
-            return method;
-        }
-    }
 
     private void EmitPropagateErrorReturn(BoundPropagateExpression expr, Type operandClrType, IILocal tmp)
     {
@@ -742,7 +717,7 @@ internal partial class ExpressionGenerator : Generator
 
         var errorOutSymbolType = tryGetErrorSymbol.Parameters[0].GetByRefElementType();
         var errorOutType = ResolveClrType(errorOutSymbolType);
-        var tryGetError = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetErrorSymbol));
+        var tryGetError = RuntimeCarrierProjection.CloseMethod(operandClrType, GetMethodInfo(tryGetErrorSymbol));
 
         var errorCaseLocal = ILGenerator.DeclareLocal(errorOutType);
         if (operandClrType.IsValueType)
@@ -824,7 +799,7 @@ internal partial class ExpressionGenerator : Generator
             ?? throw new InvalidOperationException("Missing TryGetResidual method for contract propagation.");
         var residualType = tryGetResidualSymbol.Parameters[0].GetByRefElementType();
         var residualLocal = ILGenerator.DeclareLocal(ResolveClrType(residualType));
-        var tryGetResidual = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetResidualSymbol));
+        var tryGetResidual = RuntimeCarrierProjection.CloseMethod(operandClrType, GetMethodInfo(tryGetResidualSymbol));
 
         if (operandClrType.IsValueType)
             ILGenerator.Emit(OpCodes.Ldloca_S, tmp);

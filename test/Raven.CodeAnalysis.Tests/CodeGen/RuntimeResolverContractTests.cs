@@ -677,6 +677,21 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void CarrierProjectionClosesExtractorOnRuntimeType()
+    {
+        var open = typeof(Carrier<>).GetMethod(nameof(Carrier<int>.TryGet))!;
+        var method = RuntimeCarrierProjection.CloseMethod(typeof(Carrier<int>), open);
+
+        Assert.Equal(typeof(Carrier<int>), method.DeclaringType);
+        Assert.False(method.ContainsGenericParameters);
+        object?[] arguments = [null];
+        Assert.True(Assert.IsType<bool>(method.Invoke(new Carrier<int>(), arguments)));
+        Assert.IsType<Carrier<int>.Case>(arguments[0]);
+        Assert.Same(method, RuntimeCarrierProjection.CloseMethod(typeof(Carrier<int>), method));
+        Assert.Same(open, RuntimeCarrierProjection.CloseMethod(typeof(Extra<int>), open));
+    }
+
+    [Fact]
     public void CarrierProjectionClosesOutputCaseFromOpenMethod()
     {
         var method = typeof(Carrier<>).GetMethod(nameof(Carrier<int>.TryGet))!;

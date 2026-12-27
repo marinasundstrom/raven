@@ -5,6 +5,9 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class RuntimeCarrierProjection
 {
+    internal static MethodInfo CloseMethod(Type carrier, MethodInfo method)
+        => RuntimeMemberMapping.TryMapMethod(carrier, method) ?? method;
+
     internal static Type? TryGetOutLocalElementType(MethodInfo method, Type? carrier = null)
     {
         if (method.GetParameters() is not [{ ParameterType: var parameter }] ||

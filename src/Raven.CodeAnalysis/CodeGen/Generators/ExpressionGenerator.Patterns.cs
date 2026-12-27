@@ -231,7 +231,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundUnionMemberPattern unionMemberPattern)
         {
-            EmitUnionMemberPattern(unionMemberPattern, inputType, scope, scrutineeLocal2);
+            UnionPatternEmission.EmitMember(this, unionMemberPattern, inputType, scope, scrutineeLocal2);
             return;
         }
 
@@ -262,7 +262,7 @@ internal partial class ExpressionGenerator
                 if (tryGetSymbol is not null)
                 {
                     var unionClrType = Generator.InstantiateType(ResolveClrType(inputType));
-                    var tryGetMethod = CloseMethodOnRuntimeCarrier(unionClrType, GetMethodInfo(tryGetSymbol));
+                    var tryGetMethod = RuntimeCarrierProjection.CloseMethod(unionClrType, GetMethodInfo(tryGetSymbol));
                     var outParameter = MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
                         ? Generator.InstantiateType(ResolveClrType(tryGetSymbol.Parameters[0].GetByRefElementType()))
                         : RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod) ?? Generator.InstantiateType(clrType);
@@ -430,7 +430,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundCasePattern casePattern)
         {
-            var tryGetMethod = ResolveCasePatternTryGetMethod(casePattern, out var unionClrType, out var caseClrType);
+            var tryGetMethod = UnionPatternEmission.ResolveCase(this, casePattern, out var unionClrType, out var caseClrType);
 
             // Fast path: if the scrutinee is already the DU value type, avoid boxing/isinst/unbox.any.
             // This is the common case for matching directly over a DU-typed value.
@@ -1151,7 +1151,7 @@ internal partial class ExpressionGenerator
         return sliceLocal;
     }
 
-    private void EmitPatternTestBranchFalse(
+    internal void EmitPatternTestBranchFalse(
         BoundPattern pattern,
         TypeSymbol inputType,
         Generator scope,
@@ -2579,7 +2579,7 @@ internal partial class ExpressionGenerator
         Type unionClrType,
         IILocal? local)
     {
-        var tryGetMethod = ResolveCasePatternTryGetMethod(casePattern, out _, out var caseClrType);
+        var tryGetMethod = UnionPatternEmission.ResolveCase(this, casePattern, out _, out var caseClrType);
         var caseLocal = local ?? ILGenerator.DeclareLocal(caseClrType);
 
         var labelFail = ILGenerator.DefineLabel();
@@ -2649,7 +2649,7 @@ internal partial class ExpressionGenerator
         return def is not null && def.TryGetUnion() is not null;
     }
 
-    private static bool RequiresValueTypeHandling(TypeSymbol typeSymbol)
+    internal static bool RequiresValueTypeHandling(TypeSymbol typeSymbol)
     {
         // An annotated generic parameter still has the runtime representation of
         // that parameter; T? on an unconstrained T is not a reference-type slot.
@@ -2667,7 +2667,7 @@ internal partial class ExpressionGenerator
         return typeSymbol.IsReferenceType == true;
     }
 
-    private static bool ClrTypesMatch(Type? left, Type? right)
+    internal static bool ClrTypesMatch(Type? left, Type? right)
     {
         if (ReferenceEquals(left, right))
             return true;
@@ -3058,7 +3058,7 @@ internal partial class ExpressionGenerator
         Type unionClrType,
         ILLabel labelFail)
     {
-        var tryGetMethod = ResolveCasePatternTryGetMethod(casePattern, out _, out var caseClrType);
+        var tryGetMethod = UnionPatternEmission.ResolveCase(this, casePattern, out _, out var caseClrType);
         var caseLocal = ILGenerator.DeclareLocal(caseClrType);
 
         ILGenerator.Emit(OpCodes.Ldloca, caseLocal);
@@ -3183,7 +3183,7 @@ internal partial class ExpressionGenerator
         // Case patterns: implement branching form for both unboxed DU value-type fast path and boxed pipeline.
         if (pattern is BoundCasePattern casePattern)
         {
-            var tryGetMethod = ResolveCasePatternTryGetMethod(casePattern, out var unionClrType, out var caseClrType);
+            var tryGetMethod = UnionPatternEmission.ResolveCase(this, casePattern, out var unionClrType, out var caseClrType);
 
             // Unboxed DU value-type fast path (scrutinee is already DU value type)
             if (inputType.TypeKind != TypeKind.Error)
@@ -3360,118 +3360,5 @@ internal partial class ExpressionGenerator
         // (You can migrate these later for fully structured decompile.)
         EmitPattern(pattern, inputType, scope, scrutineeLocal2);
         ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-    }
-
-    private MethodInfo ResolveCasePatternTryGetMethod(
-        BoundCasePattern casePattern,
-        out Type unionClrType,
-        out Type caseClrType)
-    {
-        var tryGetMethod = GetMethodInfo(casePattern.TryGetMethod);
-
-        if (MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata)
-        {
-            // Metadata call proxies supply operands, not guest storage types.
-            unionClrType = Generator.InstantiateType(ResolveClrType(casePattern.TryGetMethod.ContainingType!));
-            caseClrType = Generator.InstantiateType(ResolveClrType(casePattern.TryGetMethod.Parameters[0].GetByRefElementType()));
-            return tryGetMethod;
-        }
-
-        unionClrType = Generator.InstantiateType(ResolveClrType(casePattern.CaseSymbol.Union));
-        caseClrType = Generator.InstantiateType(ResolveClrType(casePattern.CaseSymbol));
-        if (tryGetMethod.DeclaringType is not null)
-            unionClrType = tryGetMethod.DeclaringType;
-
-        caseClrType = RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod, unionClrType) ?? caseClrType;
-
-        return tryGetMethod;
-    }
-
-    private void EmitUnionMemberPattern(
-        BoundUnionMemberPattern unionMemberPattern,
-        TypeSymbol inputType,
-        Generator scope,
-        IILocal? scrutineeLocal2)
-    {
-        var unionClrType = Generator.InstantiateType(ResolveClrType(unionMemberPattern.UnionType));
-        var tryGetMethod = CloseMethodOnRuntimeCarrier(unionClrType, GetMethodInfo(unionMemberPattern.TryGetMethod));
-        var memberClrType = MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
-            ? Generator.InstantiateType(ResolveClrType(unionMemberPattern.MemberType))
-            : RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod)
-                ?? Generator.InstantiateType(ResolveClrType(unionMemberPattern.MemberType));
-
-        if (inputType.TypeKind != TypeKind.Error)
-        {
-            var inputClr = Generator.InstantiateType(ResolveClrType(inputType));
-            if (unionClrType.IsValueType && ClrTypesMatch(inputClr, unionClrType))
-            {
-                IILocal unionLocal;
-                if (scrutineeLocal2 is not null)
-                {
-                    unionLocal = scrutineeLocal2;
-                    ILGenerator.Emit(OpCodes.Pop);
-                }
-                else
-                {
-                    unionLocal = ILGenerator.DeclareLocal(unionClrType);
-                    ILGenerator.Emit(OpCodes.Stloc, unionLocal);
-                }
-
-                var valueLocal = ILGenerator.DeclareLocal(memberClrType);
-                var labelFail = ILGenerator.DefineLabel();
-                var labelDone = ILGenerator.DefineLabel();
-
-                ILGenerator.Emit(OpCodes.Ldloca, unionLocal);
-                ILGenerator.Emit(OpCodes.Ldloca, valueLocal);
-                ILGenerator.Emit(OpCodes.Call, tryGetMethod);
-                ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-                ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-                EmitPatternTestBranchFalse(unionMemberPattern.Pattern, unionMemberPattern.MemberType, scope, labelFail, valueLocal);
-                ILGenerator.Emit(OpCodes.Ldc_I4_1);
-                ILGenerator.Emit(OpCodes.Br, labelDone);
-
-                ILGenerator.MarkLabel(labelFail);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.MarkLabel(labelDone);
-                return;
-            }
-        }
-
-        if (RequiresValueTypeHandling(inputType) && inputType.TypeKind != TypeKind.Error)
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(inputType));
-
-        inputType = Compilation.GetSpecialType(SpecialType.System_Object);
-
-        var unionCarrierLocal = scrutineeLocal2 ?? ILGenerator.DeclareLocal(unionClrType);
-        var valueLocal2 = ILGenerator.DeclareLocal(memberClrType);
-        var labelSuccess = ILGenerator.DefineLabel();
-        var labelTryGetFail = ILGenerator.DefineLabel();
-        var labelTryGetDone = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Isinst, unionClrType);
-        ILGenerator.Emit(OpCodes.Dup);
-        ILGenerator.Emit(OpCodes.Brtrue, labelSuccess);
-        ILGenerator.Emit(OpCodes.Pop);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Br, labelTryGetDone);
-
-        ILGenerator.MarkLabel(labelSuccess);
-        ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, unionClrType);
-        ILGenerator.Emit(OpCodes.Stloc, unionCarrierLocal);
-
-        ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, unionCarrierLocal);
-        ILGenerator.Emit(OpCodes.Ldloca, valueLocal2);
-        ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, tryGetMethod);
-        ILGenerator.Emit(OpCodes.Brfalse, labelTryGetFail);
-
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal2);
-        EmitPatternTestBranchFalse(unionMemberPattern.Pattern, unionMemberPattern.MemberType, scope, labelTryGetFail, valueLocal2);
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(OpCodes.Br, labelTryGetDone);
-
-        ILGenerator.MarkLabel(labelTryGetFail);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.MarkLabel(labelTryGetDone);
     }
 }

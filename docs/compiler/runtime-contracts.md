@@ -4343,6 +4343,21 @@ parameters and arrays. Array rank alone cannot distinguish a vector (`T[]`)
 from a rank-one multidimensional array (`T[*]`). Both rank and vector status
 must agree. This comparison does not change native neoCLR metadata identity.
 
+For .NET union patterns and propagation, `RuntimeCarrierProjection.CloseMethod`
+uses `RuntimeMemberMapping` to project the selected extractor onto the
+constructed carrier. This covers both runtime types and unfinished builders.
+For example, the open method on `Carrier<T>` must accept the closed output
+slot when called on `Carrier<int>`. If projection is unavailable, the original
+method remains the operand.
+
+`UnionPatternEmission` uses the resolved method's declaring type and output
+parameter when available. With target metadata enabled, it derives storage
+from the selected symbols because proxy methods only represent calls. Member
+matching loads a matching struct by address. After a runtime type test it
+keeps a reference receiver on the stack or unboxes a struct into a typed
+copy, preserving the original input local. Extraction and the nested pattern
+must both succeed.
+
 `RuntimeCarrierProjection` resolves the local type for a single by-reference
 parameter in .NET carrier extraction. Pattern matching, propagation,
 conditional access and entry-point bridges share this lookup. Only closed

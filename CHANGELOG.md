@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET union matching and propagation retaining an open extractor
+  method when the runtime carrier has concrete generic arguments.
+
 - Fixed .NET emission so a custom portable PDB filename survives final
   assembly rewriting. CodeView records the filename without its directory.
 
