@@ -53,7 +53,7 @@ internal static class VariableAccessEmission {
             return EmitInfo.ForValue(parameter, wasCaptured: true)
         }
 
-        if host.MethodBodyGenerator.LambdaClosure is TypeGenerator.LambdaClosure closure &&
+        if host.MethodBodyGenerator.LambdaClosure is LambdaClosure closure &&
             !DeclaresParameter(host.MethodSymbol, parameter) {
             closure.EnsureFields(ImmutableArray.Create<Symbol>(parameter))
             if TryLoadCapture(host, parameter) {

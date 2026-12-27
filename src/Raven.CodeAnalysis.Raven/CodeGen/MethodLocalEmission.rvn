@@ -98,7 +98,7 @@ internal static class MethodLocalEmission {
         il.Emit(OpCodes.Newobj, constructor)
         il.Emit(OpCodes.Stloc, storage)
 
-        if host.LambdaClosure is TypeGenerator.LambdaClosure parent && !ReferenceEquals(parent, closure) {
+        if host.LambdaClosure is LambdaClosure parent && !ReferenceEquals(parent, closure) {
             closure.SetParent(parent, codeGen)
             il.Emit(OpCodes.Ldloc, storage)
             host.EmitLoadClosure()

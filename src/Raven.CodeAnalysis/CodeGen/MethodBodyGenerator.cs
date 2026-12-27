@@ -45,9 +45,9 @@ internal class MethodBodyGenerator
     }
 
     /// <summary>The shared closure used by the outer method for reference-based local hoisting (null when not applicable).</summary>
-    internal TypeGenerator.LambdaClosure? OuterMethodClosure { get; private set; }
+    internal LambdaClosure? OuterMethodClosure { get; private set; }
 
-    internal TypeGenerator.LambdaClosure? LambdaClosure { get; set; }
+    internal LambdaClosure? LambdaClosure { get; set; }
 
     /// <summary>The IL local that holds the shared outer-method closure instance.</summary>
     internal IILocal? OuterMethodClosureLocal { get; private set; }
@@ -127,7 +127,7 @@ internal class MethodBodyGenerator
 
     internal void EmitSequencePoint(SyntaxNode syntax) => SequencePoints.Emit(syntax);
 
-    internal bool TryEmitLoadClosure(TypeGenerator.LambdaClosure target) => ClosureStorage.TryLoad(this, target);
+    internal bool TryEmitLoadClosure(LambdaClosure target) => ClosureStorage.TryLoad(this, target);
 
     internal void EmitLoadCaptureOwner(CapturedField capture) => ClosureStorage.LoadOwner(this, capture.Owner);
 
@@ -156,7 +156,7 @@ internal class MethodBodyGenerator
 
     public void EmitLambda(
         BoundFunctionExpression lambda,
-        TypeGenerator.LambdaClosure? closure,
+        LambdaClosure? closure,
         BoundBlockStatement? rewrittenBody = null)
     {
         LambdaClosure = closure;
@@ -168,7 +168,7 @@ internal class MethodBodyGenerator
 
     internal bool IsHoisted(LocalSymbol local) => _hoistedSymbols?.Contains(local) == true;
 
-    internal IILocal RegisterSharedClosure(TypeGenerator.LambdaClosure closure, Type runtimeType, HashSet<Symbol> captures)
+    internal IILocal RegisterSharedClosure(LambdaClosure closure, Type runtimeType, HashSet<Symbol> captures)
     {
         _hoistedSymbols = captures;
         OuterMethodClosure = closure;

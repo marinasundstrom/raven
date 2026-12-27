@@ -7960,6 +7960,16 @@ yet been translated to Raven; its future translation must retain this rule.
 Language services consume this shared syntax tree. TextMate's lexical macro
 heuristic is not authoritative for target validity or semantic classification.
 
+### Captured field metadata (.NET only)
+
+Display-class fields carry the captured type's nullable annotations,
+tuple element names and fixed array lengths through the same metadata
+emitter as ordinary fields. Initial and later captures use the same path.
+A frame resolves lifted generic parameters against its own type arguments,
+after the enclosing type arguments. This mapping belongs to the frame and
+is active only while defining fields or emitting methods for that frame.
+The native neoCLR capture representation is independent of these CLI attributes.
+
 ### Captured loop-variable initialization
 
 CLI StatementGenerator initializes the shared capture field from each current

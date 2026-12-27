@@ -1,3 +1,5 @@
+using System.Reflection;
+
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -5,6 +7,44 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class GenericClosureFieldTests
 {
+    [Theory]
+    [InlineData("Label")]
+    [InlineData("First")]
+    public void DotNet_CapturedParametersKeepFieldMetadata(string method)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.*
+
+            public class Probe {
+                static func Label(value: string?) -> Func<string?> => () => value
+                static func First(values: int[3]) -> Func<int> => () => values[0]
+            }
+            """);
+        var compilation = Compilation.Create("CaptureMetadata", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var factory = loaded.Assembly.GetType("Probe")!.GetMethod(method)!;
+        if (method == "Label")
+        {
+            var read = Assert.IsType<Func<string?>>(factory.Invoke(null, [null]));
+            Assert.Null(read());
+            var field = Assert.Single(read.Target!.GetType().GetFields(), f => f.FieldType == typeof(string));
+            Assert.Equal(NullabilityState.Nullable, new NullabilityInfoContext().Create(field).ReadState);
+        }
+        else
+        {
+            var read = Assert.IsType<Func<int>>(factory.Invoke(null, [new[] { 42, 0, 0 }]));
+            Assert.Equal(42, read());
+            var field = Assert.Single(read.Target!.GetType().GetFields(), f => f.FieldType == typeof(int[]));
+            var length = Assert.Single(field.CustomAttributes,
+                a => a.AttributeType.FullName == "System.Runtime.CompilerServices.FixedLengthArrayAttribute");
+            Assert.Equal(3, Assert.Single(length.ConstructorArguments).Value);
+        }
+    }
+
     [Fact]
     public void SameShapedGenericDelegatesRetainOwnerAndCapture()
     {

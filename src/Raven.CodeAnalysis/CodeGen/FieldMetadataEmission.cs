@@ -45,14 +45,18 @@ internal static class FieldMetadataEmission
             builder.SetConstant(symbol.GetConstantValue());
 
         var codeGen = host.CodeGen;
+        ApplyTypeAttributes(codeGen, builder, type);
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute);
+        return builder;
+    }
+
+    internal static void ApplyTypeAttributes(CodeGenerator codeGen, FieldBuilder builder, TypeSymbol type)
+    {
         codeGen.ApplyNullableAttribute(type, builder.SetCustomAttribute);
         if (codeGen.CreateTupleElementNamesAttribute(type) is { } tupleNames)
             builder.SetCustomAttribute(tupleNames);
         if (codeGen.CreateFixedLengthArrayAttribute(type) is { } fixedLength)
             builder.SetCustomAttribute(fixedLength);
-
-        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute);
-        return builder;
     }
 
     private static Type ResolveType(TypeGenerator host, TypeBuilder owner, TypeSymbol type)

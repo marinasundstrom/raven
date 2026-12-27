@@ -102,7 +102,7 @@ internal static class FunctionBodyEmission {
 
     internal static func EmitLambda(host: MethodBodyGenerator, lambda: BoundFunctionExpression, rewrittenBody: BoundBlockStatement?) {
         try {
-            if let closure: TypeGenerator.LambdaClosure = host.LambdaClosure {
+            if let closure: LambdaClosure = host.LambdaClosure {
                 InitializeCapturedParameters(host, closure)
             }
 
@@ -125,7 +125,7 @@ internal static class FunctionBodyEmission {
         return BoundBlockStatement([statement])
     }
 
-    private static func InitializeCapturedParameters(host: MethodBodyGenerator, closure: TypeGenerator.LambdaClosure) {
+    private static func InitializeCapturedParameters(host: MethodBodyGenerator, closure: LambdaClosure) {
         let il = host.ILGenerator
         for parameter in host.MethodSymbol.Parameters {
             if !closure.TryGetField(parameter, out let storage) {

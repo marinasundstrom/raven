@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET closure fields losing nullable annotations and fixed array
+  lengths when capturing parameters or locals.
+
 - Fixed .NET emission failing with an ambiguous match when an imported
   interface overload differed only in generic arity.
 

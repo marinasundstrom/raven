@@ -77,7 +77,7 @@ internal static class MethodGroupEmission
         il.Emit(OpCodes.Newobj, constructor);
     }
 
-    internal static TypeGenerator.LambdaClosure? GetClosure(Generator host, MethodSymbol method)
+    internal static LambdaClosure? GetClosure(Generator host, MethodSymbol method)
     {
         if (!method.IsStatic)
             return null;
@@ -87,7 +87,7 @@ internal static class MethodGroupEmission
             ? closure : null;
     }
 
-    internal static MethodInfo GetCallableMethod(Generator host, MethodSymbol method, TypeGenerator.LambdaClosure? closure)
+    internal static MethodInfo GetCallableMethod(Generator host, MethodSymbol method, LambdaClosure? closure)
     {
         var owner = host.MethodGenerator.TypeGenerator;
         if (method.OriginalDefinition is not SourceMethodSymbol definition ||

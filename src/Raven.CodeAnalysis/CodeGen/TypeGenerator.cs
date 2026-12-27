@@ -1056,37 +1056,6 @@ internal class TypeGenerator
         return TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, CodeGen);
     }
 
-    private Type ResolveCapturedSymbolType(Symbol symbol)
-    {
-        return ResolveClrType(GetCapturedSymbolTypeSymbol(symbol));
-    }
-
-    private TypeSymbol GetCapturedSymbolTypeSymbol(Symbol symbol)
-    {
-        var typeSymbol = symbol switch
-        {
-            LocalSymbol local when local.Type is not null => local.Type,
-            ParameterSymbol parameter when parameter.Type is not null => parameter.Type,
-            FieldSymbol field => field.Type,
-            PropertySymbol property => property.Type,
-            TypeSymbol type => type,
-            _ => Compilation.ErrorTypeSymbol
-        };
-
-        return typeSymbol;
-    }
-
-    private static string CreateClosureFieldName(Symbol symbol, int ordinal)
-    {
-        return symbol switch
-        {
-            LocalSymbol local => $"<{local.Name}>__{ordinal}",
-            ParameterSymbol parameter => $"<{parameter.Name}>__{ordinal}",
-            CodeAnalysis.TypeSymbol => $"<>self__{ordinal}",
-            _ => $"<>capture__{ordinal}"
-        };
-    }
-
     private static Symbol? GetCaptureOwnerSymbol(ImmutableArray<Symbol> capturedVariables)
     {
         if (capturedVariables.IsDefaultOrEmpty)
@@ -1140,24 +1109,6 @@ internal class TypeGenerator
 
         var semanticModel = Compilation.GetSemanticModel(functionSyntax.SyntaxTree);
         return semanticModel.GetCapturedVariables(functionSyntax);
-    }
-
-    private FieldBuilder DefineClosureField(TypeBuilder closureBuilder, Symbol captured, int ordinal,
-        ImmutableArray<TypeParameterSymbol> aliasTypeParameters)
-    {
-        var capturedTypeSymbol = GetCapturedSymbolTypeSymbol(captured);
-        // A display-class field belongs to the type, never to the source method.
-        var aliases = closureBuilder.GetGenericArguments().TakeLast(aliasTypeParameters.Length).ToArray();
-        using var aliasScope = CodeGen.PushGenericParameterAliases(aliasTypeParameters, aliases);
-        var fieldType = ResolveClrType(capturedTypeSymbol);
-        var fieldName = CreateClosureFieldName(captured, ordinal);
-        var fieldBuilder = closureBuilder.DefineField(fieldName, fieldType, FieldAttributes.Public);
-
-        var tupleAttr = CodeGen.CreateTupleElementNamesAttribute(capturedTypeSymbol);
-        if (tupleAttr is not null)
-            fieldBuilder.SetCustomAttribute(tupleAttr);
-
-        return fieldBuilder;
     }
 
     internal ImmutableArray<TypeParameterSymbol> GetLexicalMethodTypeParameters(MethodSymbol owner)
@@ -1220,19 +1171,9 @@ internal class TypeGenerator
 
         var ctor = closureBuilder.DefineDefaultConstructor(MethodAttributes.Public);
 
-        var fields = new Dictionary<Symbol, FieldBuilder>(SymbolEqualityComparer.Default);
-        var capturedSymbols = capturedVariables
-            .Where(static symbol => symbol is not null)
-            .Distinct(SymbolEqualityComparer.Default)
-            .ToImmutableArray();
-        var index = 0;
-        foreach (var captured in capturedSymbols)
-        {
-            var fieldBuilder = DefineClosureField(closureBuilder, captured, index++, aliasTypeParameters);
-            fields[captured] = fieldBuilder;
-        }
-
-        return new LambdaClosure(closureSymbol, this, closureBuilder, ctor, fields, capturedSymbols, aliasTypeParameters);
+        var closure = new LambdaClosure(closureSymbol, this, closureBuilder, ctor, aliasTypeParameters);
+        closure.EnsureFields(capturedVariables);
+        return closure;
     }
 
     private static ImmutableArray<TypeParameterSymbol> CloneClosureTypeParameters(
@@ -1266,178 +1207,6 @@ internal class TypeGenerator
         }
 
         return builder.ToImmutable();
-    }
-
-    internal sealed class LambdaClosure
-    {
-        private readonly TypeGenerator _typeGenerator;
-        private readonly Dictionary<Symbol, FieldBuilder> _fields;
-        private ImmutableArray<Symbol> _capturedSymbols;
-        private int _nextFieldOrdinal;
-        private Type? _createdType;
-
-        public LambdaClosure(
-            SourceNamedTypeSymbol symbol,
-            TypeGenerator typeGenerator,
-            TypeBuilder typeBuilder,
-            ConstructorBuilder constructor,
-            Dictionary<Symbol, FieldBuilder> fields,
-            ImmutableArray<Symbol> capturedSymbols,
-            ImmutableArray<TypeParameterSymbol> aliasTypeParameters)
-        {
-            Symbol = symbol ?? throw new ArgumentNullException(nameof(symbol));
-            _typeGenerator = typeGenerator;
-            TypeBuilder = typeBuilder;
-            Constructor = constructor;
-            _fields = fields;
-            _capturedSymbols = capturedSymbols.IsDefault
-                ? ImmutableArray<Symbol>.Empty
-                : capturedSymbols;
-            AliasTypeParameters = aliasTypeParameters.IsDefault
-                ? ImmutableArray<TypeParameterSymbol>.Empty
-                : aliasTypeParameters;
-            RuntimeTypeSymbol = CreateRuntimeTypeSymbol(symbol, AliasTypeParameters);
-            _nextFieldOrdinal = _fields.Count;
-        }
-
-        public SourceNamedTypeSymbol Symbol { get; }
-        public ImmutableArray<TypeParameterSymbol> AliasTypeParameters { get; }
-        public NamedTypeSymbol RuntimeTypeSymbol { get; }
-        public TypeBuilder TypeBuilder { get; }
-
-        public LambdaClosure? Parent { get; private set; }
-        public FieldBuilder? ParentField { get; private set; }
-
-        public void SetParent(LambdaClosure parent, CodeGenerator codeGen)
-        {
-            if (Parent is null)
-            {
-                Parent = parent;
-                var arguments = TypeBuilder.GetGenericArguments().TakeLast(AliasTypeParameters.Length).ToArray();
-                using var scope = codeGen.PushGenericParameterAliases(AliasTypeParameters, arguments);
-                ParentField = TypeBuilder.DefineField("<>parent", parent.GetRuntimeType(codeGen), FieldAttributes.Public);
-            }
-            else if (!ReferenceEquals(Parent, parent))
-                throw new InvalidOperationException("Conflicting lexical parents for a closure.");
-        }
-
-        public FieldInfo ResolveField(FieldBuilder field, CodeGenerator codeGen)
-        {
-            var type = GetRuntimeType(codeGen);
-            return type == TypeBuilder ? field : System.Reflection.Emit.TypeBuilder.GetField(type, field);
-        }
-
-        public ConstructorBuilder Constructor { get; }
-
-        public ImmutableArray<Symbol> CapturedSymbols => _capturedSymbols;
-
-        private static NamedTypeSymbol CreateRuntimeTypeSymbol(
-            SourceNamedTypeSymbol symbol,
-            ImmutableArray<TypeParameterSymbol> aliasTypeParameters)
-        {
-            var selfTypeArguments = aliasTypeParameters.IsDefaultOrEmpty
-                ? ImmutableArray<TypeSymbol>.Empty
-                : aliasTypeParameters.Select(static parameter => (TypeSymbol)parameter).ToImmutableArray();
-
-            if (aliasTypeParameters.IsDefaultOrEmpty &&
-                symbol.ContainingType is NamedTypeSymbol containingType &&
-                !IsExtensionDeclaration(containingType))
-            {
-                var containingTypeArguments = containingType.TypeParameters
-                    .Where(static parameter => parameter.OwnerKind == TypeParameterOwnerKind.Type)
-                    .Select(static parameter => (TypeSymbol)parameter)
-                    .ToImmutableArray();
-
-                if (!containingTypeArguments.IsDefaultOrEmpty)
-                {
-                    var containingRuntimeType = new ConstructedNamedTypeSymbol(containingType, containingTypeArguments);
-
-                    return ConstructedNamedTypeSymbol.ReanchorNested(
-                        symbol,
-                        containingRuntimeType,
-                        inheritedSubstitution: null,
-                        selfTypeArguments);
-                }
-            }
-
-            return selfTypeArguments.IsDefaultOrEmpty
-                ? symbol
-                : new ConstructedNamedTypeSymbol(symbol, selfTypeArguments);
-        }
-
-        private static bool IsExtensionDeclaration(NamedTypeSymbol type)
-        {
-            if (type is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
-                return true;
-
-            if (type is ConstructedNamedTypeSymbol constructed &&
-                constructed.ConstructedFrom is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
-            {
-                return true;
-            }
-
-            return false;
-        }
-
-        public bool TryGetField(Symbol symbol, out FieldBuilder fieldBuilder) => _fields.TryGetValue(symbol, out fieldBuilder);
-
-        public FieldBuilder GetField(Symbol symbol) => _fields[symbol];
-
-        public Type GetRuntimeType(CodeGenerator codeGen)
-        {
-            if (codeGen is null)
-                throw new ArgumentNullException(nameof(codeGen));
-
-            if (RuntimeTypeSymbol is ConstructedNamedTypeSymbol constructedRuntimeType)
-                return ConstructedTypeCodeGenResolver.GetTypeInfo(constructedRuntimeType, codeGen).AsType();
-
-            return codeGen.RuntimeSymbolResolver.GetType(RuntimeTypeSymbol, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-        }
-
-        public void EnsureFields(ImmutableArray<Symbol> capturedVariables)
-        {
-            if (capturedVariables.IsDefaultOrEmpty)
-                return;
-
-            if (_createdType is not null)
-                throw new InvalidOperationException("Cannot add closure fields after the closure type has been created.");
-
-            foreach (var symbol in capturedVariables)
-            {
-                if (symbol is null)
-                    continue;
-
-                if (_fields.ContainsKey(symbol))
-                    continue;
-
-                AddField(symbol);
-            }
-        }
-
-        private void AddField(Symbol captured)
-        {
-            // The TypeBuilder stored in this closure is the authoritative builder we can still mutate.
-            // Field naming is ordinal-based to match CreateClosure's scheme.
-            var ordinal = _nextFieldOrdinal++;
-            var fieldBuilder = _typeGenerator.DefineClosureField(TypeBuilder, captured, ordinal, AliasTypeParameters);
-
-            _fields[captured] = fieldBuilder;
-            _capturedSymbols = _capturedSymbols.Add(captured);
-        }
-
-        public Type EnsureCreatedType()
-        {
-            CreateType();
-            return _createdType ?? throw new InvalidOperationException("Lambda closure type was not created.");
-        }
-
-        public void CreateType()
-        {
-            if (_createdType is not null)
-                return;
-
-            _createdType = TypeBuilder.CreateType();
-        }
     }
 
     private ImmutableArray<NamedTypeSymbol> _projectedInterfaces;

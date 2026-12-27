@@ -7,7 +7,7 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class StateMachineClosure
 {
-    internal static BoundBlockStatement Emit(MethodBodyGenerator host, TypeGenerator.LambdaClosure closure,
+    internal static BoundBlockStatement Emit(MethodBodyGenerator host, LambdaClosure closure,
         Type closureType, IILocal storage, HashSet<Symbol> captures, BoundBlockStatement body,
         NamedTypeSymbol machine)
     {

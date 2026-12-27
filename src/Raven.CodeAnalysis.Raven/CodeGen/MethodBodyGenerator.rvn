@@ -63,9 +63,9 @@ internal class MethodBodyGenerator {
     }
 
     // The outer method and its lambdas share storage for captured locals.
-    internal val OuterMethodClosure: TypeGenerator.LambdaClosure? { get; private set; }
+    internal val OuterMethodClosure: LambdaClosure? { get; private set; }
 
-    internal var LambdaClosure: TypeGenerator.LambdaClosure? { get; set; }
+    internal var LambdaClosure: LambdaClosure? { get; set; }
 
     internal val OuterMethodClosureLocal: IILocal? { get; private set; }
 
@@ -144,7 +144,7 @@ internal class MethodBodyGenerator {
 
     internal func EmitSequencePoint(syntax: SyntaxNode) => SequencePoints.Emit(syntax)
 
-    internal func TryEmitLoadClosure(target: TypeGenerator.LambdaClosure) -> bool => ClosureStorage.TryLoad(self, target)
+    internal func TryEmitLoadClosure(target: LambdaClosure) -> bool => ClosureStorage.TryLoad(self, target)
 
     internal func EmitLoadCaptureOwner(capture: CapturedField) => ClosureStorage.LoadOwner(self, capture.Owner)
 
@@ -166,7 +166,7 @@ internal class MethodBodyGenerator {
         EmitMethodBlock(body)
     }
 
-    func EmitLambda(lambda: BoundFunctionExpression, closure: TypeGenerator.LambdaClosure?, rewrittenBody: BoundBlockStatement? = null) {
+    func EmitLambda(lambda: BoundFunctionExpression, closure: LambdaClosure?, rewrittenBody: BoundBlockStatement? = null) {
         LambdaClosure = closure
         FunctionBodyEmission.EmitLambda(self, lambda, rewrittenBody)
     }
@@ -176,7 +176,7 @@ internal class MethodBodyGenerator {
 
     internal func IsHoisted(local: LocalSymbol) -> bool => _hoistedSymbols?.Contains(local) == true
 
-    internal func RegisterSharedClosure(closure: TypeGenerator.LambdaClosure, runtimeType: Type, captures: HashSet<Symbol>) -> IILocal {
+    internal func RegisterSharedClosure(closure: LambdaClosure, runtimeType: Type, captures: HashSet<Symbol>) -> IILocal {
         _hoistedSymbols = captures
         OuterMethodClosure = closure
         let local = ILGenerator.DeclareLocal(runtimeType)

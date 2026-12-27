@@ -128,7 +128,7 @@ internal static class FunctionBodyEmission
         return new BoundBlockStatement([statement]);
     }
 
-    private static void InitializeCapturedParameters(MethodBodyGenerator host, TypeGenerator.LambdaClosure closure)
+    private static void InitializeCapturedParameters(MethodBodyGenerator host, LambdaClosure closure)
     {
         var il = host.ILGenerator;
         foreach (var parameter in host.MethodSymbol.Parameters)

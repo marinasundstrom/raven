@@ -20,7 +20,7 @@ internal class MethodGenerator
     private readonly List<(ParameterSymbol Symbol, ParameterBuilder Builder)> _parameterBuilders = new();
     private bool _bodyEmitted;
     private Compilation _compilation;
-    private TypeGenerator.LambdaClosure? _lambdaClosure;
+    private LambdaClosure? _lambdaClosure;
     private ImmutableArray<TypeParameterSymbol> _liftedExtensionParameters = ImmutableArray<TypeParameterSymbol>.Empty;
     private GenericTypeParameterBuilder[]? _liftedExtensionBuilders;
     private ImmutableArray<TypeParameterSymbol> _methodTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
@@ -35,7 +35,7 @@ internal class MethodGenerator
 
     public IILBuilderFactory ILBuilderFactory { get; }
 
-    internal void SetLambdaClosure(TypeGenerator.LambdaClosure closure)
+    internal void SetLambdaClosure(LambdaClosure closure)
     {
         _lambdaClosure = closure;
     }
@@ -44,7 +44,7 @@ internal class MethodGenerator
     public TypeGenerator TypeGenerator { get; }
     public MethodSymbol MethodSymbol { get; }
     public MethodBase MethodBase { get; private set; }
-    internal TypeGenerator.LambdaClosure? LambdaClosure => _lambdaClosure;
+    internal LambdaClosure? LambdaClosure => _lambdaClosure;
     public bool IsEntryPointCandidate { get; private set; }
     internal bool HasEmittedBody => _bodyEmitted;
 
@@ -57,7 +57,7 @@ internal class MethodGenerator
         LiftedLexicalParameters = TypeGenerator.GetLexicalMethodTypeParameters(MethodSymbol)
             .Except<TypeParameterSymbol>(GetClosureAliasTypeParameters(), SymbolEqualityComparer.Default).ToImmutableArray();
         var closureAliasParameters = GetClosureAliasTypeParameters();
-        var closureAliasTypes = GetClosureAliasRuntimeTypes();
+        var closureAliasTypes = _lambdaClosure?.AliasRuntimeTypes;
 
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
             TypeGenerator.CodeGen.RegisterGenericParameterAliases(closureAliasParameters, closureAliasTypes);
@@ -479,7 +479,7 @@ internal class MethodGenerator
         if (!_methodTypeParameters.IsDefaultOrEmpty && _methodTypeBuilders is not null)
             TypeGenerator.CodeGen.RegisterGenericParameters(_methodTypeParameters, _methodTypeBuilders);
         var closureAliasParameters = GetClosureAliasTypeParameters();
-        var closureAliasTypes = GetClosureAliasRuntimeTypes();
+        var closureAliasTypes = _lambdaClosure?.AliasRuntimeTypes;
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
             TypeGenerator.CodeGen.RegisterGenericParameterAliases(closureAliasParameters, closureAliasTypes);
 
@@ -500,7 +500,7 @@ internal class MethodGenerator
         _bodyEmitted = true;
     }
 
-    internal void EmitLambdaBody(BoundFunctionExpression lambda, TypeGenerator.LambdaClosure? closure)
+    internal void EmitLambdaBody(BoundFunctionExpression lambda, LambdaClosure? closure)
     {
         if (_bodyEmitted)
             return;
@@ -510,7 +510,7 @@ internal class MethodGenerator
         if (!_methodTypeParameters.IsDefaultOrEmpty && _methodTypeBuilders is not null)
             TypeGenerator.CodeGen.RegisterGenericParameters(_methodTypeParameters, _methodTypeBuilders);
         var closureAliasParameters = closure?.AliasTypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty;
-        var closureAliasTypes = GetClosureAliasRuntimeTypes(closure);
+        var closureAliasTypes = closure?.AliasRuntimeTypes;
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
             TypeGenerator.CodeGen.RegisterGenericParameterAliases(closureAliasParameters, closureAliasTypes);
 
@@ -582,18 +582,6 @@ internal class MethodGenerator
 
     private ImmutableArray<TypeParameterSymbol> GetClosureAliasTypeParameters()
         => _lambdaClosure?.AliasTypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty;
-
-    private Type[]? GetClosureAliasRuntimeTypes(TypeGenerator.LambdaClosure? closure = null)
-    {
-        var targetClosure = closure ?? _lambdaClosure;
-        if (targetClosure is null || targetClosure.AliasTypeParameters.IsDefaultOrEmpty)
-            return null;
-
-        return targetClosure.TypeBuilder
-            .GetGenericArguments()
-            .TakeLast(targetClosure.AliasTypeParameters.Length)
-            .ToArray();
-    }
 
     private static BoundBlockStatement ConvertToBlockStatement(SourceLambdaSymbol lambda, BoundExpression body)
     {

@@ -8,7 +8,7 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 
 // A null owner means the field lives directly on the state machine.
-internal readonly record struct CapturedField(val Field: FieldInfo, val Owner: TypeGenerator.LambdaClosure?)
+internal readonly record struct CapturedField(val Field: FieldInfo, val Owner: LambdaClosure?)
 
 internal static class ClosureStorage {
     internal static func GetStorage(machine: NamedTypeSymbol, symbol: Symbol) -> SourceFieldSymbol? {
@@ -39,7 +39,7 @@ internal static class ClosureStorage {
     }
 
     internal static func Find(host: MethodBodyGenerator, symbol: Symbol) -> CapturedField? {
-        if host.OuterMethodClosure is TypeGenerator.LambdaClosure outer && outer.TryGetField(symbol, out let target) {
+        if host.OuterMethodClosure is LambdaClosure outer && outer.TryGetField(symbol, out let target) {
             return CapturedField(outer.ResolveField(target, host.MethodGenerator.TypeGenerator.CodeGen), outer)
         }
 
@@ -58,7 +58,7 @@ internal static class ClosureStorage {
 
     internal static func FindEnclosing(host: MethodBodyGenerator, symbol: Symbol) -> CapturedField? {
         var current = host.LambdaClosure
-        while let frame: TypeGenerator.LambdaClosure = current {
+        while let frame: LambdaClosure = current {
             if frame.TryGetField(symbol, out let target) {
                 return CapturedField(frame.ResolveField(target, host.MethodGenerator.TypeGenerator.CodeGen), frame)
             }
@@ -68,7 +68,7 @@ internal static class ClosureStorage {
         return null
     }
 
-    internal static func TryLoad(host: MethodBodyGenerator, target: TypeGenerator.LambdaClosure) -> bool {
+    internal static func TryLoad(host: MethodBodyGenerator, target: LambdaClosure) -> bool {
         // Check reachability before emitting any receiver loads.
         if ReferenceEquals(target, host.OuterMethodClosure) && host.OuterMethodClosureLocal is IILocal storage {
             host.ILGenerator.Emit(OpCodes.Ldloc, storage)
@@ -76,7 +76,7 @@ internal static class ClosureStorage {
         }
 
         var current = host.LambdaClosure
-        while let frame: TypeGenerator.LambdaClosure = current {
+        while let frame: LambdaClosure = current {
             if ReferenceEquals(frame, target) {
                 LoadOwner(host, target)
                 return true
@@ -87,7 +87,7 @@ internal static class ClosureStorage {
         return false
     }
 
-    internal static func LoadOwner(host: MethodBodyGenerator, owner: TypeGenerator.LambdaClosure?) {
+    internal static func LoadOwner(host: MethodBodyGenerator, owner: LambdaClosure?) {
         let il = host.ILGenerator
         if owner is null {
             il.Emit(OpCodes.Ldarg_0)
@@ -109,7 +109,7 @@ internal static class ClosureStorage {
 
     internal static func LoadReceiver(host: MethodBodyGenerator) {
         let il = host.ILGenerator
-        let closure: TypeGenerator.LambdaClosure = host.LambdaClosure else {
+        let closure: LambdaClosure = host.LambdaClosure else {
             let storage: IILocal = host.OuterMethodClosureLocal else {
                 throw InvalidOperationException("No closure parameter available for this lambda.")
             }
@@ -136,11 +136,11 @@ internal static class ClosureStorage {
         }
     }
 
-    internal static func GetStateMachineLambdaClosure(generator: MethodGenerator, method: MethodSymbol) -> TypeGenerator.LambdaClosure? {
+    internal static func GetStateMachineLambdaClosure(generator: MethodGenerator, method: MethodSymbol) -> LambdaClosure? {
         if method is not SourceLambdaSymbol { HasCaptures: true } lambda {
             return null
         }
-        if let existing: TypeGenerator.LambdaClosure = generator.LambdaClosure {
+        if let existing: LambdaClosure = generator.LambdaClosure {
             return existing
         }
         let containingType: NamedTypeSymbol = lambda.ContainingType else {
@@ -148,7 +148,7 @@ internal static class ClosureStorage {
         }
 
         let owner = generator.TypeGenerator.CodeGen.GetOrCreateTypeGenerator(containingType)
-        if let methodClosure: TypeGenerator.LambdaClosure = owner.GetMethodGenerator(lambda)?.LambdaClosure {
+        if let methodClosure: LambdaClosure = owner.GetMethodGenerator(lambda)?.LambdaClosure {
             return methodClosure
         }
         if owner.TryGetLambdaClosure(lambda, out let closure) {

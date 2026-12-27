@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Symbols;
 namespace Raven.CodeAnalysis.CodeGen;
 
 // A null owner means the field lives directly on the state machine.
-internal readonly record struct CapturedField(FieldInfo Field, TypeGenerator.LambdaClosure? Owner);
+internal readonly record struct CapturedField(FieldInfo Field, LambdaClosure? Owner);
 
 internal static class ClosureStorage
 {
@@ -60,7 +60,7 @@ internal static class ClosureStorage
         return null;
     }
 
-    internal static bool TryLoad(MethodBodyGenerator host, TypeGenerator.LambdaClosure target)
+    internal static bool TryLoad(MethodBodyGenerator host, LambdaClosure target)
     {
         // Check reachability before emitting any receiver loads.
         if (ReferenceEquals(target, host.OuterMethodClosure) && host.OuterMethodClosureLocal is { } storage)
@@ -81,7 +81,7 @@ internal static class ClosureStorage
         return false;
     }
 
-    internal static void LoadOwner(MethodBodyGenerator host, TypeGenerator.LambdaClosure? owner)
+    internal static void LoadOwner(MethodBodyGenerator host, LambdaClosure? owner)
     {
         var il = host.ILGenerator;
         if (owner is null)
@@ -130,7 +130,7 @@ internal static class ClosureStorage
             il.Emit(OpCodes.Castclass, closure.GetRuntimeType(codeGen));
     }
 
-    internal static TypeGenerator.LambdaClosure? GetStateMachineLambdaClosure(MethodGenerator generator, MethodSymbol method)
+    internal static LambdaClosure? GetStateMachineLambdaClosure(MethodGenerator generator, MethodSymbol method)
     {
         if (method is not SourceLambdaSymbol { HasCaptures: true } lambda)
             return null;

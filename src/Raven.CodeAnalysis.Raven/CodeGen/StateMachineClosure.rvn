@@ -8,7 +8,7 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class StateMachineClosure {
-    internal static func Emit(host: MethodBodyGenerator, closure: TypeGenerator.LambdaClosure,
+    internal static func Emit(host: MethodBodyGenerator, closure: LambdaClosure,
         closureType: Type, storage: IILocal, captures: HashSet<Symbol>, body: BoundBlockStatement,
         machine: NamedTypeSymbol) -> BoundBlockStatement {
         let il = host.ILGenerator

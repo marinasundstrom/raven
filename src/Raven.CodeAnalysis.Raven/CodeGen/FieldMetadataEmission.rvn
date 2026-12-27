@@ -44,6 +44,12 @@ internal static class FieldMetadataEmission {
         }
 
         let codeGen = host.CodeGen
+        ApplyTypeAttributes(codeGen, builder, type)
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
+        return builder
+    }
+
+    internal static func ApplyTypeAttributes(codeGen: CodeGenerator, builder: FieldBuilder, type: TypeSymbol) {
         codeGen.ApplyNullableAttribute(type, builder.SetCustomAttribute)
         if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(type) {
             builder.SetCustomAttribute(tupleNames)
@@ -51,9 +57,6 @@ internal static class FieldMetadataEmission {
         if let fixedLength: CustomAttributeBuilder = codeGen.CreateFixedLengthArrayAttribute(type) {
             builder.SetCustomAttribute(fixedLength)
         }
-
-        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
-        return builder
     }
 
     private static func ResolveType(host: TypeGenerator, owner: TypeBuilder, type: TypeSymbol) -> Type {

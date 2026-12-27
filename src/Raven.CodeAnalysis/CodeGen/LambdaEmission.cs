@@ -58,7 +58,7 @@ internal static class LambdaEmission
         host.ILGenerator.Emit(OpCodes.Newobj, constructor);
     }
 
-    internal static void EmitClosure(Generator host, TypeGenerator.LambdaClosure closure, Type frame, BoundFunctionExpression? expression = null)
+    internal static void EmitClosure(Generator host, LambdaClosure closure, Type frame, BoundFunctionExpression? expression = null)
     {
         var projected = frame != closure.TypeBuilder;
         var il = host.ILGenerator;

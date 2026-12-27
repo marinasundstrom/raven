@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET closure frames (2026-12-27)
+
+`LambdaClosure` now owns display-class fields, lexical parent links, runtime
+type projection and finalization in both implementations. Initial and late
+captures share one ordered field registration path. Generic frames retain the
+lifted parameter aliases once and activate them only for batches with new
+fields. A duplicate capture leaves the immutable symbol snapshot unchanged.
+
+Two reflection cases failed before the fix. A captured `string?` appeared
+non-nullable and a captured `int[3]` lost its length. Both callbacks returned
+the expected values. Frames now apply ordinary field type metadata, including
+tuple names, through `FieldMetadataEmission`.
+
+The .NET 11 seed and both hybrid runs passed the same 161 focused and 143
+adjacent cases (259 distinct), plus 7,648 parity cases each. Both Raven
+assemblies passed IL verification and forwarding checks. The initial name
+filter also selected two MSBuild sample-project dependency tests. Their
+isolated output path did not contain the compiler project. The compiler
+comparison excludes that workspace test class. Native neoCLR was not run.
+
 ## Port .NET overrides and base-call bridges (2026-12-27)
 
 `OverrideEmission` consumes the selected interface slots, emits inherited

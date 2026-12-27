@@ -46,7 +46,7 @@ internal static class MethodGroupEmission {
                 target = EmitBridge(host, owner, target, method, invoke, frame)
             }
 
-            if let captured: TypeGenerator.LambdaClosure = closure {
+            if let captured: LambdaClosure = closure {
                 LambdaEmission.EmitClosure(host, captured, frame!)
             } else {
                 il.Emit(OpCodes.Ldnull)
@@ -72,7 +72,7 @@ internal static class MethodGroupEmission {
         il.Emit(OpCodes.Newobj, constructor)
     }
 
-    internal static func GetClosure(host: Generator, method: MethodSymbol) -> TypeGenerator.LambdaClosure? {
+    internal static func GetClosure(host: Generator, method: MethodSymbol) -> LambdaClosure? {
         if !method.IsStatic {
             return null
         }
@@ -84,7 +84,7 @@ internal static class MethodGroupEmission {
         return null
     }
 
-    internal static func GetCallableMethod(host: Generator, method: MethodSymbol, closure: TypeGenerator.LambdaClosure?) -> MethodInfo {
+    internal static func GetCallableMethod(host: Generator, method: MethodSymbol, closure: LambdaClosure?) -> MethodInfo {
         let owner = host.MethodGenerator.TypeGenerator
         if method.OriginalDefinition is not SourceMethodSymbol definition ||
             definition.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not FunctionStatementSyntax ||
@@ -93,7 +93,7 @@ internal static class MethodGroupEmission {
         }
 
         var emitted = info
-        if closure is TypeGenerator.LambdaClosure captured && emitted.DeclaringType == captured.TypeBuilder {
+        if closure is LambdaClosure captured && emitted.DeclaringType == captured.TypeBuilder {
             let frame = captured.GetRuntimeType(owner.CodeGen)
             if frame != captured.TypeBuilder {
                 emitted = TypeBuilder.GetMethod(frame, emitted)
