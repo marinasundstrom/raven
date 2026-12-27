@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET generic method bodies losing concrete aliases beneath signature
+  placeholders or reusing an earlier method's runtime type argument.
+
 - Fixed nested .NET closures losing an enclosing generic parameter binding
   when both closures use the same runtime type.
 

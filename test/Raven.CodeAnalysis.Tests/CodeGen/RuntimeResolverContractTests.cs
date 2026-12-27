@@ -7,6 +7,53 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Fact]
+    public void BodyResolutionSkipsSignaturePlaceholdersWithoutReplacingConcreteAliases()
+    {
+        var generator = CreateGenerator();
+        var parameter = Assert.Single(Assert.Single(generator.Compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>()).TypeParameters);
+        generator.CacheRuntimeTypeParameter(parameter, typeof(string));
+        var placeholder = Type.MakeGenericMethodParameter(0);
+        using (generator.PushGenericParameterAliases([parameter], [placeholder]))
+        {
+            Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var body));
+            Assert.Equal(typeof(string), body);
+            Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.Signature, out var signature));
+            Assert.Same(placeholder, signature);
+        }
+
+        Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var restored));
+        Assert.Equal(typeof(string), restored);
+    }
+
+    [Fact]
+    public void CurrentMethodFallbackDoesNotEscapeItsEmissionScope()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var owner = compilation.GetTypeByMetadataName("System.Array")!;
+        var source = new SourceMethodSymbol("Source", compilation.GetSpecialType(SpecialType.System_Void),
+            [], owner, owner, owner.ContainingNamespace, [], [], isStatic: true);
+        var parameter = new SourceTypeParameterSymbol("T", source, null, null, [], [], 0,
+            TypeParameterConstraintKind.None, [], VarianceKind.None);
+        source.SetTypeParameters([parameter]);
+        var current = Assert.Single(owner.GetMembers("Empty").OfType<MethodSymbol>());
+        generator.CurrentEmittingMethod = current;
+        foreach (var runtimeType in new[] { typeof(string), typeof(int) })
+        {
+            generator.CacheRuntimeTypeParameter(Assert.Single(current.TypeParameters), runtimeType);
+            Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var resolved));
+            Assert.Equal(runtimeType, resolved);
+        }
+
+        generator.CurrentEmittingMethod = null;
+        Assert.False(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out _));
+        Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.Signature, out var placeholder));
+        Assert.True(placeholder.IsSignatureType);
+        Assert.False(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out _));
+    }
+
+    [Fact]
     public void RepeatedClosureAliasRestoresTheEnclosingRuntimeBinding()
     {
         var generator = CreateGenerator();

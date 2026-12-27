@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET runtime type parameter resolution (2026-12-27)
+
+Moved generic parameter lookup from `CodeGenerator` into matching C#
+and Raven resolvers. Method bodies skip signature placeholders using
+`Type.IsSignatureType` and retain the enclosing concrete binding.
+Current-method ordinal lookup no longer caches a result across emissions.
+Both regressions failed on the original C# implementation.
+
+The C# and Raven-backed .NET hosts passed identical sets of 371 focused
+tests and 7,628 parity tests. The Raven assembly passed IL verification.
+These runs did not exercise native neoCLR or standalone self-hosting.
+
 ## Port .NET generic runtime bindings (2026-12-27)
 
 Extracted `RuntimeGenericBindings` from `CodeGenerator` and ported

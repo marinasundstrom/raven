@@ -3945,6 +3945,14 @@ later changes to the active bindings cannot alter earlier signatures.
 Builder registration separately tracks which builders have already
 received their constraints.
 
+`RuntimeTypeParameterResolver` uses the active binding for a .NET
+signature. Method bodies skip signature-only placeholders and can use
+an enclosing concrete alias. If a method parameter must be matched by
+ordinal against the currently emitting method, that result is valid only
+for the current lookup. It must not replace the requested symbol's own
+binding. Metadata lookup guards against recursive owner resolution and
+preserves scoped bindings when a placeholder is active.
+
 `RuntimeMemberLookup` resolves .NET methods and constructors from symbols.
 For a constructed owner, it matches the original declaration before
 substitution can give two overloads the same parameter types. It then
