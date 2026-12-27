@@ -1,0 +1,100 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class ExtensionGroupEmission(group: TypeBuilder, marker: TypeBuilder,
+    groupParameters: GenericTypeParameterBuilder[]?, attribute: CustomAttributeBuilder?) {
+    internal val Marker: CustomAttributeBuilder? => attribute
+
+    internal static func DefineContainer(host: TypeGenerator, source: SourceNamedTypeSymbol) -> TypeBuilder {
+        var attributes = TypeMetadataEmission.Visibility(source)
+        if source.IsAbstract {
+            attributes |= TypeAttributes.Abstract
+        }
+        if source.IsClosed {
+            attributes |= TypeAttributes.Sealed
+        }
+
+        var owner: TypeBuilder? = null
+        if let containing: NamedTypeSymbol = source.ContainingType {
+            let generator = host.CodeGen.GetOrCreateTypeGenerator(containing)
+            if generator.TypeBuilder is null {
+                generator.DefineTypeBuilder()
+            }
+
+            owner = generator.TypeBuilder
+        }
+
+        let parent: Type? = if let baseType: NamedTypeSymbol = source.BaseType {
+            host.ResolveClrType(baseType)
+        } else {
+            null
+        }
+        if let enclosing: TypeBuilder = owner {
+            return enclosing.DefineNestedType(source.Name, attributes, parent)
+        }
+
+        let name = NamespaceSymbolExtensions.QualifyName(source.ContainingNamespace, source.Name)
+        return host.CodeGen.ModuleBuilder.DefineType(name, attributes, parent)
+    }
+
+    internal static func Define(host: TypeGenerator, container: TypeBuilder, source: SourceNamedTypeSymbol) -> ExtensionGroupEmission? {
+        let receiver: TypeSymbol = source.ExtensionReceiverType else {
+            return null
+        }
+        if receiver.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let suffix = ExtensionReceiverName.Create(receiver)
+        let attributes = TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName
+        let grouping = container.DefineNestedType("<>__RavenExtensionGrouping_For_" + suffix, attributes)
+        if let extensionAttribute: CustomAttributeBuilder = host.CodeGen.CreateExtensionAttributeBuilder() {
+            grouping.SetCustomAttribute(extensionAttribute)
+        }
+
+        let name = "<>__RavenExtensionMarker_" + source.Name + "_for_" + suffix
+        let nested = grouping.DefineNestedType(name, attributes | TypeAttributes.Abstract)
+        let parameters = source.TypeParameters
+        var builders: GenericTypeParameterBuilder[]? = null
+        if !parameters.IsDefaultOrEmpty {
+            let names = string[](parameters.Length)
+            for i in 0..names.Length {
+                names[i] = parameters[i].Name
+            }
+
+            // Nested CLR types declare their own copies of enclosing generic parameters.
+            builders = grouping.DefineGenericParameters(names)
+            host.CodeGen.RegisterGenericParameters(parameters, nested.DefineGenericParameters(names))
+        }
+
+        try {
+            let signature = nested.DefineMethod("<Extension>$",
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+                typeof(System.Void), [host.ResolveClrType(receiver)])
+            signature.DefineParameter(1, ParameterAttributes.None, "self")
+            signature.GetILGenerator().Emit(OpCodes.Ret)
+        } finally {
+            if builders is not null {
+                host.CodeGen.UnregisterGenericParameters(parameters)
+            }
+        }
+
+        return ExtensionGroupEmission(grouping, nested, builders, host.CodeGen.CreateExtensionMarkerNameAttribute(name))
+    }
+
+    internal func DefineMembers(host: TypeGenerator) {
+        if let markerAttribute: CustomAttributeBuilder = attribute {
+            ExtensionMemberEmission(host, group, groupParameters, markerAttribute).Define()
+        }
+    }
+
+    internal func CreateTypes() {
+        marker.CreateType()
+        group.CreateType()
+    }
+}

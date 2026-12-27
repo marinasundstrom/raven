@@ -25,13 +25,7 @@ internal class TypeGenerator
     private int _lambdaClosureOrdinal;
 
     private Compilation _compilation;
-    private const string ExtensionMarkerMethodName = "<Extension>$";
-    private const string ExtensionGroupingTypePrefix = "<>__RavenExtensionGrouping_For_";
-    private const string ExtensionMarkerTypePrefix = "<>__RavenExtensionMarker_";
-    private TypeBuilder? _extensionGroupingTypeBuilder;
-    private TypeBuilder? _extensionMarkerTypeBuilder;
-    private CustomAttributeBuilder? _extensionMarker;
-    private GenericTypeParameterBuilder[]? _extensionGroupingTypeParameters;
+    private ExtensionGroupEmission? _extensionGroup;
 
     public CodeGenerator CodeGen { get; }
     public Compilation Compilation => _compilation ??= CodeGen.Compilation;
@@ -61,7 +55,10 @@ internal class TypeGenerator
         {
             if (named is SourceNamedTypeSymbol sourceNamed && sourceNamed.IsExtensionDeclaration)
             {
-                DefineExtensionContainerTypeBuilder(named);
+                TypeBuilder = ExtensionGroupEmission.DefineContainer(this, sourceNamed);
+                ApplyTypeCustomAttributes();
+                ApplyCompilerGeneratedAttributeIfClosureFrame();
+                _extensionGroup = ExtensionGroupEmission.Define(this, TypeBuilder, sourceNamed);
                 return;
             }
 
@@ -418,8 +415,6 @@ internal class TypeGenerator
                 companionType.Union.ToFullyQualifiedMetadataName(),
                 TypeBuilder!.SetCustomAttribute);
         }
-
-        EnsureExtensionGroupingType();
     }
 
     private void ApplyClosedHierarchyMetadata()
@@ -540,8 +535,7 @@ internal class TypeGenerator
             return;
         }
 
-        if (TypeSymbol is SourceNamedTypeSymbol sourceType && sourceType.IsExtensionDeclaration)
-            DefineExtensionGroupingMembers();
+        _extensionGroup?.DefineMembers(this);
 
         // Top-level async MoveNext may be emitted before the compilation-unit
         // implementation. Declare its functions with other members, not during IL
@@ -679,8 +673,7 @@ internal class TypeGenerator
         foreach (var closure in _methodClosures.Values)
             closure.CreateType();
 
-        _extensionMarkerTypeBuilder?.CreateType();
-        _extensionGroupingTypeBuilder?.CreateType();
+        _extensionGroup?.CreateTypes();
         Type ??= TypeBuilder!.CreateType();
         ReleaseInheritedGenericParameters();
         return Type!;
@@ -688,61 +681,14 @@ internal class TypeGenerator
 
     internal void ApplyExtensionMarkerNameAttribute(MethodSymbol method, Action<CustomAttributeBuilder> apply)
     {
-        if (_extensionMarker is not null && method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor))
-            apply(_extensionMarker);
+        if (_extensionGroup?.Marker is { } marker && method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor))
+            apply(marker);
     }
 
     internal void ApplyExtensionMarkerNameAttribute(PropertySymbol property, Action<CustomAttributeBuilder> apply)
     {
-        if (_extensionMarker is not null)
-            apply(_extensionMarker);
-    }
-
-    private void DefineExtensionContainerTypeBuilder(NamedTypeSymbol named)
-    {
-        TypeAttributes typeAttributes = TypeMetadataEmission.Visibility(named);
-
-        if (named.IsAbstract)
-            typeAttributes |= TypeAttributes.Abstract;
-
-        if (named.IsClosed)
-            typeAttributes |= TypeAttributes.Sealed;
-
-        TypeBuilder? containingTypeBuilder = null;
-        if (named.ContainingType is NamedTypeSymbol containingType)
-        {
-            var containingGenerator = CodeGen.GetOrCreateTypeGenerator(containingType);
-            if (containingGenerator.TypeBuilder is null)
-                containingGenerator.DefineTypeBuilder();
-
-            containingTypeBuilder = containingGenerator.TypeBuilder;
-        }
-
-        var baseClrType = named.BaseType is not null
-            ? ResolveClrType(named.BaseType)
-            : null;
-
-        if (containingTypeBuilder is not null)
-        {
-            var nestedName = named.Name;
-            TypeBuilder = containingTypeBuilder.DefineNestedType(
-                nestedName,
-                typeAttributes,
-                baseClrType);
-        }
-        else
-        {
-            var metadataName = named.ContainingNamespace?.QualifyName(named.Name) ?? named.Name;
-            TypeBuilder = CodeGen.ModuleBuilder.DefineType(
-                metadataName,
-                typeAttributes,
-                baseClrType);
-        }
-
-        ApplyTypeCustomAttributes();
-        ApplyCompilerGeneratedAttributeIfClosureFrame();
-
-        EnsureExtensionGroupingType();
+        if (_extensionGroup?.Marker is { } marker)
+            apply(marker);
     }
 
     private void ApplyTypeCustomAttributes()
@@ -795,108 +741,10 @@ internal class TypeGenerator
         TypeBuilder!.SetCustomAttribute(new CustomAttributeBuilder(attributeConstructor, [indexer.MetadataName]));
     }
 
-    private void EnsureExtensionGroupingType()
-    {
-        if (_extensionGroupingTypeBuilder is not null)
-            return;
-
-        if (TypeBuilder is null)
-            return;
-
-        if (TypeSymbol is not SourceNamedTypeSymbol sourceType || !sourceType.IsExtensionDeclaration)
-            return;
-
-        var receiverType = sourceType.ExtensionReceiverType;
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return;
-
-        var suffix = ExtensionReceiverName.Create(receiverType);
-        var groupingTypeName = ExtensionGroupingTypePrefix + suffix;
-        _extensionGroupingTypeBuilder = TypeBuilder.DefineNestedType(
-            groupingTypeName,
-            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName);
-
-        DefineExtensionGroupingTypeParameters();
-
-        var extensionAttribute = CodeGen.CreateExtensionAttributeBuilder();
-        if (extensionAttribute is not null)
-            _extensionGroupingTypeBuilder.SetCustomAttribute(extensionAttribute);
-
-        DefineExtensionMarkerType(receiverType, suffix);
-    }
-
-    private void DefineExtensionGroupingTypeParameters()
-    {
-        if (_extensionGroupingTypeBuilder is null)
-            return;
-
-        var extensionTypeParameters = GetExtensionTypeParameters();
-        if (extensionTypeParameters.IsDefaultOrEmpty)
-            return;
-
-        var names = new string[extensionTypeParameters.Length];
-        for (int i = 0; i < names.Length; i++)
-            names[i] = extensionTypeParameters[i].Name;
-
-        _extensionGroupingTypeParameters = _extensionGroupingTypeBuilder.DefineGenericParameters(names);
-    }
-
-    private void DefineExtensionMarkerType(TypeSymbol receiverType, string suffix)
-    {
-        if (_extensionGroupingTypeBuilder is null)
-            return;
-
-        var markerName = $"{ExtensionMarkerTypePrefix}{TypeSymbol.Name}_for_{suffix}";
-        _extensionMarker = CodeGen.CreateExtensionMarkerNameAttribute(markerName);
-        _extensionMarkerTypeBuilder = _extensionGroupingTypeBuilder.DefineNestedType(
-            markerName,
-            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName);
-
-        var receiverClrType = ResolveExtensionGroupingType(receiverType);
-
-        var markerMethod = _extensionMarkerTypeBuilder.DefineMethod(
-            ExtensionMarkerMethodName,
-            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
-            typeof(void),
-            new[] { receiverClrType });
-
-        markerMethod.DefineParameter(1, ParameterAttributes.None, "self");
-
-        var il = markerMethod.GetILGenerator();
-        il.Emit(OpCodes.Ret);
-    }
-
-    private Type ResolveExtensionGroupingType(TypeSymbol typeSymbol)
-    {
-        var typeParameters = GetExtensionTypeParameters();
-        var registered = false;
-        if (!typeParameters.IsDefaultOrEmpty && _extensionGroupingTypeParameters is not null)
-        {
-            CodeGen.RegisterGenericParameters(typeParameters, _extensionGroupingTypeParameters);
-            registered = true;
-        }
-
-        try
-        {
-            return ResolveClrType(typeSymbol);
-        }
-        finally
-        {
-            if (registered)
-                CodeGen.UnregisterGenericParameters(typeParameters);
-        }
-    }
-
     internal ImmutableArray<TypeParameterSymbol> GetExtensionTypeParameters()
         => TypeSymbol is SourceNamedTypeSymbol sourceType && sourceType.IsExtensionDeclaration
             ? sourceType.TypeParameters
             : ImmutableArray<TypeParameterSymbol>.Empty;
-
-    private void DefineExtensionGroupingMembers()
-    {
-        if (_extensionGroupingTypeBuilder is not null && _extensionMarker is not null)
-            new ExtensionMemberEmission(this, _extensionGroupingTypeBuilder, _extensionGroupingTypeParameters, _extensionMarker).Define();
-    }
 
     private void ReleaseInheritedGenericParameters()
     {

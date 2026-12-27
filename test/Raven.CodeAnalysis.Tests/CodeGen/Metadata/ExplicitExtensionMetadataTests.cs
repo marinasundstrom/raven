@@ -43,6 +43,25 @@ public sealed class ExplicitExtensionMetadataTests : CompilationTestBase
         Assert.Equal(NullabilityState.Nullable, context.Create(method.ReturnParameter).ReadState);
     }
 
+    [Fact]
+    public void DotNet_GenericMarkerOwnsReceiverParameters()
+    {
+        using var loaded = EmitExtensions();
+        var container = loaded.Assembly.GetType("ListHelpers", throwOnError: true)!;
+        var group = Assert.Single(container.GetNestedTypes());
+        var marker = Assert.Single(group.GetNestedTypes());
+        var parameter = Assert.Single(marker.GetGenericArguments());
+        Assert.Equal(marker, parameter.DeclaringType);
+        Assert.Equal("T", parameter.Name);
+        var signature = marker.GetMethod("<Extension>$")!;
+        var receiver = Assert.Single(signature.GetParameters());
+        Assert.Equal(typeof(List<>), receiver.ParameterType.GetGenericTypeDefinition());
+        Assert.Equal(parameter, Assert.Single(receiver.ParameterType.GetGenericArguments()));
+
+        var closed = marker.MakeGenericType(typeof(int));
+        Assert.Equal(typeof(List<int>), Assert.Single(closed.GetMethod("<Extension>$")!.GetParameters()).ParameterType);
+    }
+
     private TestAssemblyLoader.LoadedAssembly EmitExtensions()
     {
         var (compilation, _) = CreateCompilation("""

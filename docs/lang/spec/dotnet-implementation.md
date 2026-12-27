@@ -70,7 +70,10 @@ The grouping type describes instance members without the leading receiver
 parameter. Its discovery methods retain the explicit parameters, optional
 defaults and nullability of parameters and returns. Receiver type parameters
 belong to the group and method type parameters belong to the discovery method.
-Calls use the implementations on the container.
+The nested marker redeclares the group’s type parameters for its receiver
+signature. For example, closing the marker for a `List<T>` receiver over
+`int` gives `<Extension>$` a `List<int>` parameter. Calls use the
+implementations on the container.
 
 When importing metadata, Raven distinguishes classic extension methods from
 static extension members per member. Method-level `ExtensionAttribute`

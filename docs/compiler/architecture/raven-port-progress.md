@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET extension containers, groups and markers (2026-12-27)
+
+`ExtensionGroupEmission` creates the container and nested discovery types,
+retains the builders together for member definition, and completes the marker
+before the group. Ordinary types no longer check for a group after definition.
+
+A C# extension over `List<T>` has a generic marker. Raven's marker had no
+generic parameters even though the receiver used the group's `T`. The new
+reflection test failed on the original seed. Both emitters now declare the
+parameters on both types and resolve the receiver in the marker's scope.
+The test checks ownership and closes the marker over `int` to read `List<int>`.
+
+The .NET 11 seed and both hybrid runs (initial and re-emitted Raven components)
+passed the same 209 focused and 244 adjacent cases (450 distinct) and 7,648
+parity cases each. Both Raven assemblies passed IL verification and the
+forwarding checks for container and group creation, members and completion.
+Native neoCLR does not use this nested CLI marker representation.
+
 ## Port .NET extension discovery and simplify accessor registration (2026-12-27)
 
 `ExtensionReceiverName` builds the receiver suffix once for both nested types.

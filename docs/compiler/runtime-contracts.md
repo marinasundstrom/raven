@@ -215,7 +215,11 @@ including accessors. Accessor registration only registers the method and
 connects it to the containing member. The grouping type uses the same parameter
 and return metadata emitters as the implementation, omitting the instance
 receiver and numbering the remaining parameters from one. The receiver is
-described by the nested marker. These discovery methods are metadata stubs.
+described by the nested marker. The marker declares its own copies of
+the group's generic parameters because a nested CLI type has its own generic
+scope. Resolve the receiver against the marker's parameters, then restore
+the enclosing scope before defining discovery methods. These methods are
+metadata stubs.
 See [extension members](../lang/spec/dotnet-implementation.md#extension-members).
 
 ## Extension conversion discovery (2026-12-15)
