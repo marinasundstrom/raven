@@ -8676,7 +8676,14 @@ uses the original value after all element tests succeed.
 On .NET, matching and assignment share the field path through nested
 `ValueTuple.Rest` storage. Matching a statically known value tuple avoids
 boxing it or its elements through `ITuple`. Dynamic inputs retain the
-runtime interface and length checks.
+runtime interface and length checks. The `ITuple` path reads the length
+once, skips bare discards, and stops at the first mismatch. Each nested
+test receives its own element as an object. A whole-pattern capture still
+refers to the original input.
+
+When an object carries a statically narrowed sequence, the sequence
+emitter resolves the collection contract once and prepares the receiver
+with the same type and null checks as other member patterns.
 
 On neoCLR, portable lowering requires structural tuple storage and the
 target's `LoadTupleElement` capability. It uses the tuple's logical indices

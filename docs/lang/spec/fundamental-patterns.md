@@ -229,6 +229,11 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   Positional patterns destructure by position. Each element is itself a pattern and
   may introduce bindings. For example:
 
+  * **.NET only** — When matching an object through `ITuple`, check its
+    length before reading elements. Read required elements in order and
+    stop at the first mismatch. A bare `_` skips the indexer. A typed
+    discard still needs the element for its type test.
+
   * For a statically typed tuple, each element pattern uses the corresponding
     element's declared type. For example, `(42, 42)` matches `(42L, 42.0)`
     because each integer constant is compatible with its element type.

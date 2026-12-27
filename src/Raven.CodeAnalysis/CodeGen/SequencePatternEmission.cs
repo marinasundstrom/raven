@@ -21,9 +21,12 @@ internal readonly struct SequencePatternEmission(ExpressionGenerator host, IILoc
     internal static bool TryAssign(ExpressionGenerator host, BoundPositionalPattern pattern, TypeSymbol input, IILocal source)
         => TryEmit(host, pattern, input.UnwrapLiteralType() ?? input, host, source);
 
-    private static bool TryEmit(ExpressionGenerator host, BoundPositionalPattern pattern, TypeSymbol input,
+    private static bool TryEmit(ExpressionGenerator host, BoundPositionalPattern pattern, TypeSymbol subject,
         Generator scope, IILocal? source)
     {
+        var recover = source is null && subject.SpecialType == SpecialType.System_Object &&
+            pattern.Type.TypeKind != TypeKind.Error && pattern.Type.SpecialType != SpecialType.System_Object;
+        var input = recover ? pattern.Type : subject;
         var text = input.SpecialType == SpecialType.System_String;
         TypeSymbol element;
         TypeSymbol receiverType = input;
@@ -48,9 +51,17 @@ internal readonly struct SequencePatternEmission(ExpressionGenerator host, IILoc
             return false;
 
         var il = host.ILGenerator;
-        var original = source ?? il.DeclareLocal(host.ResolveClrType(input));
-        if (source is null)
+        var failed = source is null ? il.DefineLabel() : null;
+        IILocal original;
+        if (recover)
+            original = PatternReceiverEmission.Prepare(host, subject, input, failed!, false, out _);
+        else if (source is null)
+        {
+            original = il.DeclareLocal(host.ResolveClrType(input));
             il.Emit(OpCodes.Stloc, original);
+        }
+        else
+            original = source;
 
         var receiver = original;
         var byAddress = receiverType.IsValueType;
@@ -63,8 +74,7 @@ internal readonly struct SequencePatternEmission(ExpressionGenerator host, IILoc
             il.Emit(OpCodes.Stloc, receiver);
         }
 
-        var failed = source is null ? il.DefineLabel() : null;
-        if (failed is not null && !byAddress)
+        if (!recover && failed is not null && !byAddress)
         {
             il.Emit(OpCodes.Ldloc, receiver);
             il.Emit(OpCodes.Brfalse, failed);

@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port runtime tuple matching and sequence recovery (2026-12-27)
+
+TuplePatternEmission now owns the .NET `ITuple` fallback in both sources.
+A custom indexer exposed a redundant read for `(1, _, result: int)`.
+The regression records reads of positions 0 and 2, validates arity before
+indexing and checks that a mismatch stops later reads. Each nested test
+uses the current element. Tuple branches can jump directly to failure
+after union providers have exposed their payload.
+
+SequencePatternEmission now recovers narrowed sequences from object
+inputs using PatternReceiverEmission. This resolves the collection
+contract once and avoids recursively emitting the same pattern. Removed
+the unused input classification from ExpressionGenerator.
+
+On .NET 11 the C# host and both Raven hybrids matched 143 focused,
+142 adjacent, 40 union and interop, and 7,664 parity tests by name.
+Both Raven assemblies passed IL verification. These changes concern the
+.NET runtime interface and sequence emitter. Native neoCLR already skips
+tuple discards and was unchanged and untested in this slice.
+
 ## Port typed tuple pattern emission (2026-12-27)
 
 The .NET emitter previously passed typed tuples through `ITuple`. Boxing

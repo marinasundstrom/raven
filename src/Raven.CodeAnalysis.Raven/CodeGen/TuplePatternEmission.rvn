@@ -6,41 +6,100 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class TuplePatternEmission {
-    internal static func TryMatch(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol, scope: Generator) -> bool {
-        let tuple: NamedTypeSymbol = input else {
-            return false
-        }
-        if pattern.RestIndex >= 0 || !tuple.IsValueType {
-            return false
-        }
-
-        let fields = tuple.TupleElements
-        if fields.IsDefaultOrEmpty || fields.Length != pattern.Elements.Length {
-            return false
-        }
-
+    internal static func Match(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol,
+        scope: Generator, failure: ILLabel?) {
         let il = host.ILGenerator
-        let source = il.DeclareLocal(host.ResolveClrType(input))
-        il.Emit(OpCodes.Stloc, source)
-        let failed = il.DefineLabel()
-        let done = il.DefineLabel()
-        for i in 0..fields.Length {
-            let element = pattern.Elements[i]
-            if element is BoundDiscardPattern {
-                continue
+        if pattern.RestIndex >= 0 {
+            il.Emit(OpCodes.Pop)
+            if let target: ILLabel = failure {
+                il.Emit(OpCodes.Br, target)
+            } else {
+                il.Emit(OpCodes.Ldc_I4_0)
+            }
+            return
+        }
+
+        let failed = failure ?? il.DefineLabel()
+        if !pattern.IsSequence && input is NamedTypeSymbol tuple && tuple.IsValueType &&
+            tuple.TupleElements is { IsDefaultOrEmpty: false } fields && fields.Length == pattern.Elements.Length {
+            let source = il.DeclareLocal(host.ResolveClrType(input))
+            il.Emit(OpCodes.Stloc, source)
+            for i in 0..fields.Length {
+                let element = pattern.Elements[i]
+                if element is BoundDiscardPattern {
+                    continue
+                }
+
+                let member = fields[i]
+                Load(host, source, member)
+                host.EmitPatternTestBranchFalse(element, member.Type.UnwrapLiteralType() ?? member.Type, scope, failed)
             }
 
-            Load(host, source, fields[i])
-            host.EmitPatternTestBranchFalse(element, fields[i].Type.UnwrapLiteralType() ?? fields[i].Type, scope, failed)
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, source, scope)
+        } else {
+            MatchRuntime(host, pattern, input, scope, failed)
         }
 
-        PatternCaptureEmission.FromLocal(host, pattern.Designator, source, scope)
+        if failure is not null {
+            return
+        }
+
+        let done = il.DefineLabel()
         il.Emit(OpCodes.Ldc_I4_1)
         il.Emit(OpCodes.Br, done)
         il.MarkLabel(failed)
         il.Emit(OpCodes.Ldc_I4_0)
         il.MarkLabel(done)
-        return true
+    }
+
+    private static func MatchRuntime(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol,
+        scope: Generator, failed: ILLabel) {
+        let contract = host.Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ITuple")
+            ?? throw InvalidOperationException("Unable to resolve runtime type for System.Runtime.CompilerServices.ITuple.")
+        let length = contract.GetProperty("Length")?.GetMethod
+            ?? throw NotSupportedException("Missing ITuple.Length.")
+        let item = contract.GetProperty("Item")?.GetMethod
+            ?? throw NotSupportedException("Missing ITuple indexer.")
+
+        let il = host.ILGenerator
+        let original: IILocal? = if pattern.Designator is not null and not BoundDiscardDesignator && input.TypeKind != TypeKind.Error {
+            let local = il.DeclareLocal(host.ResolveClrType(input))
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Stloc, local)
+            local
+        } else {
+            null
+        }
+
+        if ExpressionGenerator.RequiresValueTypeHandling(input) && input.TypeKind != TypeKind.Error {
+            il.Emit(OpCodes.Box, host.ResolveClrType(input))
+        }
+        let receiver = il.DeclareLocal(contract)
+        il.Emit(OpCodes.Isinst, contract)
+        il.Emit(OpCodes.Stloc, receiver)
+        il.Emit(OpCodes.Ldloc, receiver)
+        il.Emit(OpCodes.Brfalse, failed)
+        il.Emit(OpCodes.Ldloc, receiver)
+        il.Emit(OpCodes.Callvirt, length)
+        il.Emit(OpCodes.Ldc_I4, pattern.Elements.Length)
+        il.Emit(OpCodes.Bne_Un, failed)
+
+        let objectType = host.Compilation.GetSpecialType(SpecialType.System_Object)
+        for i in 0..pattern.Elements.Length {
+            let element = pattern.Elements[i]
+            if element is BoundDiscardPattern {
+                continue
+            }
+
+            il.Emit(OpCodes.Ldloc, receiver)
+            il.Emit(OpCodes.Ldc_I4, i)
+            il.Emit(OpCodes.Callvirt, item)
+            host.EmitPatternTestBranchFalse(element, objectType, scope, failed)
+        }
+
+        if let capture: IILocal = original {
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, capture, scope)
+        }
     }
 
     internal static func Assign(host: ExpressionGenerator, pattern: BoundPositionalPattern, source: IILocal, input: TypeSymbol) {

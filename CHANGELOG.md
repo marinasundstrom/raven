@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- On .NET, matching a boxed tuple through `ITuple` now skips indexer
+  calls for bare discards, just as sequence patterns do.
+
 - Tuple patterns preserve declared element types when comparing numeric
   constants. For example, `(42, 42)` matches `(42L, 42.0)`. Native neoCLR
   emission now supports fixed-arity structural tuple patterns.

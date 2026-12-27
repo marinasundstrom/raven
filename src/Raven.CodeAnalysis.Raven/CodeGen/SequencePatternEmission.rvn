@@ -28,8 +28,11 @@ internal readonly struct SequencePatternEmission(private val host: ExpressionGen
     internal static func TryAssign(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol, source: IILocal) -> bool =>
         TryEmit(host, pattern, input.UnwrapLiteralType() ?? input, host, source)
 
-    private static func TryEmit(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol,
+    private static func TryEmit(host: ExpressionGenerator, pattern: BoundPositionalPattern, subject: TypeSymbol,
         scope: Generator, source: IILocal?) -> bool {
+        let recover = source is null && subject.SpecialType == SpecialType.System_Object &&
+            pattern.Type.TypeKind != TypeKind.Error && pattern.Type.SpecialType != SpecialType.System_Object
+        let input = if recover then pattern.Type else subject
         let isString = input.SpecialType == SpecialType.System_String
         var receiverType = input
         var count: MethodInfo? = null
@@ -50,9 +53,15 @@ internal readonly struct SequencePatternEmission(private val host: ExpressionGen
         }
 
         let il = host.ILGenerator
-        let original = source ?? il.DeclareLocal(host.ResolveClrType(input))
-        if source is null {
-            il.Emit(OpCodes.Stloc, original)
+        let failed: ILLabel? = if source is null then il.DefineLabel() else null
+        let original: IILocal = if recover && failed is ILLabel target {
+            PatternReceiverEmission.Prepare(host, subject, input, target, false, out _)
+        } else if let existing: IILocal = source {
+            existing
+        } else {
+            let local = il.DeclareLocal(host.ResolveClrType(input))
+            il.Emit(OpCodes.Stloc, local)
+            local
         }
 
         var collection = original
@@ -65,8 +74,7 @@ internal readonly struct SequencePatternEmission(private val host: ExpressionGen
             il.Emit(OpCodes.Stloc, collection)
         }
 
-        let failed: ILLabel? = if source is null then il.DefineLabel() else null
-        if failed is ILLabel missing && !address {
+        if !recover && failed is ILLabel missing && !address {
             il.Emit(OpCodes.Ldloc, collection)
             il.Emit(OpCodes.Brfalse, missing)
         }

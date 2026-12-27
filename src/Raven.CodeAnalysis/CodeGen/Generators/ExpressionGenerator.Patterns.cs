@@ -40,63 +40,6 @@ internal partial class ExpressionGenerator
         EmitExpression(lowered, context);
     }
 
-    // ============================================
-    // Pattern emission (typed input)
-    // ============================================
-
-    private enum PatternInput
-    {
-        Typed = 0,
-        Object = 1,
-    }
-
-    private PatternInput GetPatternInputRequirement(BoundPattern pattern)
-    {
-        switch (pattern)
-        {
-            case BoundGuardedPattern guardedPattern:
-                {
-                    var patternRequirement = GetPatternInputRequirement(guardedPattern.Pattern);
-                    var guardRequirement = guardedPattern.GuardPattern is null
-                        ? PatternInput.Typed
-                        : GetPatternInputRequirement(guardedPattern.GuardPattern);
-                    return (PatternInput)Math.Max((int)patternRequirement, (int)guardRequirement);
-                }
-
-            // constant patterns can be evaluated in typed form (for value-type scrutinees)
-            case BoundConstantPattern:
-                return PatternInput.Typed;
-
-            case BoundComparisonPattern:
-            case BoundRangePattern:
-                return PatternInput.Typed;
-
-            // combinations inherit the "worst" requirement
-            case BoundUnaryPattern up:
-                return GetPatternInputRequirement(up.Pattern);
-
-            case BoundBinaryPattern bp:
-                {
-                    var l = GetPatternInputRequirement(bp.Left);
-                    var r = GetPatternInputRequirement(bp.Right);
-                    return (PatternInput)Math.Max((int)l, (int)r);
-                }
-
-            // These need object semantics in your implementation (isinst, ITuple, member lookup pipeline, etc.)
-            case BoundDeclarationPattern:
-            case BoundPositionalPattern:
-            case BoundDictionaryPattern:
-            case BoundDeconstructPattern:
-            case BoundPropertyPattern:
-            case BoundCasePattern:
-            case BoundUnionMemberPattern:
-                return PatternInput.Object;
-
-            default:
-                return PatternInput.Object;
-        }
-    }
-
     internal void EmitPattern(BoundPattern pattern, TypeSymbol inputType, Generator? scope = null, IILocal? scrutineeLocal2 = null)
     {
         scope ??= this;
@@ -105,24 +48,6 @@ internal partial class ExpressionGenerator
             UnionFacts.GetMemberProvider(providerUnion) is { } provider &&
             UnionProviderPatternEmission.TryEmit(this, pattern, providerUnion, provider, scope, scrutineeLocal2))
             return;
-
-        static bool TypesMatch(TypeSymbol? left, TypeSymbol? right)
-        {
-            if (left is null || right is null)
-                return false;
-
-            if (SymbolEqualityComparer.Default.Equals(left, right))
-                return true;
-
-            var leftPlain = left.GetNonNullableType();
-            var rightPlain = right.GetNonNullableType();
-            if (SymbolEqualityComparer.Default.Equals(leftPlain, rightPlain))
-                return true;
-
-            var leftDefinition = left.OriginalDefinition ?? left;
-            var rightDefinition = right.OriginalDefinition ?? right;
-            return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition);
-        }
 
         // Spill the scrutinee into a local of its current IL stack type (avoids forcing object boxing)
         IILocal SpillScrutineeToLocal(TypeSymbol curType)
@@ -433,111 +358,16 @@ internal partial class ExpressionGenerator
             throw new InvalidOperationException($"Unexpected bound binary pattern kind '{binaryPattern.Kind}'.");
         }
 
-        if (pattern is BoundPositionalPattern tuplePattern)
+        if (pattern is BoundPositionalPattern positional)
         {
-            var isSequencePattern = tuplePattern.IsSequence;
-            if (isSequencePattern)
+            if (positional.IsSequence)
+            {
                 inputType = inputType.GetNonNullableType();
-
-            var positionalInputType = tuplePattern.Type;
-            var recoversSequenceTypeFromObject =
-                isSequencePattern &&
-                inputType.SpecialType == SpecialType.System_Object &&
-                positionalInputType.TypeKind != TypeKind.Error &&
-                !TypesMatch(inputType, positionalInputType) &&
-                (positionalInputType.SpecialType == SpecialType.System_String ||
-                    positionalInputType is ArrayTypeSymbol ||
-                    SequenceCollectionMembers.Resolve(positionalInputType) is not null);
-
-            if (recoversSequenceTypeFromObject)
-            {
-                var positionalClrType = ResolveClrType(positionalInputType);
-                var labelHasInput = ILGenerator.DefineLabel();
-                var labelRecovered = ILGenerator.DefineLabel();
-
-                ILGenerator.Emit(OpCodes.Isinst, positionalClrType);
-                ILGenerator.Emit(OpCodes.Dup);
-                ILGenerator.Emit(OpCodes.Brtrue, labelHasInput);
-                ILGenerator.Emit(OpCodes.Pop);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Br, labelRecovered);
-
-                ILGenerator.MarkLabel(labelHasInput);
-                ILGenerator.Emit(
-                    positionalClrType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass,
-                    positionalClrType);
-                EmitPattern(tuplePattern, positionalInputType, scope, scrutineeLocal2);
-
-                ILGenerator.MarkLabel(labelRecovered);
-                return;
+                if (SequencePatternEmission.TryMatch(this, positional, inputType, scope))
+                    return;
             }
 
-            if (isSequencePattern && SequencePatternEmission.TryMatch(this, tuplePattern, inputType, scope))
-                return;
-
-            if (!isSequencePattern && TuplePatternEmission.TryMatch(this, tuplePattern, inputType, scope))
-                return;
-
-            IILocal? matchedInputLocal = null;
-            if (tuplePattern.Designator is not null && inputType.TypeKind != TypeKind.Error)
-            {
-                matchedInputLocal = ILGenerator.DeclareLocal(ResolveClrType(inputType));
-                ILGenerator.Emit(OpCodes.Stloc, matchedInputLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, matchedInputLocal);
-            }
-
-            if (tuplePattern.RestIndex >= 0)
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                return;
-            }
-
-            EnsureObjectOnStack(ref inputType);
-
-            var tupleInterfaceType = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ITuple")
-                ?? throw new InvalidOperationException("Unable to resolve runtime type for System.Runtime.CompilerServices.ITuple.");
-
-            var lengthGetter = tupleInterfaceType.GetProperty("Length")?.GetMethod;
-            var itemGetter = tupleInterfaceType.GetProperty("Item")?.GetMethod;
-
-            if (lengthGetter is null || itemGetter is null)
-                throw new NotSupportedException("System.Runtime.CompilerServices.ITuple is required to match tuple patterns.");
-
-            var tupleLocal = ILGenerator.DeclareLocal(tupleInterfaceType);
-            var labelFail = ILGenerator.DefineLabel();
-            var labelDone = ILGenerator.DefineLabel();
-
-            ILGenerator.Emit(OpCodes.Isinst, tupleInterfaceType);
-            ILGenerator.Emit(OpCodes.Stloc, tupleLocal);
-            ILGenerator.Emit(OpCodes.Ldloc, tupleLocal);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-            ILGenerator.Emit(OpCodes.Ldloc, tupleLocal);
-            ILGenerator.Emit(OpCodes.Callvirt, lengthGetter);
-            ILGenerator.Emit(OpCodes.Ldc_I4, tuplePattern.Elements.Length);
-            ILGenerator.Emit(OpCodes.Bne_Un, labelFail);
-
-            for (var i = 0; i < tuplePattern.Elements.Length; i++)
-            {
-                ILGenerator.Emit(OpCodes.Ldloc, tupleLocal);
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-                ILGenerator.Emit(OpCodes.Callvirt, itemGetter); // object
-
-                EmitPattern(tuplePattern.Elements[i], Compilation.GetSpecialType(SpecialType.System_Object), scope, scrutineeLocal2);
-                ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-            }
-
-            if (matchedInputLocal is not null)
-                PatternCaptureEmission.FromLocal(this, tuplePattern.Designator, matchedInputLocal, scope);
-
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            ILGenerator.Emit(OpCodes.Br, labelDone);
-
-            ILGenerator.MarkLabel(labelFail);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-            ILGenerator.MarkLabel(labelDone);
+            TuplePatternEmission.Match(this, positional, inputType, scope, null);
             return;
         }
 
@@ -560,6 +390,16 @@ internal partial class ExpressionGenerator
         }
 
         throw new InvalidOperationException($"Unexpected bound pattern type '{pattern.GetType().Name}'.");
+    }
+
+    private bool TryEmitTupleBranch(BoundPattern pattern, TypeSymbol input, Generator scope, ILLabel failed)
+    {
+        // Union providers must expose their payload before we can test its tuple shape.
+        if (pattern is not BoundPositionalPattern { IsSequence: false } tuple || input.TryGetUnion() is not null)
+            return false;
+
+        TuplePatternEmission.Match(this, tuple, input, scope, failed);
+        return true;
     }
 
     internal void EmitPatternTestBranchFalse(
@@ -601,6 +441,9 @@ internal partial class ExpressionGenerator
                 }
             }
         }
+
+        if (TryEmitTupleBranch(pattern, inputType, scope, labelFail))
+            return;
 
         // Otherwise, do the normal bool test + fail branch
         EmitPattern(pattern, inputType, scope, scrutineeLocal2);
@@ -1326,6 +1169,9 @@ internal partial class ExpressionGenerator
             return;
         }
 
+        if (TryEmitTupleBranch(pattern, inputType, scope, labelFail))
+            return;
+
         if (pattern is BoundDeconstructPattern deconstructPattern)
         {
             DeconstructPatternEmission.Match(this, deconstructPattern, inputType, scope, labelFail);
@@ -1545,8 +1391,7 @@ internal partial class ExpressionGenerator
             throw new InvalidOperationException($"Unexpected bound binary pattern kind '{binaryPattern.Kind}'.");
         }
 
-        // Unary/binary/tuple/property/deconstruct: fall back to bool form for now.
-        // (You can migrate these later for fully structured decompile.)
+        // Remaining patterns produce a boolean, including provider-backed tuples.
         EmitPattern(pattern, inputType, scope, scrutineeLocal2);
         ILGenerator.Emit(OpCodes.Brfalse, labelFail);
     }
