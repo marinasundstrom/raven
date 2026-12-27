@@ -4090,6 +4090,11 @@ reloads any saved return value. The block and conditional statement emitters
 use the same check for terminating branches, including terminal runtime
 faults. Nested initializer blocks leave the final return to their caller.
 
+On .NET, `EventMetadataEmission` registers each declared accessor with
+its containing type and the member builder cache. It links the add and
+remove methods to the event and writes nullability, tuple element names
+and custom attributes. Both field-like and custom events use this path.
+
 On .NET, `EventAccessorEmission` emits field-like event subscriptions and
 removals using the two-delegate overloads of `Delegate.Combine` and
 `Delegate.Remove`. The emitter caches those methods across compilations.

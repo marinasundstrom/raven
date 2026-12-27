@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET event metadata emission (2026-12-27)
+
+`EventMetadataEmission` now defines the event and associates its methods
+in both implementations. One helper registers add and remove accessors
+in the same order as the original type generator. `EventAccessorEmission`
+still handles synthesized bodies. The shared static event test now checks
+the reflected delegate type, nullability and both static methods before
+exercising subscription order and removal.
+
+The .NET 11 C# host, hybrid host and hybrid with the re-emitted Raven
+slice passed the same 38 event tests and 7,648 parity cases. Both Raven
+builds passed IL verification. Metadata checks confirmed that the type
+generator calls the Raven registration helper and that the hybrid uses
+both Raven event emitters. Native neoCLR execution remains untested.
+
 ## Port .NET array literal and spread emission (2026-12-27)
 
 `ArrayLiteralEmission` shares array construction across vector, span,

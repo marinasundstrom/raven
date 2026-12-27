@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -32,6 +33,10 @@ public class EventTests
         using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
         var publisher = loaded.Assembly.GetType("Publisher", throwOnError: true)!;
         var changed = publisher.GetEvent("Changed")!;
+        Assert.Equal(typeof(Action<int>), changed.EventHandlerType);
+        Assert.Equal(NullabilityState.Nullable, new NullabilityInfoContext().Create(changed).ReadState);
+        Assert.True(changed.AddMethod!.IsStatic);
+        Assert.True(changed.RemoveMethod!.IsStatic);
         var raise = publisher.GetMethod("Raise")!.CreateDelegate<Action<int>>();
         var calls = new System.Collections.Generic.List<int>();
         Action<int> first = calls.Add;

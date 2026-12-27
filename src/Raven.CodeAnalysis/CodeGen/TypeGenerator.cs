@@ -1126,44 +1126,8 @@ internal class TypeGenerator
                         break;
                     }
                 case EventSymbol eventSymbol:
-                    {
-                        var addSymbol = eventSymbol.AddMethod as MethodSymbol;
-                        var removeSymbol = eventSymbol.RemoveMethod as MethodSymbol;
-
-                        MethodGenerator? addGen = null;
-                        MethodGenerator? removeGen = null;
-
-                        if (addSymbol is not null)
-                        {
-                            addGen = new MethodGenerator(this, addSymbol, CodeGen.ILBuilderFactory);
-                            _methodGenerators[addSymbol] = addGen;
-                            addGen.DefineMethodBuilder();
-                            CodeGen.AddMemberBuilder((SourceSymbol)addSymbol, addGen.MethodBase);
-                        }
-
-                        if (removeSymbol is not null)
-                        {
-                            removeGen = new MethodGenerator(this, removeSymbol, CodeGen.ILBuilderFactory);
-                            _methodGenerators[removeSymbol] = removeGen;
-                            removeGen.DefineMethodBuilder();
-                            CodeGen.AddMemberBuilder((SourceSymbol)removeSymbol, removeGen.MethodBase);
-                        }
-
-                        var eventType = ResolveClrType(eventSymbol.Type);
-                        var eventBuilder = TypeBuilder.DefineEvent(eventSymbol.MetadataName, EventAttributes.None, eventType);
-
-                        if (addGen != null)
-                            eventBuilder.SetAddOnMethod((MethodBuilder)addGen.MethodBase);
-                        if (removeGen != null)
-                            eventBuilder.SetRemoveOnMethod((MethodBuilder)removeGen.MethodBase);
-
-                        CodeGen.ApplyNullableAttribute(eventSymbol.Type, eventBuilder.SetCustomAttribute);
-                        if (CodeGen.CreateTupleElementNamesAttribute(eventSymbol.Type) is { } tupleNames)
-                            eventBuilder.SetCustomAttribute(tupleNames);
-
-                        CodeGen.ApplyCustomAttributes(eventSymbol.GetAttributes(), attribute => eventBuilder.SetCustomAttribute(attribute));
-                        break;
-                    }
+                    EventMetadataEmission.Define(this, eventSymbol);
+                    break;
             }
         }
 

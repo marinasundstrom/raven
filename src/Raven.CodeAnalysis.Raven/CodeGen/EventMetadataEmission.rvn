@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class EventMetadataEmission {
+    internal static func Define(host: TypeGenerator, symbol: EventSymbol) {
+        let addAccessor = DefineAccessor(host, symbol.AddMethod)
+        let removeAccessor = DefineAccessor(host, symbol.RemoveMethod)
+        let builder = host.TypeBuilder!.DefineEvent(symbol.MetadataName, EventAttributes.None, host.ResolveClrType(symbol.Type))
+        if let addMethod: MethodBuilder = addAccessor {
+            builder.SetAddOnMethod(addMethod)
+        }
+        if let removeMethod: MethodBuilder = removeAccessor {
+            builder.SetRemoveOnMethod(removeMethod)
+        }
+
+        let codeGen = host.CodeGen
+        codeGen.ApplyNullableAttribute(symbol.Type, builder.SetCustomAttribute)
+        if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(symbol.Type) {
+            builder.SetCustomAttribute(tupleNames)
+        }
+
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
+    }
+
+    private static func DefineAccessor(host: TypeGenerator, candidate: MethodSymbol?) -> MethodBuilder? {
+        let accessor: MethodSymbol = candidate else {
+            return null
+        }
+
+        let generator = MethodGenerator(host, accessor, host.CodeGen.ILBuilderFactory)
+        host.Add(accessor, generator)
+        generator.DefineMethodBuilder()
+        let method = (MethodBuilder)generator.MethodBase
+        host.CodeGen.AddMemberBuilder((SourceSymbol)accessor, method)
+        return method
+    }
+}
