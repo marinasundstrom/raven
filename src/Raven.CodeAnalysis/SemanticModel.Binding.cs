@@ -3880,6 +3880,8 @@ public partial class SemanticModel
             builder.Add(resolved);
         }
 
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
+            AssociatedTypeBinding.ValidateConformances(builder.SelectMany(view => view.AllInterfaces.Prepend(view)), declaration, binder.Diagnostics);
         return builder.DrainToImmutable();
     }
 
@@ -4946,6 +4948,9 @@ public partial class SemanticModel
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
+            AssociatedTypeBinding.ValidateConformances(typeSymbol.AllInterfaces, declaration, diagnostics);
+
         if (Compilation.HasNativeSelfContract && typeSymbol.TypeKind == TypeKind.Class)
         {
             foreach (var contract in typeSymbol.Interfaces.Where(RuntimeSelfTypes.RequiresStructReceiver))
@@ -5453,7 +5458,10 @@ public partial class SemanticModel
         Compilation.RegisterDeclaredTypeSymbol(node, symbol);
 
         if (node is TypeDeclarationSyntax typeDecl)
+        {
+            AssociatedTypeBinding.ValidateMembers(typeDecl, Compilation.Options.TargetPlatform, _declarationDiagnostics);
             RegisterClassSymbol(typeDecl, symbol);
+        }
         else if (node is UnionDeclarationSyntax unionDecl && symbol is SourceUnionSymbol unionSymbol)
             RegisterUnionSymbol(unionDecl, unionSymbol);
     }

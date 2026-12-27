@@ -13,6 +13,16 @@ internal static class TypeParameterInitializer
     internal static void InitializeTypeParameters(SourceNamedTypeSymbol typeSymbol, TypeParameterListSyntax? typeParameterList,
         SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses)
     {
+        if (typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
+            AssociatedTypeBinding.DirectRequirements(typeSymbol) is { IsEmpty: false } requirements &&
+            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR })
+        {
+            typeSymbol.SetTypeParameters([.. requirements.Select((requirement, index) => new SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
+                typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
+                index, TypeParameterConstraintKind.None, [], VarianceKind.None))]);
+            return;
+        }
+
         if (typeParameterList is { Parameters.Count: > 0 })
             typeSymbol.SetTypeParameters(Create(typeSymbol, typeSymbol, typeParameterList, constraintClauses, null));
     }
@@ -101,7 +111,41 @@ internal static class TypeParameterInitializer
                 [location], [parameter.GetReference()], builder.Count, kind, references, variance));
         }
 
+        if (owner is SourceMethodSymbol && list?.Parent is FunctionStatementSyntax &&
+            owner.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract)
+            foreach (var receiver in builder.OfType<SourceTypeParameterSymbol>().ToArray())
+                AddAssociatedBounds(receiver, builder, assembly.Compilation);
         return builder.DrainToImmutable();
+    }
+
+    private static void AddAssociatedBounds(SourceTypeParameterSymbol receiver,
+        ImmutableArray<TypeParameterSymbol>.Builder parameters, Compilation compilation)
+    {
+        foreach (var reference in receiver.ConstraintTypeReferences)
+        {
+            if (reference.GetSyntax() is not NameSyntax name ||
+                name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }))
+                continue;
+            var metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText));
+            var owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly).SelectMany(a => new[] { a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2") })
+                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray();
+            if (owners is not [var owner])
+                continue;
+            var witnesses = new List<TypeSymbol>();
+            foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
+            {
+                var witnessName = $"__{receiver.Name}_{parameters.Count}_{member}";
+                while (parameters.Any(p => p.Name == witnessName))
+                    witnessName += "_";
+                var witness = new SourceTypeParameterSymbol(witnessName,
+                    receiver.ContainingSymbol!, receiver.ContainingType, receiver.ContainingNamespace,
+                    [name.GetLocation()], [], parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None);
+                parameters.Add(witness);
+                witnesses.Add(witness);
+            }
+            var view = owner.Construct(witnesses.ToArray());
+            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (NamedTypeSymbol)view);
+        }
     }
 
     internal static void ReportUnknownConstraintClauseTypeParameters(TypeParameterListSyntax? typeParameterList,

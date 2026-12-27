@@ -462,6 +462,17 @@ internal class TypeDeclarationParser : SyntaxParser
 
         var keywordOrIdentifier = PeekToken();
 
+        if (keywordOrIdentifier.Kind == SyntaxKind.IdentifierToken && keywordOrIdentifier.GetValueText() == "type" &&
+            CanTokenBeIdentifier(PeekToken(1)))
+        {
+            var keyword = ReadToken();
+            var name = new NameSyntaxParser(this).ParseTypeName();
+            var hasBinding = ConsumeTokenOrNone(SyntaxKind.EqualsToken, out var equals);
+            var target = hasBinding ? new NameSyntaxParser(this).ParseTypeName() : null;
+            TryConsumeTerminator(out var terminator);
+            return AssociatedTypeMember(attributeLists, modifiers, keyword, name, equals, target, terminator);
+        }
+
         var memberMacroParser = new MacroInvocationSyntaxParser(this);
         if (memberMacroParser.IsDeclarationInvocationStart())
             return memberMacroParser.ParseDeclaration(attributeLists, modifiers);

@@ -112,9 +112,26 @@ internal class NameSyntaxParser : SyntaxParser
                 name = ParseTupleType();
             }
         }
+        else if (PeekToken().Kind == SyntaxKind.LessThanToken && PeekToken(2).Kind == SyntaxKind.AsKeyword)
+        {
+            var open = ReadToken();
+            ConsumeTokenOrMissing(SyntaxKind.IdentifierToken, out var receiver);
+            var asKeyword = ReadToken();
+            var owner = ParseName();
+            ConsumeTokenOrMissing(SyntaxKind.GreaterThanToken, out var close);
+            name = QualifiedProjectionReceiver(open, IdentifierName(receiver), asKeyword, owner, close);
+        }
         else
         {
             name = ParseNameCore();
+        }
+
+        if (PeekToken().Kind == SyntaxKind.ColonToken && PeekToken(1).Kind == SyntaxKind.ColonToken)
+        {
+            var first = ReadToken();
+            var second = ReadToken();
+            ConsumeTokenOrMissing(SyntaxKind.IdentifierToken, out var member);
+            name = AssociatedType(name, first, second, member);
         }
 
         while (true)
@@ -299,6 +316,12 @@ internal class NameSyntaxParser : SyntaxParser
                 name = ToIdentifierToken(name);
                 UpdateLastToken(name);
             }
+
+            // In Box<<T as Contract>::Item> the two opening brackets
+            // belong to different type constructs.
+            if (PeekToken().Kind == SyntaxKind.LessThanLessThanToken && PeekToken(2).Kind == SyntaxKind.AsKeyword)
+                TrySplitLeadingLookaheadToken(SyntaxKind.LessThanLessThanToken, SyntaxKind.LessThanToken, "<",
+                    SyntaxKind.LessThanToken, "<");
 
             if (
                 PeekToken().IsKind(SyntaxKind.LessThanToken) &&
@@ -534,7 +557,7 @@ internal class NameSyntaxParser : SyntaxParser
 
             NameColonSyntax? nameColon = null;
 
-            if (PeekToken(1).IsKind(SyntaxKind.ColonToken) && CanTokenBeIdentifier(PeekToken()))
+            if (PeekToken(1).IsKind(SyntaxKind.ColonToken) && !PeekToken(2).IsKind(SyntaxKind.ColonToken) && CanTokenBeIdentifier(PeekToken()))
             {
                 hasNamedElement = true;
                 var name = ReadToken();

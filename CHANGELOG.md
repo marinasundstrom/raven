@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-27: Raven’s neoCLR target supports interface associated types, conformance bindings and projections such as `T::Error` in generic readers of compiled libraries. The .NET target diagnoses use of this feature.
+
 - 2026-12-27: the neoCLR target carries an interface’s `where Self: struct` requirement across assembly boundaries and applies its value-type guarantee to constrained generic callers. Native generic callers can also use an imported closed bound such as `ValueContract<int>`. An unsupported receiver clause or target is diagnosed.
 
 - 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagation and unwrap-or-fail handle the outer carrier. An ordinary extracted value in non-tail statement position needs no discard. A remaining Result or Optional still requires handling. The native project driver now runs this analyzer before emitting.
