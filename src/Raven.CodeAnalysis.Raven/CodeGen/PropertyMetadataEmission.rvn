@@ -18,8 +18,8 @@ internal static class PropertyMetadataEmission {
         }
 
         let isExtension = symbol.IsExtensionProperty
-        let getter = AccessorMetadataEmission.Define(host, symbol.GetMethod, isExtension)
-        let setter = AccessorMetadataEmission.Define(host, symbol.SetMethod, isExtension)
+        let getter = AccessorMetadataEmission.Define(host, symbol.GetMethod)
+        let setter = AccessorMetadataEmission.Define(host, symbol.SetMethod)
 
         // Extension containers expose accessor methods without a CLR property.
         if isExtension {

@@ -208,6 +208,16 @@ entries. The cache keeps both positive and negative answers. Provisional
 queries during declaration binding or extension discovery bypass reads and
 writes. Checked classification continues to bypass this cache.
 
+## Extension discovery signatures (.NET only)
+
+The method emitter writes the extension marker once for each implementation,
+including accessors. Accessor registration only registers the method and
+connects it to the containing member. The grouping type uses the same parameter
+and return metadata emitters as the implementation, omitting the instance
+receiver and numbering the remaining parameters from one. The receiver is
+described by the nested marker. These discovery methods are metadata stubs.
+See [extension members](../lang/spec/dotnet-implementation.md#extension-members).
+
 ## Extension conversion discovery (2026-12-15)
 
 The compiler collects operators and their receiver types from the source

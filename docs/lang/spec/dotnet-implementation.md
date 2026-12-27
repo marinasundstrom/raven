@@ -56,18 +56,21 @@ two forms:
 Computed instance extension properties declared inside an `extension` body lower
 to accessor methods that follow the same pattern. The compiler synthesizes
 `get_` and `set_` methods, inserts the receiver as the leading parameter, and
-marks each accessor with `ExtensionAttribute`. Property metadata is emitted
-alongside the accessors so reflection reports a property with the expected
-accessor pair even though the backing logic is implemented by static methods.
+marks each accessor with `ExtensionAttribute`. Reflection exposes the accessors
+as methods on the container. There is no corresponding CLR property for an
+instance extension property.
 
-To interoperate with C# extension blocks (C# 14), Raven also emits an extension
-marker nested type for each `extension` declaration. The marker type is named
-`<>__RavenExtensionMarker` and contains a single `<Extension>$` method whose
-parameter encodes the receiver type. Each emitted extension member (methods and
-properties, including static extension members) is annotated with
-`System.Runtime.CompilerServices.ExtensionMarkerNameAttribute` pointing to the
-marker type name, enabling C# to recover the extension receiver signature when
-consuming Raven-compiled assemblies.
+For C# 14 extension discovery, Raven emits a nested grouping type. Its nested
+marker type has a name beginning with `<>__RavenExtensionMarker_` and a
+`<Extension>$` method whose parameter encodes the receiver type. Each
+implementation method, including a property accessor, carries one
+`System.Runtime.CompilerServices.ExtensionMarkerNameAttribute` naming that marker.
+
+The grouping type describes instance members without the leading receiver
+parameter. Its discovery methods retain the explicit parameters, optional
+defaults and nullability of parameters and returns. Receiver type parameters
+belong to the group and method type parameters belong to the discovery method.
+Calls use the implementations on the container.
 
 When importing metadata, Raven distinguishes classic extension methods from
 static extension members per member. Method-level `ExtensionAttribute`
@@ -76,8 +79,7 @@ identifies static extension members that participate in `Type.Member` lookup
 without being treated as classic extension methods. This keeps mixed extension
 containers compatible with .NET/C# lookup expectations.
 
-In both cases the emitted metadata matches C#'s expectations. A member-style
-extension call passes its receiver as the leading argument to the underlying
+An instance extension call passes its receiver as the leading argument to the underlying
 static method. Extension-property getters receive the target as their first
 argument, while setters receive both the target and assigned value.
 

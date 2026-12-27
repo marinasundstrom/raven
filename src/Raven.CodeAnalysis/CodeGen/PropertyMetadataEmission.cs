@@ -17,8 +17,8 @@ internal static class PropertyMetadataEmission
             DebugUtils.PrintDebug($"Defining propertySymbol: {symbol.Name} from {host.TypeBuilder!.Name}");
 
         var isExtension = symbol.IsExtensionProperty;
-        var getter = AccessorMetadataEmission.Define(host, symbol.GetMethod, isExtension);
-        var setter = AccessorMetadataEmission.Define(host, symbol.SetMethod, isExtension);
+        var getter = AccessorMetadataEmission.Define(host, symbol.GetMethod);
+        var setter = AccessorMetadataEmission.Define(host, symbol.SetMethod);
 
         // Extension containers expose accessor methods without a CLR property.
         if (isExtension)

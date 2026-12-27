@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET extension discovery and simplify accessor registration (2026-12-27)
+
+`ExtensionReceiverName` builds the receiver suffix once for both nested types.
+`ExtensionMemberEmission` separates receiver and method type parameters,
+registers their scopes during signature emission and skips the receiver
+without copying the parameter list. The grouping methods reuse ordinary
+parameter and return metadata. Implementation methods own their marker,
+so event and property registration share a two-argument accessor helper.
+
+Three reflection cases failed before the fix. A method and a getter each
+had two markers, and the grouping method lost an optional parameter's default.
+The tests also check the marker link, generic owners and nullable signature.
+
+The C# seed, the hybrid with Raven emitters and the hybrid using its own
+re-emitted components passed the same 208 focused, 244 adjacent and 36 event
+cases (485 distinct), plus 7,648 parity cases each on .NET 11. Event coverage
+includes static duplicate subscription removal and instance invocation.
+Both Raven assemblies passed IL verification and forwarding checks.
+This slice concerns CLI extension discovery. Native neoCLR was not run.
+
 ## Port nested type metadata and generic scope (2026-12-27)
 
 `TypeMetadataEmission` supplies .NET visibility, owner selection and names

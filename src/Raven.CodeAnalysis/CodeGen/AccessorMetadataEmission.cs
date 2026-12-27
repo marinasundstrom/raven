@@ -6,7 +6,7 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class AccessorMetadataEmission
 {
-    internal static MethodBuilder? Define(TypeGenerator host, MethodSymbol? accessor, bool isExtension)
+    internal static MethodBuilder? Define(TypeGenerator host, MethodSymbol? accessor)
     {
         if (accessor is null)
             return null;
@@ -18,9 +18,6 @@ internal static class AccessorMetadataEmission
         host.Add(accessor, generator);
         generator.DefineMethodBuilder();
         var method = (MethodBuilder)generator.MethodBase;
-        if (isExtension)
-            host.ApplyExtensionMarkerNameAttribute(accessor, method.SetCustomAttribute);
-
         host.CodeGen.AddMemberBuilder((SourceSymbol)accessor, method);
         return method;
     }

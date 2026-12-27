@@ -30,7 +30,7 @@ internal class TypeGenerator
     private const string ExtensionMarkerTypePrefix = "<>__RavenExtensionMarker_";
     private TypeBuilder? _extensionGroupingTypeBuilder;
     private TypeBuilder? _extensionMarkerTypeBuilder;
-    private string? _extensionMarkerName;
+    private CustomAttributeBuilder? _extensionMarker;
     private GenericTypeParameterBuilder[]? _extensionGroupingTypeParameters;
 
     public CodeGenerator CodeGen { get; }
@@ -617,8 +617,6 @@ internal class TypeGenerator
 
                         _methodGenerators[methodSymbol] = methodGenerator;
                         methodGenerator.DefineMethodBuilder();
-                        if (methodGenerator.MethodBase is MethodBuilder methodBuilder)
-                            ApplyExtensionMarkerNameAttribute(methodSymbol, methodBuilder.SetCustomAttribute);
 
                         CodeGen.AddMemberBuilder((SourceSymbol)methodSymbol, methodGenerator.MethodBase);
                         break;
@@ -688,49 +686,16 @@ internal class TypeGenerator
         return Type!;
     }
 
-    internal void ApplyExtensionMarkerNameAttribute(MethodSymbol methodSymbol, Action<CustomAttributeBuilder> apply)
+    internal void ApplyExtensionMarkerNameAttribute(MethodSymbol method, Action<CustomAttributeBuilder> apply)
     {
-        if (!ShouldApplyExtensionMarkerName(methodSymbol))
-            return;
-
-        if (_extensionMarkerName is null)
-            return;
-
-        var builder = CodeGen.CreateExtensionMarkerNameAttribute(_extensionMarkerName);
-        if (builder is not null)
-            apply(builder);
+        if (_extensionMarker is not null && method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor))
+            apply(_extensionMarker);
     }
 
-    internal void ApplyExtensionMarkerNameAttribute(PropertySymbol propertySymbol, Action<CustomAttributeBuilder> apply)
+    internal void ApplyExtensionMarkerNameAttribute(PropertySymbol property, Action<CustomAttributeBuilder> apply)
     {
-        if (!ShouldApplyExtensionMarkerName(propertySymbol))
-            return;
-
-        if (_extensionMarkerName is null)
-            return;
-
-        var builder = CodeGen.CreateExtensionMarkerNameAttribute(_extensionMarkerName);
-        if (builder is not null)
-            apply(builder);
-    }
-
-    private bool ShouldApplyExtensionMarkerName(MethodSymbol methodSymbol)
-    {
-        if (TypeSymbol is not SourceNamedTypeSymbol sourceType || !sourceType.IsExtensionDeclaration)
-            return false;
-
-        if (_extensionMarkerName is null)
-            return false;
-
-        return methodSymbol.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor);
-    }
-
-    private bool ShouldApplyExtensionMarkerName(PropertySymbol propertySymbol)
-    {
-        if (TypeSymbol is not SourceNamedTypeSymbol sourceType || !sourceType.IsExtensionDeclaration)
-            return false;
-
-        return _extensionMarkerName is not null;
+        if (_extensionMarker is not null)
+            apply(_extensionMarker);
     }
 
     private void DefineExtensionContainerTypeBuilder(NamedTypeSymbol named)
@@ -845,7 +810,8 @@ internal class TypeGenerator
         if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
             return;
 
-        var groupingTypeName = GetExtensionGroupingTypeName(receiverType);
+        var suffix = ExtensionReceiverName.Create(receiverType);
+        var groupingTypeName = ExtensionGroupingTypePrefix + suffix;
         _extensionGroupingTypeBuilder = TypeBuilder.DefineNestedType(
             groupingTypeName,
             TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName);
@@ -856,7 +822,7 @@ internal class TypeGenerator
         if (extensionAttribute is not null)
             _extensionGroupingTypeBuilder.SetCustomAttribute(extensionAttribute);
 
-        DefineExtensionMarkerType(receiverType);
+        DefineExtensionMarkerType(receiverType, suffix);
     }
 
     private void DefineExtensionGroupingTypeParameters()
@@ -875,14 +841,15 @@ internal class TypeGenerator
         _extensionGroupingTypeParameters = _extensionGroupingTypeBuilder.DefineGenericParameters(names);
     }
 
-    private void DefineExtensionMarkerType(TypeSymbol receiverType)
+    private void DefineExtensionMarkerType(TypeSymbol receiverType, string suffix)
     {
         if (_extensionGroupingTypeBuilder is null)
             return;
 
-        _extensionMarkerName = GetExtensionMarkerTypeName(receiverType);
+        var markerName = $"{ExtensionMarkerTypePrefix}{TypeSymbol.Name}_for_{suffix}";
+        _extensionMarker = CodeGen.CreateExtensionMarkerNameAttribute(markerName);
         _extensionMarkerTypeBuilder = _extensionGroupingTypeBuilder.DefineNestedType(
-            _extensionMarkerName,
+            markerName,
             TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName);
 
         var receiverClrType = ResolveExtensionGroupingType(receiverType);
@@ -897,54 +864,6 @@ internal class TypeGenerator
 
         var il = markerMethod.GetILGenerator();
         il.Emit(OpCodes.Ret);
-    }
-
-    private string GetExtensionGroupingTypeName(TypeSymbol receiverType)
-        => ExtensionGroupingTypePrefix + GetExtensionReceiverSuffix(receiverType);
-
-    private string GetExtensionMarkerTypeName(TypeSymbol receiverType)
-        => ExtensionMarkerTypePrefix + $"{TypeSymbol.Name}_for_{GetExtensionReceiverSuffix(receiverType)}";
-
-    private string GetExtensionReceiverSuffix(TypeSymbol receiverType)
-        => GetExtensionReceiverSuffix(receiverType, new HashSet<TypeSymbol>(SymbolEqualityComparer.Default));
-
-    private string GetExtensionReceiverSuffix(TypeSymbol receiverType, HashSet<TypeSymbol> visiting)
-    {
-        if (!visiting.Add(receiverType))
-            return receiverType.Name;
-
-        try
-        {
-            switch (receiverType)
-            {
-                case NamedTypeSymbol named:
-                    {
-                        var baseName = named.Name;
-                        var typeArguments = named is ConstructedNamedTypeSymbol constructed
-                            ? constructed.GetExplicitTypeArgumentsForInference()
-                            : named.TypeArguments;
-
-                        if (typeArguments.IsDefaultOrEmpty)
-                            return baseName;
-
-                        var args = new string[typeArguments.Length];
-                        for (int i = 0; i < typeArguments.Length; i++)
-                            args[i] = GetExtensionReceiverSuffix(typeArguments[i], visiting);
-
-                        return $"{baseName}_{string.Join("_", args)}";
-                    }
-                case ArrayTypeSymbol arrayType:
-                    return $"{GetExtensionReceiverSuffix(arrayType.ElementType, visiting)}_Array";
-                case TypeParameterSymbol typeParameter:
-                    return typeParameter.Name;
-                default:
-                    return receiverType.Name;
-            }
-        }
-        finally
-        {
-            visiting.Remove(receiverType);
-        }
     }
 
     private Type ResolveExtensionGroupingType(TypeSymbol typeSymbol)
@@ -975,269 +894,10 @@ internal class TypeGenerator
 
     private void DefineExtensionGroupingMembers()
     {
-        if (_extensionGroupingTypeBuilder is null || _extensionMarkerName is null)
-            return;
-
-        var markerAttribute = CodeGen.CreateExtensionMarkerNameAttribute(_extensionMarkerName);
-        if (markerAttribute is null)
-            return;
-
-        var extensionTypeParameters = GetExtensionTypeParameters();
-        var registered = false;
-        if (!extensionTypeParameters.IsDefaultOrEmpty && _extensionGroupingTypeParameters is not null)
-        {
-            CodeGen.RegisterGenericParameters(extensionTypeParameters, _extensionGroupingTypeParameters);
-            registered = true;
-        }
-
-        try
-        {
-            var emitted = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-            foreach (var memberSymbol in TypeSymbol.GetMembers())
-            {
-                if (memberSymbol.ContainingType is { } containingType &&
-                    !SymbolEqualityComparer.Default.Equals(containingType, TypeSymbol))
-                {
-                    continue;
-                }
-
-                switch (memberSymbol)
-                {
-                    case MethodSymbol methodSymbol when methodSymbol.MethodKind is not (MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.EventAdd or MethodKind.EventRemove):
-                        {
-                            // Only emit extension methods into the grouping type (as skeleton methods).
-                            if (methodSymbol.IsExtensionMethod && emitted.Add(methodSymbol))
-                            {
-                                DefineExtensionSkeletonMethod(methodSymbol, markerAttribute);
-                            }
-                            break;
-                        }
-                    case PropertySymbol propertySymbol:
-                        {
-                            // C#-compatible: do not emit a CLR Property for extension properties.
-                            // Only emit their accessor methods into the grouping type.
-                            if (propertySymbol.IsExtensionProperty)
-                            {
-                                if (propertySymbol.GetMethod is MethodSymbol getMethod && emitted.Add(getMethod))
-                                    DefineExtensionSkeletonMethod(getMethod, markerAttribute);
-
-                                if (propertySymbol.SetMethod is MethodSymbol setMethod && emitted.Add(setMethod))
-                                    DefineExtensionSkeletonMethod(setMethod, markerAttribute);
-
-                                // Only emit accessor skeletons, not a CLR property.
-                                break;
-                            }
-
-                            // Non-extension properties (if any appear here) can keep existing behavior,
-                            // but extension grouping is generally only for extension members.
-                            break;
-                        }
-                        // Other member kinds ignored for extension grouping.
-                }
-            }
-        }
-        finally
-        {
-            if (registered)
-                CodeGen.UnregisterGenericParameters(extensionTypeParameters);
-        }
+        if (_extensionGroupingTypeBuilder is not null && _extensionMarker is not null)
+            new ExtensionMemberEmission(this, _extensionGroupingTypeBuilder, _extensionGroupingTypeParameters, _extensionMarker).Define();
     }
 
-    private void DefineExtensionSkeletonMethod(MethodSymbol methodSymbol, CustomAttributeBuilder markerAttribute)
-    {
-        if (_extensionGroupingTypeBuilder is null)
-            return;
-
-        if (methodSymbol.MethodKind is MethodKind.Constructor or MethodKind.LambdaMethod)
-            return;
-        var emittedMethodName = GetEmittedMethodName(methodSymbol);
-        if (string.IsNullOrWhiteSpace(emittedMethodName))
-            return;
-
-        var isExtensionInstance = methodSymbol.IsExtensionMethod;
-        var isStatic = methodSymbol.IsStatic && !isExtensionInstance;
-        var parameters = methodSymbol.Parameters;
-
-        var methodTypeParameters = methodSymbol.TypeParameters;
-        var extensionTypeParameterCount = GetExtensionTypeParameters().Length;
-        var extensionMethodTypeParameters = extensionTypeParameterCount > 0 && methodTypeParameters.Length >= extensionTypeParameterCount
-            ? methodTypeParameters.Take(extensionTypeParameterCount).ToImmutableArray()
-            : ImmutableArray<TypeParameterSymbol>.Empty;
-        var methodSpecificTypeParameters = methodTypeParameters.Length > extensionTypeParameterCount
-            ? methodTypeParameters.Skip(extensionTypeParameterCount).ToImmutableArray()
-            : ImmutableArray<TypeParameterSymbol>.Empty;
-
-        var parameterSymbols = isExtensionInstance && parameters.Length > 0
-            ? parameters.Skip(1).ToArray()
-            : parameters.ToArray();
-
-        var attributes = MethodAttributes.Public | MethodAttributes.HideBySig;
-
-        if (isStatic)
-            attributes |= MethodAttributes.Static;
-
-        if (methodSymbol.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator or MethodKind.PropertyGet or MethodKind.PropertySet)
-            attributes |= MethodAttributes.SpecialName;
-
-        var methodBuilder = _extensionGroupingTypeBuilder.DefineMethod(
-            emittedMethodName,
-            attributes,
-            CallingConventions.Standard);
-
-        GenericTypeParameterBuilder[]? methodGenericBuilders = null;
-        if (!methodSpecificTypeParameters.IsDefaultOrEmpty)
-            methodGenericBuilders = methodBuilder.DefineGenericParameters(methodSpecificTypeParameters.Select(tp => tp.Name).ToArray());
-
-        var registeredExtensionParameters = false;
-        var registeredMethodParameters = false;
-
-        try
-        {
-            if (!extensionMethodTypeParameters.IsDefaultOrEmpty &&
-                _extensionGroupingTypeParameters is not null &&
-                extensionMethodTypeParameters.Length == _extensionGroupingTypeParameters.Length)
-            {
-                CodeGen.RegisterGenericParameters(extensionMethodTypeParameters, _extensionGroupingTypeParameters);
-                registeredExtensionParameters = true;
-            }
-
-            if (!methodSpecificTypeParameters.IsDefaultOrEmpty && methodGenericBuilders is not null)
-            {
-                CodeGen.RegisterGenericParameters(methodSpecificTypeParameters, methodGenericBuilders);
-                registeredMethodParameters = true;
-            }
-
-            var parameterTypes = parameterSymbols
-                .Select(p => ResolveClrType(p.Type))
-                .Select((type, index) =>
-                {
-                    var parameter = parameterSymbols[index];
-                    return parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter
-                        ? type.MakeByRefType()
-                        : type;
-                })
-                .ToArray();
-
-            var returnType = methodSymbol.ReturnType.SpecialType == SpecialType.System_Unit
-                ? typeof(void)
-                : ResolveClrType(methodSymbol.ReturnType);
-
-            methodBuilder.SetSignature(returnType, null, null, parameterTypes, null, null);
-
-            for (int i = 0; i < parameterSymbols.Length; i++)
-            {
-                var parameter = parameterSymbols[i];
-                var parameterBuilder = methodBuilder.DefineParameter(i + 1, ParameterAttributes.None, parameter.Name);
-                CodeGen.ApplyParamsAttribute(parameter, parameterBuilder.SetCustomAttribute);
-            }
-
-            methodBuilder.SetCustomAttribute(markerAttribute);
-            EmitSkeletonMethodBody(methodBuilder);
-        }
-        finally
-        {
-            if (registeredMethodParameters)
-                CodeGen.UnregisterGenericParameters(methodSpecificTypeParameters);
-            if (registeredExtensionParameters)
-                CodeGen.UnregisterGenericParameters(extensionMethodTypeParameters);
-        }
-    }
-
-    private static string GetEmittedMethodName(MethodSymbol methodSymbol)
-    {
-        if (!string.IsNullOrWhiteSpace(methodSymbol.Name))
-            return methodSymbol.Name;
-
-        var declaration = methodSymbol.DeclaringSyntaxReferences
-            .Select(r => r.GetSyntax())
-            .FirstOrDefault();
-
-        if (methodSymbol.MethodKind == MethodKind.Conversion &&
-            declaration is ConversionOperatorDeclarationSyntax conversionDecl &&
-            OperatorFacts.TryGetConversionOperatorMetadataName(conversionDecl, out var conversionMetadataName))
-        {
-            return conversionMetadataName;
-        }
-
-        if (methodSymbol.MethodKind == MethodKind.UserDefinedOperator &&
-            declaration is OperatorDeclarationSyntax operatorDecl &&
-            OperatorFacts.TryGetUserDefinedOperatorInfo(operatorDecl, out var operatorInfo))
-        {
-            return operatorInfo.MetadataName;
-        }
-
-        return methodSymbol.MetadataName;
-    }
-
-    private MethodBuilder DefineExtensionSkeletonAccessor(
-        MethodSymbol accessorSymbol,
-        Type returnType,
-        CustomAttributeBuilder markerAttribute)
-    {
-        if (_extensionGroupingTypeBuilder is null)
-            throw new InvalidOperationException("Grouping type builder is not available.");
-
-        var isExtensionInstance = accessorSymbol.IsExtensionMethod;
-        var isStatic = accessorSymbol.IsStatic && !isExtensionInstance;
-
-        var parameters = accessorSymbol.Parameters;
-        var parameterSymbols = isExtensionInstance && parameters.Length > 0
-            ? parameters.Skip(1).ToArray()
-            : parameters.ToArray();
-
-        var parameterTypes = parameterSymbols
-            .Select(p => ResolveClrType(p.Type))
-            .Select((type, index) =>
-            {
-                var parameter = parameterSymbols[index];
-                return parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter
-                    ? type.MakeByRefType()
-                    : type;
-            })
-            .ToArray();
-
-        var attributes = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName;
-
-        if (isStatic)
-            attributes |= MethodAttributes.Static;
-
-        // Add required return-type modifier for init-only setters
-        var isInitOnly = accessorSymbol.MethodKind == MethodKind.InitOnly;
-        var requiredReturnMods = isInitOnly
-            ? new[] { typeof(System.Runtime.CompilerServices.IsExternalInit) }
-            : null;
-
-        var accessorBuilder = _extensionGroupingTypeBuilder.DefineMethod(
-            accessorSymbol.Name,
-            attributes,
-            CallingConventions.Standard,
-            returnType,
-            requiredReturnMods,
-            null,
-            parameterTypes,
-            null,
-            null);
-
-        for (int i = 0; i < parameterSymbols.Length; i++)
-        {
-            var parameter = parameterSymbols[i];
-            var parameterBuilder = accessorBuilder.DefineParameter(i + 1, ParameterAttributes.None, parameter.Name);
-            CodeGen.ApplyParamsAttribute(parameter, parameterBuilder.SetCustomAttribute);
-        }
-
-        accessorBuilder.SetCustomAttribute(markerAttribute);
-        EmitSkeletonMethodBody(accessorBuilder);
-        return accessorBuilder;
-    }
-
-    private static void EmitSkeletonMethodBody(MethodBuilder methodBuilder)
-    {
-        var ctor = typeof(NotImplementedException).GetConstructor(Type.EmptyTypes);
-        var il = methodBuilder.GetILGenerator();
-        if (ctor is not null)
-            il.Emit(OpCodes.Newobj, ctor);
-        il.Emit(OpCodes.Throw);
-    }
     private void ReleaseInheritedGenericParameters()
     {
         if (_releasedInheritedTypeParameters)

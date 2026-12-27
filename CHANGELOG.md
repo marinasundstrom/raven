@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate .NET extension markers on methods and property accessors.
+  Extension discovery signatures now preserve optional defaults and parameter
+  and return nullability.
+
 - Fixed nested sealed hierarchies losing direct cases when sibling types
   were discovered. On .NET, hoisted cases from identically named generic
   hierarchies now retain their enclosing type path in metadata.

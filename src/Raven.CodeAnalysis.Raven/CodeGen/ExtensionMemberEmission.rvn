@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
+    groupBuilders: GenericTypeParameterBuilder[]?, marker: CustomAttributeBuilder) {
+    private static readonly field NotImplemented: ConstructorInfo = typeof(NotImplementedException).GetConstructor(Type.EmptyTypes)!
+
+    internal func Define() {
+        let parameters = host.GetExtensionTypeParameters()
+        let register = !parameters.IsDefaultOrEmpty && groupBuilders is not null
+        if register {
+            host.CodeGen.RegisterGenericParameters(parameters, groupBuilders!)
+        }
+
+        try {
+            let emitted = HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+            for member in host.TypeSymbol.GetMembers() {
+                if member.ContainingType is NamedTypeSymbol owner && !SymbolEqualityComparer.Default.Equals(owner, host.TypeSymbol) {
+                    continue
+                }
+
+                match member {
+                    MethodSymbol { IsExtensionMethod: true } method when method.MethodKind is not
+                        (MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.EventAdd or MethodKind.EventRemove) => {
+                        DefineOnce(method, emitted)
+                    }
+                    PropertySymbol { IsExtensionProperty: true } property => {
+                        DefineOnce(property.GetMethod, emitted)
+                        DefineOnce(property.SetMethod, emitted)
+                    }
+                    _ => {}
+                }
+            }
+        } finally {
+            if register {
+                host.CodeGen.UnregisterGenericParameters(parameters)
+            }
+        }
+    }
+
+    private func DefineOnce(candidate: MethodSymbol?, emitted: HashSet<MethodSymbol>) {
+        let method: MethodSymbol = candidate else {
+            return
+        }
+        if method.MethodKind is MethodKind.Constructor or MethodKind.LambdaMethod || !emitted.Add(method) {
+            return
+        }
+
+        let name = MethodName(method)
+        if string.IsNullOrWhiteSpace(name) {
+            return
+        }
+
+        var attributes = MethodAttributes.Public | MethodAttributes.HideBySig
+        if method.IsStatic && !method.IsExtensionMethod {
+            attributes |= MethodAttributes.Static
+        }
+        if method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly {
+            attributes |= MethodAttributes.SpecialName
+        }
+
+        let builder = group.DefineMethod(name, attributes, CallingConventions.Standard)
+        let all = method.TypeParameters
+        let count = groupBuilders?.Length ?? 0
+        let lifted = if count > 0 && all.Length >= count then all.Slice(0, count) else ImmutableArray<TypeParameterSymbol>.Empty
+        let own = if all.Length > count then all.Slice(count, all.Length - count) else ImmutableArray<TypeParameterSymbol>.Empty
+        if !lifted.IsEmpty {
+            host.CodeGen.RegisterGenericParameters(lifted, groupBuilders!)
+        }
+
+        try {
+            if own.IsEmpty {
+                DefineSignature(method, builder)
+                return
+            }
+
+            let names = string[](own.Length)
+            for i in 0..names.Length {
+                names[i] = own[i].Name
+            }
+
+            host.CodeGen.RegisterGenericParameters(own, builder.DefineGenericParameters(names))
+            try {
+                DefineSignature(method, builder)
+            } finally {
+                host.CodeGen.UnregisterGenericParameters(own)
+            }
+        } finally {
+            if !lifted.IsEmpty {
+                host.CodeGen.UnregisterGenericParameters(lifted)
+            }
+        }
+    }
+
+    private func DefineSignature(method: MethodSymbol, builder: MethodBuilder) {
+        // The grouping type supplies the receiver. Only the implementation takes it as an argument.
+        let parameters = method.Parameters
+        let offset = if method.IsExtensionMethod && parameters.Length > 0 then 1 else 0
+        let types = Type[](parameters.Length - offset)
+        for i in 0..types.Length {
+            types[i] = host.GetParameterClrType(parameters[i + offset])
+        }
+
+        builder.SetSignature(host.GetMethodReturnClrType(method.ReturnType), null, null, types, null, null)
+        ParameterMetadataEmission.DefineReturn(host.CodeGen, builder, method)
+        for i in 0..types.Length {
+            ParameterMetadataEmission.Define(host.CodeGen, builder, i + 1, parameters[i + offset])
+        }
+
+        builder.SetCustomAttribute(marker)
+        let il = builder.GetILGenerator()
+        il.Emit(OpCodes.Newobj, NotImplemented)
+        il.Emit(OpCodes.Throw)
+    }
+
+    private static func MethodName(method: MethodSymbol) -> string {
+        if !string.IsNullOrWhiteSpace(method.Name) {
+            return method.Name
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        let declaration: SyntaxNode? = if references.IsDefaultOrEmpty then null else references[0].GetSyntax()
+        if method.MethodKind == MethodKind.Conversion && declaration is ConversionOperatorDeclarationSyntax conversion &&
+            OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) {
+            return name
+        }
+
+        if method.MethodKind == MethodKind.UserDefinedOperator && declaration is OperatorDeclarationSyntax op &&
+            OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) {
+            return info.MetadataName
+        }
+
+        return method.MetadataName
+    }
+}

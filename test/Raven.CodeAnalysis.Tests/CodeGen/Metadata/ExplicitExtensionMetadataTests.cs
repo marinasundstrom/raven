@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Semantics.Tests;
@@ -7,6 +8,56 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class ExplicitExtensionMetadataTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData("Describe")]
+    [InlineData("get_Size")]
+    public void DotNet_ExtensionImplementationHasOneMarker(string methodName)
+    {
+        using var loaded = EmitExtensions();
+        var container = loaded.Assembly.GetType("ListHelpers", throwOnError: true)!;
+        var method = container.GetMethod(methodName)!;
+        var marker = Assert.Single(method.CustomAttributes, a => a.AttributeType.Name == "ExtensionMarkerNameAttribute");
+        var markerName = Assert.IsType<string>(Assert.Single(marker.ConstructorArguments).Value);
+        var group = Assert.Single(container.GetNestedTypes());
+        Assert.NotNull(group.GetNestedType(markerName));
+    }
+
+    [Fact]
+    public void DotNet_ExtensionGroupPreservesOptionalParameterAndReturn()
+    {
+        using var loaded = EmitExtensions();
+        var container = loaded.Assembly.GetType("ListHelpers", throwOnError: true)!;
+        var group = Assert.Single(container.GetNestedTypes());
+        var method = group.GetMethod("Describe")!;
+        Assert.False(method.IsStatic);
+        Assert.Equal("T", Assert.Single(group.GetGenericArguments()).Name);
+        Assert.Equal("U", Assert.Single(method.GetGenericArguments()).Name);
+        var parameters = method.GetParameters();
+        Assert.Equal(["other", "name"], parameters.Select(p => p.Name));
+        Assert.Equal(method.GetGenericArguments()[0], parameters[0].ParameterType);
+        Assert.True(parameters[1].IsOptional);
+        Assert.True(parameters[1].HasDefaultValue);
+        Assert.Null(parameters[1].DefaultValue);
+        var context = new NullabilityInfoContext();
+        Assert.Equal(NullabilityState.Nullable, context.Create(parameters[1]).ReadState);
+        Assert.Equal(NullabilityState.Nullable, context.Create(method.ReturnParameter).ReadState);
+    }
+
+    private TestAssemblyLoader.LoadedAssembly EmitExtensions()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.Collections.Generic.*
+            public extension ListHelpers<T> for List<T> {
+                public func Describe<U>(other: U, name: string? = null) -> string? => name
+                public val Size: int => self.Count
+            }
+            """);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return TestAssemblyLoader.LoadFromStream(image, compilation.References);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("[System.Runtime.CompilerServices.ExtensionAttribute]")]

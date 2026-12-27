@@ -9,8 +9,8 @@ internal static class EventMetadataEmission
 {
     internal static void Define(TypeGenerator host, EventSymbol symbol)
     {
-        var add = AccessorMetadataEmission.Define(host, symbol.AddMethod, false);
-        var remove = AccessorMetadataEmission.Define(host, symbol.RemoveMethod, false);
+        var add = AccessorMetadataEmission.Define(host, symbol.AddMethod);
+        var remove = AccessorMetadataEmission.Define(host, symbol.RemoveMethod);
         var builder = host.TypeBuilder!.DefineEvent(symbol.MetadataName, EventAttributes.None, host.ResolveClrType(symbol.Type));
         if (add is not null)
             builder.SetAddOnMethod(add);

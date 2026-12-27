@@ -7,8 +7,8 @@ import Raven.CodeAnalysis.Symbols.*
 
 internal static class EventMetadataEmission {
     internal static func Define(host: TypeGenerator, symbol: EventSymbol) {
-        let addAccessor = AccessorMetadataEmission.Define(host, symbol.AddMethod, false)
-        let removeAccessor = AccessorMetadataEmission.Define(host, symbol.RemoveMethod, false)
+        let addAccessor = AccessorMetadataEmission.Define(host, symbol.AddMethod)
+        let removeAccessor = AccessorMetadataEmission.Define(host, symbol.RemoveMethod)
         let builder = host.TypeBuilder!.DefineEvent(symbol.MetadataName, EventAttributes.None, host.ResolveClrType(symbol.Type))
         if let addMethod: MethodBuilder = addAccessor {
             builder.SetAddOnMethod(addMethod)
