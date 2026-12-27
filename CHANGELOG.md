@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission failing with an ambiguous match when an imported
+  interface overload differed only in generic arity.
+
 - Fixed .NET emission marking ordinary class methods virtual when their
   signatures matched private or sealed interface helpers.
 

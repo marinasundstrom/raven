@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET overrides and base-call bridges (2026-12-27)
+
+`OverrideEmission` consumes the selected interface slots, emits inherited
+forwarders and the union value getter mapping, and handles covariant overrides
+and state-machine base calls. The emitter reuses the preservation attribute
+within a type and avoids resolving ordinary class overrides that need no
+explicit mapping.
+
+Two imported contracts with both `Read()` and `Read<T>()` reproduced
+`AmbiguousMatchException` on the original seed. The new emitter resolves the
+selected declaration through the runtime resolver and maps that definition
+onto the constructed owner. The tests invoke both overloads on ordinary
+and generic interfaces from a second assembly. The target metadata path
+retains its proxy for imported methods.
+
+The .NET 11 seed and both hybrid runs passed the same 242 focused and 193
+adjacent cases (414 distinct), plus 7,648 parity cases each. Both Raven
+assemblies passed IL verification and forwarding checks for override
+completion and bridge creation. Native neoCLR was not run.
+
 ## Port .NET interface dispatch selection (2026-12-27)
 
 `InterfaceDispatchPlan` collects interfaces in declaration order, projects

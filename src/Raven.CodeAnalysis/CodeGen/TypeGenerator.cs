@@ -21,7 +21,7 @@ internal class TypeGenerator
 
     private Dictionary<MethodSymbol, MethodBuilder>? _baseCallBridges;
     private HashSet<MethodSymbol>? _inheritedInterfaceSlots;
-    private List<(MethodSymbol Contract, MethodSymbol Target)>? _importedInterfaceForwarders;
+    private List<InterfaceForwarder>? _importedInterfaceForwarders;
     private int _lambdaClosureOrdinal;
 
     private Compilation _compilation;
@@ -1496,7 +1496,7 @@ internal class TypeGenerator
                     else
                     {
                         // An imported method cannot gain a virtual slot in its defining assembly.
-                        (_importedInterfaceForwarders ??= []).Add((contract, candidate));
+                        (_importedInterfaceForwarders ??= []).Add(new InterfaceForwarder(contract, candidate));
                     }
                 }
 
@@ -1525,256 +1525,8 @@ internal class TypeGenerator
 
     internal void CompleteInterfaceImplementations()
     {
-        if (TypeSymbol is NamedTypeSymbol named && named.TypeKind != TypeKind.Interface)
-        {
-            ImplementInterfaceMembers(named);
-            ImplementUnionInterfaceMember();
-            ImplementVirtualOverrides(named);
-        }
-    }
-
-    private void ImplementUnionInterfaceMember()
-    {
-        if (TypeBuilder is null || TypeSymbol is not SourceUnionSymbol union)
-            return;
-
-        var valueProperty = union
-            .GetMembers("Value")
-            .OfType<PropertySymbol>()
-            .FirstOrDefault(static property => property.GetMethod is not null);
-
-        if (valueProperty?.GetMethod is not { } valueGetter)
-            return;
-
-        if (!_methodGenerators.TryGetValue(valueGetter, out var valueGetterGenerator))
-            return;
-
-        if (valueGetterGenerator.MethodBase is not MethodBuilder valueGetterBuilder)
-            return;
-
-        var unionInterface = CodeGen.GetUnionInterfaceType();
-        var interfaceGetter = unionInterface.GetMethod("get_Value", Type.EmptyTypes);
-        if (interfaceGetter is null)
-            return;
-
-        TypeBuilder.DefineMethodOverride(valueGetterBuilder, interfaceGetter);
-    }
-
-    private void ImplementInterfaceMembers(NamedTypeSymbol named)
-    {
-        if (TypeBuilder is null)
-            return;
-
-        if (GetDispatch(named) is not { } dispatch)
-            return;
-
-        foreach (var slot in dispatch.Slots)
-        {
-            if (slot.Implementation is not { } implementation ||
-                !_methodGenerators.TryGetValue(implementation, out var generator) ||
-                generator.MethodBase is not MethodBuilder builder ||
-                !TryGetInterfaceMethodInfo(slot.Contract, out var declaration))
-                continue;
-
-            TypeBuilder.DefineMethodOverride(builder, declaration);
-        }
-
-        if (_importedInterfaceForwarders is null)
-            return;
-
-        for (var i = 0; i < _importedInterfaceForwarders.Count; i++)
-        {
-            var (contract, target) = _importedInterfaceForwarders[i];
-            if (!TryGetInterfaceMethodInfo(contract, out var declaration))
-                continue;
-
-            var bridge = DefineBaseCallBridge($"<>__interfaceForward{i}",
-                MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
-                contract, CodeGen.GetMethodInfoOrMetadataProxy(target));
-            TypeBuilder.DefineMethodOverride(bridge, declaration);
-        }
-    }
-
-    private void ImplementVirtualOverrides(NamedTypeSymbol named)
-    {
-        if (TypeBuilder is null)
-            return;
-
-        foreach (var methodSymbol in named.GetMembers().OfType<MethodSymbol>())
-        {
-            if (methodSymbol is not SourceMethodSymbol sourceMethod)
-                continue;
-
-            if (sourceMethod.OverriddenMethod is null)
-                continue;
-
-            if (!_methodGenerators.TryGetValue(sourceMethod, out var implementationGenerator))
-                continue;
-
-            if (implementationGenerator.MethodBase is not MethodBuilder methodBuilder)
-                continue;
-
-            if (!TryGetMethodInfo(sourceMethod.OverriddenMethod, out var baseMethodInfo))
-                continue;
-
-            var covariantReturn = Compilation.IsCovariantMethodReturn(
-                sourceMethod.OverriddenMethod.ReturnType, sourceMethod.ReturnType);
-            if (baseMethodInfo.DeclaringType?.IsInterface == true || covariantReturn)
-                TypeBuilder.DefineMethodOverride(methodBuilder, baseMethodInfo);
-
-            if (covariantReturn)
-            {
-                var attribute = Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.PreserveBaseOverridesAttribute");
-                var constructor = attribute!.Constructors.Single(method => !method.IsStatic && method.Parameters.IsEmpty);
-                methodBuilder.SetCustomAttribute(new CustomAttributeBuilder(
-                    CodeGen.RuntimeSymbolResolver.GetConstructorInfo(constructor), []));
-            }
-        }
-    }
-
-    private bool TryGetInterfaceMethodInfo(MethodSymbol interfaceMethod, out MethodInfo methodInfo)
-    {
-        // MethodImpl declarations need the same target signatures as calls. Avoid
-        // sending metadata-context modified generic returns to the persisted writer.
-        if (CodeGen.UsesTargetMetadata && interfaceMethod.OriginalDefinition is PEMethodSymbol)
-        {
-            methodInfo = CodeGen.GetMethodInfoOrMetadataProxy(interfaceMethod);
-            return true;
-        }
-
-        var definitionMethod = interfaceMethod;
-        if (interfaceMethod is SubstitutedMethodSymbol sub)
-            definitionMethod = sub.OriginalDefinition;
-
-        if (!TryGetInterfaceDefinitionMethodInfo(definitionMethod, out var definitionMethodInfo))
-        {
-            methodInfo = null!;
-            return false;
-        }
-
-        // If the interface method is constructed, we MUST target the constructed method.
-        if (!SymbolEqualityComparer.Default.Equals(interfaceMethod, definitionMethod) &&
-            interfaceMethod.ContainingType is not null)
-        {
-            var constructedIfaceClr = ResolveClrType(interfaceMethod.ContainingType);
-
-            // TypeBuilderInstantiation (emitted generic types)
-            if (constructedIfaceClr is TypeBuilder || constructedIfaceClr.GetType().Name.Contains("TypeBuilderInstantiation"))
-            {
-                methodInfo = TypeBuilder.GetMethod(constructedIfaceClr, definitionMethodInfo);
-                return true;
-            }
-
-            // Normal runtime constructed generic types (e.g. typeof(IEnumerable<int>))
-            if (constructedIfaceClr.IsGenericType)
-            {
-                var parms = interfaceMethod.Parameters.Select(p => GetParameterClrType(p)).ToArray();
-                var flags = BindingFlags.Public | BindingFlags.NonPublic |
-                            (definitionMethod.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-
-                var m = constructedIfaceClr.GetMethod(definitionMethodInfo.Name, flags, null, parms, null);
-                if (m is null)
-                {
-                    methodInfo = null!;
-                    return false;
-                }
-
-                methodInfo = m;
-                return true;
-            }
-        }
-
-        // Non-constructed case: definition MethodInfo is fine.
-        methodInfo = definitionMethodInfo;
-        return true;
-    }
-
-    private bool TryGetInterfaceDefinitionMethodInfo(MethodSymbol definitionMethod, out MethodInfo methodInfo)
-    {
-        // Source-defined interfaces: we should already have MethodBuilder registered.
-        if ((definitionMethod as SourceSymbol ?? definitionMethod.UnderlyingSymbol as SourceSymbol) is { } src)
-        {
-            if (CodeGen.TryGetMemberBuilder(src, out var existing) &&
-                existing is MethodInfo existingMethod)
-            {
-                methodInfo = existingMethod;
-                return true;
-            }
-
-            if (definitionMethod.ContainingType is not null)
-            {
-                var interfaceGenerator = CodeGen.GetOrCreateTypeGenerator(definitionMethod.ContainingType);
-                if (interfaceGenerator.TypeBuilder is null)
-                    interfaceGenerator.DefineTypeBuilder();
-
-                interfaceGenerator.DefineMemberBuilders();
-            }
-
-            if (CodeGen.TryGetMemberBuilder(src, out var ensured) &&
-                ensured is MethodInfo mb)
-            {
-                methodInfo = mb;
-                return true;
-            }
-        }
-
-        // Metadata-defined interfaces: resolve through reflection.
-        if (definitionMethod.ContainingType is not null)
-        {
-            var ifaceClr = ResolveClrType(definitionMethod.ContainingType);
-
-            if (ifaceClr is TypeBuilder || ifaceClr.GetType().Name.Contains("TypeBuilderInstantiation"))
-            {
-                methodInfo = null!;
-                return false;
-            }
-
-            // Ensure we reflect on the *generic type definition* for the definition method.
-            if (ifaceClr.IsGenericType && !ifaceClr.IsGenericTypeDefinition)
-                ifaceClr = ifaceClr.GetGenericTypeDefinition();
-
-            // If ifaceClr is still a TypeBuilder/TypeBuilderInstantiation, avoid GetMethod here too.
-            // But for metadata this will be a real runtime Type.
-            var parameterTypes = definitionMethod.Parameters.Select(GetParameterClrType).ToArray();
-            var flags = BindingFlags.Public | BindingFlags.NonPublic |
-                        (definitionMethod.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-
-            var m = ifaceClr.GetMethod(definitionMethod.Name, flags, null, parameterTypes, null);
-            if (m is not null)
-            {
-                methodInfo = m;
-                return true;
-            }
-        }
-
-        methodInfo = null!;
-        return false;
-    }
-
-    private bool TryGetMethodInfo(MethodSymbol methodSymbol, out MethodInfo methodInfo)
-    {
-        switch (methodSymbol)
-        {
-            case SourceMethodSymbol sourceMethod:
-                {
-                    if (CodeGen.GetMemberBuilder(sourceMethod) is MethodInfo builder)
-                    {
-                        methodInfo = builder;
-                        return true;
-                    }
-
-                    break;
-                }
-            case PEMethodSymbol peMethod:
-                methodInfo = CodeGen.RuntimeSymbolResolver.GetMethodInfo(peMethod);
-                return true;
-            case SubstitutedMethodSymbol substitutedMethod:
-                methodInfo = SubstitutedMemberCodeGenResolver.GetMethodInfo(substitutedMethod, CodeGen);
-                return true;
-        }
-
-        methodInfo = null!;
-        return false;
+        if (TypeBuilder is not null && TypeSymbol is NamedTypeSymbol { TypeKind: not TypeKind.Interface } named)
+            OverrideEmission.Complete(this, TypeBuilder, named, GetDispatch(named), _importedInterfaceForwarders);
     }
 
     // A state machine holds the derived receiver in a field. The CLI requires
@@ -1785,45 +1537,8 @@ internal class TypeGenerator
         if (_baseCallBridges.TryGetValue(method, out var existing))
             return existing;
 
-        var bridge = DefineBaseCallBridge($"<>__baseCall{_baseCallBridges.Count}", 0, method, target);
+        var bridge = OverrideEmission.DefineBridge(this, $"<>__baseCall{_baseCallBridges.Count}", 0, method, target);
         _baseCallBridges.Add(method, bridge);
-        return bridge;
-    }
-
-    private MethodBuilder DefineBaseCallBridge(string name, MethodAttributes attributes, MethodSymbol method, MethodInfo target)
-    {
-        var bridge = TypeBuilder!.DefineMethod(name,
-            MethodAttributes.Private | MethodAttributes.HideBySig | attributes,
-            CallingConventions.Standard);
-        var typeParameters = method.TypeParameters;
-        if (!typeParameters.IsDefaultOrEmpty)
-        {
-            // The outer helper cannot reference the nested state machine's type parameters.
-            var builders = bridge.DefineGenericParameters(typeParameters.Select(p => p.Name).ToArray());
-            target = target.MakeGenericMethod(builders);
-            CodeGen.RegisterGenericParameters(typeParameters, builders);
-        }
-
-        try
-        {
-            bridge.SetReturnType(GetMethodReturnClrType(method.ReturnType));
-            bridge.SetParameters(method.Parameters.Select(GetParameterClrType).ToArray());
-        }
-        finally
-        {
-            if (!typeParameters.IsDefaultOrEmpty)
-                CodeGen.UnregisterGenericParameters(typeParameters);
-        }
-
-        if (CodeGen.CreateCompilerGeneratedAttributeBuilder() is { } generated)
-            bridge.SetCustomAttribute(generated);
-
-        var il = bridge.GetILGenerator();
-        il.Emit(OpCodes.Ldarg_0);
-        for (var i = 0; i < method.Parameters.Length; i++)
-            il.Emit(OpCodes.Ldarg, i + 1);
-        il.Emit(OpCodes.Call, target);
-        il.Emit(OpCodes.Ret);
         return bridge;
     }
 

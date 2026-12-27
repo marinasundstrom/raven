@@ -346,7 +346,10 @@ newly replaced references that are absent from the original metadata table.
 
 This preserves the ordinary CLI interface contract, including generic returns and
 property accessors; it does not introduce target-specific interface semantics.
-Default .NET emission continues to use its existing reflection-based path.
+Default .NET emission uses reflection to resolve the imported declaration
+by signature and generic arity. For example, `Read()` and `Read<T>()`
+remain distinct slots even when both take no arguments and return `int`.
+Closing a generic interface preserves the selected declaration.
 
 ## Metadata core-library identity
 

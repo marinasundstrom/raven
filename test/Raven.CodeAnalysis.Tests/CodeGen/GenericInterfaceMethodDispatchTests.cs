@@ -8,6 +8,50 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class GenericInterfaceMethodDispatchTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_ImportedOverloadsKeepTheirGenericArity(bool genericOwner)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var library = Compilation.Create("ReaderContracts", [SyntaxTree.ParseText("""
+            public interface Reader {
+                func Read() -> int
+                func Read<T>() -> int
+            }
+            public interface TypedReader<T> {
+                func Read() -> int
+                func Read<U>() -> int
+            }
+            """)], TestMetadataReferences.Default, options);
+        using var contractImage = new MemoryStream();
+        var emitted = library.Emit(contractImage);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+
+        var contractName = genericOwner ? "TypedReader<int>" : "Reader";
+        var consumer = Compilation.Create("ReaderImplementation", [SyntaxTree.ParseText($$"""
+            public class Provider : {{contractName}} {
+                func Read() -> int => 40
+                func Read<V>() -> int => 2
+            }
+            """)], [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(contractImage.ToArray())], options);
+        using var image = new MemoryStream();
+        var result = consumer.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(contractImage, library.References);
+        var context = System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(loaded.Assembly)!;
+        image.Position = 0;
+        var provider = context.LoadFromStream(image).GetType("Provider", throwOnError: true)!;
+        var instance = Activator.CreateInstance(provider);
+        var contract = Assert.Single(provider.GetInterfaces());
+        var methods = contract.GetMethods();
+        var ordinary = Assert.Single(methods, method => !method.IsGenericMethod);
+        var generic = Assert.Single(methods, method => method.IsGenericMethodDefinition);
+        Assert.Equal(40, ordinary.Invoke(instance, null));
+        Assert.Equal(2, generic.MakeGenericMethod(typeof(string)).Invoke(instance, null));
+    }
+
+    [Theory]
     [InlineData(false, "T", "")]
     [InlineData(false, "U", "")]
     [InlineData(true, "T", "")]

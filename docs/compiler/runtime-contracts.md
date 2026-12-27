@@ -3477,6 +3477,14 @@ overrides. An ordinary class method matching a private or sealed interface
 helper keeps its declared flags. Inherited source slots, imported forwarders
 and the union value getter still use their respective emission paths.
 
+For imported declarations, resolve the selected method by its full runtime
+signature, including generic arity. Project that same definition onto the
+constructed interface before emitting the override. A parameterless method
+and a parameterless generic method with the same name occupy different
+slots. When emitting against target metadata, keep the metadata proxy used
+for call references. The CLI emitter also owns the direct-call bridges for
+imported nonvirtual implementations and base calls from state machines.
+
 ### Imported array interface identity (2026-09-23)
 
 Array symbol identity is structural: element type, rank and fixed length. The
