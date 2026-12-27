@@ -1411,9 +1411,8 @@ nonzero lower bounds. A user type named `Array` uses its own getter.
 
 Portable lowering represents array `Length` with its existing `ArrayLength`
 operation and requires that capability. This applies to both target policies;
-there is no new native metadata encoding. The binder and emission implementations
-are not yet translated, so the Raven port will inherit these corrected bodies.
-No syntax or highlighting change is required.
+there is no new native metadata encoding. The C# and Raven implementations
+share these rules. No syntax or highlighting change is required.
 
 
 ## PE symbol host and documentation boundaries (2026-11-14)
@@ -8667,6 +8666,18 @@ Raven record classes are sealed by default; spelling an explicit closed-hierarch
 modifier would change that contract. Shared C# contracts cover equality, normalized
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
+
+## Property pattern captures
+
+The whole-pattern designation becomes visible only after every member
+matches. For example, after a closure captures `text` in
+`string { Length: > 3 } text`, a later short string must leave that capture
+intact. Both .NET emitters preserve the original struct value before a
+getter can mutate its working copy. The portable emitter already binds
+the whole designation after testing the members.
+
+Matching and deconstruction share field, getter and array length reads.
+Deconstruction still evaluates a discarded getter once for its side effects.
 
 ## Dictionary pattern receivers
 

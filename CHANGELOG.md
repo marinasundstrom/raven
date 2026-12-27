@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET property patterns overwriting a closure's earlier capture
+  when a later value passed the type check but failed a member check.
+
 - Fixed .NET dictionary patterns capturing an invalid value when the
   dictionary is a struct. A whole-pattern capture now retains the original
   value even if a lookup mutates its receiver.

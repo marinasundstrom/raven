@@ -3252,7 +3252,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundPropertyPattern propertyPattern:
-                EmitPropertyPatternAssignment(propertyPattern, valueLocal, valueType);
+                PropertyPatternEmission.Assign(this, propertyPattern, valueLocal, valueType);
                 break;
 
             case BoundDeconstructPattern deconstructPattern:
@@ -3313,49 +3313,6 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Stloc, elementLocal);
 
             EmitPatternAssignment(elementPattern, elementLocal, elementValueType);
-        }
-    }
-
-    private void EmitPropertyPatternAssignment(BoundPropertyPattern pattern, IILocal valueLocal, TypeSymbol valueType)
-    {
-        var receiverType = pattern.ReceiverType;
-        var receiverLocal = ILGenerator.DeclareLocal(ResolveClrType(receiverType));
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-        EmitConversion(valueType, receiverType, Compilation.ClassifyConversion(valueType, receiverType));
-        ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
-
-        if (pattern.Designator is not null)
-            PatternCaptureEmission.FromLocal(this, pattern.Designator, receiverLocal, this);
-
-        foreach (var member in pattern.Properties)
-        {
-            // Coverage was proved by the binder. Extract each member exactly once,
-            // including getters whose extracted value is discarded.
-            ILGenerator.Emit(RequiresValueTypeHandling(receiverType) ? OpCodes.Ldloca : OpCodes.Ldloc, receiverLocal);
-            switch (member.Member)
-            {
-                case PropertySymbol property:
-                    if (receiverType is TypeParameterSymbol)
-                    {
-                        ILGenerator.Emit(OpCodes.Constrained, ResolveClrType(receiverType));
-                        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(property.GetMethod!));
-                    }
-                    else
-                    {
-                        ILGenerator.Emit(receiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
-                            GetMethodInfo(property.GetMethod!));
-                    }
-                    break;
-                case FieldSymbol field:
-                    ILGenerator.Emit(OpCodes.Ldfld, GetField(field));
-                    break;
-                default:
-                    throw new InvalidOperationException("Property deconstruction requires a readable property or field.");
-            }
-
-            var memberLocal = ILGenerator.DeclareLocal(ResolveClrType(member.Type));
-            ILGenerator.Emit(OpCodes.Stloc, memberLocal);
-            EmitPatternAssignment(member.Pattern, memberLocal, member.Type);
         }
     }
 
@@ -3646,7 +3603,7 @@ internal partial class ExpressionGenerator : Generator
         return materializedLocal;
     }
 
-    private FieldInfo GetField(FieldSymbol fieldSymbol)
+    internal FieldInfo GetField(FieldSymbol fieldSymbol)
     {
         return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol);
     }

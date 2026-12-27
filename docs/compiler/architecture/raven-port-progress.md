@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET property pattern emission (2026-12-27)
+
+`PropertyPatternEmission` shares member reads between matching and
+deconstruction. Both implementations delay whole-pattern captures until
+all member checks succeed. Two C# regression cases cover inferred and
+explicit receiver types in a loop where a closure retains the last
+successful capture. An additional mutable-struct probe observed 43
+after a getter incremented the receiver and 42 in the original capture.
+
+The .NET 11 C# host, hybrid and rebuilt hybrid matched all 231 focused,
+26 adjacent and 7,658 parity cases. Both Raven builds passed IL verification
+and dispatch checks for matching, assignment and capture. The portable
+emitter already binds the receiver after checking members. Native neoCLR
+execution was outside this slice.
+
 ## Port .NET dictionary pattern emission (2026-12-27)
 
 `DictionaryPatternEmission` shares receiver preparation and value storage

@@ -6,6 +6,32 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class SourceGenericPropertyPatternTests
 {
     [Theory]
+    [InlineData("object", "string { Length: > 3 } text")]
+    [InlineData("string", "{ Length: > 3 } text")]
+    public void DotNetPropertyPatternUpdatesClosureOnlyAfterAllMembersMatch(string input, string pattern)
+    {
+        AssertPatternResult($$"""
+            public class Probe {
+                static func Select(first: {{input}}, second: {{input}}) -> string {
+                    var read: () -> string = () => "missing"
+                    for value in [first, second] {
+                        if value is {{pattern}} {
+                            read = () => text
+                        }
+                    }
+                    return read()
+                }
+
+                static func Run() -> bool {
+                    return Select("first", "hi") == "first" &&
+                        Select("first", "second") == "second" &&
+                        Select("a", "b") == "missing"
+                }
+            }
+            """, true);
+    }
+
+    [Theory]
     [InlineData("null", false)]
     [InlineData("List<Item>()", false)]
     [InlineData("List<Item>([Item()])", true)]

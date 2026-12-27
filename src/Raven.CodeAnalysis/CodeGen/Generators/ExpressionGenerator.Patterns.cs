@@ -565,7 +565,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundPropertyPattern propertyPattern)
         {
-            EmitPropertyPattern(propertyPattern, inputType, scope, scrutineeLocal2);
+            PropertyPatternEmission.Match(this, propertyPattern, inputType, scope, null);
             return;
         }
 
@@ -1054,161 +1054,6 @@ internal partial class ExpressionGenerator
         }
 
         PatternCaptureEmission.FromLocal(this, deconstructPattern.Designator, receiverLocal, scope);
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(OpCodes.Br, labelDone);
-
-        ILGenerator.MarkLabel(labelFail);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-        ILGenerator.MarkLabel(labelDone);
-    }
-
-    private void EmitPropertyPattern(BoundPropertyPattern propertyPattern, TypeSymbol inputType, Generator scope, IILocal? local)
-    {
-        // Property patterns need reference semantics for null-checking and optional narrowed type checks.
-        // If the scrutinee is already a reference type, don't force it into an `object` local.
-        // Only box when necessary (value types / unconstrained type parameters).
-
-        var labelFail = ILGenerator.DefineLabel();
-        var labelDone = ILGenerator.DefineLabel();
-
-        IILocal? objLocal = null;
-        IILocal inputLocal;
-
-        var requiresBoxing = RequiresValueTypeHandling(inputType) && inputType.TypeKind != TypeKind.Error;
-
-        if (requiresBoxing)
-        {
-            // Box value-type scrutinee into object local.
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(inputType));
-            objLocal = local ?? ILGenerator.DeclareLocal(typeof(object));
-            ILGenerator.Emit(OpCodes.Stloc, objLocal);
-            inputLocal = objLocal;
-        }
-        else
-        {
-            // Keep the scrutinee in its native reference type.
-            var inputClr = ResolveClrType(inputType);
-            inputLocal = local ?? ILGenerator.DeclareLocal(inputClr);
-            ILGenerator.Emit(OpCodes.Stloc, inputLocal);
-        }
-
-        // Null fails for property patterns
-        ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-        ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-        // Optional narrowed type-test
-        if (propertyPattern.NarrowedType is not null)
-        {
-            if (!requiresBoxing)
-            {
-                // Also keep an object-typed view when we need Isinst against a narrowed type.
-                objLocal = local ?? ILGenerator.DeclareLocal(typeof(object));
-                ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                ILGenerator.Emit(OpCodes.Stloc, objLocal);
-            }
-
-            var narrowedClrType = ResolveClrType(propertyPattern.NarrowedType);
-
-            // Use isinst on the object-typed view; this avoids any generic/reference quirks.
-            ILGenerator.Emit(OpCodes.Ldloc, objLocal);
-            ILGenerator.Emit(OpCodes.Isinst, narrowedClrType);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-        }
-
-        if (propertyPattern.Properties.Length == 0 && propertyPattern.Designator is null)
-        {
-            ILGenerator.Emit(OpCodes.Ldc_I4_1);
-            ILGenerator.Emit(OpCodes.Br, labelDone);
-
-            ILGenerator.MarkLabel(labelFail);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-            ILGenerator.MarkLabel(labelDone);
-            return;
-        }
-
-        var lookupType = propertyPattern.ReceiverType;
-        var lookupClrType = ResolveClrType(lookupType);
-
-        // Build a typed receiver local for member access (cast only when needed).
-        IILocal typedLocal;
-
-        if (lookupClrType == typeof(object))
-        {
-            typedLocal = objLocal ?? inputLocal;
-        }
-        else
-        {
-            // If we already have the exact reference type, avoid an extra cast local.
-            var inputClrType = ResolveClrType(inputType);
-
-            if (!requiresBoxing && inputClrType == lookupClrType)
-            {
-                typedLocal = inputLocal;
-            }
-            else
-            {
-                typedLocal = ILGenerator.DeclareLocal(lookupClrType);
-                // A reference scrutinee needs no separate object view unless narrowed.
-                // Constructed source types can also reach this cast path.
-                ILGenerator.Emit(OpCodes.Ldloc, objLocal ?? inputLocal);
-                ILGenerator.Emit(lookupType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, lookupClrType);
-                ILGenerator.Emit(OpCodes.Stloc, typedLocal);
-            }
-        }
-
-        // If the property pattern has a top-level designation (e.g. `Type { ... } name`),
-        // bind it to the (possibly cast) receiver value.
-        if (propertyPattern.Designator is not null)
-            PatternCaptureEmission.FromLocal(this, propertyPattern.Designator, typedLocal, scope);
-
-        foreach (var sub in propertyPattern.Properties)
-        {
-            ILGenerator.Emit(lookupType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, typedLocal);
-
-            switch (sub.Member)
-            {
-                case PropertySymbol prop:
-                    {
-                        if (propertyPattern.ReceiverType is ArrayTypeSymbol &&
-                            prop.ContainingType?.SpecialType == SpecialType.System_Array && prop.Name == "Length")
-                        {
-                            ILGenerator.Emit(OpCodes.Ldlen);
-                            ILGenerator.Emit(OpCodes.Conv_I4);
-                            break;
-                        }
-
-                        if (prop.GetMethod is null)
-                        {
-                            ILGenerator.Emit(OpCodes.Pop);
-                            ILGenerator.Emit(OpCodes.Br, labelFail);
-                            break;
-                        }
-
-                        var getter = GetMethodInfo(prop.GetMethod);
-                        ILGenerator.Emit(lookupType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, getter);
-                        break;
-                    }
-
-                case FieldSymbol field:
-                    {
-                        var fieldInfo = GetField(field);
-                        ILGenerator.Emit(OpCodes.Ldfld, fieldInfo);
-                        break;
-                    }
-
-                default:
-                    ILGenerator.Emit(OpCodes.Pop);
-                    ILGenerator.Emit(OpCodes.Br, labelFail);
-                    break;
-            }
-
-            // IMPORTANT: do not pre-box; nested pattern decides.
-            EmitPattern(sub.Pattern, sub.Type, scope);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-        }
-
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
         ILGenerator.Emit(OpCodes.Br, labelDone);
 
@@ -2370,6 +2215,12 @@ internal partial class ExpressionGenerator
         {
             EmitRangePattern(rpRange, inputType, scope, scrutineeLocal2);
             ILGenerator.Emit(OpCodes.Brfalse, labelFail);
+            return;
+        }
+
+        if (pattern is BoundPropertyPattern propertyPattern)
+        {
+            PropertyPatternEmission.Match(this, propertyPattern, inputType, scope, labelFail);
             return;
         }
 
