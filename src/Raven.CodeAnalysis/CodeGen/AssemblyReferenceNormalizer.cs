@@ -800,7 +800,9 @@ internal static class AssemblyReferenceNormalizer
             : new WriterParameters
             {
                 WriteSymbols = true,
-                SymbolWriterProvider = new PortablePdbWriterProvider(),
+                SymbolWriterProvider = pdbOutput is FileStream file && !string.IsNullOrWhiteSpace(file.Name)
+                    ? new PdbFileWriterProvider(Path.GetFileName(file.Name))
+                    : new PortablePdbWriterProvider(),
                 SymbolStream = pdbOutput
             };
 

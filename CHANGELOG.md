@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission so a custom portable PDB filename survives final
+  assembly rewriting. CodeView records the filename without its directory.
+
 - Fixed .NET calls to imported generic methods on generic types when the
   caller supplies different type parameters for the owner and the method.
 

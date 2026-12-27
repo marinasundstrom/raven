@@ -8684,6 +8684,14 @@ method body emission. Output and symbol streams remain caller-owned.
 
 ## .NET portable PDB emission
 
+When a caller supplies a named PDB FileStream, CodeView uses its basename
+even when the final assembly needs rewriting. Cecil buffers stream-backed
+PDBs in memory and otherwise substitutes the assembly name. The .NET
+writer preserves Cecil’s final CodeView signature, GUID and age, replacing
+only the UTF-8 filename and its data length. The timestamp and PDB checksum
+still come from the rewritten symbols. The compiler does not reopen the
+caller’s file or embed the output directory.
+
 The .NET emitter serializes the portable PDB to obtain the CodeView content
 ID. It only buffers a provisional PDB stream when the caller requests symbols.
 When the method and debug row counts agree, the emitter rewinds that stream

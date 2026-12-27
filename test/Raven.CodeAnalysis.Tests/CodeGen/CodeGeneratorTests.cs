@@ -44,6 +44,7 @@ class Foo {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Emit_WithPdbFileStream_WritesPdbToProvidedPathAndUsesFileNameInCodeView()
     {
         var code = """
@@ -67,7 +68,7 @@ class Foo {
         try
         {
             var assemblyPath = Path.Combine(outputDirectory, "MyAssembly.dll");
-            var pdbPath = Path.Combine(outputDirectory, "MyAssembly.pdb");
+            var pdbPath = Path.Combine(outputDirectory, "custom-sýmbols.pdb");
 
             using (var peStream = File.Open(assemblyPath, FileMode.Create, FileAccess.Write, FileShare.None))
             using (var pdbStream = File.Open(pdbPath, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -86,8 +87,11 @@ class Foo {
                 .First(entry => entry.Type == DebugDirectoryEntryType.CodeView);
             var codeViewData = peReader.ReadCodeViewDebugDirectoryData(codeViewEntry);
 
-            Assert.Equal("MyAssembly.pdb", codeViewData.Path);
-            Assert.DoesNotContain("EmbeddedSource", codeViewData.Path);
+            Assert.Equal("custom-sýmbols.pdb", codeViewData.Path);
+            using var symbols = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdbPath));
+            var id = new BlobContentId(symbols.GetMetadataReader().DebugMetadataHeader!.Id);
+            Assert.Equal(id.Guid, codeViewData.Guid);
+            Assert.Equal(id.Stamp, codeViewEntry.Stamp);
         }
         finally
         {
@@ -692,15 +696,19 @@ class CollectionProbe {
 }
 """);
         var version = TargetFrameworkResolver.ResolveVersion("net10.0");
-        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "Raven.sln")))
+            repository = repository.Parent;
+        Assert.NotNull(repository);
+        var configuration = typeof(CodeGeneratorTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         var references = TargetFrameworkResolver.GetReferenceAssemblies(version)
             .Select(MetadataReference.CreateFromFile)
             .Append(MetadataReference.CreateFromFile(Path.Combine(
-                repoRoot,
+                repository!.FullName,
                 "src",
                 "Raven.Core",
                 "bin",
-                "Debug",
+                configuration,
                 "net10.0",
                 "Raven.Core.dll")))
             .ToArray();

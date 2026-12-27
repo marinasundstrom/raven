@@ -775,15 +775,21 @@ internal static class AssemblyReferenceNormalizer {
         readerParameters.SymbolStream = input
     }
 
-    private static func CreateWriterParameters(pdbOutput: Stream?) -> WriterParameters => (if pdbOutput is null {
-        WriterParameters()
-    } else {
-        WriterParameters() {
-            WriteSymbols = true
-            SymbolWriterProvider = PortablePdbWriterProvider()
-            SymbolStream = pdbOutput!
+    private static func CreateWriterParameters(pdbOutput: Stream?) -> WriterParameters {
+        let output: Stream = pdbOutput else {
+            return WriterParameters()
         }
-    })
+        let provider: ISymbolWriterProvider = if output is FileStream file && !string.IsNullOrWhiteSpace(file.Name) {
+            PdbFileWriterProvider(Path.GetFileName(file.Name) ?? file.Name)
+        } else {
+            PortablePdbWriterProvider()
+        }
+        return WriterParameters() {
+            WriteSymbols = true
+            SymbolWriterProvider = provider
+            SymbolStream = output
+        }
+    }
 
     private static func CopySymbols(pdbInput: Stream?, pdbOutput: Stream?) {
         let input: Stream = pdbInput else {

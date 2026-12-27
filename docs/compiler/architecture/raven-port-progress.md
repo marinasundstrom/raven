@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve the .NET PDB filename during assembly rewriting (2026-12-27)
+
+The previous test named the PDB after the assembly, masking Cecil’s fallback
+when it buffers symbols in memory. A distinct filename reproduced the wrong
+CodeView path in C# and the rebuilt Raven hybrid. Both normalizers now use
+PdbFileWriterProvider for named file streams. It keeps Cecil’s symbol data
+and substitutes the UTF-8 basename in the CodeView entry. The shared test
+checks a non-ASCII name, GUID and stamp against the emitted portable PDB.
+The adjacent .NET 10 reference-scope fixture now finds the repository from
+the test output and respects the build configuration.
+
+The isolated fix passed all 47 CodeGenerator and normalizer tests on the
+original C# generator. The custom filename regression also passed with the
+Raven normalizer in the hybrid and rebuilt hybrid on .NET 11.
+
 ## Port .NET metadata proxy emission (2026-12-27)
 
 MetadataProxyEmission now owns the temporary constructors, fields and
