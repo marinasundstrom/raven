@@ -7,7 +7,6 @@ using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
 
@@ -19,6 +18,7 @@ internal class MethodGenerator
     private static readonly MethodImplAttributes RuntimeAsyncMethodImplFlag = ResolveRuntimeAsyncMethodImplFlag();
     private readonly List<(ParameterSymbol Symbol, ParameterBuilder Builder)> _parameterBuilders = new();
     private bool _bodyEmitted;
+    private bool _interfaceDeclarationOnly;
     private Compilation _compilation;
     private LambdaClosure? _lambdaClosure;
     private ImmutableArray<TypeParameterSymbol> _liftedExtensionParameters = ImmutableArray<TypeParameterSymbol>.Empty;
@@ -64,70 +64,8 @@ internal class MethodGenerator
 
         try
         {
-            var isExplicitInterfaceImplementation = MethodSymbol.MethodKind == MethodKind.ExplicitInterfaceImplementation
-                || !MethodSymbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty;
-
-            MethodAttributes attributes = MethodAttributes.HideBySig | GetMethodAccessibilityAttributes(MethodSymbol);
-
-            if (_lambdaClosure is not null)
-                attributes = (attributes & ~MethodAttributes.MemberAccessMask) | MethodAttributes.Public;
-
-            if (MethodSymbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator)
-                attributes |= MethodAttributes.SpecialName;
-
-            // Closure methods belong to their emitted carrier, even inside an interface.
-            var isInterfaceMethod = targetTypeBuilder.IsInterface;
-            var hasInterfaceBody = isInterfaceMethod && HasInterfaceMethodBody(MethodSymbol);
-
-            if (isExplicitInterfaceImplementation)
-            {
-                attributes |= MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot;
-            }
-            else if (isInterfaceMethod)
-            {
-                if (!hasInterfaceBody)
-                    attributes |= MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot;
-                else if (!MethodSymbol.IsStatic && MethodSymbol.DeclaredAccessibility != Accessibility.Private && !MethodSymbol.IsFinal)
-                    attributes |= MethodAttributes.Virtual | MethodAttributes.NewSlot;
-
-                if ((attributes & MethodAttributes.Virtual) != 0 &&
-                    MethodSymbol.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)
-                    attributes |= MethodAttributes.CheckAccessOnOverride;
-            }
-            else
-            {
-                if (!MethodSymbol.IsStatic && !MethodSymbol.IsAbstract && !MethodSymbol.IsVirtual &&
-                    !MethodSymbol.IsOverride && TypeGenerator.ImplementsInterfaceMethod(MethodSymbol))
-                {
-                    attributes |= MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot;
-                }
-                else
-                {
-                    if (MethodSymbol.IsAbstract)
-                    {
-                        attributes |= MethodAttributes.Abstract | MethodAttributes.Virtual;
-                        if (!MethodSymbol.IsOverride)
-                            attributes |= MethodAttributes.NewSlot;
-                    }
-                    else if (MethodSymbol.IsVirtual)
-                    {
-                        attributes |= MethodAttributes.Virtual;
-
-                        if (!MethodSymbol.IsOverride)
-                            attributes |= MethodAttributes.NewSlot;
-                    }
-
-                    if (MethodSymbol is SourceMethodSymbol { OverriddenMethod: { } overridden } &&
-                        TypeGenerator.Compilation.IsCovariantMethodReturn(overridden.ReturnType, MethodSymbol.ReturnType))
-                        attributes |= MethodAttributes.NewSlot;
-
-                    if (MethodSymbol.IsOverride && MethodSymbol.IsFinal)
-                        attributes |= MethodAttributes.Final;
-                }
-            }
-
-            if (MethodSymbol.IsStatic)
-                attributes |= MethodAttributes.Static;
+            var attributes = MethodDefinitionEmission.Attributes(TypeGenerator, MethodSymbol,
+                targetTypeBuilder.IsInterface, _lambdaClosure is not null, out _interfaceDeclarationOnly);
 
             var parameterTypes = Array.Empty<Type>();
 
@@ -151,7 +89,7 @@ internal class MethodGenerator
                 // Accessors and operators must retain the value type required by their CLI signature.
                 var neverReturnsVoid = MethodSymbol.ReturnType.IsNever() &&
                     MethodSymbol.MethodKind is MethodKind.Function or MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
-                var emittedMethodName = GetEmittedMethodName(MethodSymbol);
+                var emittedMethodName = MethodDefinitionEmission.MethodName(MethodSymbol);
 
                 MethodBuilder methodBuilder;
                 var sharedSignatureDefined = false;
@@ -354,32 +292,6 @@ internal class MethodGenerator
         }
     }
 
-    private static string GetEmittedMethodName(MethodSymbol methodSymbol)
-    {
-        if (!string.IsNullOrWhiteSpace(methodSymbol.Name))
-            return methodSymbol.Name;
-
-        var declaration = methodSymbol.DeclaringSyntaxReferences
-            .Select(r => r.GetSyntax())
-            .FirstOrDefault();
-
-        if (methodSymbol.MethodKind == MethodKind.Conversion &&
-            declaration is ConversionOperatorDeclarationSyntax conversionDecl &&
-            OperatorFacts.TryGetConversionOperatorMetadataName(conversionDecl, out var conversionMetadataName))
-        {
-            return conversionMetadataName;
-        }
-
-        if (methodSymbol.MethodKind == MethodKind.UserDefinedOperator &&
-            declaration is OperatorDeclarationSyntax operatorDecl &&
-            OperatorFacts.TryGetUserDefinedOperatorInfo(operatorDecl, out var operatorInfo))
-        {
-            return operatorInfo.MetadataName;
-        }
-
-        return methodSymbol.MetadataName;
-    }
-
     private void ApplyRuntimeAsyncMethodImplFlags()
     {
         if (!Compilation.IsRuntimeAsyncEnabled)
@@ -408,20 +320,6 @@ internal class MethodGenerator
         => Enum.TryParse<MethodImplAttributes>("Async", ignoreCase: false, out var flag)
             ? flag
             : (MethodImplAttributes)RuntimeAsyncMethodImplBit;
-
-    private static MethodAttributes GetMethodAccessibilityAttributes(MethodSymbol methodSymbol)
-    {
-        return methodSymbol.DeclaredAccessibility switch
-        {
-            Accessibility.Public => MethodAttributes.Public,
-            Accessibility.Private => MethodAttributes.Private,
-            Accessibility.Internal => MethodAttributes.Assembly,
-            Accessibility.ProtectedAndProtected => MethodAttributes.Family,
-            Accessibility.ProtectedOrInternal => MethodAttributes.FamORAssem,
-            Accessibility.ProtectedAndInternal => MethodAttributes.FamANDAssem,
-            _ => MethodAttributes.Private
-        };
-    }
 
     public IEnumerable<ParameterBuilder> GetParameterBuilders()
     {
@@ -454,21 +352,7 @@ internal class MethodGenerator
         if (_bodyEmitted)
             return;
 
-        var isInterfaceMethod = MethodBase.DeclaringType?.IsInterface == true;
-
-        if (isInterfaceMethod && !HasInterfaceMethodBody(MethodSymbol))
-        {
-            _bodyEmitted = true;
-            return;
-        }
-
-        if (MethodSymbol.IsAbstract)
-        {
-            _bodyEmitted = true;
-            return;
-        }
-
-        if (MethodSymbol.IsExtern)
+        if (_interfaceDeclarationOnly || MethodSymbol.IsAbstract || MethodSymbol.IsExtern)
         {
             _bodyEmitted = true;
             return;
@@ -600,33 +484,6 @@ internal class MethodGenerator
     }
 
     public override string ToString() => this.MethodSymbol.ToDisplayString();
-
-    private static bool HasInterfaceMethodBody(MethodSymbol methodSymbol)
-    {
-        foreach (var syntaxRef in methodSymbol.DeclaringSyntaxReferences)
-        {
-            var syntax = syntaxRef.GetSyntax();
-            switch (syntax)
-            {
-                case MethodDeclarationSyntax methodDecl when methodDecl.Body is not null || methodDecl.ExpressionBody is not null:
-                    return true;
-                case FunctionStatementSyntax function when function.Body is not null || function.ExpressionBody is not null:
-                    return true;
-                case OperatorDeclarationSyntax operatorDecl when operatorDecl.Body is not null || operatorDecl.ExpressionBody is not null:
-                    return true;
-                case ConversionOperatorDeclarationSyntax conversionDecl when conversionDecl.Body is not null || conversionDecl.ExpressionBody is not null:
-                    return true;
-                case AccessorDeclarationSyntax accessorDecl when accessorDecl.Body is not null || accessorDecl.ExpressionBody is not null:
-                    return true;
-                case PropertyDeclarationSyntax propertyDecl when methodSymbol.MethodKind == MethodKind.PropertyGet && propertyDecl.ExpressionBody is not null:
-                    return true;
-                case IndexerDeclarationSyntax indexerDecl when methodSymbol.MethodKind == MethodKind.PropertyGet && indexerDecl.ExpressionBody is not null:
-                    return true;
-            }
-        }
-
-        return false;
-    }
 
     private static bool IsDllImportAttribute(AttributeData attribute)
     {

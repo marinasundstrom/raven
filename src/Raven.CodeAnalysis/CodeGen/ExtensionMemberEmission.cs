@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
@@ -54,7 +53,7 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
         if (method is null || method.MethodKind is MethodKind.Constructor or MethodKind.LambdaMethod || !emitted.Add(method))
             return;
 
-        var name = MethodName(method);
+        var name = MethodDefinitionEmission.MethodName(method);
         if (string.IsNullOrWhiteSpace(name))
             return;
 
@@ -119,23 +118,5 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
         var il = builder.GetILGenerator();
         il.Emit(OpCodes.Newobj, NotImplemented);
         il.Emit(OpCodes.Throw);
-    }
-
-    private static string MethodName(MethodSymbol method)
-    {
-        if (!string.IsNullOrWhiteSpace(method.Name))
-            return method.Name;
-
-        var references = method.DeclaringSyntaxReferences;
-        var declaration = references.IsDefaultOrEmpty ? null : references[0].GetSyntax();
-        if (method.MethodKind == MethodKind.Conversion && declaration is ConversionOperatorDeclarationSyntax conversion &&
-            OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out var name))
-            return name;
-
-        if (method.MethodKind == MethodKind.UserDefinedOperator && declaration is OperatorDeclarationSyntax op &&
-            OperatorFacts.TryGetUserDefinedOperatorInfo(op, out var info))
-            return info.MetadataName;
-
-        return method.MetadataName;
     }
 }

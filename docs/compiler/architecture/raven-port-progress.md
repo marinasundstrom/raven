@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET method definition flags and naming (2026-12-27)
+
+MethodDefinitionEmission selects accessibility, special names and virtual
+slots for the actual emitted owner. In particular, closures inside default
+interface methods belong to their closure carrier. MethodGenerator reuses
+the interface body decision when emitting the body, avoiding a second walk
+over syntax references. Extension members and ordinary methods now share
+operator name resolution without allocating a LINQ iterator.
+
+The .NET 11 C# baseline and updated host passed the same 406 focused cases.
+The hybrid and its rebuild used the Raven helper for method flags and naming.
+Both passed IL verification and forwarding checks. All three updated builds
+matched on the 406 focused and 7,648 parity cases. MethodGenerator itself
+remains in C#. This slice covers Reflection.Emit only.
+
 ## Reconcile native associated propagation (2026-12-27)
 
 Integrated the port adaptation `b0a00f149` of main `d87c11514`. Both compilers

@@ -7,7 +7,6 @@ import System.Reflection.*
 import System.Reflection.Emit.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
-import Raven.CodeAnalysis.Syntax.*
 
 internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
     groupBuilders: GenericTypeParameterBuilder[]?, marker: CustomAttributeBuilder) {
@@ -54,7 +53,7 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
             return
         }
 
-        let name = MethodName(method)
+        let name = MethodDefinitionEmission.MethodName(method)
         if string.IsNullOrWhiteSpace(name) {
             return
         }
@@ -119,25 +118,5 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
         let il = builder.GetILGenerator()
         il.Emit(OpCodes.Newobj, NotImplemented)
         il.Emit(OpCodes.Throw)
-    }
-
-    private static func MethodName(method: MethodSymbol) -> string {
-        if !string.IsNullOrWhiteSpace(method.Name) {
-            return method.Name
-        }
-
-        let references = method.DeclaringSyntaxReferences
-        let declaration: SyntaxNode? = if references.IsDefaultOrEmpty then null else references[0].GetSyntax()
-        if method.MethodKind == MethodKind.Conversion && declaration is ConversionOperatorDeclarationSyntax conversion &&
-            OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) {
-            return name
-        }
-
-        if method.MethodKind == MethodKind.UserDefinedOperator && declaration is OperatorDeclarationSyntax op &&
-            OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) {
-            return info.MetadataName
-        }
-
-        return method.MetadataName
     }
 }

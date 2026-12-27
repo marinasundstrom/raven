@@ -1,0 +1,117 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MethodDefinitionEmission {
+    internal static func Attributes(host: TypeGenerator, method: MethodSymbol,
+        isInterface: bool, isClosure: bool, out interfaceDeclarationOnly: bool) -> MethodAttributes {
+        // A closure inside an interface belongs to its emitted carrier.
+        interfaceDeclarationOnly = isInterface && !HasInterfaceBody(method)
+        let access = if isClosure then MethodAttributes.Public else match method.DeclaredAccessibility {
+            Accessibility.Public => MethodAttributes.Public
+            Accessibility.Internal => MethodAttributes.Assembly
+            Accessibility.ProtectedAndProtected => MethodAttributes.Family
+            Accessibility.ProtectedOrInternal => MethodAttributes.FamORAssem
+            Accessibility.ProtectedAndInternal => MethodAttributes.FamANDAssem
+            _ => MethodAttributes.Private
+        }
+        var attributes = MethodAttributes.HideBySig | access
+        if method.IsStatic {
+            attributes |= MethodAttributes.Static
+        }
+
+        if method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or
+            MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator {
+            attributes |= MethodAttributes.SpecialName
+        }
+
+        let implementation = MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot
+        if method.MethodKind == MethodKind.ExplicitInterfaceImplementation || !method.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
+            return attributes | implementation
+        }
+
+        if isInterface {
+            if interfaceDeclarationOnly {
+                attributes |= MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot
+            } else if !method.IsStatic && method.DeclaredAccessibility != Accessibility.Private && !method.IsFinal {
+                attributes |= MethodAttributes.Virtual | MethodAttributes.NewSlot
+            }
+
+            if (attributes & MethodAttributes.Virtual) == MethodAttributes.Virtual &&
+                method.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal {
+                attributes |= MethodAttributes.CheckAccessOnOverride
+            }
+
+            return attributes
+        }
+
+        if !method.IsStatic && !method.IsAbstract && !method.IsVirtual && !method.IsOverride && host.ImplementsInterfaceMethod(method) {
+            return attributes | implementation
+        }
+
+        if method.IsAbstract || method.IsVirtual {
+            attributes |= MethodAttributes.Virtual
+            if method.IsAbstract {
+                attributes |= MethodAttributes.Abstract
+            }
+            if !method.IsOverride {
+                attributes |= MethodAttributes.NewSlot
+            }
+        }
+
+        if method is SourceMethodSymbol { OverriddenMethod: {} overridden } &&
+            host.Compilation.IsCovariantMethodReturn(overridden.ReturnType, method.ReturnType) {
+            attributes |= MethodAttributes.NewSlot
+        }
+
+        if method.IsOverride && method.IsFinal {
+            attributes |= MethodAttributes.Final
+        }
+
+        return attributes
+    }
+
+    private static func HasInterfaceBody(method: MethodSymbol) -> bool {
+        for reference in method.DeclaringSyntaxReferences {
+            let hasBody = match reference.GetSyntax() {
+                MethodDeclarationSyntax m => m.Body is not null || m.ExpressionBody is not null
+                FunctionStatementSyntax f => f.Body is not null || f.ExpressionBody is not null
+                OperatorDeclarationSyntax op => op.Body is not null || op.ExpressionBody is not null
+                ConversionOperatorDeclarationSyntax c => c.Body is not null || c.ExpressionBody is not null
+                AccessorDeclarationSyntax a => a.Body is not null || a.ExpressionBody is not null
+                PropertyDeclarationSyntax p => method.MethodKind == MethodKind.PropertyGet && p.ExpressionBody is not null
+                IndexerDeclarationSyntax i => method.MethodKind == MethodKind.PropertyGet && i.ExpressionBody is not null
+                _ => false
+            }
+            if hasBody {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    internal static func MethodName(method: MethodSymbol) -> string {
+        if !string.IsNullOrWhiteSpace(method.Name) {
+            return method.Name
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        let declaration: SyntaxNode? = if references.IsDefaultOrEmpty then null else references[0].GetSyntax()
+        if method.MethodKind == MethodKind.Conversion && declaration is ConversionOperatorDeclarationSyntax conversion &&
+            OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) {
+            return name
+        }
+
+        if method.MethodKind == MethodKind.UserDefinedOperator && declaration is OperatorDeclarationSyntax op &&
+            OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) {
+            return info.MetadataName
+        }
+
+        return method.MetadataName
+    }
+}
