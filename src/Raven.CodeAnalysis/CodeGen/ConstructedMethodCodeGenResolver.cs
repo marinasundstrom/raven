@@ -126,6 +126,9 @@ internal static class ConstructedMethodCodeGenResolver
 
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         var definition = construction.Definition;
+        // A projected owner already contains the caller's slots. Match the open
+        // metadata signature before projection so we never substitute them again.
+        var projectedDefinition = isTypeBuilderInstantiation ? construction.OriginalDefinition as PEMethodSymbol : null;
         var methods = methodSearchType.GetMethods(Flags);
         foreach (var method in methods)
         {
@@ -134,7 +137,7 @@ internal static class ConstructedMethodCodeGenResolver
 
             // MakeGenericMethod enforces constraints immediately. An unrelated
             // overload must not reject arguments selected for the bound method.
-            if (definition is PEMethodSymbol imported && !RuntimeMethodSignature.MatchesDefinition(method, imported))
+            if ((projectedDefinition ?? definition) is PEMethodSymbol imported && !RuntimeMethodSignature.MatchesDefinition(method, imported))
             {
                 if (debug)
                     Console.Error.WriteLine($"  Rejected candidate {method} due to symbol-signature mismatch.");
@@ -145,7 +148,7 @@ internal static class ConstructedMethodCodeGenResolver
             if (candidate is null || (!candidate.IsGenericMethod && candidate.ContainsGenericParameters))
                 continue;
 
-            if (Matches(construction, candidate, codeGen, debug))
+            if (projectedDefinition is not null || Matches(construction, candidate, codeGen, debug))
                 return candidate;
         }
 
@@ -159,7 +162,7 @@ internal static class ConstructedMethodCodeGenResolver
 
         // A metadata definition is authoritative. Never substitute another
         // overload just because its name and parameter count happen to match.
-        if (runtimeTypeArguments.Length > 0 && definition is not PEMethodSymbol)
+        if (runtimeTypeArguments.Length > 0 && projectedDefinition is null && definition is not PEMethodSymbol)
         {
             foreach (var method in methods)
             {
@@ -177,7 +180,9 @@ internal static class ConstructedMethodCodeGenResolver
 
                 try
                 {
-                    var relaxed = method.MakeGenericMethod(runtimeTypeArguments);
+                    var relaxed = CloseMethod(method, containingClrType, isTypeBuilderInstantiation, runtimeTypeArguments);
+                    if (relaxed is null)
+                        continue;
                     if (debug)
                     {
                         Console.Error.WriteLine($"[ConstructedMethodSymbol] Relaxed generic match for '{construction.Definition}' -> {relaxed}");

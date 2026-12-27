@@ -4291,7 +4291,14 @@ For imported .NET methods the selected metadata definition determines
 the overload. The resolver compares the open signature before calling
 `MakeGenericMethod`, so constraints from an unrelated overload cannot
 reject the selected type arguments. A name and arity match alone cannot
-replace that definition. The source builder path still maps the declaration
+replace that definition. For a constructed owner such as
+`Box<First>.Select<Second>`, Reflection.Emit may require lookup on the open
+type. The resolver matches the original imported declaration there, projects
+it onto `Box<First>`, then applies `Second` to the method. The projected
+owner already uses the caller's slots. Applying method substitutions to it
+again can replace `First` with `Second` when their slot numbers overlap.
+
+The source builder path still maps the declaration
 onto its constructed owner and prefers the active closure or async slot.
 Both cached and reflected candidates use the same parameter and return
 checks when reflection exposes a complete signature.

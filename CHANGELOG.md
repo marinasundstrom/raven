@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET calls to imported generic methods on generic types when the
+  caller supplies different type parameters for the owner and the method.
+
 - Fixed .NET portable PDB alignment for assemblies that declare methods but
   contain no method bodies. Each declaration now gets an empty debug row.
 

@@ -25,6 +25,17 @@ public sealed class MetadataProxyGenericSignatureTests
         module.Types.Add(owner);
         var element = new GenericParameter("Element", owner);
         owner.GenericParameters.Add(element);
+        // A name-and-arity fallback would pick this overload on the open owner.
+        var decoy = new MethodDefinition("Select", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Void);
+        owner.Methods.Add(decoy);
+        var other = new GenericParameter("Result", decoy);
+        decoy.GenericParameters.Add(other);
+        decoy.ReturnType = other;
+        decoy.Parameters.Add(new ParameterDefinition("ignored", ParameterAttributes.None, module.TypeSystem.String));
+        decoy.Parameters.Add(new ParameterDefinition("value", ParameterAttributes.None, other));
+        decoy.Body.Instructions.Add(Instruction.Create(OpCodes.Ldnull));
+        decoy.Body.Instructions.Add(Instruction.Create(OpCodes.Throw));
+
         var select = new MethodDefinition("Select", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Void);
         owner.Methods.Add(select);
         var result = new GenericParameter("Result", select);

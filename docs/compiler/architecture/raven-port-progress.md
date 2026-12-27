@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve constructed owners for imported .NET generic methods (2026-12-27)
+
+The default emitter rejected the bound overload for
+`Box<First>.Select<Second>` after applying method substitutions to a caller
+slot. Its fallback then emitted a reference on the open owner. Both resolvers
+now match the original imported signature before projecting the method.
+The fallback for declarations without an authoritative metadata signature
+also preserves the constructed owner.
+
+The shared test adds a competing overload with the same arity and parameter
+count. With the previous compiler, default emission produced a TypeLoadException
+while explicit target metadata passed. The test exercises both slot orders,
+checks metadata and invokes the emitted methods.
+
+On .NET 11 the C# host, Raven hybrid and rebuilt hybrid matched all 215
+focused and 7,648 parity cases by name and count. Both hybrids forwarded
+the resolver to IL-verified Raven code. This fix concerns Reflection.Emit.
+Native neoCLR execution was outside this slice.
+
 ## Port .NET managed resource emission (2026-12-27)
 
 ManagedResourceEmission streams each payload into the metadata blob through
