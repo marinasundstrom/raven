@@ -856,7 +856,7 @@ internal partial class ExpressionGenerator
 
             ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
             EmitLoadIndex(GetSequenceElementStartIndex(pattern, i, lengthLocal));
-            EmitLoadElement(elementType);
+            ArrayAccessEmission.Load(this, elementType);
             EmitPatternTestBranchFalse(elementPattern, elementType, scope, labelFail);
         }
 
@@ -925,7 +925,7 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
         ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(access.IndexerGetter));
-        EmitStoreElement(elementType);
+        ArrayAccessEmission.Store(this, elementType);
 
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
         ILGenerator.Emit(OpCodes.Ldc_I4_1);

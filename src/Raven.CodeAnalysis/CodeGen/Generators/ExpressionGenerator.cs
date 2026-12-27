@@ -30,10 +30,6 @@ internal partial class ExpressionGenerator : Generator
         .GetMethod(nameof(Console.WriteLine), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(object) })
         ?? throw new InvalidOperationException("Failed to resolve Console.WriteLine(string, object).");
 
-    private static readonly MethodInfo IndexGetOffsetMethod = typeof(Index)
-        .GetMethod(nameof(Index.GetOffset), BindingFlags.Public | BindingFlags.Instance, binder: null, new[] { typeof(int) }, modifiers: null)
-        ?? throw new InvalidOperationException("Failed to resolve Index.GetOffset(int).");
-
     private static readonly MethodInfo StringFormatStringObject = typeof(string)
         .GetMethod(nameof(string.Format), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(object) })
         ?? throw new InvalidOperationException("Failed to resolve string.Format(string, object).");
@@ -265,7 +261,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundArrayAccessExpression boundArrayAccessExpression:
-                EmitArrayAccessExpression(boundArrayAccessExpression);
+                ArrayAccessEmission.Read(this, boundArrayAccessExpression);
                 break;
 
             case BoundIndexerAccessExpression boundIndexerAccessExpression:
@@ -445,7 +441,7 @@ internal partial class ExpressionGenerator : Generator
 
             case BoundArrayAccessExpression arrayAccess:
                 // Address of array element.
-                EmitArrayElementAddress(arrayAccess);
+                ArrayAccessEmission.Address(this, arrayAccess);
                 return EmitInfo.ForAddress();
 
             // If you later introduce ref-return properties/indexers, handle them here.
@@ -1132,7 +1128,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case null when addressOf.Storage is BoundArrayAccessExpression arrayAccess:
-                EmitArrayElementAddress(arrayAccess);
+                ArrayAccessEmission.Address(this, arrayAccess);
                 break;
 
             default:
@@ -1218,7 +1214,7 @@ internal partial class ExpressionGenerator : Generator
 
                     EmitExpression(element);
 
-                    EmitStoreElement(arrayTypeSymbol.ElementType);
+                    ArrayAccessEmission.Store(this, arrayTypeSymbol.ElementType);
 
                     index++;
                 }
@@ -1262,7 +1258,7 @@ internal partial class ExpressionGenerator : Generator
                         EmitExpression(element);
 
                         // Store element into the array using the existing element-store helper.
-                        EmitStoreElement(elementType);
+                        ArrayAccessEmission.Store(this, elementType);
 
                         index++;
                     }
@@ -1972,7 +1968,7 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Dup);
                 ILGenerator.Emit(OpCodes.Ldc_I4, index);
                 EmitExpression(element);
-                EmitStoreElement(elementType);
+                ArrayAccessEmission.Store(this, elementType);
                 index++;
             }
 
@@ -2442,7 +2438,7 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
             ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
             EmitExpression(element);
-            EmitStoreElement(targetElementType);
+            ArrayAccessEmission.Store(this, targetElementType);
 
             ILGenerator.Emit(OpCodes.Ldloc, offsetLocal);
             ILGenerator.Emit(OpCodes.Ldc_I4_1);
@@ -2946,176 +2942,6 @@ internal partial class ExpressionGenerator : Generator
         return true;
     }
 
-    private void EmitArrayAccessExpression(BoundArrayAccessExpression boundArrayAccessExpression, bool receiverAlreadyLoaded = false)
-    {
-        var arrayType = boundArrayAccessExpression.Receiver.Type as ArrayTypeSymbol;
-
-        if (arrayType is { IsSZArray: false })
-        {
-            EmitMultidimensionalArrayAccess(boundArrayAccessExpression, arrayType);
-            return;
-        }
-
-        var requiresLength = RequiresArrayLength(boundArrayAccessExpression);
-
-        IILocal? arrayLocal = null;
-        if (requiresLength)
-        {
-            var receiverInfo = receiverAlreadyLoaded
-                ? EmitInfo.ForValue()
-                : EmitExpression(boundArrayAccessExpression.Receiver);
-            arrayLocal = SpillValueToLocalIfNeeded(ResolveClrType(arrayType), receiverInfo, keepValueOnStack: true);
-        }
-        else if (!receiverAlreadyLoaded)
-        {
-            EmitExpression(boundArrayAccessExpression.Receiver);
-        }
-
-        EmitArrayIndices(boundArrayAccessExpression, arrayLocal);
-
-        EmitLoadElement(arrayType.ElementType);
-    }
-
-    private void EmitArrayElementAddress(BoundArrayAccessExpression arrayAccess)
-    {
-        if (arrayAccess.Receiver.Type is not ArrayTypeSymbol arrayType)
-            throw new NotSupportedException("Cannot take the address of a non-array element access.");
-
-        if (!arrayType.IsSZArray)
-        {
-            EmitMultidimensionalArrayElementAddress(arrayAccess, arrayType);
-            return;
-        }
-
-        var requiresLength = RequiresArrayLength(arrayAccess);
-
-        IILocal? arrayLocal = null;
-        if (requiresLength)
-        {
-            var receiverInfo = EmitExpression(arrayAccess.Receiver);
-            arrayLocal = SpillValueToLocalIfNeeded(ResolveClrType(arrayType), receiverInfo, keepValueOnStack: true);
-        }
-        else
-        {
-            EmitExpression(arrayAccess.Receiver);
-        }
-
-        EmitArrayIndices(arrayAccess, arrayLocal);
-
-        var elementClrType = ResolveClrType(arrayType.ElementType);
-        ILGenerator.Emit(OpCodes.Ldelema, elementClrType);
-    }
-
-    private void EmitArrayIndices(BoundArrayAccessExpression arrayAccess, IILocal? arrayLocal)
-    {
-        foreach (var argument in arrayAccess.Indices)
-        {
-            if (argument is BoundIndexExpression indexExpression)
-            {
-                if (indexExpression.IsFromEnd)
-                {
-                    if (arrayLocal is null)
-                        throw new InvalidOperationException("Array local is required for from-end indexing.");
-
-                    ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
-                    ILGenerator.Emit(OpCodes.Ldlen);
-                    ILGenerator.Emit(OpCodes.Conv_I4);
-                    EmitPreservedValue(indexExpression.Value);
-                    ILGenerator.Emit(OpCodes.Sub);
-                }
-                else
-                {
-                    EmitPreservedValue(indexExpression.Value);
-                }
-            }
-            else if (IsSystemIndexType(argument.Type))
-            {
-                if (arrayLocal is null)
-                    throw new InvalidOperationException("Array local is required for System.Index arguments.");
-
-                var indexLocal = ILGenerator.DeclareLocal(typeof(Index));
-                EmitPreservedValue(argument);
-                ILGenerator.Emit(OpCodes.Stloc, indexLocal);
-
-                ILGenerator.Emit(OpCodes.Ldloca, indexLocal);
-                ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
-                ILGenerator.Emit(OpCodes.Ldlen);
-                ILGenerator.Emit(OpCodes.Conv_I4);
-                ILGenerator.Emit(OpCodes.Call, IndexGetOffsetMethod);
-            }
-            else
-            {
-                EmitPreservedValue(argument);
-            }
-        }
-    }
-
-    private static bool IsSystemIndexType(TypeSymbol? type)
-        => type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Index";
-
-    private static bool RequiresArrayLength(BoundArrayAccessExpression arrayAccess)
-        => arrayAccess.Indices.Any(argument =>
-            argument is BoundIndexExpression { IsFromEnd: true } ||
-            IsSystemIndexType(argument.Type));
-
-    private void EmitMultidimensionalArrayAccess(BoundArrayAccessExpression arrayAccess, ArrayTypeSymbol arrayType)
-    {
-        EmitExpression(arrayAccess.Receiver);
-        EmitMultidimensionalArrayIndices(arrayAccess);
-
-        var getMethod = ResolveMultidimensionalArrayMethod(arrayType, "Get", includeValue: false);
-        ILGenerator.Emit(OpCodes.Call, getMethod);
-    }
-
-    private void EmitMultidimensionalArrayElementAddress(BoundArrayAccessExpression arrayAccess, ArrayTypeSymbol arrayType)
-    {
-        EmitExpression(arrayAccess.Receiver);
-        EmitMultidimensionalArrayIndices(arrayAccess);
-
-        var addressMethod = ResolveMultidimensionalArrayMethod(arrayType, "Address", includeValue: false);
-        ILGenerator.Emit(OpCodes.Call, addressMethod);
-    }
-
-    private void EmitMultidimensionalArrayAssignment(BoundArrayAssignmentExpression array, ArrayTypeSymbol arrayType)
-    {
-        EmitExpression(array.Left.Receiver);
-        EmitMultidimensionalArrayIndices(array.Left);
-        EmitRequiredValue(array.Right);
-
-        var setMethod = ResolveMultidimensionalArrayMethod(arrayType, "Set", includeValue: true);
-        ILGenerator.Emit(OpCodes.Call, setMethod);
-    }
-
-    private void EmitMultidimensionalArrayIndices(BoundArrayAccessExpression arrayAccess)
-    {
-        foreach (var argument in arrayAccess.Indices)
-        {
-            if (argument is BoundIndexExpression)
-                throw new NotSupportedException("Multidimensional arrays do not support System.Index operands.");
-
-            EmitPreservedValue(argument);
-        }
-    }
-
-    private MethodInfo ResolveMultidimensionalArrayMethod(ArrayTypeSymbol arrayType, string name, bool includeValue)
-    {
-        if (arrayType.Rank == 1)
-            MethodGenerator.TypeGenerator.CodeGen.HasNonVectorArrayAccessors = true;
-
-        var parameterCount = arrayType.Rank + (includeValue ? 1 : 0);
-        var parameterTypes = new Type[parameterCount];
-
-        for (var i = 0; i < arrayType.Rank; i++)
-            parameterTypes[i] = typeof(int);
-
-        if (includeValue)
-            parameterTypes[^1] = ResolveClrType(arrayType.ElementType);
-
-        var runtimeArrayType = ResolveClrType(arrayType);
-        return runtimeArrayType.GetMethod(name, parameterTypes)
-               ?? throw new NotSupportedException($"Unable to resolve multidimensional array method '{name}' on '{runtimeArrayType}'.");
-    }
-
     private void EmitIndexerAccessExpression(BoundIndexerAccessExpression boundIndexerAccessExpression, bool receiverAlreadyLoaded = false)
     {
         var indexerProperty = boundIndexerAccessExpression.Symbol as PropertySymbol;
@@ -3134,79 +2960,6 @@ internal partial class ExpressionGenerator : Generator
             throw new InvalidOperationException("Indexer does not have a getter");
 
         EmitAccessorCall(indexerProperty, indexerProperty.GetMethod, boundIndexerAccessExpression.Receiver, constraint);
-    }
-
-    private void EmitLoadElement(TypeSymbol elementType)
-    {
-        var clrType = ResolveClrType(elementType);
-        if (elementType is TypeParameterSymbol)
-        {
-            ILGenerator.Emit(OpCodes.Ldelem, clrType);
-            return;
-        }
-
-        if (!elementType.IsValueType)
-        {
-            ILGenerator.Emit(OpCodes.Ldelem_Ref);
-            return;
-        }
-
-        // Match the logic in EmitStoreElement – use specialized opcodes for primitives
-        // and ldelem.any (OpCodes.Ldelem with type) for all other structs.
-        switch (elementType.SpecialType)
-        {
-            case SpecialType.System_Boolean:
-            case SpecialType.System_Byte:
-                ILGenerator.Emit(OpCodes.Ldelem_U1);
-                return;
-            case SpecialType.System_SByte:
-                ILGenerator.Emit(OpCodes.Ldelem_I1);
-                return;
-
-            case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                ILGenerator.Emit(OpCodes.Ldelem, ResolveClrType(elementType));
-                return;
-            case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Ldelem_U4);
-                return;
-            case SpecialType.System_UInt16:
-            case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Ldelem_U2);
-                return;
-            case SpecialType.System_Int16:
-                ILGenerator.Emit(OpCodes.Ldelem_I2);
-                return;
-
-            case SpecialType.System_UInt32:
-                ILGenerator.Emit(OpCodes.Ldelem_U4);
-                return;
-            case SpecialType.System_Int32:
-                ILGenerator.Emit(OpCodes.Ldelem_I4);
-                return;
-
-            case SpecialType.System_Int64:
-            case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Ldelem_I8);
-                return;
-
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Ldelem_R4);
-                return;
-
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Ldelem_R8);
-                return;
-
-            case SpecialType.System_IntPtr:
-            case SpecialType.System_UIntPtr:
-                ILGenerator.Emit(OpCodes.Ldelem_I);
-                return;
-
-            default:
-                // Non‑primitive struct → ldelem.any <T>
-                ILGenerator.Emit(OpCodes.Ldelem, clrType);
-                return;
-        }
     }
 
     private void EmitObjectCreationExpression(BoundObjectCreationExpression objectCreationExpression)
@@ -3705,32 +3458,7 @@ internal partial class ExpressionGenerator : Generator
                 }
 
             case BoundArrayAssignmentExpression array:
-                if (array.Left.Receiver.Type is not ArrayTypeSymbol arrayType)
-                    throw new InvalidOperationException("Array assignment requires an array receiver.");
-
-                if (!arrayType.IsSZArray)
-                {
-                    EmitMultidimensionalArrayAssignment(array, arrayType);
-                    break;
-                }
-
-                var requiresLength = RequiresArrayLength(array.Left);
-                IILocal? arrayLocal = null;
-                if (requiresLength)
-                {
-                    var receiverInfo = EmitExpression(array.Left.Receiver);
-                    arrayLocal = SpillValueToLocalIfNeeded(ResolveClrType(arrayType), receiverInfo, keepValueOnStack: true);
-                }
-                else
-                {
-                    EmitExpression(array.Left.Receiver);
-                }
-
-                EmitArrayIndices(array.Left, arrayLocal);
-
-                EmitRequiredValue(array.Right);
-
-                EmitStoreElement(arrayType.ElementType);
+                ArrayAccessEmission.Assign(this, array.Left, array.Right);
                 break;
 
             case BoundIndexerAssignmentExpression indexer:
@@ -4053,7 +3781,7 @@ internal partial class ExpressionGenerator : Generator
 
             ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
             EmitLoadIndex(GetSequenceElementStartIndex(pattern, i, lengthLocal));
-            EmitLoadElement(elementType);
+            ArrayAccessEmission.Load(this, elementType);
 
             var elementValueType = GetPatternValueType(elementType);
             if (elementValueType is null || elementValueType.TypeKind == TypeKind.Error)
@@ -4181,7 +3909,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(
             access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
             GetMethodInfo(access.IndexerGetter));
-        EmitStoreElement(elementType);
+        ArrayAccessEmission.Store(this, elementType);
 
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
         ILGenerator.Emit(OpCodes.Ldc_I4_1);
@@ -4573,72 +4301,6 @@ internal partial class ExpressionGenerator : Generator
     private FieldInfo GetField(FieldSymbol fieldSymbol)
     {
         return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol);
-    }
-
-    private void EmitStoreElement(TypeSymbol elementType)
-    {
-        if (elementType is TypeParameterSymbol)
-        {
-            ILGenerator.Emit(OpCodes.Stelem, ResolveClrType(elementType));
-            return;
-        }
-        if (!elementType.IsValueType)
-        {
-            ILGenerator.Emit(OpCodes.Stelem_Ref);
-            return;
-        }
-
-        // For primitive value types we can use the specialized stelem opcodes.
-        // For all other structs (e.g. SyntaxTrivia), we must use stelem.any
-        // (OpCodes.Stelem with the element type).
-        switch (elementType.SpecialType)
-        {
-            case SpecialType.System_Boolean:
-            case SpecialType.System_Byte:
-            case SpecialType.System_SByte:
-                ILGenerator.Emit(OpCodes.Stelem_I1);
-                return;
-
-            case SpecialType.System_Char when Compilation.Options.UseGraphemeChar:
-                ILGenerator.Emit(OpCodes.Stelem, ResolveClrType(elementType));
-                return;
-            case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Stelem_I4);
-                return;
-            case SpecialType.System_Int16:
-            case SpecialType.System_UInt16:
-            case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Stelem_I2);
-                return;
-
-            case SpecialType.System_Int32:
-            case SpecialType.System_UInt32:
-                ILGenerator.Emit(OpCodes.Stelem_I4);
-                return;
-
-            case SpecialType.System_Int64:
-            case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Stelem_I8);
-                return;
-
-            case SpecialType.System_Single:
-                ILGenerator.Emit(OpCodes.Stelem_R4);
-                return;
-
-            case SpecialType.System_Double:
-                ILGenerator.Emit(OpCodes.Stelem_R8);
-                return;
-
-            case SpecialType.System_IntPtr:
-            case SpecialType.System_UIntPtr:
-                ILGenerator.Emit(OpCodes.Stelem_I);
-                return;
-
-            default:
-                // Non-primitive struct: stelem.any <T>
-                ILGenerator.Emit(OpCodes.Stelem, ResolveClrType(elementType));
-                return;
-        }
     }
 
     private void EmitBinaryExpression(BoundBinaryExpression binaryExpression)
@@ -5442,7 +5104,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
             case BoundArrayAccessExpression arrayAccess:
                 EmitWhenNotNull(arrayAccess.Receiver);
-                EmitArrayAccessExpression(arrayAccess, receiverAlreadyLoaded: true);
+                ArrayAccessEmission.Read(this, arrayAccess, receiverAlreadyLoaded: true);
                 break;
             case BoundIndexerAccessExpression indexerAccess:
                 EmitWhenNotNull(indexerAccess.Receiver);
@@ -5601,7 +5263,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(direct ? OpCodes.Call : OpCodes.Callvirt, method);
     }
 
-    private void EmitPreservedValue(BoundExpression expression)
+    internal void EmitPreservedValue(BoundExpression expression)
     {
         var saved = _preserveResult;
         _preserveResult = true;
@@ -5721,7 +5383,7 @@ internal partial class ExpressionGenerator : Generator
                 }
 
             case BoundArrayAccessExpression arrayAccess:
-                EmitArrayElementAddress(arrayAccess);
+                ArrayAccessEmission.Address(this, arrayAccess);
                 return true;
 
             case BoundFieldAccess fieldAccess:
@@ -5927,7 +5589,7 @@ internal partial class ExpressionGenerator : Generator
     /// <summary>
     /// Emit a value required for call: always preserve result (for receivers and normal arguments).
     /// </summary>
-    private void EmitRequiredValue(BoundExpression expr)
+    internal void EmitRequiredValue(BoundExpression expr)
     {
         // Receivers and value arguments are required to be present on the stack to perform calls.
         // They must be emitted regardless of this generator's _preserveResult.
@@ -6300,7 +5962,7 @@ internal partial class ExpressionGenerator : Generator
                         EmitConversion(argumentType, elementType, conversion);
                 }
 
-                EmitStoreElement(elementType);
+                ArrayAccessEmission.Store(this, elementType);
             }
 
             if (!SymbolEqualityComparer.Default.Equals(paramsParam.Type, emittedArrayType))

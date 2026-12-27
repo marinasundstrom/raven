@@ -12,6 +12,31 @@ public class ByRefCodeGenTests
 {
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("return values[Replace(ref values)]", 42)]
+    [InlineData("values[Replace(ref values)] = 99; return original[1]", 99)]
+    [InlineData("let slot = &values[Replace(ref values)]; slot = 77; return original[1]", 77)]
+    public void DotNet_ArrayIndexUsesOriginalReceiver(string statement, int expected)
+    {
+        AssertWriteThrough($$"""
+import System.*
+
+class C {
+    private static func Replace(ref values: int[]) -> Index {
+        values = [10]
+        return ^1
+    }
+
+    static func WriteThrough() -> int {
+        var values: int[] = [1, 42]
+        let original = values
+        {{statement}}
+    }
+}
+""", expected);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData(true, "handle = *handle + 2")]
     [InlineData(false, "handle = *handle + 2")]
     [InlineData(true, "handle += 2")]

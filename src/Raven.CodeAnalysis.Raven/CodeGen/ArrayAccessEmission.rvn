@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ArrayAccessEmission {
+    private static readonly field GetOffset: MethodInfo = typeof(Index).GetMethod(nameof(Index.GetOffset), [typeof(int)])
+        ?? throw InvalidOperationException("Failed to resolve Index.GetOffset(int).")
+
+    internal static func Read(host: ExpressionGenerator, access: BoundArrayAccessExpression, receiverAlreadyLoaded: bool = false) {
+        let type = EmitOperands(host, access, receiverAlreadyLoaded)
+        if type.IsSZArray {
+            Load(host, type.ElementType)
+        } else {
+            EmitAccessor(host, type, "Get")
+        }
+    }
+
+    internal static func Address(host: ExpressionGenerator, access: BoundArrayAccessExpression) {
+        let type = EmitOperands(host, access, false)
+        if type.IsSZArray {
+            host.ILGenerator.Emit(OpCodes.Ldelema, host.ResolveClrType(type.ElementType))
+        } else {
+            EmitAccessor(host, type, "Address")
+        }
+    }
+
+    internal static func Assign(host: ExpressionGenerator, access: BoundArrayAccessExpression, value: BoundExpression) {
+        let type = EmitOperands(host, access, false)
+        host.EmitRequiredValue(value)
+        if type.IsSZArray {
+            Store(host, type.ElementType)
+        } else {
+            EmitAccessor(host, type, "Set")
+        }
+    }
+
+    private static func EmitOperands(host: ExpressionGenerator, access: BoundArrayAccessExpression, receiverAlreadyLoaded: bool) -> ArrayTypeSymbol {
+        let type: ArrayTypeSymbol = access.Receiver.Type else {
+            throw InvalidOperationException("Array access requires an array receiver.")
+        }
+
+        if !receiverAlreadyLoaded {
+            host.EmitExpression(access.Receiver)
+        }
+
+        let il = host.ILGenerator
+        for argument in access.Indices {
+            if let index: BoundIndexExpression = argument {
+                if !type.IsSZArray {
+                    throw NotSupportedException("Multidimensional arrays do not support System.Index operands.")
+                }
+                if index.IsFromEnd {
+                    il.Emit(OpCodes.Dup)
+                    il.Emit(OpCodes.Ldlen)
+                    il.Emit(OpCodes.Conv_I4)
+                }
+                host.EmitPreservedValue(index.Value)
+                if index.IsFromEnd {
+                    il.Emit(OpCodes.Sub)
+                }
+            } else if type.IsSZArray && argument.Type is NamedTypeSymbol { Name: "Index" } named &&
+                named.ToFullyQualifiedMetadataName() == "System.Index" {
+                // Computing the index can replace the receiver local. Keep its original value.
+                let receiver = il.DeclareLocal(host.ResolveClrType(type))
+                il.Emit(OpCodes.Dup)
+                il.Emit(OpCodes.Stloc, receiver)
+                let offset = il.DeclareLocal(typeof(Index))
+                host.EmitPreservedValue(argument)
+                il.Emit(OpCodes.Stloc, offset)
+                il.Emit(OpCodes.Ldloca, offset)
+                il.Emit(OpCodes.Ldloc, receiver)
+                il.Emit(OpCodes.Ldlen)
+                il.Emit(OpCodes.Conv_I4)
+                il.Emit(OpCodes.Call, GetOffset)
+            } else {
+                host.EmitPreservedValue(argument)
+            }
+        }
+        return type
+    }
+
+    private static func EmitAccessor(host: Generator, type: ArrayTypeSymbol, name: string) {
+        let rank = type.Rank
+        if rank == 1 {
+            host.MethodGenerator.TypeGenerator.CodeGen.HasNonVectorArrayAccessors = true
+        }
+
+        let store = name == "Set"
+        let parameters = Type[](rank + (if store then 1 else 0))
+        for i in 0..rank {
+            parameters[i] = typeof(int)
+        }
+        if store {
+            parameters[rank] = host.ResolveClrType(type.ElementType)
+        }
+
+        let runtime = host.ResolveClrType(type)
+        let method = runtime.GetMethod(name, parameters)
+            ?? throw NotSupportedException("Unable to resolve multidimensional array method '${name}' on '${runtime}'.")
+        host.ILGenerator.Emit(OpCodes.Call, method)
+    }
+
+    internal static func Load(host: Generator, element: TypeSymbol) {
+        let il = host.ILGenerator
+        match element.SpecialType {
+            SpecialType.System_SByte => il.Emit(OpCodes.Ldelem_I1)
+            SpecialType.System_Byte or SpecialType.System_Boolean => il.Emit(OpCodes.Ldelem_U1)
+            SpecialType.System_Char when host.Compilation.Options.UseGraphemeChar => il.Emit(OpCodes.Ldelem, host.ResolveClrType(element))
+            SpecialType.System_Char when host.Compilation.Options.UseUnicodeScalarChar => il.Emit(OpCodes.Ldelem_U4)
+            SpecialType.System_Int16 => il.Emit(OpCodes.Ldelem_I2)
+            SpecialType.System_UInt16 or SpecialType.System_Char => il.Emit(OpCodes.Ldelem_U2)
+            SpecialType.System_Int32 => il.Emit(OpCodes.Ldelem_I4)
+            SpecialType.System_UInt32 => il.Emit(OpCodes.Ldelem_U4)
+            SpecialType.System_Int64 or SpecialType.System_UInt64 => il.Emit(OpCodes.Ldelem_I8)
+            SpecialType.System_Single => il.Emit(OpCodes.Ldelem_R4)
+            SpecialType.System_Double => il.Emit(OpCodes.Ldelem_R8)
+            SpecialType.System_IntPtr or SpecialType.System_UIntPtr => il.Emit(OpCodes.Ldelem_I)
+            _ when element is not TypeParameterSymbol && !element.IsValueType => il.Emit(OpCodes.Ldelem_Ref)
+            _ => il.Emit(OpCodes.Ldelem, host.ResolveClrType(element))
+        }
+    }
+
+    internal static func Store(host: Generator, element: TypeSymbol) {
+        let il = host.ILGenerator
+        match element.SpecialType {
+            SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Boolean => il.Emit(OpCodes.Stelem_I1)
+            SpecialType.System_Char when host.Compilation.Options.UseGraphemeChar => il.Emit(OpCodes.Stelem, host.ResolveClrType(element))
+            SpecialType.System_Char when host.Compilation.Options.UseUnicodeScalarChar => il.Emit(OpCodes.Stelem_I4)
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char => il.Emit(OpCodes.Stelem_I2)
+            SpecialType.System_Int32 or SpecialType.System_UInt32 => il.Emit(OpCodes.Stelem_I4)
+            SpecialType.System_Int64 or SpecialType.System_UInt64 => il.Emit(OpCodes.Stelem_I8)
+            SpecialType.System_Single => il.Emit(OpCodes.Stelem_R4)
+            SpecialType.System_Double => il.Emit(OpCodes.Stelem_R8)
+            SpecialType.System_IntPtr or SpecialType.System_UIntPtr => il.Emit(OpCodes.Stelem_I)
+            _ when element is TypeParameterSymbol || element.IsValueType => il.Emit(OpCodes.Stelem, host.ResolveClrType(element))
+            _ => il.Emit(OpCodes.Stelem_Ref)
+        }
+    }
+}

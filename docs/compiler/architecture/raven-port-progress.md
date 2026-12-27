@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET array access and preserve receiver identity (2026-12-27)
+
+`ArrayAccessEmission` shares receiver and index evaluation across reads,
+stores and addresses. It handles vectors and non-vector array accessors.
+Collection construction and sequence patterns reuse the typed element
+operations. Indexes are visited once. A direct `^n` uses the receiver on
+the stack, and primitive loads avoid resolving an unused CLR type.
+
+Three runtime regressions replaced an array local while evaluating a
+`System.Index` argument. The old emitter read the replacement's length
+and accessed the wrong slot in the original array. Both .NET implementations
+now save the evaluated array, matching the existing portable lowering.
+
+The .NET 11 C# host, hybrid and hybrid recompilation matched 138 focused
+tests, 98 adjacent tests and 7,648 parity cases by name. Both Raven images
+passed IL verification and the forwarding checks for read, assignment,
+address, load and store. Portable lowering tests ran on .NET. Native
+neoCLR execution was outside this slice.
+
 ## Port .NET index and range emission (2026-12-27)
 
 `RangeEmission` resolves the System.Index and System.Range constructors,

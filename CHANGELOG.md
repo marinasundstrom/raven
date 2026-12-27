@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET array reads, writes and element references using the wrong
+  length when evaluating a `System.Index` argument replaced the array variable.
+
 - Fixed open ranges such as `let tail = 2..` consuming the next statement
   after a newline or semicolon.
 

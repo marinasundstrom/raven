@@ -106,6 +106,13 @@
 > Array projections still use the compilation’s configured runtime shape
 > and implicit reference conversions.
 
+> **Array receiver identity, 2026-12-27.** In `values[Replace(ref values)]`,
+> the original array supplies both the length for `Index.GetOffset` and the
+> element storage, even if `Replace` assigns another array to `values`.
+> This applies to reads, writes and taking a managed reference. Both the
+> .NET emitter and the portable planner preserve the evaluated receiver.
+> A direct `^n` can use its length from the stack.
+
 > **Portable array lowering, 2026-12-20.** An index must have a bound
 > type before the planner evaluates the receiver. An untyped index fails
 > planning at the access site. Reads and stores evaluate the receiver and
