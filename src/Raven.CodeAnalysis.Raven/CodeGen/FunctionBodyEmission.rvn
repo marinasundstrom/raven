@@ -86,7 +86,7 @@ internal static class FunctionBodyEmission {
             } else if let type: TypeSymbol = expression.Type {
                 if type.IsValueType && returnType.SpecialType == SpecialType.System_Object {
                     il.Emit(OpCodes.Box, host.ResolveClrType(type))
-                } else if Generator.RequiresNullableProjectionConversion(type, returnType) {
+                } else if ValueConversionEmission.RequiresNullableProjectionConversion(type, returnType) {
                     let conversion = host.Compilation.ClassifyConversion(type, returnType)
                     if conversion.Exists {
                         host.RootGenerator.EmitConversion(type, returnType, conversion)

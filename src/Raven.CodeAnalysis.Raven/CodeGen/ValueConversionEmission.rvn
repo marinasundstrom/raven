@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ValueConversionEmission {
+    private static func MayRequireBoxing(type: TypeSymbol) -> bool =>
+        type.IsValueType || type is TypeParameterSymbol parameter &&
+            (parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) == 0
+
+    internal static func ShouldBoxForReferenceTarget(source: TypeSymbol, target: TypeSymbol) -> bool =>
+        MayRequireBoxing(source) && !MayRequireBoxing(target)
+
+    internal static func RequiresNullableProjectionConversion(source: TypeSymbol, target: TypeSymbol) -> bool =>
+        source is NullableTypeSymbol left && target is NullableTypeSymbol right &&
+            left.GetNullableAbiProjection() != right.GetNullableAbiProjection() &&
+            SymbolEqualityComparer.Default.Equals(left.UnderlyingType, right.UnderlyingType)
+
+    // Nullable<T> cannot be queried directly while T is still being emitted.
+    private static func NeedsProjection(owner: Type) -> bool =>
+        owner is TypeBuilder || owner.GetType().FullName == "System.Reflection.Emit.TypeBuilderInstantiation"
+
+    private static func GetMethod(owner: Type, name: string) -> MethodInfo {
+        let project = NeedsProjection(owner)
+        let lookup = if project then owner.GetGenericTypeDefinition() else owner
+        let method = lookup.GetMethod(name, Type.EmptyTypes)
+            ?? throw MissingMethodException(lookup.FullName, name)
+        return if project then TypeBuilder.GetMethod(owner, method) else method
+    }
+
+    internal static func GetNullableHasValueGetter(owner: Type) -> MethodInfo => GetMethod(owner, "get_HasValue")
+
+    internal static func GetNullableValueGetter(owner: Type) -> MethodInfo => GetMethod(owner, "get_Value")
+
+    internal static func GetNullableGetValueOrDefault(owner: Type) -> MethodInfo => GetMethod(owner, "GetValueOrDefault")
+
+    internal static func GetNullableConstructor(owner: Type, underlying: Type) -> ConstructorInfo {
+        let project = NeedsProjection(owner)
+        let lookup = if project then owner.GetGenericTypeDefinition() else owner
+        let argument = if project then lookup.GetGenericArguments()[0] else underlying
+        let constructor = lookup.GetConstructor([argument])
+            ?? throw MissingMethodException(lookup.FullName, ".ctor")
+        return if project then TypeBuilder.GetConstructor(owner, constructor) else constructor
+    }
+
+    internal static func EmitNullable(host: Generator, source: TypeSymbol, target: NullableTypeSymbol,
+        sourceClr: Type, targetClr: Type, conversion: Conversion) {
+        let il = host.ILGenerator
+        if conversion.IsUnboxing && !sourceClr.IsValueType {
+            // Unbox the nullable itself so a null reference yields an empty value.
+            il.Emit(OpCodes.Unbox_Any, targetClr)
+            return
+        }
+
+        var input = source
+        if let nullable: NullableTypeSymbol = source {
+            let projection = nullable.GetNullableAbiProjection()
+            if conversion.IsLifted && projection == NullableAbiProjection.NullableValueType {
+                EmitLifted(host, nullable.UnderlyingType, target.UnderlyingType, sourceClr, targetClr)
+                return
+            }
+
+            if !SymbolEqualityComparer.Default.Equals(nullable.UnderlyingType, target.UnderlyingType) {
+                throw NotSupportedException("Unsupported nullable conversion")
+            }
+            if projection == target.GetNullableAbiProjection() {
+                return
+            }
+            input = nullable.UnderlyingType
+        }
+
+        EmitPresent(host, input, target.UnderlyingType, targetClr)
+    }
+
+    private static func EmitLifted(host: Generator, source: TypeSymbol, target: TypeSymbol, sourceClr: Type, targetClr: Type) {
+        let il = host.ILGenerator
+        let input = il.DeclareLocal(sourceClr)
+        let empty = il.DeclareLocal(targetClr)
+        let present = il.DefineLabel()
+        let done = il.DefineLabel()
+
+        il.Emit(OpCodes.Stloc, input)
+        il.Emit(OpCodes.Ldloca, input)
+        il.Emit(OpCodes.Call, GetNullableHasValueGetter(sourceClr))
+        il.Emit(OpCodes.Brtrue, present)
+        il.Emit(OpCodes.Ldloca, empty)
+        il.Emit(OpCodes.Initobj, targetClr)
+        il.Emit(OpCodes.Ldloc, empty)
+        il.Emit(OpCodes.Br, done)
+
+        il.MarkLabel(present)
+        il.Emit(OpCodes.Ldloca, input)
+        il.Emit(OpCodes.Call, GetNullableGetValueOrDefault(sourceClr))
+        EmitPresent(host, source, target, targetClr)
+        il.MarkLabel(done)
+    }
+
+    private static func EmitPresent(host: Generator, source: TypeSymbol, target: TypeSymbol, targetClr: Type) {
+        if !SymbolEqualityComparer.Default.Equals(source, target) {
+            host.EmitConversion(source, target, host.Compilation.ClassifyConversion(source, target))
+        }
+
+        host.ILGenerator.Emit(OpCodes.Newobj, GetNullableConstructor(targetClr, host.ResolveClrType(target)))
+    }
+}

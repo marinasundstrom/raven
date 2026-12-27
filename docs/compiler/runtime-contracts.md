@@ -229,6 +229,15 @@ requires target support for the destination type and unboxing. This change
 introduces no mapping to neoCLR Optional and leaves the checked nullable
 cast diagnostic in place.
 
+For a lifted conversion on .NET, an empty source produces an empty result
+without calling the conversion operator. A present source invokes the
+underlying conversion once and constructs the destination nullable directly.
+When the payload type is still being emitted, `ValueConversionEmission`
+looks up the members on the generic definition and maps them to the
+constructed type. Conditional access, patterns and coalescing share these
+member lookups. The shared conversion classifier and native targets are
+unchanged.
+
 ## Implicit reference conversions (2026-12-15)
 
 The shared classifier checks delegate variance against standard conversions

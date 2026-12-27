@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET boxing and nullable conversions (2026-12-27)
+
+ValueConversionEmission shares a single boxing predicate and nullable
+member projection across expressions, patterns, returns and conversions.
+The present path constructs the result directly without spilling the
+converted value. The new source-struct test failed before the change at
+TypeBuilderInstantiation.GetPropertyImpl. Both hosts now skip the
+operator for null and invoke it once for a present value.
+
+Both .NET 11 hosts passed the same 137 focused tests. The IL-verified
+Raven component and C# host matched all 7,642 parity cases on rerun.
+The first C# run had 16 script failures from a deleted ArrayFixture path
+in the default reference snapshot. Track that separately from conversion
+emission. Native neoCLR was not run.
+
 ## Port .NET resource disposal emission (2026-12-27)
 
 Both sources walk lexical scopes directly for explicit cleanup. This removes

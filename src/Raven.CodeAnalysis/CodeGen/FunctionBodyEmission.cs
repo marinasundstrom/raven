@@ -89,7 +89,7 @@ internal static class FunctionBodyEmission
             {
                 if (type.IsValueType && returnType.SpecialType == SpecialType.System_Object)
                     il.Emit(OpCodes.Box, host.ResolveClrType(type));
-                else if (Generator.RequiresNullableProjectionConversion(type, returnType))
+                else if (ValueConversionEmission.RequiresNullableProjectionConversion(type, returnType))
                 {
                     var conversion = host.Compilation.ClassifyConversion(type, returnType);
                     if (conversion.Exists)

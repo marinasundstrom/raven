@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission of lifted conversions from nullable source-defined
+  structs. Converting `Measure?` to `int?` now calls the conversion operator
+  only when the source has a value.
+
 - Updated .NET emission for explicit cleanup locals. Exits walk enclosing
   scopes from the inside out and dispose each scope's locals in reverse
   declaration order without allocating a temporary array.

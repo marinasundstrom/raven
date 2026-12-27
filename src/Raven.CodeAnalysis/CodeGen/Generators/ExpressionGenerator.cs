@@ -14,6 +14,7 @@ using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
+using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
@@ -9160,55 +9161,5 @@ internal partial class ExpressionGenerator : Generator
         EmitExpression(node.Right);
 
         ILGenerator.MarkLabel(endLabel);
-    }
-
-    private static MethodInfo GetNullableHasValueGetter(Type nullableClr)
-    {
-        var defGetter = typeof(Nullable<>).GetProperty("HasValue")!.GetGetMethod()!;
-
-        var isTypeBuilderInstantiation = string.Equals(
-            nullableClr.GetType().FullName,
-            "System.Reflection.Emit.TypeBuilderInstantiation",
-            StringComparison.Ordinal);
-
-        // TypeBuilderInstantiation can't do GetProperty; map from the generic definition.
-        if (isTypeBuilderInstantiation || nullableClr is TypeBuilder)
-            return TypeBuilder.GetMethod(nullableClr, defGetter);
-
-        return nullableClr.GetProperty("HasValue")!.GetGetMethod()!;
-    }
-
-    private static MethodInfo GetNullableGetValueOrDefault(Type nullableClr)
-    {
-        var defMethod = typeof(Nullable<>).GetMethod("GetValueOrDefault", Type.EmptyTypes)!;
-
-        var isTypeBuilderInstantiation = string.Equals(
-         nullableClr.GetType().FullName,
-         "System.Reflection.Emit.TypeBuilderInstantiation",
-         StringComparison.Ordinal);
-
-        if (isTypeBuilderInstantiation || nullableClr is TypeBuilder)
-            return TypeBuilder.GetMethod(nullableClr, defMethod);
-
-        return nullableClr.GetMethod("GetValueOrDefault", Type.EmptyTypes)!;
-    }
-
-    private static MethodInfo GetNullableValueGetter(Type nullableClr)
-    {
-        // Nullable<T>.Value is a property getter (get_Value), not GetValueOrDefault().
-        // We need to support TypeBuilderInstantiation for generic methods emitted via Reflection.Emit.
-
-        var defGetter = typeof(Nullable<>).GetProperty("Value")!.GetGetMethod()!;
-
-        var isTypeBuilderInstantiation = string.Equals(
-            nullableClr.GetType().FullName,
-            "System.Reflection.Emit.TypeBuilderInstantiation",
-            StringComparison.Ordinal);
-
-        // TypeBuilderInstantiation can't do GetProperty reliably; map from the generic definition.
-        if (isTypeBuilderInstantiation || nullableClr is TypeBuilder)
-            return TypeBuilder.GetMethod(nullableClr, defGetter);
-
-        return nullableClr.GetProperty("Value")!.GetGetMethod()!;
     }
 }

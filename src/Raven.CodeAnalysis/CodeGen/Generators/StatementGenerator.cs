@@ -11,6 +11,7 @@ using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
+using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
 
 namespace Raven.CodeAnalysis.CodeGen;
 

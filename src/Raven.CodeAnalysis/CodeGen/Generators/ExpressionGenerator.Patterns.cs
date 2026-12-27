@@ -7,6 +7,8 @@ using System.Reflection.Emit;
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
 
+using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
+
 namespace Raven.CodeAnalysis.CodeGen;
 
 internal partial class ExpressionGenerator

@@ -6,6 +6,8 @@ using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
 
+using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
+
 namespace Raven.CodeAnalysis.CodeGen;
 
 internal abstract class Generator(Generator? parent = null)
@@ -64,58 +66,6 @@ internal abstract class Generator(Generator? parent = null)
     }
 
     public MemberInfo? GetMemberBuilder(SourceSymbol sourceSymbol) => MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(sourceSymbol);
-
-    protected static bool TypeMayRequireBoxing(TypeSymbol type)
-    {
-        if (type.IsValueType)
-            return true;
-
-        if (type is TypeParameterSymbol typeParameter)
-            return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) == 0;
-
-        return false;
-    }
-
-    protected static bool IsDefinitelyReferenceTypeForBoxTarget(TypeSymbol type)
-    {
-        if (type.IsValueType)
-            return false;
-
-        if (type is TypeParameterSymbol typeParameter)
-            return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0;
-
-        return true;
-    }
-
-    protected static bool ShouldBoxForReferenceTarget(TypeSymbol source, TypeSymbol target)
-        => TypeMayRequireBoxing(source) && IsDefinitelyReferenceTypeForBoxTarget(target);
-
-    protected static ConstructorInfo GetNullableConstructor(Type nullableType, Type underlyingType)
-    {
-        if (nullableType.IsGenericType)
-        {
-            var definition = nullableType.GetGenericTypeDefinition();
-            var isTypeBuilderInstantiation = string.Equals(
-                nullableType.GetType().FullName,
-                "System.Reflection.Emit.TypeBuilderInstantiation",
-                StringComparison.Ordinal);
-            if (nullableType.ContainsGenericParameters || definition is TypeBuilder || isTypeBuilderInstantiation)
-            {
-                var genericArgument = definition.GetGenericArguments()[0];
-                var definitionCtor = definition.GetConstructor(new[] { genericArgument });
-                if (definitionCtor is not null)
-                    return TypeBuilder.GetConstructor(nullableType, definitionCtor);
-
-                throw new InvalidOperationException($"Missing Nullable constructor for {nullableType}");
-            }
-        }
-
-        var ctor = nullableType.GetConstructor(new[] { underlyingType });
-        if (ctor is not null)
-            return ctor;
-
-        throw new InvalidOperationException($"Missing Nullable constructor for {nullableType}");
-    }
 
     protected void EmitUnexpectedNeverReturn()
     {
@@ -199,22 +149,7 @@ internal abstract class Generator(Generator? parent = null)
         if (to is NullableTypeSymbol nullableTo &&
             nullableTo.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
         {
-            if (conversion.IsUnboxing && !fromClrType.IsValueType)
-            {
-                // Unbox the nullable itself so a null reference yields an empty value.
-                ILGenerator.Emit(OpCodes.Unbox_Any, toClrType);
-                return;
-            }
-
-            if (conversion.IsLifted &&
-                from is NullableTypeSymbol fromNullable &&
-                fromNullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-            {
-                EmitLiftedNullableConversion(fromNullable, nullableTo, conversion);
-                return;
-            }
-
-            EmitNullableConversion(from, nullableTo);
+            EmitNullable(this, from, nullableTo, fromClrType, toClrType, conversion);
             return;
         }
 
@@ -402,12 +337,6 @@ internal abstract class Generator(Generator? parent = null)
         throw new NotSupportedException("Unsupported conversion");
     }
 
-    internal static bool RequiresNullableProjectionConversion(TypeSymbol from, TypeSymbol to)
-        => from is NullableTypeSymbol fromNullable &&
-           to is NullableTypeSymbol toNullable &&
-           fromNullable.GetNullableAbiProjection() != toNullable.GetNullableAbiProjection() &&
-           SymbolEqualityComparer.Default.Equals(fromNullable.UnderlyingType, toNullable.UnderlyingType);
-
     private static bool IsReadOnlySpanCastUpMethod(MethodSymbol method)
         => method.Name == "CastUp" &&
            method.IsStatic &&
@@ -576,116 +505,6 @@ internal abstract class Generator(Generator? parent = null)
 
         ILGenerator.MarkLabel(endLabel);
         return true;
-    }
-
-    private void EmitNullableConversion(TypeSymbol from, NullableTypeSymbol nullableTo)
-    {
-        if (from.TypeKind == TypeKind.Null)
-        {
-            EmitDefaultValue(nullableTo);
-            return;
-        }
-
-        if (from is NullableTypeSymbol fromNullable)
-        {
-            if (fromNullable.GetNullableAbiProjection() == nullableTo.GetNullableAbiProjection() &&
-                SymbolEqualityComparer.Default.Equals(fromNullable.UnderlyingType, nullableTo.UnderlyingType))
-            {
-                return;
-            }
-
-            if (fromNullable.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType &&
-                SymbolEqualityComparer.Default.Equals(fromNullable.UnderlyingType, nullableTo.UnderlyingType))
-            {
-                from = fromNullable.UnderlyingType;
-            }
-            else
-            {
-                throw new NotSupportedException("Unsupported nullable conversion");
-            }
-        }
-
-        var underlying = nullableTo.UnderlyingType;
-
-        var underlyingClr = ResolveClrType(underlying);
-        var nullableClr = ResolveClrType(nullableTo);
-
-        var valueLocal = ILGenerator.DeclareLocal(underlyingClr);
-        var nullableLocal = ILGenerator.DeclareLocal(nullableClr);
-
-        if (!SymbolEqualityComparer.Default.Equals(from, underlying))
-        {
-            var underlyingConversion = Compilation.ClassifyConversion(from, underlying);
-            EmitConversion(from, underlying, underlyingConversion);
-        }
-
-        ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-        ILGenerator.Emit(OpCodes.Ldloca, nullableLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-
-        var ctor = GetNullableConstructor(nullableClr, underlyingClr);
-
-        ILGenerator.Emit(OpCodes.Call, ctor);
-        ILGenerator.Emit(OpCodes.Ldloc, nullableLocal);
-    }
-
-    private void EmitLiftedNullableConversion(
-        NullableTypeSymbol fromNullable,
-        NullableTypeSymbol toNullable,
-        Conversion conversion)
-    {
-        if (SymbolEqualityComparer.Default.Equals(fromNullable.UnderlyingType, toNullable.UnderlyingType) &&
-            conversion.IsIdentity)
-        {
-            return;
-        }
-
-        var fromClr = ResolveClrType(fromNullable);
-        var toClr = ResolveClrType(toNullable);
-
-        var fromUnderlying = fromNullable.UnderlyingType;
-        var toUnderlying = toNullable.UnderlyingType;
-        var fromUnderlyingClr = ResolveClrType(fromUnderlying);
-        var toUnderlyingClr = ResolveClrType(toUnderlying);
-
-        var fromLocal = ILGenerator.DeclareLocal(fromClr);
-        var toLocal = ILGenerator.DeclareLocal(toClr);
-        var valueLocal = ILGenerator.DeclareLocal(toUnderlyingClr);
-
-        var hasValueLabel = ILGenerator.DefineLabel();
-        var doneLabel = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Stloc, fromLocal);
-        ILGenerator.Emit(OpCodes.Ldloca, fromLocal);
-        var hasValue = fromClr.GetProperty("HasValue")!.GetGetMethod()!;
-        ILGenerator.Emit(OpCodes.Call, hasValue);
-        ILGenerator.Emit(OpCodes.Brtrue, hasValueLabel);
-
-        ILGenerator.Emit(OpCodes.Ldloca, toLocal);
-        ILGenerator.Emit(OpCodes.Initobj, toClr);
-        ILGenerator.Emit(OpCodes.Ldloc, toLocal);
-        ILGenerator.Emit(OpCodes.Br, doneLabel);
-
-        ILGenerator.MarkLabel(hasValueLabel);
-        ILGenerator.Emit(OpCodes.Ldloca, fromLocal);
-        var getValueOrDefault = fromClr.GetMethod("GetValueOrDefault", Type.EmptyTypes)!;
-        ILGenerator.Emit(OpCodes.Call, getValueOrDefault);
-
-        if (!SymbolEqualityComparer.Default.Equals(fromUnderlying, toUnderlying))
-        {
-            var underlyingConversion = Compilation.ClassifyConversion(fromUnderlying, toUnderlying);
-            EmitConversion(fromUnderlying, toUnderlying, underlyingConversion);
-        }
-
-        ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-        ILGenerator.Emit(OpCodes.Ldloca, toLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-
-        var ctor = GetNullableConstructor(toClr, toUnderlyingClr);
-
-        ILGenerator.Emit(OpCodes.Call, ctor);
-        ILGenerator.Emit(OpCodes.Ldloc, toLocal);
-        ILGenerator.MarkLabel(doneLabel);
     }
 
     protected void EmitNumericConversion(TypeSymbol from, TypeSymbol to, bool isChecked = false)
