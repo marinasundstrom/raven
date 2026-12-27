@@ -853,6 +853,15 @@ internal static class Int32Emitter
                     _ => GenericVariance.Invariant
                 });
         }
+        var structContracts = nativeInterfaces.Where(pair => RuntimeSelfTypes.DeclaresStructReceiver(pair.Key)).ToArray();
+        if (structContracts.Length != 0)
+        {
+            var marker = assembly.AddClass("System.Runtime.CompilerServices", RuntimeSelfTypes.StructReceiverMarker, TypeVisibility.Internal)
+                .AddConstructor(new MethodSignature(PrimitiveType.Void, []));
+            marker.GetILGenerator().Return();
+            foreach (var pair in structContracts)
+                pair.Value.AddCustomAttribute(new(marker.Definition, []));
+        }
         foreach (var pair in nativeInterfaces)
         {
             nativeTypes.Add(pair.Key, pair.Value);

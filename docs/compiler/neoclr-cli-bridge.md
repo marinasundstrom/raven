@@ -25657,3 +25657,19 @@ the project's analyzer mode and severity. A warning promoted to an error
 prevents emission. This requires no new Runtime Contract fields or metadata
 encoding. Returning the carrier, explicitly discarding it, or propagating it
 to a unit expression fulfills the handling obligation on both targets.
+
+## Experiment: interface struct receiver requirement
+
+With the native Self contract enabled, an interface can declare
+`where Self: struct`. The prototype encodes this as an embedded, parameterless
+`System.Runtime.CompilerServices.RequiresStructReceiverAttribute` on the interface.
+Raven recognizes it on native metadata import, rejects a class declaring that
+conformance, and adds the ordinary value-type constraint to generic parameters
+bounded by the interface. No extra receiver type parameter enters the public
+signature. A derived interface carries the requirement through its base interfaces.
+
+The compiler is the enforcement boundary for the marker. Engines execute the
+existing generic value-type encoding. A production design needs a native
+interface-owned requirement and verification of foreign or older producers.
+This experiment has no .NET projection. Validation lives in neoCLR's
+`docs/experiments/self-struct` on the matching experiment branch.
