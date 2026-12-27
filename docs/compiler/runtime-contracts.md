@@ -3928,7 +3928,12 @@ A constructor on `List<T[]>` must therefore follow the current binding
 of `T` each time. The resolver skips symbol-only caching for owners that
 depend on method slots. The constructed member builder cache likewise
 excludes substitutions containing those slots. Closed substitutions
-remain cacheable. The resolver and the async method builder check use
+remain cacheable. `MemberBuilderCache` keeps definitions separate from
+constructed members. Default and empty argument lists select the same
+definition. A nonempty list must match in order using symbol equality,
+and a miss never falls back to the definition.
+
+The resolver and the async method builder check use
 the same cycle-safe traversal of type arguments and element types.
 
 `RuntimeMemberLookup` resolves .NET methods and constructors from symbols.

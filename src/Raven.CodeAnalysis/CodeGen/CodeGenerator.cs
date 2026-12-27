@@ -25,8 +25,7 @@ internal class CodeGenerator
     readonly Stopwatch _stopwatch = new Stopwatch();
 
     readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new Dictionary<TypeSymbol, TypeGenerator>(SymbolEqualityComparer.Default);
-    readonly Dictionary<SourceSymbol, MemberInfo> _mappings = new Dictionary<SourceSymbol, MemberInfo>(SymbolEqualityComparer.Default);
-    readonly Dictionary<MemberBuilderCacheKey, MemberInfo> _constructedMappings = new Dictionary<MemberBuilderCacheKey, MemberInfo>();
+    private readonly MemberBuilderCache _memberBuilders = new();
     readonly Dictionary<RuntimeTypeParameterKey, Stack<Type>> _genericParameterMap = new();
     private ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot> _genericSlotAliases =
         ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty;
@@ -53,26 +52,11 @@ internal class CodeGenerator
         => AddMemberBuilder(symbol, memberInfo, substitution: default);
 
     public void AddMemberBuilder(SourceSymbol symbol, MemberInfo memberInfo, ImmutableArray<TypeSymbol> substitution)
-    {
-        if (!substitution.IsDefaultOrEmpty)
-        {
-            // A method slot can resolve differently in a closure or state machine.
-            foreach (var argument in substitution)
-            {
-                if (RuntimeGenericScope.HasMethodParameter(argument))
-                    return;
-            }
-
-            _constructedMappings[new MemberBuilderCacheKey(symbol, substitution)] = memberInfo;
-            return;
-        }
-
-        _mappings[symbol] = memberInfo;
-    }
+        => _memberBuilders.Add(symbol, memberInfo, substitution);
 
     public MemberInfo GetMemberBuilder(SourceSymbol symbol)
     {
-        if (_mappings.TryGetValue(symbol, out var memberInfo))
+        if (_memberBuilders.TryGet(symbol, default, out var memberInfo))
             return memberInfo;
 
         if (symbol is SourceFieldSymbol fieldSymbol)
@@ -92,21 +76,10 @@ internal class CodeGenerator
     }
 
     internal bool HasMemberBuilder(SourceSymbol symbol)
-        => _mappings.ContainsKey(symbol);
+        => _memberBuilders.ContainsDefinition(symbol);
 
     internal bool TryGetMemberBuilder(SourceSymbol symbol, ImmutableArray<TypeSymbol> substitution, out MemberInfo memberInfo)
-    {
-        if (!substitution.IsDefaultOrEmpty)
-        {
-            if (_constructedMappings.TryGetValue(new MemberBuilderCacheKey(symbol, substitution), out memberInfo!))
-                return true;
-
-            memberInfo = null!;
-            return false;
-        }
-
-        return _mappings.TryGetValue(symbol, out memberInfo!);
-    }
+        => _memberBuilders.TryGet(symbol, substitution, out memberInfo!);
 
     internal bool TryGetMemberBuilder(SourceSymbol symbol, out MemberInfo memberInfo)
         => TryGetMemberBuilder(symbol, substitution: default, out memberInfo!);
@@ -3592,55 +3565,4 @@ internal class CodeGenerator
         }
     }
 
-}
-
-internal readonly struct MemberBuilderCacheKey : IEquatable<MemberBuilderCacheKey>
-{
-    public MemberBuilderCacheKey(SourceSymbol symbol, ImmutableArray<TypeSymbol> substitution)
-    {
-        Symbol = symbol ?? throw new ArgumentNullException(nameof(symbol));
-        Substitution = substitution;
-    }
-
-    public SourceSymbol Symbol { get; }
-
-    public ImmutableArray<TypeSymbol> Substitution { get; }
-
-    public bool Equals(MemberBuilderCacheKey other)
-    {
-        if (!SymbolEqualityComparer.Default.Equals(Symbol, other.Symbol))
-            return false;
-
-        if (Substitution.IsDefaultOrEmpty && other.Substitution.IsDefaultOrEmpty)
-            return true;
-
-        if (Substitution.Length != other.Substitution.Length)
-            return false;
-
-        for (var i = 0; i < Substitution.Length; i++)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(Substitution[i], other.Substitution[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-    public override bool Equals(object? obj)
-        => obj is MemberBuilderCacheKey other && Equals(other);
-
-    public override int GetHashCode()
-    {
-        var hash = SymbolEqualityComparer.Default.GetHashCode(Symbol);
-
-        if (!Substitution.IsDefaultOrEmpty)
-        {
-            for (var i = 0; i < Substitution.Length; i++)
-            {
-                hash = HashCode.Combine(hash, SymbolEqualityComparer.Default.GetHashCode(Substitution[i]));
-            }
-        }
-
-        return hash;
-    }
 }

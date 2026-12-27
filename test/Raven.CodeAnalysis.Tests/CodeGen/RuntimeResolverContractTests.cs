@@ -69,6 +69,40 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void BuilderCacheSeparatesDefinitionsAndOrderedSubstitutions()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var owner = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")!;
+        var source = new SourceMethodSymbol("Clear", compilation.GetSpecialType(SpecialType.System_Void),
+            [], owner, owner, owner.ContainingNamespace, [], [], isStatic: false);
+        var integer = compilation.GetSpecialType(SpecialType.System_Int32);
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var definition = typeof(Dictionary<,>).GetMethod("Clear")!;
+        var forward = typeof(Dictionary<int, string>).GetMethod("Clear")!;
+        var reverse = typeof(Dictionary<string, int>).GetMethod("Clear")!;
+
+        generator.AddMemberBuilder(source, forward, [integer, text]);
+        Assert.False(generator.HasMemberBuilder(source));
+        generator.AddMemberBuilder(source, definition);
+        Assert.True(generator.HasMemberBuilder(source));
+        Assert.False(generator.TryGetMemberBuilder(source, [text, integer], out var missing));
+        Assert.Null(missing);
+        generator.AddMemberBuilder(source, reverse, [text, integer]);
+
+        Assert.True(generator.TryGetMemberBuilder(source, [], out var open));
+        Assert.Same(definition, open);
+        Assert.True(generator.TryGetMemberBuilder(source, [integer, text], out var first));
+        Assert.Same(forward, first);
+        Assert.True(generator.TryGetMemberBuilder(source, [text, integer], out var second));
+        Assert.Same(reverse, second);
+
+        var empty = new MemberBuilderCacheKey(source, default);
+        Assert.Equal(empty, new MemberBuilderCacheKey(source, []));
+        Assert.NotEqual(empty, new MemberBuilderCacheKey(source, [integer, text]));
+    }
+
+    [Fact]
     public void BuilderCacheRetainsClosedArgumentsAndSkipsNestedMethodSlots()
     {
         var generator = CreateGenerator();

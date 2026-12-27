@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class MemberBuilderCache {
+    private val _definitions = Dictionary<SourceSymbol, MemberInfo>(SymbolEqualityComparer.Default)
+
+    private val _constructed = Dictionary<MemberBuilderCacheKey, MemberInfo>()
+
+    func Add(symbol: SourceSymbol, member: MemberInfo, substitution: ImmutableArray<TypeSymbol>) -> unit {
+        if substitution.IsDefaultOrEmpty {
+            _definitions[symbol] = member
+            return
+        }
+
+        // A method slot can resolve differently in a closure or state machine.
+        for argument in substitution {
+            if RuntimeGenericScope.HasMethodParameter(argument) {
+                return
+            }
+        }
+
+        _constructed[MemberBuilderCacheKey(symbol, substitution)] = member
+    }
+
+    func ContainsDefinition(symbol: SourceSymbol) -> bool => _definitions.ContainsKey(symbol)
+
+    func TryGet(symbol: SourceSymbol, substitution: ImmutableArray<TypeSymbol>,
+        [NotNullWhen(true)] out member: MemberInfo?) -> bool {
+        return if substitution.IsDefaultOrEmpty {
+            _definitions.TryGetValue(symbol, out member)
+        } else {
+            _constructed.TryGetValue(MemberBuilderCacheKey(symbol, substitution), out member)
+        }
+    }
+}
+
+internal readonly struct MemberBuilderCacheKey : IEquatable<MemberBuilderCacheKey> {
+    init(symbol: SourceSymbol, substitution: ImmutableArray<TypeSymbol>) {
+        Symbol = symbol ?? throw ArgumentNullException(nameof(symbol))
+        Substitution = substitution
+    }
+
+    val Symbol: SourceSymbol { get; }
+
+    val Substitution: ImmutableArray<TypeSymbol> { get; }
+
+    func Equals(other: MemberBuilderCacheKey) -> bool {
+        if !SymbolEqualityComparer.Default.Equals(Symbol, other.Symbol) {
+            return false
+        }
+
+        if Substitution.IsDefaultOrEmpty || other.Substitution.IsDefaultOrEmpty {
+            return Substitution.IsDefaultOrEmpty && other.Substitution.IsDefaultOrEmpty
+        }
+
+        if Substitution.Length != other.Substitution.Length {
+            return false
+        }
+
+        var i = 0
+        while i < Substitution.Length {
+            if !SymbolEqualityComparer.Default.Equals(Substitution[i], other.Substitution[i]) {
+                return false
+            }
+
+            i += 1
+        }
+
+        return true
+    }
+
+    override func Equals(obj: object?) -> bool => obj is MemberBuilderCacheKey other && Equals(other)
+
+    static func ==(left: MemberBuilderCacheKey, right: MemberBuilderCacheKey) -> bool => left.Equals(right)
+
+    static func !=(left: MemberBuilderCacheKey, right: MemberBuilderCacheKey) -> bool => !left.Equals(right)
+
+    override func GetHashCode() -> int {
+        var hash = SymbolEqualityComparer.Default.GetHashCode(Symbol)
+        if !Substitution.IsDefaultOrEmpty {
+            for argument in Substitution {
+                hash = HashCode.Combine(hash, SymbolEqualityComparer.Default.GetHashCode(argument))
+            }
+        }
+
+        return hash
+    }
+}

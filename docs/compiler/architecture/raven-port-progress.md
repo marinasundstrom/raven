@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET member builder cache (2026-12-27)
+
+Extracted `MemberBuilderCache` from `CodeGenerator` and ported it and
+its key to Raven. Definitions and ordered substitutions remain separate.
+Both implementations compare default and empty argument lists safely.
+Shared coverage checks definition isolation, substitution order, misses
+and key equality alongside the existing nested method slot test.
+
+The Raven assembly passed IL verification. The C# and Raven-backed .NET
+hosts passed identical sets of 367 focused tests and 7,624 shared parity
+tests. Native neoCLR and standalone self-hosting were outside this run.
+
 ## Port .NET runtime type resolution (2026-12-27)
 
 Ported `TypeSymbolExtensionsForCodeGen` to Raven alongside the C# source.
