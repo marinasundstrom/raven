@@ -1,10 +1,15 @@
 using System.Text;
+using System.Runtime.CompilerServices;
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal interface IImportedNominalCallable { bool IsNominalCallable { get; } }
+
 public partial class Compilation
 {
+    private static readonly ConditionalWeakTable<SyntaxTree, NominalCallableDeclarationSyntax> SourceCallables = new();
     private sealed record CallableSources(SyntaxTree[] Trees, List<Diagnostic> Diagnostics);
     private CallableSources? _callables;
     private CallableSources CallableDeclarations => LazyInitializer.EnsureInitialized(ref _callables, ExpandNominalCallables);
@@ -37,15 +42,15 @@ public partial class Compilation
                 var owner = $"{node.Identifier}{node.TypeParameterList}";
                 var visibility = string.Join(" ", node.Modifiers.Select(t => t.Text));
                 var constraints = string.Join(" ", node.ConstraintClauses);
-                var signature = FormatNominalCallableSignature(node);
-                source.AppendLine($"[System.Runtime.CompilerServices.NominalCallable({System.Text.Json.JsonSerializer.Serialize(signature, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })})]");
                 source.AppendLine($"{visibility} struct {owner} {constraints} {{");
                 source.AppendLine($"    private val callback: {shape}");
                 source.AppendLine($"    init(callback: {shape}) {{ self.callback = callback }}");
                 source.AppendLine($"    static func implicit(callback: {shape}) -> {owner} => {owner}(callback)");
                 source.AppendLine($"    func Invoke{node.ParameterList} -> {node.ReturnType.Type} => callback({string.Join(", ", inputs.Select(p => p.Identifier.Text))})");
                 source.AppendLine("}");
-                trees.Add(SyntaxTree.ParseText(source.ToString(), path: $"{tree.FilePath}.{node.Span.Start}.callable.g.rvn"));
+                var companion = SyntaxTree.ParseText(source.ToString(), path: $"{tree.FilePath}.{node.Span.Start}.callable.g.rvn");
+                SourceCallables.Add(companion, node);
+                trees.Add(companion);
             }
         }
         return new(trees.ToArray(), diagnostics);
@@ -53,7 +58,7 @@ public partial class Compilation
 
     internal static INamedTypeSymbol? GetNominalCallableTarget(INamedTypeSymbol type)
     {
-        if (GetNominalCallableSignature(type) is null)
+        if (!IsNominalCallable(type))
             return null;
         return type.GetMembers("op_Implicit").OfType<IMethodSymbol>()
             .FirstOrDefault(method => method.IsStatic && method.Parameters.Length == 1)?
@@ -63,10 +68,27 @@ public partial class Compilation
     public static string FormatNominalCallableSignature(NominalCallableDeclarationSyntax node) =>
         $"type {node.Identifier}{node.TypeParameterList} = {node.ParameterList} -> {node.ReturnType.Type} {string.Join(" ", node.ConstraintClauses)}".TrimEnd();
 
-    /// <summary>Returns the authored nominal callable signature retained by the experimental native contract.</summary>
-    public static string? GetNominalCallableSignature(ITypeSymbol type) =>
-        type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, OriginalDefinition: { } definition } ? null :
-        definition.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass?.ToFullyQualifiedMetadataName() == "System.Runtime.CompilerServices.NominalCallableAttribute"
-            && a.AttributeClass.ContainingAssembly?.Name == "System.Runtime")?.ConstructorArguments.FirstOrDefault().Value as string;
+    private static NominalCallableDeclarationSyntax? SourceDeclaration(INamedTypeSymbol type) =>
+        type is { TypeKind: TypeKind.Struct, OriginalDefinition: { } definition } &&
+        definition.DeclaringSyntaxReferences is { IsDefaultOrEmpty: false } references &&
+        references[0].SyntaxTree is { } tree &&
+        SourceCallables.TryGetValue(tree, out var declaration) ? declaration : null;
+
+    internal static bool IsNominalCallable(INamedTypeSymbol type) =>
+        type.OriginalDefinition is IImportedNominalCallable { IsNominalCallable: true } || SourceDeclaration(type) is not null;
+
+    public static string? GetNominalCallableSignature(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol { OriginalDefinition: INamedTypeSymbol definition }) return null;
+        if (SourceDeclaration(definition) is { } source) return FormatNominalCallableSignature(source);
+        if (definition is not IImportedNominalCallable { IsNominalCallable: true }) return null;
+        var invoke = definition.GetMembers("Invoke").OfType<IMethodSymbol>().Single();
+        static string Display(ITypeSymbol type) =>
+            System.Text.RegularExpressions.Regex.Replace(type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), @"\bvoid\b", "unit");
+        var parameters = string.Join(", ", invoke.Parameters.Select(p => $"{p.Name}: {Display(p.Type)}"));
+        var arguments = definition.Arity == 0 ? "" : $"<{string.Join(", ", definition.TypeParameters.Select(p => p.Name))}>";
+        var constraints = string.Concat(definition.TypeParameters.Where(p => p.ConstraintTypes.Any())
+            .Select(p => $" where {p.Name} : {string.Join(", ", p.ConstraintTypes.Select(Display))}"));
+        return $"type {definition.Name}{arguments} = ({parameters}) -> {Display(invoke.ReturnType)}{constraints}";
+    }
 }

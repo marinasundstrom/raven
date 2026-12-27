@@ -1,6 +1,6 @@
 # Nominal callable declarations on neoCLR
 
-The experiment gives each declaration an identity and an underlying structural
+A nominal callable gives each declaration an identity and an underlying structural
 function signature. The generic constraint applies when constructing the nominal
 type. Lambda parameters acquire their types from a target or from compatible
 overload signatures. Specifying a nominal type selects its overload.
@@ -15,11 +15,10 @@ let sum = plus(6, 7)
 
 The neoCLR target emits a distinct value type for each declaration, with
 structural function storage, an implicit conversion and an Invoke method.
-Public callable declarations carry their source signature as metadata for
-hover. The language server presents that declaration at the type name and
+The native TypeDef carries a typed invocation signature. Imported hover uses
+the declaration’s parameters, result and generic constraints. The language server presents that declaration at the type name and
 shows a local’s nominal type and substituted invocation signature at a use site.
-This experiment covers generic and non-generic callables and by-value parameters. Representation
-and support for additional declaration forms remain open.
+The neoCLR target supports generic and non-generic declarations with by-value parameters.
 
 The hover probe opens the consumer project with Raven's native metadata
 provider and exercises the language server's hover presentation. Build

@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis.NeoClr;
 
 // Native declarations retain their own generic parameter scopes.
 // Keep unsupported categories at the reader boundary rather than manufacturing members.
-internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayTypeProvider, IImportedSelfConstraint, IImportedAssociatedType
+internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayTypeProvider, IImportedSelfConstraint, IImportedAssociatedType, IImportedNominalCallable
 {
     public override Raven.CodeAnalysis.Documentation.DocumentationComment? GetDocumentationComment() => NativeDocumentation.Get(this);
     private readonly Compilation compilation;
@@ -21,6 +21,8 @@ internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayT
     bool IImportedSelfConstraint.RequiresStructReceiver => view.IsInterface &&
         view.GetCustomAttributes().Any(attribute => attribute.Namespace == "System.Runtime.CompilerServices" &&
             attribute.Name == RuntimeSelfTypes.StructReceiverMarker && attribute.GetArguments().Count == 0);
+
+    bool IImportedNominalCallable.IsNominalCallable => view.CallableSignature is not null;
 
     internal MemoryViewKind? MemoryView => view.MemoryView;
     internal bool IsRuntimeCancellationToken => view.IsValueType && view.GenericArity == 0 &&

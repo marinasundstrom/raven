@@ -949,6 +949,8 @@ internal static class Int32Emitter
             CallableSignature.TryType(field.Type, false, out var fieldType, bodyCapabilities);
             var fieldScope = field.ContainingType is { OriginalDefinition: SynthesizedAsyncStateMachineTypeSymbol } fieldOwner ? NeoClrTypeMapper.OwnerParameters(fieldOwner) : [];
             var storageType = NeoClrTypeMapper.Map(fieldType, type => nativeTypes[type], named => ScopedExternal(named, fieldScope), p => ScopedParameter(p, fieldScope));
+            if (!field.IsStatic && Compilation.IsNominalCallable(field.ContainingType!))
+                nativeTypes[field.ContainingType!].SetCallableSignature(storageType);
             fields.Add(field, nativeTypes[field.ContainingType!].AddField(field.MetadataName, storageType, field.DeclaredAccessibility switch
             {
                 Accessibility.Public => FieldVisibility.Public,
