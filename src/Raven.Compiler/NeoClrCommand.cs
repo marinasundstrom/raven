@@ -48,7 +48,7 @@ internal static class NeoClrCommand
             var projectPath = Path.GetFullPath(args[1]);
             var provider = new NeoClrProjectMetadataProvider();
             var service = new MsBuildProjectSystemService(
-                RavenProjectConventions.Default, false, null, null, metadataProvider: provider);
+                RavenProjectConventions.Default, false, null, null, compilerSupportReferencePaths: [typeof(Compilation).Assembly.Location], metadataProvider: provider);
             if (buildReferences)
                 foreach (var dependency in service.GetMetadataProjectBuildOrder(projectPath).Where(path => path != projectPath))
                     if (RunProject(["--project", dependency], buildReferences: false) != 0) return 1;

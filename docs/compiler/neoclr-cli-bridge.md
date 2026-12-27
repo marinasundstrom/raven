@@ -23760,3 +23760,13 @@ payloads use virtual `ToString()` and null produces an empty line. The adapter
 writes to standard error and returns 1. The error formatter follows causes and
 prints one stored trace. This uses the existing class library and native
 Result adapter. The .NET entry-point adapter retains its own display contract.
+
+### Host macro projects in native builds (experiment)
+
+A native application's `ProjectReference` can name a compiler plugin project.
+The project loader builds it for the .NET compiler host and supplies a macro
+reference to the native compilation. Native library references continue to use
+the configured Runtime Contract. The native declaration collector visits
+effective namespace members so a file-level macro can contribute a class and
+its methods. The Markdown navigation prototype exercises a Raven-authored
+plugin and a generated static method calling the target's HtmlWriter.

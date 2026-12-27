@@ -165,7 +165,9 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
             if (!string.Equals(path, Path.GetFullPath(projectFilePath), StringComparison.OrdinalIgnoreCase) &&
                 evaluation.CompilationOptions.OutputKind != OutputKind.DynamicallyLinkedLibrary)
                 throw new NotSupportedException("Project reference must produce a library: " + path);
-            foreach (var dependency in evaluation.ProjectReferencePaths) Visit(dependency);
+            foreach (var dependency in evaluation.ProjectReferencePaths)
+                if (!EvaluateProject(dependency, evaluation.TargetFramework, evaluation.Configuration).IsCompilerPlugin)
+                    Visit(dependency);
             active.Remove(path);
             visited.Add(path);
             ordered.Add(path);
@@ -201,7 +203,11 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         var graphInputs = explicitTarget ? GetMetadataProjectBuildOrder(projectFilePath).SelectMany(path =>
         {
             var inputEvaluation = EvaluateProject(path, _requestedTargetFramework, _requestedConfiguration);
-            return _metadataProvider!.GetInputPaths(path, inputEvaluation.TargetProperties).Append(path)
+            var hostInputs = inputEvaluation.ProjectReferencePaths
+                .Select(dependency => EvaluateProject(dependency, inputEvaluation.TargetFramework, inputEvaluation.Configuration))
+                .Where(plugin => plugin.IsCompilerPlugin)
+                .SelectMany(plugin => plugin.EvaluationInputPaths.Concat(GetCompilerPluginRebuildInputs(plugin)));
+            return _metadataProvider!.GetInputPaths(path, inputEvaluation.TargetProperties).Append(path).Concat(hostInputs)
                 .Concat(inputEvaluation.EvaluationInputPaths.Where(input =>
                     input.EndsWith(".props", StringComparison.OrdinalIgnoreCase) || input.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)));
         }) : [];
@@ -299,8 +305,19 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
             _conventions.GetPreludeFileName(evaluation.Name),
             evaluation.PreludeOptions);
 
+        string BuildPlugin(string path, MsBuildProjectEvaluationResult plugin) =>
+            string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase)
+                ? BuildRavenCompilerPluginProject(path, evaluation, raven)
+                : BuildManagedMacroProject(path, plugin);
+
         if (targetMetadata is not null)
         {
+            foreach (var path in evaluation.ProjectReferencePaths)
+            {
+                var plugin = EvaluateProject(path, evaluation.TargetFramework, evaluation.Configuration);
+                if (plugin.IsCompilerPlugin)
+                    solution = solution.AddMacroReference(projectId, MacroReference.CreateFromFile(BuildPlugin(path, plugin), path));
+            }
             foreach (var reference in targetMetadata.References)
                 solution = solution.AddMetadataReference(projectId, reference);
         }
@@ -386,15 +403,8 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
                     evaluation.Configuration);
                 if (referencedEvaluation.IsCompilerPlugin)
                 {
-                    var outputPath = string.Equals(
-                            Path.GetExtension(referencedProjectPath),
-                            ".rvnproj",
-                            StringComparison.OrdinalIgnoreCase)
-                        ? BuildRavenCompilerPluginProject(referencedProjectPath, evaluation, raven)
-                        : BuildManagedMacroProject(referencedProjectPath, referencedEvaluation);
-                    solution = solution.AddMacroReference(
-                        projectId,
-                        MacroReference.CreateFromFile(outputPath, referencedProjectPath));
+                    var outputPath = BuildPlugin(referencedProjectPath, referencedEvaluation);
+                    solution = solution.AddMacroReference(projectId, MacroReference.CreateFromFile(outputPath, referencedProjectPath));
                     solution = solution.AddMetadataReference(
                         projectId,
                         MetadataReference.CreateFromFile(outputPath));
