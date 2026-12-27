@@ -8642,6 +8642,19 @@ collections use ParamCollectionAttribute. An explicit matching attribute
 suppresses synthesis. These Reflection.Emit choices are local to the .NET
 backend and do not define native neoCLR metadata.
 
+Signature attributes use the same emission lifetime. The single-byte and
+byte-array constructors for nullable flags come from one embedded type.
+Tuple names, union cases, companion names and parameter patterns carry
+use-specific payloads. Constructor lookup can be shared, but each signature
+gets its own arguments.
+
+For a closed class, the .NET emitter uses IsClosedTypeAttribute when the
+target references supply it. Interfaces and older reference sets use the
+embedded ClosedHierarchyAttribute. The constructors are cached separately
+because the framework marker takes permitted types as a named argument and
+the fallback takes them as a constructor argument. Each root supplies its
+own list, even when both encodings occur in one module.
+
 ## .NET method generator lifetime
 
 `MethodGenerator` owns the method or constructor builder for one emitted

@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 namespace Raven.CodeAnalysis.CodeGen;
 
 // Runtime constructors and parameterless marker builders belong to one emission.
-internal sealed class RuntimeAttributeEmission(CodeGenerator generator)
+internal sealed partial class RuntimeAttributeEmission(CodeGenerator generator)
 {
     private Compilation Compilation => generator.Compilation;
 

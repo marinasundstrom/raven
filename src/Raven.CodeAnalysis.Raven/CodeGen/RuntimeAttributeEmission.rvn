@@ -8,7 +8,7 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 // Runtime constructors and parameterless marker builders belong to one emission.
-internal class RuntimeAttributeEmission(private val generator: CodeGenerator) {
+internal partial class RuntimeAttributeEmission(private val generator: CodeGenerator) {
     private val Compilation: Compilation => generator.Compilation
 
     internal val ExtensionMarkerNameAttributeType: Type? { get; private set; }

@@ -1,0 +1,283 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class RuntimeAttributeEmission {
+    internal val NullableAttributeType: Type? => _nullable?.RuntimeType
+
+    internal val NullableContextAttributeType: Type? { get; private set; }
+
+    internal val TupleElementNamesAttributeType: Type? { get; private set; }
+
+    internal val DiscriminatedUnionAttributeType: Type? { get; private set; }
+
+    internal val RavenUnionCaseAttributeType: Type? { get; private set; }
+
+    internal val RavenUnionCompanionAttributeType: Type? { get; private set; }
+
+    internal val RavenOptionNoneDefaultValueAttributeType: Type? { get; private set; }
+
+    internal val ClosedHierarchyAttributeType: Type? { get; private set; }
+
+    private field _nullable: EmbeddedAttribute?
+
+    private field _nullableContextCtor: ConstructorInfo?
+
+    private field _tupleElementNamesCtor: ConstructorInfo?
+
+    private field _discriminatedUnionCtor: ConstructorInfo?
+
+    private field _ravenUnionCaseCtor: ConstructorInfo?
+
+    private field _ravenUnionCompanionCtor: ConstructorInfo?
+
+    private field _ravenOptionNoneDefaultValueCtor: ConstructorInfo?
+
+    private field _closedHierarchyCtor: ConstructorInfo?
+
+    private field _frameworkClosedCtor: ConstructorInfo?
+
+    private field _patternParameterAttributeConstructor: ConstructorInfo?
+
+    internal func BindUnionAttribute() {
+        if DiscriminatedUnionAttributeType is null {
+            DiscriminatedUnionAttributeType = ResolveReferencedRuntimeType("System.Runtime.CompilerServices.UnionAttribute")
+                ?? ResolveReferencedRuntimeType("System.Runtime.CompilerServices.DiscriminatedUnionAttribute")
+            _discriminatedUnionCtor = DiscriminatedUnionAttributeType?.GetConstructor(Type.EmptyTypes)
+        }
+    }
+
+    internal func ApplyNullableAttribute(type: TypeSymbol, apply: (ConstructorInfo, byte[]) -> unit) {
+        let flags: List<byte> = SignatureMetadata.NullableFlags(type) else {
+            return
+        }
+
+        let attribute = GetNullableAttribute()
+        if flags.Count == 1 {
+            apply(attribute.Constructor, SignatureMetadata.SingleFlag(flags[0]))
+        } else {
+            apply(attribute.ArrayConstructor
+                ?? throw InvalidOperationException("Missing NullableAttribute(byte[]) constructor."), SignatureMetadata.FlagArray(flags))
+        }
+    }
+
+    internal func ApplyGenericParameterNullability(builder: GenericTypeParameterBuilder, flag: byte) {
+        let attribute = GetNullableAttribute()
+        builder.SetCustomAttribute(attribute.Constructor, SignatureMetadata.SingleFlag(flag))
+    }
+
+    internal func ApplyNullableContextAttribute(apply: (ConstructorInfo, byte[]) -> unit) {
+        apply(GetNullableContextConstructor(), SignatureMetadata.SingleFlag(1))
+    }
+
+    internal func CreateTupleElementNamesAttribute(type: TypeSymbol) -> CustomAttributeBuilder? {
+        let names: string?[] = SignatureMetadata.TupleNames(type) else {
+            return null
+        }
+
+        return CustomAttributeBuilder(GetTupleElementNamesConstructor(), [names])
+    }
+
+    internal func ApplyDiscriminatedUnionAttribute(apply: (ConstructorInfo, byte[]) -> unit) {
+        EnsureDiscriminatedUnionAttributeType()
+        apply(_discriminatedUnionCtor
+            ?? throw InvalidOperationException("Missing UnionAttribute() constructor."), AttributeBlob.Parameterless())
+    }
+
+    internal func ApplyRavenUnionCaseAttribute(
+        caseTypeMetadataName: string,
+        name: string,
+        ordinal: int,
+        apply: (ConstructorInfo, byte[]) -> unit) {
+        ArgumentNullException.ThrowIfNull(caseTypeMetadataName, nameof(caseTypeMetadataName))
+        ArgumentNullException.ThrowIfNull(name, nameof(name))
+
+        apply(GetRavenUnionCaseConstructor(), AttributeBlob.UnionCase(caseTypeMetadataName, name, ordinal))
+    }
+
+    internal func ApplyRavenUnionCompanionAttribute(
+        unionTypeMetadataName: string,
+        apply: (ConstructorInfo, byte[]) -> unit) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(unionTypeMetadataName, nameof(unionTypeMetadataName))
+
+        apply(GetRavenUnionCompanionConstructor(), AttributeBlob.StringArgument(unionTypeMetadataName))
+    }
+
+    internal func ApplyRavenOptionNoneDefaultValueAttribute(apply: (ConstructorInfo, byte[]) -> unit) {
+        apply(GetRavenOptionNoneDefaultValueConstructor(), AttributeBlob.Parameterless())
+    }
+
+    internal func ApplyClosedHierarchyAttribute(
+        typeKind: TypeKind,
+        permittedTypes: ImmutableArray<NamedTypeSymbol>,
+        apply: (ConstructorInfo, byte[]) -> unit) {
+        let nativeMetadataName = "System.Runtime.CompilerServices.IsClosedTypeAttribute"
+        if typeKind == TypeKind.Class && (_frameworkClosedCtor is not null || TargetRuntimeTypeExists(nativeMetadataName)) {
+            let constructor = _frameworkClosedCtor ?? ResolveReferencedRuntimeType(nativeMetadataName)?.GetConstructor(Type.EmptyTypes)
+                ?? throw InvalidOperationException("Missing IsClosedTypeAttribute() constructor.")
+            _frameworkClosedCtor = constructor
+            apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, true))
+            return
+        }
+
+        apply(GetClosedHierarchyConstructor(), AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, false))
+    }
+
+    private func GetNullableAttribute() -> EmbeddedAttribute {
+        if let cached: EmbeddedAttribute = _nullable {
+            return cached
+        }
+
+        let embedded = EmbeddedAttributes.Nullable(generator.ModuleBuilder)
+        _nullable = embedded
+        return embedded
+    }
+
+    private func GetNullableContextConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _nullableContextCtor {
+            return cached
+        }
+
+        let embedded = EmbeddedAttributes.NullableContext(generator.ModuleBuilder)
+        NullableContextAttributeType = embedded.RuntimeType
+        _nullableContextCtor = embedded.Constructor
+        return embedded.Constructor
+    }
+
+    private func GetTupleElementNamesConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _tupleElementNamesCtor {
+            return cached
+        }
+
+        let type = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.TupleElementNamesAttribute")
+            ?? throw InvalidOperationException("Type 'System.Runtime.CompilerServices.TupleElementNamesAttribute' not found in runtime assemblies.")
+        let ctor = type.GetConstructor([typeof(string[])])
+            ?? throw InvalidOperationException("Missing TupleElementNamesAttribute(string[]) constructor.")
+        TupleElementNamesAttributeType = type
+        _tupleElementNamesCtor = ctor
+        return ctor
+    }
+
+    private func EnsureDiscriminatedUnionAttributeType() {
+        if DiscriminatedUnionAttributeType is not null {
+            return
+        }
+
+        if TargetRuntimeTypeExists("System.Runtime.CompilerServices.UnionAttribute") ||
+            TargetRuntimeTypeExists("System.Runtime.CompilerServices.DiscriminatedUnionAttribute") {
+            BindUnionAttribute()
+            if DiscriminatedUnionAttributeType is not null {
+                return
+            }
+        }
+
+        if !Compilation.Options.EmbedCoreTypes {
+            throw InvalidOperationException("Type 'System.Runtime.CompilerServices.UnionAttribute' not found in runtime assemblies.")
+        }
+
+        let embedded = EmbeddedAttributes.Union(generator)
+        DiscriminatedUnionAttributeType = embedded.RuntimeType
+        _discriminatedUnionCtor = embedded.Constructor
+    }
+
+    internal func TargetRuntimeTypeExists(metadataName: string) -> bool =>
+        Compilation.GetTypeByMetadataName(metadataName) is NamedTypeSymbol { TypeKind: not TypeKind.Error }
+
+    private func ResolveTargetAttribute(metadataName: string) -> Type? =>
+        if TargetRuntimeTypeExists(metadataName) then Compilation.DotNetHostRuntime.ResolveRuntimeType(metadataName) else null
+
+    private func GetRavenUnionCaseConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _ravenUnionCaseCtor {
+            return cached
+        }
+
+        let metadataName = "Raven.Runtime.CompilerServices.RavenUnionCaseAttribute"
+        let type = ResolveTargetAttribute(metadataName)
+        if let ctor: ConstructorInfo = type?.GetConstructor([typeof(string), typeof(string), typeof(int)]) {
+            RavenUnionCaseAttributeType = type
+            _ravenUnionCaseCtor = ctor
+            return ctor
+        }
+
+        let embedded = EmbeddedAttributes.UnionCase(generator)
+        RavenUnionCaseAttributeType = embedded.RuntimeType
+        _ravenUnionCaseCtor = embedded.Constructor
+        return embedded.Constructor
+    }
+
+    private func GetRavenUnionCompanionConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _ravenUnionCompanionCtor {
+            return cached
+        }
+
+        let metadataName = "Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute"
+        let type = ResolveTargetAttribute(metadataName)
+        if let ctor: ConstructorInfo = type?.GetConstructor([typeof(string)]) {
+            RavenUnionCompanionAttributeType = type
+            _ravenUnionCompanionCtor = ctor
+            return ctor
+        }
+
+        let embedded = EmbeddedAttributes.UnionCompanion(generator)
+        RavenUnionCompanionAttributeType = embedded.RuntimeType
+        _ravenUnionCompanionCtor = embedded.Constructor
+        return embedded.Constructor
+    }
+
+    private func GetRavenOptionNoneDefaultValueConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _ravenOptionNoneDefaultValueCtor {
+            return cached
+        }
+
+        let metadataName = "Raven.Runtime.CompilerServices.RavenOptionNoneDefaultValueAttribute"
+        let type = ResolveTargetAttribute(metadataName)
+        if let ctor: ConstructorInfo = type?.GetConstructor(Type.EmptyTypes) {
+            RavenOptionNoneDefaultValueAttributeType = type
+            _ravenOptionNoneDefaultValueCtor = ctor
+            return ctor
+        }
+
+        let embedded = EmbeddedAttributes.OptionNone(generator, metadataName)
+        RavenOptionNoneDefaultValueAttributeType = embedded.RuntimeType
+        _ravenOptionNoneDefaultValueCtor = embedded.Constructor
+        return embedded.Constructor
+    }
+
+    internal func CreatePatternParameterAttribute(parameter: ParameterSymbol) -> CustomAttributeBuilder? {
+        let pattern: PatternSyntax = parameter.BindingPattern else {
+            return null
+        }
+
+        return CustomAttributeBuilder(GetPatternParameterConstructor(),
+            [ParameterPatternFacts.MetadataVersion, ParameterPatternFacts.GetDisplayText(pattern)])
+    }
+
+    private func GetPatternParameterConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _patternParameterAttributeConstructor {
+            return cached
+        }
+
+        let existingType = ResolveTargetAttribute(ParameterPatternFacts.AttributeMetadataName)
+        let ctor = existingType?.GetConstructor([typeof(int), typeof(string)]) ?? EmbeddedAttributes.Pattern(generator).Constructor
+        _patternParameterAttributeConstructor = ctor
+        return ctor
+    }
+
+    private func GetClosedHierarchyConstructor() -> ConstructorInfo {
+        if let cached: ConstructorInfo = _closedHierarchyCtor {
+            return cached
+        }
+
+        let embedded = EmbeddedAttributes.ClosedHierarchy(generator)
+        ClosedHierarchyAttributeType = embedded.RuntimeType
+        _closedHierarchyCtor = embedded.Constructor
+        return embedded.Constructor
+    }
+}

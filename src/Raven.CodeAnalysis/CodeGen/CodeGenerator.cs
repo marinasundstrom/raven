@@ -166,27 +166,18 @@ internal class CodeGenerator
 
     public Type? ExtensionMarkerNameAttributeType => _runtimeAttributes.ExtensionMarkerNameAttributeType;
     public Type? FixedLengthArrayAttributeType => _runtimeAttributes.FixedLengthArrayAttributeType;
-    public Type? NullableAttributeType { get; private set; }
-    public Type? NullableContextAttributeType { get; private set; }
-    public Type? TupleElementNamesAttributeType { get; private set; }
-    public Type? DiscriminatedUnionAttributeType { get; private set; }
+    public Type? NullableAttributeType => _runtimeAttributes.NullableAttributeType;
+    public Type? NullableContextAttributeType => _runtimeAttributes.NullableContextAttributeType;
+    public Type? TupleElementNamesAttributeType => _runtimeAttributes.TupleElementNamesAttributeType;
+    public Type? DiscriminatedUnionAttributeType => _runtimeAttributes.DiscriminatedUnionAttributeType;
     public Type? UnionInterfaceType { get; private set; }
-    public Type? RavenUnionCaseAttributeType { get; private set; }
-    public Type? RavenUnionCompanionAttributeType { get; private set; }
-    public Type? RavenOptionNoneDefaultValueAttributeType { get; private set; }
+    public Type? RavenUnionCaseAttributeType => _runtimeAttributes.RavenUnionCaseAttributeType;
+    public Type? RavenUnionCompanionAttributeType => _runtimeAttributes.RavenUnionCompanionAttributeType;
+    public Type? RavenOptionNoneDefaultValueAttributeType => _runtimeAttributes.RavenOptionNoneDefaultValueAttributeType;
     public Type? ExtensionAttributeType => _runtimeAttributes.ExtensionAttributeType;
     public Type? UnitType { get; private set; }
-    public Type? ClosedHierarchyAttributeType { get; private set; }
+    public Type? ClosedHierarchyAttributeType => _runtimeAttributes.ClosedHierarchyAttributeType;
     public Type? TopLevelAttributeType => _runtimeAttributes.TopLevelAttributeType;
-    ConstructorInfo? _nullableCtor;
-    ConstructorInfo? _nullableArrayCtor;
-    ConstructorInfo? _nullableContextCtor;
-    ConstructorInfo? _tupleElementNamesCtor;
-    ConstructorInfo? _discriminatedUnionCtor;
-    ConstructorInfo? _ravenUnionCaseCtor;
-    ConstructorInfo? _ravenUnionCompanionCtor;
-    ConstructorInfo? _ravenOptionNoneDefaultValueCtor;
-    ConstructorInfo? _closedHierarchyCtor;
 
     private readonly RuntimeAttributeEmission _runtimeAttributes;
 
@@ -197,45 +188,43 @@ internal class CodeGenerator
         => CustomAttributeEmission.ResolveConstructor(this, attributeClass, constructorSymbol);
 
     internal void ApplyNullableAttribute(TypeSymbol type, Action<ConstructorInfo, byte[]> apply)
-    {
-        var flags = SignatureMetadata.NullableFlags(type);
-        if (flags is null)
-            return;
-
-        EnsureNullableAttributeType();
-        if (flags.Count == 1)
-            apply(_nullableCtor!, SignatureMetadata.SingleFlag(flags[0]));
-        else
-            apply(_nullableArrayCtor!, SignatureMetadata.FlagArray(flags));
-    }
+        => _runtimeAttributes.ApplyNullableAttribute(type, apply);
 
     internal void ApplyGenericParameterNullability(GenericTypeParameterBuilder builder, byte flag)
-    {
-        EnsureNullableAttributeType();
-        builder.SetCustomAttribute(_nullableCtor!, SignatureMetadata.SingleFlag(flag));
-    }
+        => _runtimeAttributes.ApplyGenericParameterNullability(builder, flag);
 
     internal void ApplyNullableContextAttribute(Action<ConstructorInfo, byte[]> apply)
-    {
-        EnsureNullableContextAttributeType();
-        apply(_nullableContextCtor!, SignatureMetadata.SingleFlag(1));
-    }
+        => _runtimeAttributes.ApplyNullableContextAttribute(apply);
 
     internal CustomAttributeBuilder? CreateTupleElementNamesAttribute(TypeSymbol type)
-    {
-        var names = SignatureMetadata.TupleNames(type);
-        if (names is null)
-            return null;
-
-        EnsureTupleElementNamesAttributeType();
-        return new CustomAttributeBuilder(_tupleElementNamesCtor!, new object?[] { names });
-    }
+        => _runtimeAttributes.CreateTupleElementNamesAttribute(type);
 
     internal void ApplyDiscriminatedUnionAttribute(Action<ConstructorInfo, byte[]> apply)
-    {
-        EnsureDiscriminatedUnionAttributeType();
-        apply(_discriminatedUnionCtor!, AttributeBlob.Parameterless());
-    }
+        => _runtimeAttributes.ApplyDiscriminatedUnionAttribute(apply);
+
+    internal void ApplyRavenUnionCaseAttribute(
+        string caseTypeMetadataName,
+        string name,
+        int ordinal,
+        Action<ConstructorInfo, byte[]> apply)
+        => _runtimeAttributes.ApplyRavenUnionCaseAttribute(caseTypeMetadataName, name, ordinal, apply);
+
+    internal void ApplyRavenUnionCompanionAttribute(
+        string unionTypeMetadataName,
+        Action<ConstructorInfo, byte[]> apply)
+        => _runtimeAttributes.ApplyRavenUnionCompanionAttribute(unionTypeMetadataName, apply);
+
+    internal void ApplyRavenOptionNoneDefaultValueAttribute(Action<ConstructorInfo, byte[]> apply)
+        => _runtimeAttributes.ApplyRavenOptionNoneDefaultValueAttribute(apply);
+
+    internal void ApplyClosedHierarchyAttribute(
+        TypeKind typeKind,
+        ImmutableArray<NamedTypeSymbol> permittedTypes,
+        Action<ConstructorInfo, byte[]> apply)
+        => _runtimeAttributes.ApplyClosedHierarchyAttribute(typeKind, permittedTypes, apply);
+
+    internal CustomAttributeBuilder? CreatePatternParameterAttribute(ParameterSymbol parameter)
+        => _runtimeAttributes.CreatePatternParameterAttribute(parameter);
 
     internal Type GetUnionInterfaceType()
     {
@@ -243,116 +232,12 @@ internal class CodeGenerator
         return UnionInterfaceType!;
     }
 
-    internal void ApplyRavenUnionCaseAttribute(
-        string caseTypeMetadataName,
-        string name,
-        int ordinal,
-        Action<ConstructorInfo, byte[]> apply)
-    {
-        ArgumentNullException.ThrowIfNull(caseTypeMetadataName);
-        ArgumentNullException.ThrowIfNull(name);
-
-        EnsureRavenUnionCaseAttributeType();
-        apply(_ravenUnionCaseCtor!, AttributeBlob.UnionCase(caseTypeMetadataName, name, ordinal));
-    }
-
-    internal void ApplyRavenUnionCompanionAttribute(
-        string unionTypeMetadataName,
-        Action<ConstructorInfo, byte[]> apply)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(unionTypeMetadataName);
-
-        EnsureRavenUnionCompanionAttributeType();
-        apply(_ravenUnionCompanionCtor!, AttributeBlob.StringArgument(unionTypeMetadataName));
-    }
-
-    internal void ApplyRavenOptionNoneDefaultValueAttribute(Action<ConstructorInfo, byte[]> apply)
-    {
-        EnsureRavenOptionNoneDefaultValueAttributeType();
-        apply(_ravenOptionNoneDefaultValueCtor!, AttributeBlob.Parameterless());
-    }
-
-    internal void ApplyClosedHierarchyAttribute(
-        TypeKind typeKind,
-        ImmutableArray<NamedTypeSymbol> permittedTypes,
-        Action<ConstructorInfo, byte[]> apply)
-    {
-        const string nativeMetadataName = "System.Runtime.CompilerServices.IsClosedTypeAttribute";
-        if (typeKind == TypeKind.Class && TargetRuntimeTypeExists(nativeMetadataName))
-        {
-            var attributeType = _runtimeAttributes.ResolveReferencedRuntimeType(nativeMetadataName)!;
-            var constructor = attributeType.GetConstructor(Type.EmptyTypes)
-                ?? throw new InvalidOperationException("Missing IsClosedTypeAttribute() constructor.");
-            apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, _compilation.AssemblyName, true));
-            return;
-        }
-
-        EnsureClosedHierarchyAttributeType();
-        apply(_closedHierarchyCtor!, AttributeBlob.ClosedHierarchy(permittedTypes, _compilation.AssemblyName, false));
-    }
-
-    void EnsureNullableAttributeType()
-    {
-        if (NullableAttributeType is not null)
-            return;
-
-        var embedded = EmbeddedAttributes.Nullable(ModuleBuilder);
-        NullableAttributeType = embedded.RuntimeType;
-        _nullableCtor = embedded.Constructor;
-        _nullableArrayCtor = embedded.ArrayConstructor;
-    }
-
-    void EnsureNullableContextAttributeType()
-    {
-        if (NullableContextAttributeType is not null)
-            return;
-
-        var embedded = EmbeddedAttributes.NullableContext(ModuleBuilder);
-        NullableContextAttributeType = embedded.RuntimeType;
-        _nullableContextCtor = embedded.Constructor;
-    }
-
-    void EnsureTupleElementNamesAttributeType()
-    {
-        if (TupleElementNamesAttributeType is not null)
-            return;
-
-        TupleElementNamesAttributeType = Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.TupleElementNamesAttribute")
-            ?? throw new InvalidOperationException("Type 'System.Runtime.CompilerServices.TupleElementNamesAttribute' not found in runtime assemblies.");
-
-        _tupleElementNamesCtor = TupleElementNamesAttributeType.GetConstructor(new[] { typeof(string[]) })
-            ?? throw new InvalidOperationException("Missing TupleElementNamesAttribute(string[]) constructor.");
-    }
-
-    void EnsureDiscriminatedUnionAttributeType()
-    {
-        if (DiscriminatedUnionAttributeType is not null)
-            return;
-
-        if (TargetRuntimeTypeExists("System.Runtime.CompilerServices.UnionAttribute") ||
-            TargetRuntimeTypeExists("System.Runtime.CompilerServices.DiscriminatedUnionAttribute"))
-        {
-            TryBindRuntimeCoreTypes();
-            if (DiscriminatedUnionAttributeType is not null)
-                return;
-        }
-
-        if (!_compilation.Options.EmbedCoreTypes)
-        {
-            throw new InvalidOperationException("Type 'System.Runtime.CompilerServices.UnionAttribute' not found in runtime assemblies.");
-        }
-
-        var embedded = EmbeddedAttributes.Union(this);
-        DiscriminatedUnionAttributeType = embedded.RuntimeType;
-        _discriminatedUnionCtor = embedded.Constructor;
-    }
-
     void EnsureUnionInterfaceType()
     {
         if (UnionInterfaceType is not null)
             return;
 
-        if (TargetRuntimeTypeExists(Compilation.RuntimeUnionInterfaceTypeName))
+        if (_runtimeAttributes.TargetRuntimeTypeExists(Compilation.RuntimeUnionInterfaceTypeName))
         {
             TryBindRuntimeCoreTypes();
             if (UnionInterfaceType is not null)
@@ -390,102 +275,6 @@ internal class CodeGenerator
         valueProperty.SetGetMethod(getter);
 
         UnionInterfaceType = interfaceBuilder.CreateType();
-    }
-
-    private bool TargetRuntimeTypeExists(string metadataName)
-        => Compilation.GetTypeByMetadataName(metadataName) is NamedTypeSymbol { TypeKind: not TypeKind.Error };
-
-    void EnsureRavenUnionCaseAttributeType()
-    {
-        if (RavenUnionCaseAttributeType is not null)
-            return;
-
-        RavenUnionCaseAttributeType = TargetRuntimeTypeExists("Raven.Runtime.CompilerServices.RavenUnionCaseAttribute")
-            ? Compilation.DotNetHostRuntime.ResolveRuntimeType("Raven.Runtime.CompilerServices.RavenUnionCaseAttribute")
-            : null;
-        if (RavenUnionCaseAttributeType is not null)
-        {
-            _ravenUnionCaseCtor = RavenUnionCaseAttributeType.GetConstructor(new[] { typeof(string), typeof(string), typeof(int) });
-            if (_ravenUnionCaseCtor is not null)
-                return;
-        }
-
-        var embedded = EmbeddedAttributes.UnionCase(this);
-        RavenUnionCaseAttributeType = embedded.RuntimeType;
-        _ravenUnionCaseCtor = embedded.Constructor;
-    }
-
-    void EnsureRavenUnionCompanionAttributeType()
-    {
-        if (RavenUnionCompanionAttributeType is not null)
-            return;
-
-        RavenUnionCompanionAttributeType = TargetRuntimeTypeExists("Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute")
-            ? Compilation.DotNetHostRuntime.ResolveRuntimeType("Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute")
-            : null;
-        if (RavenUnionCompanionAttributeType is not null)
-        {
-            _ravenUnionCompanionCtor = RavenUnionCompanionAttributeType.GetConstructor([typeof(string)]);
-            if (_ravenUnionCompanionCtor is not null)
-                return;
-        }
-
-        var embedded = EmbeddedAttributes.UnionCompanion(this);
-        RavenUnionCompanionAttributeType = embedded.RuntimeType;
-        _ravenUnionCompanionCtor = embedded.Constructor;
-    }
-
-    void EnsureRavenOptionNoneDefaultValueAttributeType()
-    {
-        if (RavenOptionNoneDefaultValueAttributeType is not null)
-            return;
-
-        const string metadataName =
-            "Raven.Runtime.CompilerServices.RavenOptionNoneDefaultValueAttribute";
-        RavenOptionNoneDefaultValueAttributeType = TargetRuntimeTypeExists(metadataName)
-            ? Compilation.DotNetHostRuntime.ResolveRuntimeType(metadataName)
-            : null;
-        if (RavenOptionNoneDefaultValueAttributeType is not null)
-        {
-            _ravenOptionNoneDefaultValueCtor =
-                RavenOptionNoneDefaultValueAttributeType.GetConstructor(Type.EmptyTypes);
-            if (_ravenOptionNoneDefaultValueCtor is not null)
-                return;
-        }
-
-        var embedded = EmbeddedAttributes.OptionNone(this, metadataName);
-        RavenOptionNoneDefaultValueAttributeType = embedded.RuntimeType;
-        _ravenOptionNoneDefaultValueCtor = embedded.Constructor;
-    }
-
-    private ConstructorInfo? _patternParameterAttributeConstructor;
-
-    internal CustomAttributeBuilder? CreatePatternParameterAttribute(ParameterSymbol parameter)
-    {
-        if (parameter.BindingPattern is not { } pattern)
-            return null;
-
-        if (_patternParameterAttributeConstructor is null)
-        {
-            var existingType = TargetRuntimeTypeExists(ParameterPatternFacts.AttributeMetadataName)
-                ? Compilation.DotNetHostRuntime.ResolveRuntimeType(ParameterPatternFacts.AttributeMetadataName)
-                : null;
-            _patternParameterAttributeConstructor = existingType?.GetConstructor([typeof(int), typeof(string)]);
-            _patternParameterAttributeConstructor ??= EmbeddedAttributes.Pattern(this).Constructor;
-        }
-
-        return new CustomAttributeBuilder(_patternParameterAttributeConstructor!,
-            [ParameterPatternFacts.MetadataVersion, ParameterPatternFacts.GetDisplayText(pattern)]);
-    }
-
-    void EnsureClosedHierarchyAttributeType()
-    {
-        if (ClosedHierarchyAttributeType is not null)
-            return;
-
-        var embedded = EmbeddedAttributes.ClosedHierarchy(this);
-        ClosedHierarchyAttributeType = embedded.RuntimeType;
-        _closedHierarchyCtor = embedded.Constructor;
     }
 
     public CodeGenerator(Compilation compilation, EmitOptions? emitOptions = null)
@@ -1115,13 +904,7 @@ internal class CodeGenerator
         _runtimeAttributes.BindRuntimeTypes();
         UnitType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Unit");
 
-        if (DiscriminatedUnionAttributeType is null)
-        {
-            DiscriminatedUnionAttributeType = _runtimeAttributes.ResolveReferencedRuntimeType(
-                "System.Runtime.CompilerServices.UnionAttribute")
-                ?? _runtimeAttributes.ResolveReferencedRuntimeType("System.Runtime.CompilerServices.DiscriminatedUnionAttribute");
-            _discriminatedUnionCtor = DiscriminatedUnionAttributeType?.GetConstructor(Type.EmptyTypes);
-        }
+        _runtimeAttributes.BindUnionAttribute();
 
         if (UnionInterfaceType is null &&
             Compilation.GetTypeByMetadataName(Compilation.RuntimeUnionInterfaceTypeName) is PENamedTypeSymbol unionInterfaceSymbol)

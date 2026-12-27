@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET signature and hierarchy attributes (2026-12-27)
+
+RuntimeAttributeEmission now handles nullable flags and contexts, tuple
+names, unions and companions, option defaults, parameter patterns and
+closed hierarchies. Both implementations retain the paired nullable
+constructors and reuse each resolved hierarchy constructor within one
+emission. A shared reflection test checks two sealed records and a sealed
+interface in the same assembly, including their permitted types.
+
+The initial standalone replacement and its rebuild matched the C# host on
+321 focused cases and 7,648 parity cases. The final .NET 11 comparison
+combined the Raven helper with SignatureMetadata, AttributeBlob,
+EmbeddedAttribute and EmbeddedAttributes. The C# host, hybrid and rebuilt
+hybrid passed the same 325 focused and 7,648 parity cases by name and
+count. Both combined assemblies emitted without diagnostics, passed IL
+verification and forwarded all five types. CodeGenerator remained in C#.
+No native neoCLR execution was involved.
+
 ## Port .NET runtime attribute emission (2026-12-27)
 
 The C# and Raven implementations of RuntimeAttributeEmission reuse

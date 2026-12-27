@@ -11,6 +11,50 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class SealedHierarchyCodeGenTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_ClosedClassesAndInterfacesKeepDistinctPermittedTypesInOneAssembly()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public sealed record First<T>() {
+                public record Number(Value: int) : First<int>
+            }
+            public sealed interface Middle<T> {
+                public record Text(Value: string) : Middle<string>
+            }
+            public sealed record Last<T>() {
+                public record Flag(Value: bool) : Last<bool>
+            }
+            """);
+        var references = TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net11.0"))
+            .Where(File.Exists)
+            .Select(path => MetadataReference.CreateFromFile(path))
+            .ToArray();
+        var compilation = Compilation.Create("MixedHierarchies", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, references);
+
+        Check("First", typeof(int), "IsClosedTypeAttribute");
+        Check("Middle", typeof(string), "ClosedHierarchyAttribute");
+        Check("Last", typeof(bool), "IsClosedTypeAttribute");
+
+        void Check(string name, Type argument, string expectedMarker)
+        {
+            var root = loaded.Assembly.GetType(name + "`1", throwOnError: true)!;
+            var marker = Assert.Single(root.GetCustomAttributesData(),
+                a => a.AttributeType.Name is "IsClosedTypeAttribute" or "ClosedHierarchyAttribute");
+            Assert.Equal(expectedMarker, marker.AttributeType.Name);
+            var permitted = root.IsInterface
+                ? Assert.Single(marker.ConstructorArguments)
+                : Assert.Single(marker.NamedArguments).TypedValue;
+            var cases = Assert.IsAssignableFrom<IEnumerable<CustomAttributeTypedArgument>>(permitted.Value);
+            var subtype = Assert.IsAssignableFrom<Type>(Assert.Single(cases).Value);
+            Assert.True(root.MakeGenericType(argument).IsAssignableFrom(subtype));
+        }
+    }
+
     [Theory]
     [InlineData("net10.0", "interface")]
     [InlineData("net11.0", "interface")]
