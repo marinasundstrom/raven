@@ -7198,6 +7198,22 @@ unresolved return-type diagnostics; native integration separately compiles the
 reduced example and the JSON roundtrip sample.
 
 
+## .NET union conversion emission
+
+Shared binding selects the factory or constructor. For conversions that
+reach the .NET emitter, `UnionConversionEmission` uses that selection
+before falling back to runtime lookup. An `in` factory parameter receives
+the address of a temporary. Widening and explicit extraction use the
+same public Boolean `TryGetValue(out T)` contract as the classifier.
+Widening preserves an inactive default. Failed explicit extraction throws
+`InvalidCastException`.
+
+When an object can represent a boxed carrier or one of its payloads, the
+.NET emitter checks the runtime type once and compares it with each
+eligible type by exact identity. For example, a boxed `short` does not
+match an `int` payload. This dispatch belongs to the .NET representation.
+Native neoCLR structural union storage and portable lowering are unchanged.
+
 ## Ad-hoc error union propagation (2026-10-13)
 
 An error alternative can propagate from `Result<T, E>` into

@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -153,86 +151,13 @@ internal abstract class Generator(Generator? parent = null)
             return;
         }
 
-        if (from.SpecialType == SpecialType.System_Object &&
-            to is NamedTypeSymbol destinationCarrierFromObject &&
-            destinationCarrierFromObject.TryGetUnion() is UnionSymbol destinationDiscriminatedUnion &&
-            (conversion.IsUnboxing || conversion.IsReference) &&
-            EmitObjectToDiscriminatedUnionConversion(destinationCarrierFromObject, destinationDiscriminatedUnion))
-        {
+        if (from.SpecialType == SpecialType.System_Object && (conversion.IsUnboxing || conversion.IsReference) &&
+            to is NamedTypeSymbol carrier && carrier.TryGetUnion() is UnionSymbol union &&
+            UnionConversionEmission.TryEmitObject(this, carrier, toClrType, union))
             return;
-        }
 
-        if (conversion.IsUnion)
-        {
-            if (conversion.IsImplicit && UnionFacts.IsStandardCarrierWidening(from, to))
-            {
-                EmitStandardUnionWidening((NamedTypeSymbol)from, (NamedTypeSymbol)to);
-                return;
-            }
-
-            if (!conversion.IsImplicit &&
-                from is NamedTypeSymbol sourceNamedUnion &&
-                sourceNamedUnion.TryGetUnion() is not null &&
-                EmitExplicitUnionExtraction(sourceNamedUnion, to))
-            {
-                return;
-            }
-
-            if (conversion.MethodSymbol is { } factory)
-            {
-                var parameter = factory.Parameters[0];
-                var argumentType = parameter.GetByRefElementType();
-                PrepareUnionConstructorArgument(from, argumentType);
-                if (parameter.RefKind == RefKind.In)
-                {
-                    var argument = ILGenerator.DeclareLocal(ResolveClrType(argumentType));
-                    ILGenerator.Emit(OpCodes.Stloc, argument);
-                    ILGenerator.Emit(OpCodes.Ldloca, argument);
-                }
-                if (factory.IsAbstract)
-                    ILGenerator.Emit(OpCodes.Constrained, toClrType);
-                ILGenerator.Emit(OpCodes.Call, GetMethodInfo(factory));
-                return;
-            }
-
-            ConstructorInfo? runtimeConstructor = null;
-            try
-            {
-                runtimeConstructor = toClrType.GetConstructor(
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                    binder: null,
-                    types: new[] { fromClrType },
-                    modifiers: null);
-            }
-            catch (NotSupportedException)
-            {
-                runtimeConstructor = null;
-            }
-
-            if (runtimeConstructor is not null)
-            {
-                ILGenerator.Emit(OpCodes.Newobj, runtimeConstructor);
-                return;
-            }
-
-            if (conversion.ConstructorSymbol is not null)
-            {
-                PrepareUnionConstructorArgument(from, conversion.ConstructorSymbol.Parameters[0].Type);
-                ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(conversion.ConstructorSymbol));
-                return;
-            }
-
-            if (IsDynamicBuilderType(toClrType) || IsDynamicBuilderType(fromClrType))
-            {
-                if (fromClrType == toClrType)
-                    return;
-
-                throw new NotSupportedException("Discriminated-union constructor not found.");
-            }
-
-            if (fromClrType == toClrType)
-                return;
-        }
+        if (conversion.IsUnion && UnionConversionEmission.TryEmit(this, from, to, fromClrType, toClrType, conversion))
+            return;
 
         if (conversion.IsNumeric)
         {
@@ -314,166 +239,7 @@ internal abstract class Generator(Generator? parent = null)
            } &&
            containingNamespace.ToDisplayString() == "System";
 
-    private void PrepareUnionConstructorArgument(TypeSymbol from, TypeSymbol parameterType)
-    {
-        if (from.TypeKind == TypeKind.Null &&
-            parameterType is NullableTypeSymbol nullableParameter &&
-            nullableParameter.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            EmitDefaultValue(parameterType);
-            return;
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(from, parameterType))
-            return;
-
-        var parameterConversion = Compilation.ClassifyConversion(from, parameterType, includeUserDefined: false);
-        if (parameterConversion.Exists && !parameterConversion.IsIdentity)
-            EmitConversion(from, parameterType, parameterConversion);
-    }
-
-    private void EmitStandardUnionWidening(NamedTypeSymbol source, NamedTypeSymbol destination)
-    {
-        var sourceClr = ResolveClrType(source);
-        var sourceLocal = ILGenerator.DeclareLocal(sourceClr);
-        var done = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Stloc, sourceLocal);
-        var provider = UnionFacts.GetMemberProvider(source);
-        foreach (var part in source.TypeArguments.Distinct<TypeSymbol>(SymbolEqualityComparer.Default))
-        {
-            var extractor = (provider ?? source).GetMembers("TryGetValue").OfType<MethodSymbol>()
-                .First(method => !method.IsStatic && method.Parameters.Length == 1 &&
-                    method.Parameters[0].RefKind == RefKind.Out &&
-                    SymbolEqualityComparer.Default.Equals(method.Parameters[0].GetByRefElementType(), part));
-            var payload = ILGenerator.DeclareLocal(ResolveClrType(part));
-            var next = ILGenerator.DefineLabel();
-            ILGenerator.Emit(OpCodes.Ldloca, sourceLocal);
-            ILGenerator.Emit(OpCodes.Ldloca, payload);
-            if (provider is not null)
-                ILGenerator.Emit(OpCodes.Constrained, sourceClr);
-            ILGenerator.Emit(provider is null ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(extractor));
-            ILGenerator.Emit(OpCodes.Brfalse, next);
-            ILGenerator.Emit(OpCodes.Ldloc, payload);
-            EmitConversion(part, destination, Compilation.ClassifyConversion(part, destination));
-            ILGenerator.Emit(OpCodes.Br, done);
-            ILGenerator.MarkLabel(next);
-        }
-
-        // A default carrier has no active alternative. Preserve that state rather
-        // than inventing a payload or selecting the destination's first variant.
-        EmitDefaultValue(destination);
-        ILGenerator.MarkLabel(done);
-    }
-
-    private bool EmitExplicitUnionExtraction(NamedTypeSymbol unionType, TypeSymbol memberType)
-    {
-        var provider = UnionFacts.GetMemberProvider(unionType);
-        var tryGetMethod = DiscriminatedUnionConversion.FindExtractor(provider ?? unionType, memberType);
-        if (tryGetMethod is null)
-            return false;
-
-        var unionClrType = ResolveClrType(unionType);
-        var unionLocal = ILGenerator.DeclareLocal(unionClrType);
-        var memberClrType = ResolveClrType(memberType);
-        var valueLocal = ILGenerator.DeclareLocal(memberClrType);
-        var successLabel = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Stloc, unionLocal);
-        ILGenerator.Emit(unionClrType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, unionLocal);
-        ILGenerator.Emit(OpCodes.Ldloca, valueLocal);
-        if (provider is not null && unionClrType.IsValueType)
-            ILGenerator.Emit(OpCodes.Constrained, unionClrType);
-        ILGenerator.Emit(provider is not null ? OpCodes.Callvirt : OpCodes.Call, GetMethodInfo(tryGetMethod));
-        ILGenerator.Emit(OpCodes.Brtrue, successLabel);
-
-        var invalidCastCtor = typeof(InvalidCastException).GetConstructor(Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing InvalidCastException constructor.");
-        ILGenerator.Emit(OpCodes.Newobj, invalidCastCtor);
-        ILGenerator.Emit(OpCodes.Throw);
-
-        ILGenerator.MarkLabel(successLabel);
-        ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-        return true;
-    }
-
-    private bool EmitObjectToDiscriminatedUnionConversion(NamedTypeSymbol destinationNamedUnion, UnionSymbol destinationUnion)
-    {
-        var variantConversions = new List<(TypeSymbol VariantType, Conversion Conversion)>(destinationUnion.Variants.Length);
-        foreach (var variant in destinationUnion.Variants)
-        {
-            var variantType = (TypeSymbol)variant;
-            var conversion = Compilation.ClassifyConversion(variantType, destinationNamedUnion);
-            if (!conversion.Exists || !conversion.IsImplicit)
-                continue;
-
-            variantConversions.Add((variantType, conversion));
-        }
-
-        if (variantConversions.Count == 0)
-            return false;
-
-        var destinationClrType = ResolveClrType(destinationNamedUnion);
-        var boxedSourceLocal = ILGenerator.DeclareLocal(typeof(object));
-        var endLabel = ILGenerator.DefineLabel();
-        var failedLabel = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Stloc, boxedSourceLocal);
-
-        var objectGetType = typeof(object).GetMethod(nameof(object.GetType), Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing System.Object.GetType method.");
-        var typeFromHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle), BindingFlags.Public | BindingFlags.Static, binder: null, types: [typeof(RuntimeTypeHandle)], modifiers: null)
-            ?? throw new InvalidOperationException("Missing System.Type.GetTypeFromHandle method.");
-        var typeEquality = typeof(Type).GetMethod("op_Equality", BindingFlags.Public | BindingFlags.Static, binder: null, types: [typeof(Type), typeof(Type)], modifiers: null)
-            ?? throw new InvalidOperationException("Missing System.Type.op_Equality method.");
-
-        var afterDestinationLabel = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-        ILGenerator.Emit(OpCodes.Brfalse, afterDestinationLabel);
-        ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, objectGetType);
-        ILGenerator.Emit(OpCodes.Ldtoken, destinationClrType);
-        ILGenerator.Emit(OpCodes.Call, typeFromHandle);
-        ILGenerator.Emit(OpCodes.Call, typeEquality);
-        ILGenerator.Emit(OpCodes.Brfalse, afterDestinationLabel);
-        ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-        ILGenerator.Emit(destinationClrType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, destinationClrType);
-        ILGenerator.Emit(OpCodes.Br, endLabel);
-        ILGenerator.MarkLabel(afterDestinationLabel);
-
-        foreach (var (variantType, conversion) in variantConversions)
-        {
-            var variantClrType = ResolveClrType(variantType);
-            var nextVariantLabel = ILGenerator.DefineLabel();
-
-            ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-            ILGenerator.Emit(OpCodes.Brfalse, nextVariantLabel);
-            ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-            ILGenerator.Emit(OpCodes.Callvirt, objectGetType);
-            ILGenerator.Emit(OpCodes.Ldtoken, variantClrType);
-            ILGenerator.Emit(OpCodes.Call, typeFromHandle);
-            ILGenerator.Emit(OpCodes.Call, typeEquality);
-            ILGenerator.Emit(OpCodes.Brfalse, nextVariantLabel);
-
-            ILGenerator.Emit(OpCodes.Ldloc, boxedSourceLocal);
-            ILGenerator.Emit(variantClrType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass, variantClrType);
-            EmitConversion(variantType, destinationNamedUnion, conversion);
-            ILGenerator.Emit(OpCodes.Br, endLabel);
-            ILGenerator.MarkLabel(nextVariantLabel);
-        }
-
-        ILGenerator.Emit(OpCodes.Br, failedLabel);
-        ILGenerator.MarkLabel(failedLabel);
-
-        var invalidCastCtor = typeof(InvalidCastException).GetConstructor(Type.EmptyTypes)
-            ?? throw new InvalidOperationException("Missing InvalidCastException default constructor.");
-        ILGenerator.Emit(OpCodes.Newobj, invalidCastCtor);
-        ILGenerator.Emit(OpCodes.Throw);
-
-        ILGenerator.MarkLabel(endLabel);
-        return true;
-    }
-
-    protected void EmitDefaultValue(TypeSymbol type)
+    internal void EmitDefaultValue(TypeSymbol type)
     {
         if (type is PointerTypeSymbol)
         {
@@ -529,30 +295,6 @@ internal abstract class Generator(Generator? parent = null)
         return methodSymbol;
     }
 
-    private static bool IsDynamicBuilderType(Type type)
-    {
-        var fullName = type.FullName;
-        return fullName is not null &&
-               fullName.StartsWith("System.Reflection.Emit.TypeBuilder", StringComparison.Ordinal);
-    }
-
-    private static bool ParameterMatchesSource(TypeSymbol parameterType, TypeSymbol sourceType)
-    {
-        if (SymbolEqualityComparer.Default.Equals(parameterType, sourceType))
-            return true;
-
-        if (parameterType.MetadataIdentityEquals(sourceType))
-            return true;
-
-        if (parameterType is NamedTypeSymbol parameterNamed &&
-            sourceType is NamedTypeSymbol sourceNamed &&
-            SymbolEqualityComparer.Default.Equals(parameterNamed.OriginalDefinition, sourceNamed.OriginalDefinition))
-        {
-            return true;
-        }
-
-        return false;
-    }
     protected void EmitRangeLoopIncrement(TypeSymbol elementType, IILocal currentLocal, IILocal stepLocal, ILLabel endLabel)
     {
         var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;

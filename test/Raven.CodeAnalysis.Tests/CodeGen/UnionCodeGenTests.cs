@@ -16,6 +16,35 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class UnionCodeGenTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void ObjectCastAcceptsBoxedCarrierAndExactPayloadsOnly()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public union Payment(int | string)
+
+            public class Runner {
+                public static func Convert(value: object) -> Payment => (Payment)value
+            }
+            """);
+        var compilation = Compilation.Create("BoxedPayment", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var convert = loaded.Assembly.GetType("Runner")!.GetMethod("Convert")!;
+        var payload = loaded.Assembly.GetType("Payment")!.GetProperty("Value")!;
+        object Convert(object? value) => convert.Invoke(null, [value])!;
+
+        Assert.Equal(42, payload.GetValue(Convert(42)));
+        var text = new string('x', 3);
+        var boxed = Convert(text);
+        Assert.Same(text, payload.GetValue(boxed));
+        Assert.Same(text, payload.GetValue(Convert(boxed)));
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => Convert((short)42)).InnerException);
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => Convert(null)).InnerException);
+    }
+
     [Fact]
     public void RavenCoreStructuredDisplayMarker_IsAppliedToGeneratedDisplayTypes()
     {

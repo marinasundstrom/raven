@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET union conversion emission (2026-12-27)
+
+UnionConversionEmission uses the selected constructor or factory and shares
+the classifier's extractor lookup for widening and explicit casts. The
+standard carrier has at most five alternatives, so a prefix search replaces
+the temporary set. Boxed conversions read the runtime type once, cache
+only framework members and emit each eligible variant without a list.
+The shared runtime test covers boxed carriers, exact value and reference
+payloads, identity, null and rejection of an implicit widening from short.
+
+The .NET 11 C# and hybrid hosts matched all 404 focused and adjacent
+cases and all 7,647 parity cases by name. Both Raven emission passes
+verified. The hybrid forwarded UnionConversionEmission to Raven. The
+target contract and neoCLR cases used host references. Native neoCLR
+execution and changes to portable union storage were outside this slice.
+
 ## Port .NET numeric conversion emission (2026-12-27)
 
 Both sources normalize literal and enum types before selecting checked
