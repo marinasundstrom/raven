@@ -1,7 +1,6 @@
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
 
@@ -28,18 +27,17 @@ internal sealed class TypeBuilderEmission(CodeGenerator host, Dictionary<TypeSym
     {
         PrintDebug("Defining type builders...");
         var compilation = host.Compilation;
+        var extensions = BodyLoweringPreparation.Prepare(compilation);
         var roots = new List<TypeSymbol>();
         foreach (var type in compilation.Module.GlobalNamespace.GetAllTypesRecursive())
             if (type.DeclaringSyntaxReferences.Length > 0)
                 roots.Add(type);
 
         var declaredCount = roots.Count;
-        foreach (var tree in compilation.SyntaxTrees)
+        if (extensions is not null)
         {
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var node in tree.GetRoot().DescendantNodes())
-                if (node is ExtensionDeclarationSyntax extension && model.GetDeclaredSymbol(extension) is TypeSymbol type &&
-                    type.DeclaringSyntaxReferences.Length > 0)
+            foreach (var (model, declaration) in extensions)
+                if (model.GetDeclaredSymbol(declaration) is TypeSymbol type && type.DeclaringSyntaxReferences.Length > 0)
                     roots.Add(type);
         }
 

@@ -14,6 +14,47 @@ public class AsyncEntryPointBridgeTests
 {
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TopLevelAwaitUsesExtensionAndCapturedLocalAcrossTrees(bool programFirst)
+    {
+        var program = SyntaxTree.ParseText("""
+            import System.Threading.Tasks.*
+
+            await Task.Yield()
+            return Values.Seed.Doubled()
+            """);
+        var declarations = SyntaxTree.ParseText("""
+            import System.*
+
+            class Values {
+                static val Seed: int {
+                    get => Create(20)
+                }
+
+                static func Create(seed: int) -> int {
+                    func Next() -> int => seed + 1
+                    let read: Func<int> = () => Next()
+                    return read()
+                }
+            }
+
+            public extension Arithmetic for int {
+                public func Doubled() -> int => self * 2
+            }
+            """);
+        SyntaxTree[] trees = programFirst ? [program, declarations] : [declarations, program];
+        var compilation = Compilation.Create("PreparedBodies", trees, TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(42, loaded.Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData(OptimizationLevel.Debug)]
     [InlineData(OptimizationLevel.Release)]
     public void DotNet_TopLevelAwaitCallsFactoryWithCapturedLocalFunction(OptimizationLevel optimization)

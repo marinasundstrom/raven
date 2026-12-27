@@ -29,6 +29,7 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
     internal func DefineTypes() {
         DebugUtils.PrintDebug("Defining type builders...")
         let compilation = host.Compilation
+        let extensions = BodyLoweringPreparation.Prepare(compilation)
         let roots = List<TypeSymbol>()
         for type in compilation.Module.GlobalNamespace.GetAllTypesRecursive() {
             if type.DeclaringSyntaxReferences.Length > 0 {
@@ -37,13 +38,9 @@ internal class TypeBuilderEmission(host: CodeGenerator, generators: Dictionary<T
         }
 
         let declaredCount = roots.Count
-        for tree in compilation.SyntaxTrees {
-            let model = compilation.GetSemanticModel(tree)
-            for node in tree.GetRoot().DescendantNodes() {
-                let declaration: ExtensionDeclarationSyntax = node else {
-                    continue
-                }
-                let type: TypeSymbol = model.GetDeclaredSymbol(declaration) else {
+        if let entries: List<(Model: SemanticModel, Declaration: ExtensionDeclarationSyntax)> = extensions {
+            for entry in entries {
+                let type: TypeSymbol = entry.Model.GetDeclaredSymbol(entry.Declaration) else {
                     continue
                 }
                 if type.DeclaringSyntaxReferences.Length > 0 {

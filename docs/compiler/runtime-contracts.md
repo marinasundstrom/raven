@@ -8638,6 +8638,18 @@ These are CLI encoding helpers, not a native neoCLR metadata policy.
 
 ## .NET type builder ordering
 
+Before registering type builders, `BodyLoweringPreparation` asks the
+semantic model for the bound bodies that can introduce synthesized types.
+For each file it prepares file-scope code first, including async entry point
+rewriting, followed by methods, function statements, accessors and lambdas.
+Block-bodied methods and functions request the original body before the
+lowered one. Accessors and arrow expressions request the lowered view.
+
+The preparation pass also records extension declarations with their
+semantic models. `TypeBuilderEmission` resolves those symbols only after
+preparing all files and gathering the declared types. This keeps symbol
+lookup order independent of where an extension appeared during traversal.
+
 `TypeBuilderEmission` coordinates one emission’s type generators. After
 lowering, it registers declarations, extensions, union cases, companions,
 and synthesized state machines and delegates before defining builders.

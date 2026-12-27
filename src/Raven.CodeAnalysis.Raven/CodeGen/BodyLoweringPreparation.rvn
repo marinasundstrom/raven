@@ -1,0 +1,122 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Materialize synthesized types before registering builders. Extension symbols
+// must be queried after all trees have been prepared, in declaration order.
+internal static class BodyLoweringPreparation {
+    internal static func Prepare(compilation: Compilation) -> List<(Model: SemanticModel, Declaration: ExtensionDeclarationSyntax)>? {
+        var extensions: List<(Model: SemanticModel, Declaration: ExtensionDeclarationSyntax)>? = null
+        var functions: List<FunctionStatementSyntax>? = null
+        var accessors: List<AccessorDeclarationSyntax>? = null
+        var lambdas: List<FunctionExpressionSyntax>? = null
+
+        for tree in compilation.SyntaxTrees {
+            let model = compilation.GetSemanticModel(tree)
+            let root = tree.GetRoot()
+            if HasGlobals(root) {
+                PrepareTopLevel(compilation, model, root)
+            }
+
+            // Walk once, keeping the original per-tree pass order. Reuse the
+            // pending lists across files and allocate only for kinds we see.
+            for node in root.DescendantNodes() {
+                match node {
+                    MethodDeclarationSyntax method => {
+                        model.GetDeclaredSymbol(method)
+                        PrepareBody(model, method.Body, method.ExpressionBody)
+                    }
+                    FunctionStatementSyntax function => {
+                        let items = functions ?? List<FunctionStatementSyntax>()
+                        items.Add(function)
+                        functions = items
+                    }
+                    AccessorDeclarationSyntax accessor => {
+                        let items = accessors ?? List<AccessorDeclarationSyntax>()
+                        items.Add(accessor)
+                        accessors = items
+                    }
+                    FunctionExpressionSyntax lambda => {
+                        let items = lambdas ?? List<FunctionExpressionSyntax>()
+                        items.Add(lambda)
+                        lambdas = items
+                    }
+                    ExtensionDeclarationSyntax declaration => {
+                        let items = extensions ?? List<(Model: SemanticModel, Declaration: ExtensionDeclarationSyntax)>()
+                        items.Add((model, declaration))
+                        extensions = items
+                    }
+                    _ => {}
+                }
+            }
+
+            if let items: List<FunctionStatementSyntax> = functions {
+                for function in items {
+                    model.GetDeclaredSymbol(function)
+                    PrepareBody(model, function.Body, function.ExpressionBody)
+                }
+                items.Clear()
+            }
+            if let items: List<AccessorDeclarationSyntax> = accessors {
+                for accessor in items {
+                    PrepareBody(model, accessor.Body, accessor.ExpressionBody, includeOriginal: false)
+                }
+                items.Clear()
+            }
+            if let items: List<FunctionExpressionSyntax> = lambdas {
+                for lambda in items {
+                    model.GetBoundNode(lambda, BoundTreeView.Lowered)
+                }
+                items.Clear()
+            }
+        }
+        return extensions
+    }
+
+    private static func PrepareBody(model: SemanticModel, body: BlockStatementSyntax?,
+        arrow: ArrowExpressionClauseSyntax?, includeOriginal: bool = true) {
+        if let block: BlockStatementSyntax = body {
+            if includeOriginal {
+                model.GetBoundNode(block, BoundTreeView.Original)
+            }
+            model.GetBoundNode(block, BoundTreeView.Lowered)
+        }
+        if let clause: ArrowExpressionClauseSyntax = arrow {
+            model.GetBoundNode(clause.Expression, BoundTreeView.Lowered)
+        }
+    }
+
+    private static func HasGlobals(root: CompilationUnitSyntax) -> bool {
+        for member in root.Members {
+            if member is GlobalStatementSyntax {
+                return true
+            }
+            if let file: FileScopedNamespaceDeclarationSyntax = member {
+                for nested in file.Members {
+                    if nested is GlobalStatementSyntax {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func PrepareTopLevel(compilation: Compilation, model: SemanticModel, root: CompilationUnitSyntax) {
+        model.GetBoundNode(root, BoundTreeView.Lowered)
+        let globals = compilation.GetBindableGlobalStatements(root)
+        let program = compilation.GetOrCreateTopLevelProgram(root, compilation.SourceGlobalNamespace, globals)
+        let main: SynthesizedMainAsyncMethodSymbol = program.Async else {
+            return
+        }
+        let body: BoundBlockStatement = model.GetBoundNode(root, BoundTreeView.Original) else {
+            return
+        }
+        if AsyncLowerer.ShouldRewrite(main, body) {
+            AsyncLowerer.Rewrite(main, body)
+        }
+    }
+}

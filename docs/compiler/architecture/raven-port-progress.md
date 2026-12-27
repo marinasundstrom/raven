@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET body preparation before type creation (2026-12-27)
+
+`BodyLoweringPreparation` replaces four descendant traversals for executable
+bodies and a fifth for extension discovery with one per syntax tree. Both
+sources prepare methods during traversal and reuse lazily allocated lists
+for the remaining per-file passes. They retain extension declarations until
+type registration and avoid a second semantic model lookup for each tree.
+The traversal reduction was not benchmarked.
+
+A shared runtime test combines top-level await with an extension, an
+expression-bodied getter, a captured local function and a lambda. The
+previous compiler returned 42 with either source tree first.
+
+On .NET 11 the C# host, Raven hybrid and rebuilt hybrid matched all 493
+focused and 7,648 parity cases by name and count. Both hybrids used
+IL-verified Raven code for body preparation, builder ordering, type
+generation, type and member definitions, interface slots and PE images.
+Ten existing RAV0403 warnings remain in adjacent type helpers. The async
+rewriter and outer `CodeGenerator` ran in C#. Native neoCLR execution was
+outside this slice.
+
 ## Port .NET type and member creation order (2026-12-27)
 
 TypeBuilderEmission registers source and synthesized owners before walking

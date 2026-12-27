@@ -10,7 +10,6 @@ using System.Reflection.Emit;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
 
@@ -271,7 +270,6 @@ internal class CodeGenerator
             _runtimeAttributes.PrepareExtensionMarker();
             UnitType ??= EmbeddedCoreTypes.ResolveUnit(this);
 
-            EnsureLoweredBoundNodes();
             _builders.DefineTypes();
             PrintDebug("Type builders defined.");
             _builders.ApplyDeferredTypeBuilderAttributes();
@@ -364,86 +362,6 @@ internal class CodeGenerator
 
     internal void ApplyParamsAttribute(ParameterSymbol parameter, Action<CustomAttributeBuilder> apply)
         => _runtimeAttributes.ApplyParams(parameter, apply);
-
-    private void EnsureLoweredBoundNodes()
-    {
-        foreach (var tree in Compilation.SyntaxTrees)
-        {
-            var semanticModel = Compilation.GetSemanticModel(tree);
-            var root = tree.GetRoot();
-
-            if (root is CompilationUnitSyntax compilationUnit)
-            {
-                var hasTopLevelStatements = compilationUnit.Members.Any(static member =>
-                    member is GlobalStatementSyntax ||
-                    member is FileScopedNamespaceDeclarationSyntax fileScoped && fileScoped.Members.OfType<GlobalStatementSyntax>().Any());
-
-                if (hasTopLevelStatements)
-                {
-                    semanticModel.GetBoundNode(compilationUnit, BoundTreeView.Lowered);
-                    EnsureTopLevelAsyncLowered(compilationUnit, semanticModel);
-                }
-            }
-
-            foreach (var methodDeclaration in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
-            {
-                _ = semanticModel.GetDeclaredSymbol(methodDeclaration);
-
-                if (methodDeclaration.Body is not null)
-                {
-                    semanticModel.GetBoundNode(methodDeclaration.Body, BoundTreeView.Original);
-                    semanticModel.GetBoundNode(methodDeclaration.Body, BoundTreeView.Lowered);
-                }
-
-                if (methodDeclaration.ExpressionBody is not null)
-                    semanticModel.GetBoundNode(methodDeclaration.ExpressionBody.Expression, BoundTreeView.Lowered);
-            }
-
-            foreach (var functionStatement in root.DescendantNodes().OfType<FunctionStatementSyntax>())
-            {
-                _ = semanticModel.GetDeclaredSymbol(functionStatement);
-
-                if (functionStatement.Body is not null)
-                {
-                    semanticModel.GetBoundNode(functionStatement.Body, BoundTreeView.Original);
-                    semanticModel.GetBoundNode(functionStatement.Body, BoundTreeView.Lowered);
-                }
-
-                if (functionStatement.ExpressionBody is not null)
-                    semanticModel.GetBoundNode(functionStatement.ExpressionBody.Expression, BoundTreeView.Lowered);
-            }
-
-            foreach (var accessor in root.DescendantNodes().OfType<AccessorDeclarationSyntax>())
-            {
-                if (accessor.Body is not null)
-                    semanticModel.GetBoundNode(accessor.Body, BoundTreeView.Lowered);
-
-                if (accessor.ExpressionBody is not null)
-                    semanticModel.GetBoundNode(accessor.ExpressionBody.Expression, BoundTreeView.Lowered);
-            }
-
-            foreach (var lambda in root.DescendantNodes().OfType<FunctionExpressionSyntax>())
-                semanticModel.GetBoundNode(lambda, BoundTreeView.Lowered);
-        }
-    }
-
-    private void EnsureTopLevelAsyncLowered(CompilationUnitSyntax compilationUnit, SemanticModel semanticModel)
-    {
-        var bindableGlobals = Compilation.GetBindableGlobalStatements(compilationUnit);
-        var (_, _, asyncMain) = Compilation.GetOrCreateTopLevelProgram(
-            compilationUnit,
-            Compilation.SourceGlobalNamespace,
-            bindableGlobals);
-
-        if (asyncMain is null)
-            return;
-
-        if (semanticModel.GetBoundNode(compilationUnit, BoundTreeView.Original) is not BoundBlockStatement originalTopLevelBody)
-            return;
-
-        if (AsyncLowerer.ShouldRewrite(asyncMain, originalTopLevelBody))
-            _ = AsyncLowerer.Rewrite(asyncMain, originalTopLevelBody);
-    }
 
     internal TypeGenerator GetOrCreateTypeGenerator(TypeSymbol typeSymbol) => _builders.GetOrCreate(typeSymbol);
 
