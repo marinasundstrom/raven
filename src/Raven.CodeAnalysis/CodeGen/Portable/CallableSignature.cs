@@ -172,7 +172,8 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
                 parameter.ConstraintTypes.All(t => t is INamedTypeSymbol { IsReferenceType: true } named && ClosedCompositionBound(named))) &&
              parameter.ConstraintTypes.Any(t => t is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0 } &&
                 !(t is INamedTypeSymbol { TypeKind: TypeKind.Interface, DeclaringSyntaxReferences.IsEmpty: true, Arity: 1 } contract &&
-                  contract.TypeArguments[0] is ITypeParameterSymbol { DeclaringMethodParameterOwner: not null }) &&
+                  (contract.TypeArguments[0] is ITypeParameterSymbol { DeclaringMethodParameterOwner: not null } ||
+                   EmissionPrimitiveTypes.TryGetValueType(contract.TypeArguments[0], out _))) &&
                 !(capabilities?.AllowsMethodClassBounds == true && t is INamedTypeSymbol { TypeKind: TypeKind.Class, Arity: 0, IsStatic: false }) &&
                 !(capabilities?.AllowsImportedCompositionCalls == true && StructuralConstraint(t))));
         bool StructuralConstraint(ITypeSymbol type)

@@ -23716,3 +23716,9 @@ existing generic value-type encoding. A production design needs a native
 interface-owned requirement and verification of foreign or older producers.
 This experiment has no .NET projection. Validation lives in neoCLR's
 `docs/experiments/self-struct` on the matching experiment branch.
+
+On the experiment branch, a native generic method can constrain its parameter
+to an imported unary interface with a concrete primitive argument, such as
+`ValueContract<int>`. The existing constructed bound signature retains its
+argument across import. The three-assembly fixture exercises the inherited
+struct requirement with both an open and a closed interface argument.
