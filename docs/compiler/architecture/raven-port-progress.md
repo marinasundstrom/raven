@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port persistent async and iterator closure emission (2026-12-27)
+
+Extracted state machine closure initialization and captured local rewriting
+from MethodBodyGenerator. The C# and Raven helpers collect hoisted locals
+while initializing the closure and skip the dictionary and rewrite when
+there are no mapped locals. The host still owns capture discovery and the
+machine-specific storage lookup. Raven keeps mutable storage nullable after
+`??=`, so the immediately initialized map uses an explicit unwrap.
+
+Verified the Raven helper IL and matched the 75 baseline async and iterator
+cases and 7,638 parity cases by name on the .NET 11 C# and hybrid hosts.
+Coverage includes mutation through callbacks across suspension, receiver
+and parameter captures, generic owners and repeated enumeration. Native
+neoCLR execution was not exercised.
+
 ## Fold enum casts in parameter defaults (2026-12-27)
 
 The embedded attribute port exposed RAV0318 for an explicit enum cast.

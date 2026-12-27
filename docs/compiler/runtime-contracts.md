@@ -7538,7 +7538,12 @@ closure fields across resumptions, preserving callback mutations and reads after
 Focused .NET runtime tests cover immediate loop-variable captures, reads across
 yield, parameter captures and callback mutations. This does not establish native
 neoCLR closure execution or parity for all iterator/callback lifetime combinations.
-The compiler components are still C#; retain this correction when porting them.
+
+The C# and Raven implementations of `StateMachineClosure` emit the persistent
+closure and redirect hoisted local accesses. When there are no hoisted locals
+to redirect, they keep the existing body and skip allocating a field map and
+rewriter. The C# method body generator still collects captures and selects
+the async or iterator storage mapping.
 
 
 ## Generator interop inference
