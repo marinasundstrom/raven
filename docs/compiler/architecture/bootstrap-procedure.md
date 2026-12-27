@@ -935,6 +935,22 @@ the remaining semantic model is available in Raven.
 This checks the Raven contracts, generated visitor dispatch, rewriter,
 factory and nodes together. It still uses C# binding and semantic queries.
 
+### Testing the .NET method generator
+
+First replace `MethodGenerator` alone. Check that the host forwards the type
+to the Raven assembly, then rebuild the same source with that hybrid compiler.
+Compare both generations with the C# seed using the same C# tests for generic
+closures, iterators, async lambdas, runtime async, constructors, accessors,
+P/Invoke and interface dispatch.
+
+Then compile `MethodGenerator`, `TypeGenerator`, `MethodBodyGenerator` and
+the emission helpers together. During the first pass, the seed's
+`CodeGenerator.GetOrCreateTypeGenerator` returns the metadata type while the
+Raven method generator exposes the source type. The two definitions live in
+different assemblies until the host is rebuilt. Keep the closure owner
+lookup typed and verify that the final host forwards both generators. Do not
+change general type identity or infer equivalence from matching type names.
+
 ### Testing the .NET method body generator
 
 Compile `Generators/Generator`, `Generators/BaseGenerator`,

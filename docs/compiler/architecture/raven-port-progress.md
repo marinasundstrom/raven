@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET method generator (2026-12-27)
+
+The Raven method generator now defines constructors, shared and specialized
+signatures, generic slots, custom attributes and entry points. Both versions
+use a primary constructor and share registration and cleanup between ordinary
+methods and lambdas. They obtain the compilation directly from the type
+generator and skip parameter type resolution for type initializers. Lambda
+rewriting keeps iterator and classic async preparation separate.
+
+The standalone replacement and its rebuild matched the C# host on 141
+focused cases, 140 additional signature and metadata cases and 7,648 parity
+cases on .NET 11. Combining the Raven method, type and body generators then
+exposed a hybrid-only identity mismatch. Selecting between a source type
+generator and the seed's metadata type generator inferred object. A typed
+closure owner lookup now expresses the same rule in both sources without
+changing general inference. MoveNext uses the original method's owner.
+
+The combined Raven assembly and its rebuild passed IL verification. The
+rebuilt host forwarded MethodGenerator, and both ordinary and lambda body
+calls resolved to the Raven MethodBodyGenerator. The surrounding CodeGenerator
+and expression emitter still ran in C#. This is a .NET emitter slice.
+
+The final C# compiler, combined hybrid and its rebuild matched by test name
+on 141 focused cases, 210 adjacent cases and 7,648 parity cases. The
+additional cases include method exits, scope cleanup and sequence points.
+The ASP.NET debugger test ran against each matching driver from a separate
+repository-shaped directory because it resolves the driver relative to the
+test assembly.
+
 ## Port .NET runtime async method flags (2026-12-27)
 
 MethodDefinitionEmission now applies the runtime async flag in C# and Raven.

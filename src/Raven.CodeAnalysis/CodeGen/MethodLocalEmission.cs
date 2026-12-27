@@ -70,6 +70,15 @@ internal static class MethodLocalEmission
         return PrepareClosure(host, method, originalBody, body, machine);
     }
 
+    private static TypeGenerator GetClosureOwner(TypeGenerator generator, MethodSymbol method, NamedTypeSymbol? machine)
+    {
+        // MoveNext belongs to a generated type. The source method owns the closure.
+        if (machine is null)
+            return generator;
+
+        return generator.CodeGen.GetOrCreateTypeGenerator(method.ContainingType!);
+    }
+
     private static BoundBlockStatement PrepareClosure(MethodBodyGenerator host, MethodSymbol method,
         BoundBlockStatement originalBody, BoundBlockStatement body, NamedTypeSymbol? machine)
     {
@@ -78,10 +87,8 @@ internal static class MethodLocalEmission
         if (captures.CapturedSymbols.Count == 0)
             return body;
 
-        var generator = host.MethodGenerator.TypeGenerator;
-        var codeGen = generator.CodeGen;
-        // MoveNext belongs to a generated type. The source method owns the closure.
-        var owner = machine is null ? generator : codeGen.GetOrCreateTypeGenerator(method.ContainingType!);
+        var owner = GetClosureOwner(host.MethodGenerator.TypeGenerator, method, machine);
+        var codeGen = owner.CodeGen;
         var closure = owner.EnsureSharedMethodClosure(method, captures.CapturedSymbols.ToImmutableArray(),
             captures.LambdaSymbols, captures.LocalFunctionSymbols);
         var runtimeType = closure.GetRuntimeType(codeGen);

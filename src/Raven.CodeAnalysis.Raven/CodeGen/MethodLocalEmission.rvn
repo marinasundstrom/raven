@@ -72,6 +72,15 @@ internal static class MethodLocalEmission {
         return PrepareClosure(host, method, source, body, machine)
     }
 
+    private static func GetClosureOwner(generator: TypeGenerator, method: MethodSymbol, machine: NamedTypeSymbol?) -> TypeGenerator {
+        // MoveNext belongs to a generated type. The source method owns the closure.
+        if machine is null {
+            return generator
+        }
+
+        return generator.CodeGen.GetOrCreateTypeGenerator(method.ContainingType!)
+    }
+
     private static func PrepareClosure(host: MethodBodyGenerator, method: MethodSymbol,
         originalBody: BoundBlockStatement, body: BoundBlockStatement, machine: NamedTypeSymbol?) -> BoundBlockStatement {
         let captures = HoistedLocalsCollector(method)
@@ -80,10 +89,8 @@ internal static class MethodLocalEmission {
             return body
         }
 
-        let generator = host.MethodGenerator.TypeGenerator
-        let codeGen = generator.CodeGen
-        // MoveNext belongs to a generated type. The source method owns the closure.
-        let owner = if machine is null then generator else codeGen.GetOrCreateTypeGenerator(method.ContainingType!)
+        let owner = GetClosureOwner(host.MethodGenerator.TypeGenerator, method, machine)
+        let codeGen = owner.CodeGen
         let closure = owner.EnsureSharedMethodClosure(method, captures.CapturedSymbols.ToImmutableArray(),
             captures.LambdaSymbols, captures.LocalFunctionSymbols)
         let runtimeType = closure.GetRuntimeType(codeGen)

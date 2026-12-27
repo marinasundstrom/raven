@@ -8629,12 +8629,27 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET method generator lifetime
+
+`MethodGenerator` owns the method or constructor builder for one emitted
+symbol. Signature definition registers generic parameters before resolving
+types. The generator retains those builders for body emission. Static
+constructors use the parameterless type initializer directly.
+
+Ordinary and lambda bodies share one registration scope. Each emission
+registers method parameters first and closure aliases second, then removes
+them in reverse order even when rewriting or emission fails. A successful
+emission marks the body complete. Abstract, external and declaration-only
+interface methods need no body. A lambda uses its own closure and rewrites
+iterator bodies before considering classic async state machines. Runtime
+async lambdas bypass the classic state machine rewrite.
+
 ## Reflection IL builder ownership (2026-12-03)
 
 IILBuilder, IILocal, ILLabel and ILabelTrackingILBuilder are maintained in C# and
 Raven, together with ReflectionEmitILBuilder. Both implementations of
 `ReflectionEmitILBuilderFactory` select the IL generator from the method or
-constructor builder supplied by the C# `MethodGenerator`. The reflection builder
+constructor builder supplied by `MethodGenerator`. The reflection builder
 retains local/label identity rather than assigning value equality to wrappers.
 Each wrapper records its owning builder; using one through another builder fails
 before changing the target IL stream. MarkAllLabels records labels it finalizes,
