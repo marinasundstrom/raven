@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lowered method block emission (2026-12-27)
+
+MethodBlockEmission registers lowering locals and forward labels, handles
+implicit returns and shared exits, and closes nested debug scopes on exit.
+Method and conditional emitters share the branch termination check. The
+top-level fallback streams statements through the existing semantic model.
+Raven captures the non-null return type explicitly in the candidate check.
+
+Verified Raven IL and matched the 280 focused baseline cases and 7,642
+parity cases by name on C# and hybrid .NET 11 hosts. The rebuilt C# CLI
+also passed the separate ASP.NET minimal API PDB test. Native neoCLR was
+not exercised.
+
 ## Port generic state machine body type mapping (2026-12-27)
 
 StateMachineEmission selects the async or iterator slot mapping. Both

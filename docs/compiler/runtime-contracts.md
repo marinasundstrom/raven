@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `MethodBlockEmission` declares locals introduced by lowering and
+registers labels before emitting forward jumps across cleanup scopes.
+A final expression eligible for an implicit return uses ordinary return
+emission. Fallthrough disposes the block's resources before a shared exit
+reloads any saved return value. The block and conditional statement emitters
+use the same check for terminating branches, including terminal runtime
+faults. Nested initializer blocks leave the final return to their caller.
+
 On .NET, `EventAccessorEmission` emits field-like event subscriptions and
 removals using the two-delegate overloads of `Delegate.Combine` and
 `Delegate.Remove`. The emitter caches those methods across compilations.

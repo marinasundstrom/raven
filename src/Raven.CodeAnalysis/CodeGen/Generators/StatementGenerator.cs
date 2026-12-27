@@ -99,9 +99,8 @@ internal class StatementGenerator : Generator
     {
         var scope = new Scope(this);
         var hasElse = ifStatement.ElseNode is not null;
-        var thenTerminates = IsTerminatingStatement(ifStatement.ThenNode);
-        var elseTerminates = hasElse && IsTerminatingStatement(ifStatement.ElseNode!);
-        var bothBranchesTerminate = hasElse && thenTerminates && elseTerminates;
+        var thenTerminates = hasElse && MethodBlockEmission.Terminates(ifStatement.ThenNode);
+        var bothBranchesTerminate = thenTerminates && MethodBlockEmission.Terminates(ifStatement.ElseNode!);
         var endLabel = ILGenerator.DefineLabel();
         var elseLabel = hasElse
             ? ILGenerator.DefineLabel()
@@ -114,7 +113,7 @@ internal class StatementGenerator : Generator
 
         if (hasElse)
         {
-            if (!IsTerminatingStatement(ifStatement.ThenNode))
+            if (!thenTerminates)
                 ILGenerator.Emit(OpCodes.Br, endLabel);
 
             ILGenerator.MarkLabel(elseLabel);
@@ -159,23 +158,6 @@ internal class StatementGenerator : Generator
                 ? OpCodes.Br : OpCodes.Leave, label);
             return;
         }
-    }
-
-    private static bool IsTerminatingStatement(BoundStatement statement)
-    {
-        return statement switch
-        {
-            BoundReturnStatement => true,
-            BoundThrowStatement => true,
-            BoundExpressionStatement { Expression: BoundInvocationExpression invocation }
-                when BoundNodeFacts.IsTerminalRuntimeFault(invocation.Method) => true,
-            BoundExpressionStatement { Expression: BoundReturnExpression or BoundThrowExpression } => true,
-            BoundBlockStatement block when block.Statements.Any() => IsTerminatingStatement(block.Statements.Last()),
-            BoundIfStatement { ElseNode: not null } nestedIf =>
-                IsTerminatingStatement(nestedIf.ThenNode) &&
-                IsTerminatingStatement(nestedIf.ElseNode!),
-            _ => false,
-        };
     }
 
     private IILocal SpillValueToLocalIfNeeded(Type clrType, EmitInfo info)

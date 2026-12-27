@@ -1,0 +1,123 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MethodBlockEmission {
+    private static readonly field MissingReturnConstructor: ConstructorInfo =
+        typeof(InvalidOperationException).GetConstructor([typeof(string)])
+            ?? throw MissingMethodException(typeof(InvalidOperationException).FullName, ".ctor")
+
+    internal static func Emit(host: MethodBodyGenerator, parent: Scope, block: BoundBlockStatement,
+        methodBody: bool, includeImplicitReturn: bool) {
+        let scope = Scope(parent, block.LocalsToDispose)
+        let explicitScope = !methodBody && block.IntroduceILScope
+        if explicitScope {
+            host.ILGenerator.BeginScope()
+        }
+
+        try {
+            EmitStatements(host, scope, block, methodBody && includeImplicitReturn)
+        } finally {
+            if explicitScope {
+                host.ILGenerator.EndScope()
+            }
+        }
+    }
+
+    private static func EmitStatements(host: MethodBodyGenerator, scope: Scope, block: BoundBlockStatement, finishMethod: bool) {
+        // Lowering can introduce new locals. Register forward labels before choosing branch or leave.
+        MethodLocalEmission.Declare(host, scope, block)
+        let statements: IReadOnlyList<BoundStatement> = block.Statements as IReadOnlyList<BoundStatement> ?? block.Statements.ToArray()
+        for i in 0..statements.Count {
+            if let labeled: BoundLabeledStatement = statements[i] {
+                host.RegisterLabelScope(labeled.Label, scope)
+            }
+        }
+
+        let returnType: TypeSymbol? = if finishMethod then host.GetEffectiveReturnTypeForEmission() else null
+        for i in 0..statements.Count {
+            let statement = statements[i]
+            if returnType is { } resultType && i == statements.Count - 1 && statement is BoundExpressionStatement &&
+                ImplicitReturnRewriter.IsImplicitReturnCandidate(resultType,
+                    host.Compilation.GetSpecialType(SpecialType.System_Unit), block, out let candidate) {
+                StatementGenerator(scope, BoundReturnStatement(candidate!.Expression)).Emit()
+                return
+            }
+
+            StatementGenerator(scope, statement).Emit()
+        }
+
+        scope.EmitDispose(block.LocalsToDispose)
+        let il = host.ILGenerator
+        if let exit: ILLabel = host.ReturnLabel {
+            il.MarkLabel(exit)
+            if finishMethod {
+                if let local: IILocal = host.ReturnValueLocal {
+                    il.Emit(OpCodes.Ldloc, local)
+                }
+                il.Emit(OpCodes.Ret)
+                return
+            }
+        }
+
+        if !finishMethod || (statements.Count > 0 && Terminates(statements[statements.Count - 1])) {
+            return
+        }
+
+        if returnType is null or { SpecialType: SpecialType.System_Void or SpecialType.System_Unit } {
+            EmitImplicitReturn(host)
+            return
+        }
+
+        // Keep IL verifiable when a non-void member can fall through.
+        il.Emit(OpCodes.Ldstr, "Control reached end of non-void member without returning a value.")
+        il.Emit(OpCodes.Newobj, MissingReturnConstructor)
+        il.Emit(OpCodes.Throw)
+    }
+
+    internal static func Terminates(statement: BoundStatement) -> bool => statement match {
+        BoundReturnStatement or BoundThrowStatement => true
+        BoundExpressionStatement { Expression: BoundInvocationExpression call } => BoundNodeFacts.IsTerminalRuntimeFault(call.Method)
+        BoundExpressionStatement { Expression: BoundReturnExpression or BoundThrowExpression } => true
+        BoundBlockStatement block => block.Statements.LastOrDefault() is { } last && Terminates(last)
+        BoundIfStatement { ElseNode: { } alternative } branch => Terminates(branch.ThenNode) && Terminates(alternative)
+        _ => false
+    }
+
+    internal static func EmitTopLevel(host: MethodBodyGenerator, parent: Scope, model: SemanticModel,
+        statements: IEnumerable<StatementSyntax>, locals: ImmutableArray<LocalSymbol>) {
+        let scope = if locals.IsDefaultOrEmpty then parent else Scope(parent, locals)
+        var empty = true
+        for syntax in statements {
+            empty = false
+            if let statement: BoundStatement = model.GetBoundNode(syntax, BoundTreeView.Lowered) {
+                StatementGenerator(scope, statement).Emit()
+            }
+        }
+
+        if !empty {
+            scope.EmitDispose(locals)
+        }
+
+        if empty || host.GetEffectiveReturnTypeForEmission() is null or { SpecialType: SpecialType.System_Void or SpecialType.System_Unit } {
+            EmitImplicitReturn(host)
+        }
+    }
+
+    private static func EmitImplicitReturn(host: MethodBodyGenerator) {
+        host.EmitDebugNop()
+        if host.RequiresUnitReturnValue {
+            let unitValue = BoundUnitExpression(host.Compilation.GetSpecialType(SpecialType.System_Unit))
+            ExpressionGenerator(host.RootGenerator, unitValue).Emit()
+        }
+        host.ILGenerator.Emit(OpCodes.Ret)
+    }
+}

@@ -120,11 +120,8 @@ internal class MethodBodyGenerator
         return _returnValueLocal;
     }
 
-    internal bool TryGetReturnValueLocal(out IILocal? local)
-    {
-        local = _returnValueLocal;
-        return local is not null;
-    }
+    internal ILLabel? ReturnLabel => _returnLabel;
+    internal IILocal? ReturnValueLocal => _returnValueLocal;
 
     private static bool TypeMayRequireBoxing(TypeSymbol type)
     {
@@ -1154,7 +1151,7 @@ internal class MethodBodyGenerator
                 }
 
                 var statements = GetTopLevelStatements(compilationUnit);
-                EmitIL(statements, topLevelDisposables.ToImmutable());
+                MethodBlockEmission.EmitTopLevel(this, scope, semanticModel, statements, topLevelDisposables.ToImmutable());
                 break;
 
             case FunctionStatementSyntax functionStatement:
@@ -1843,12 +1840,12 @@ internal class MethodBodyGenerator
     private void EmitMethodBlock(BoundBlockStatement block, bool includeImplicitReturn = true)
     {
         EmitMethodEntrySequencePointOnce();
-        EmitBlock(block, treatAsMethodBody: true, includeImplicitReturn);
+        MethodBlockEmission.Emit(this, scope, block, methodBody: true, includeImplicitReturn);
     }
 
     internal void EmitBoundBlock(BoundBlockStatement block)
     {
-        EmitBlock(block, treatAsMethodBody: false, includeImplicitReturn: false);
+        MethodBlockEmission.Emit(this, scope, block, methodBody: false, includeImplicitReturn: false);
     }
 
     private void EmitMethodEntrySequencePointOnce()
@@ -1937,184 +1934,13 @@ internal class MethodBodyGenerator
         return null;
     }
 
-    private void EmitBlock(BoundBlockStatement block, bool treatAsMethodBody, bool includeImplicitReturn)
-    {
-        var statements = block.Statements as IReadOnlyList<BoundStatement> ?? block.Statements.ToArray();
-        var blockScope = new Scope(scope, block.LocalsToDispose);
-        var emitExplicitIlScope = !treatAsMethodBody && block.IntroduceILScope;
-
-        if (emitExplicitIlScope)
-            ILGenerator.BeginScope();
-
-        try
-        {
-            // Locals synthesized during lowering (e.g., iterator state machines) won't
-            // be present in the original bound body we used for the initial declaration
-            // pass. Ensure we register builders for any newly introduced locals so
-            // downstream emitters can load and store them.
-            DeclareLocals(blockScope, block);
-
-            // Match nested block emission: forward jumps need the destination
-            // region before deciding whether to branch or leave a cleanup scope.
-            foreach (var statement in statements)
-            {
-                if (statement is BoundLabeledStatement labeled)
-                    RegisterLabelScope(labeled.Label, blockScope);
-            }
-
-            var effectiveReturnType = GetEffectiveReturnTypeForEmission();
-            var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-
-            for (var i = 0; i < statements.Count; i++)
-            {
-                var statement = statements[i];
-
-                // If this is the last statement in the block and the method expects a
-                // value, treat a bare expression statement as an implicit return. This
-                // allows functions to omit an explicit `return` for the final
-                // expression, while still emitting any required boxing.
-                if (treatAsMethodBody && includeImplicitReturn &&
-                    i == statements.Count - 1 &&
-                    ImplicitReturnRewriter.IsImplicitReturnCandidate(effectiveReturnType, unitType, block, out var implicitReturnStmt))
-                {
-                    var returnStatement = new BoundReturnStatement(implicitReturnStmt.Expression);
-                    new StatementGenerator(blockScope, returnStatement).Emit();
-                    return;
-                }
-
-                new StatementGenerator(blockScope, statement).Emit();
-            }
-
-            blockScope.EmitDispose(block.LocalsToDispose);
-
-            if (_returnLabel is ILLabel exitLabel)
-            {
-                ILGenerator.MarkLabel(exitLabel);
-
-                if (treatAsMethodBody && includeImplicitReturn)
-                {
-                    if (TryGetReturnValueLocal(out var returnValueLocal) && returnValueLocal is not null)
-                        ILGenerator.Emit(OpCodes.Ldloc, returnValueLocal);
-
-                    ILGenerator.Emit(OpCodes.Ret);
-                    return;
-                }
-            }
-
-            if (!treatAsMethodBody || !includeImplicitReturn)
-                return;
-
-            var endsWithTerminator = statements.Count > 0 &&
-                IsTerminatingStatement(statements[^1]);
-
-            if (!endsWithTerminator && ShouldEmitImplicitReturn())
-            {
-                EmitDebugNop();
-                EmitImplicitReturn();
-                return;
-            }
-
-            if (!endsWithTerminator &&
-                GetEffectiveReturnTypeForEmission().SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit)
-            {
-                // Defensive fallback: keep emitted IL verifiable even when branch-shape analysis
-                // cannot prove all paths in a non-void method return.
-                var invalidOperationCtor = typeof(InvalidOperationException)
-                    .GetConstructor(new[] { typeof(string) })!;
-                ILGenerator.Emit(OpCodes.Ldstr, "Control reached end of non-void member without returning a value.");
-                ILGenerator.Emit(OpCodes.Newobj, invalidOperationCtor);
-                ILGenerator.Emit(OpCodes.Throw);
-            }
-        }
-        finally
-        {
-            if (emitExplicitIlScope)
-                ILGenerator.EndScope();
-        }
-    }
-
-    private static bool IsTerminatingStatement(BoundStatement statement)
-    {
-        return statement switch
-        {
-            BoundReturnStatement => true,
-            BoundThrowStatement => true,
-            BoundExpressionStatement { Expression: BoundInvocationExpression invocation }
-                when BoundNodeFacts.IsTerminalRuntimeFault(invocation.Method) => true,
-            BoundExpressionStatement { Expression: BoundReturnExpression or BoundThrowExpression } => true,
-            BoundBlockStatement block when block.Statements.Any() => IsTerminatingStatement(block.Statements.Last()),
-            BoundIfStatement { ElseNode: not null } ifStatement =>
-                IsTerminatingStatement(ifStatement.ThenNode) &&
-                IsTerminatingStatement(ifStatement.ElseNode!),
-            _ => false,
-        };
-    }
-
-    private void EmitIL(IEnumerable<StatementSyntax> statements, ImmutableArray<LocalSymbol> localsToDispose, bool withReturn = true)
-    {
-        var statementArray = statements as StatementSyntax[] ?? statements.ToArray();
-
-        if (statementArray.Length == 0)
-        {
-            EmitDebugNop();
-            EmitImplicitReturn();
-            return;
-        }
-
-        var executionScope = localsToDispose.IsDefaultOrEmpty
-            ? scope
-            : new Scope(scope, localsToDispose);
-
-        var semanticModel = Compilation.GetSemanticModel(statementArray.First().SyntaxTree);
-
-        foreach (var statement in statementArray)
-        {
-            var boundNode = semanticModel.GetBoundNode(statement, BoundTreeView.Lowered) as BoundStatement;
-
-            if (boundNode is null)
-                continue;
-
-            new StatementGenerator(executionScope, boundNode).Emit();
-        }
-
-        executionScope.EmitDispose(localsToDispose);
-
-        if (withReturn && ShouldEmitImplicitReturn())
-        {
-            EmitDebugNop();
-            EmitImplicitReturn();
-        }
-    }
-
-    private void EmitImplicitReturn()
-    {
-        if (RequiresUnitReturnValue)
-            new ExpressionGenerator(baseGenerator,
-                new BoundUnitExpression(Compilation.GetSpecialType(SpecialType.System_Unit))).Emit();
-        ILGenerator.Emit(OpCodes.Ret);
-    }
-
-    private bool ShouldEmitImplicitReturn()
-    {
-        var returnType = GetEffectiveReturnTypeForEmission();
-        if (returnType is null)
-            return true;
-
-        return returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit;
-    }
-
-    private TypeSymbol GetEffectiveReturnTypeForEmission()
+    internal TypeSymbol GetEffectiveReturnTypeForEmission()
     {
         if (!Compilation.IsRuntimeAsyncEnabled || !MethodSymbol.IsAsync)
             return MethodSymbol.ReturnType;
 
         return AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType)
             ?? MethodSymbol.ReturnType;
-    }
-
-    private void EmitStatement(BoundStatement statement)
-    {
-        new StatementGenerator(scope, statement).Emit();
     }
 
     protected SymbolInfo GetSymbolInfo(SyntaxNode syntaxNode)
