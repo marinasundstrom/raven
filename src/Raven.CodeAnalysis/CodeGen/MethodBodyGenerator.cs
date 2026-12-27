@@ -1712,7 +1712,7 @@ internal partial class MethodBodyGenerator
         if (usesOkPayloadAsExitCode && okMethod is not null)
         {
             var okMethodInfo = codeGen.RuntimeSymbolResolver.GetMethodInfo(okMethod);
-            var okCaseRuntimeType = TryGetOutLocalElementType(okMethodInfo, resultClrType) ?? typeof(object);
+            var okCaseRuntimeType = RuntimeCarrierProjection.TryGetOutLocalElementType(okMethodInfo, resultClrType) ?? typeof(object);
             var okCaseLocal = ILGenerator.DeclareLocal(okCaseRuntimeType);
             okCaseLocal.SetLocalSymInfo("okCase");
 
@@ -1729,7 +1729,7 @@ internal partial class MethodBodyGenerator
         if (errorMethod is not null)
         {
             var errorMethodInfo = codeGen.RuntimeSymbolResolver.GetMethodInfo(errorMethod);
-            var errorCaseRuntimeType = TryGetOutLocalElementType(errorMethodInfo, resultClrType) ?? typeof(object);
+            var errorCaseRuntimeType = RuntimeCarrierProjection.TryGetOutLocalElementType(errorMethodInfo, resultClrType) ?? typeof(object);
             var errorCaseLocal = ILGenerator.DeclareLocal(errorCaseRuntimeType);
             errorCaseLocal.SetLocalSymInfo("errorCase");
 
@@ -1759,110 +1759,6 @@ internal partial class MethodBodyGenerator
             ILGenerator.Emit(OpCodes.Ldc_I4_0);
 
         ILGenerator.Emit(OpCodes.Ret);
-    }
-
-    private static Type? TryGetOutLocalElementType(MethodInfo methodInfo, Type carrierRuntimeType)
-    {
-        var parameters = methodInfo.GetParameters();
-        if (parameters.Length != 1)
-            return null;
-
-        var parameterType = parameters[0].ParameterType;
-        if (!parameterType.IsByRef)
-            return null;
-
-        var elementType = parameterType.GetElementType();
-        if (elementType is null)
-            return null;
-
-        var closed = CloseTypeFromMethodContext(elementType, methodInfo.DeclaringType);
-        return CloseNestedCarrierCaseType(closed, carrierRuntimeType);
-    }
-
-    private static Type CloseTypeFromMethodContext(Type type, Type? declaringType)
-    {
-        if (type.IsByRef)
-            return CloseTypeFromMethodContext(type.GetElementType()!, declaringType).MakeByRefType();
-
-        if (type.IsPointer)
-            return CloseTypeFromMethodContext(type.GetElementType()!, declaringType).MakePointerType();
-
-        if (type.IsArray)
-        {
-            var closedElement = CloseTypeFromMethodContext(type.GetElementType()!, declaringType);
-            return RuntimeTypeSubstitution.WithElement(type, closedElement);
-        }
-
-        if (type.IsGenericParameter)
-        {
-            if (type.DeclaringMethod is not null)
-                return type;
-
-            if (declaringType is { IsGenericType: true, ContainsGenericParameters: false })
-            {
-                var typeArguments = declaringType.GetGenericArguments();
-                var ordinal = type.GenericParameterPosition;
-                if ((uint)ordinal < (uint)typeArguments.Length)
-                    return typeArguments[ordinal];
-            }
-
-            return type;
-        }
-
-        if (!type.IsGenericType)
-            return type;
-
-        var definition = type.IsGenericTypeDefinition ? type : type.GetGenericTypeDefinition();
-        var arguments = type.GetGenericArguments();
-        var substituted = new Type[arguments.Length];
-        var changed = false;
-
-        for (var i = 0; i < arguments.Length; i++)
-        {
-            var updated = CloseTypeFromMethodContext(arguments[i], declaringType);
-            substituted[i] = updated;
-            if (!ReferenceEquals(updated, arguments[i]))
-                changed = true;
-        }
-
-        if (!changed)
-            return type;
-
-        return definition.MakeGenericType(substituted);
-    }
-
-    private static Type CloseNestedCarrierCaseType(Type caseType, Type carrierType)
-    {
-        if (!caseType.ContainsGenericParameters)
-            return caseType;
-
-        if (!carrierType.IsGenericType || carrierType.ContainsGenericParameters)
-            return caseType;
-
-        var flags = BindingFlags.Public | BindingFlags.NonPublic;
-        var nestedType = carrierType.GetNestedType(caseType.Name, flags);
-        if (nestedType is null)
-        {
-            var caseBaseName = caseType.Name.Split('`')[0];
-            nestedType = carrierType.GetNestedTypes(flags)
-                .FirstOrDefault(type =>
-                    string.Equals(type.Name, caseType.Name, StringComparison.Ordinal) ||
-                    string.Equals(type.Name.Split('`')[0], caseBaseName, StringComparison.Ordinal));
-        }
-
-        if (nestedType is not null && nestedType.ContainsGenericParameters)
-        {
-            var nestedDefinition = nestedType.IsGenericTypeDefinition
-                ? nestedType
-                : nestedType.GetGenericTypeDefinition();
-            var carrierArguments = carrierType.GetGenericArguments();
-            if (nestedDefinition.GetGenericArguments().Length == carrierArguments.Length)
-            {
-                nestedType = nestedDefinition.MakeGenericType(carrierArguments);
-            }
-        }
-
-        return nestedType ?? caseType;
     }
 
     private void EmitWriteCasePayloadToStderr(

@@ -1534,12 +1534,8 @@ internal partial class ExpressionGenerator : Generator
             var tryGetOkOkCase = CloseMethodOnRuntimeCarrier(operandClrType, GetMethodInfo(tryGetOkSymbol));
             // --- End semantic-symbol-based method lookup ---
 
-            var okCaseClrType = tryGetOkOkCase.GetParameters() is [{ ParameterType: var okOutType }] &&
-                                okOutType.IsByRef &&
-                                okOutType.GetElementType() is Type okElementType
-                ? CloseTypeFromMethodContext(okElementType, tryGetOkOkCase.DeclaringType)
-                : ResolveClrType(expr.OkCaseType);
-            okCaseClrType = CloseNestedCarrierCaseType(okCaseClrType, tryGetOkOkCase.DeclaringType ?? operandClrType);
+            var okCaseClrType = RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetOkOkCase) ?? ResolveClrType(expr.OkCaseType);
+            okCaseClrType = RuntimeCarrierProjection.CloseNestedCarrierCaseType(okCaseClrType, tryGetOkOkCase.DeclaringType ?? operandClrType);
             var okCaseLocal = ILGenerator.DeclareLocal(okCaseClrType);
 
             // if (tmp.TryGetValue(out okCaseLocal)) goto okLabel;

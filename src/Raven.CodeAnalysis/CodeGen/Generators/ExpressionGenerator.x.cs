@@ -59,8 +59,8 @@ internal partial class ExpressionGenerator
         var payloadClrType = Generator.InstantiateType(ResolveClrType(expr.PayloadType));
 
         var tryGetOkMI = GetMethodInfo(expr.ResultTryGetValueForOkCaseMethod!);
-        var okCaseClrType = CloseNestedCarrierCaseType(
-            TryGetOutLocalElementType(tryGetOkMI)
+        var okCaseClrType = RuntimeCarrierProjection.CloseNestedCarrierCaseType(
+            RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetOkMI)
                 ?? Generator.InstantiateType(ResolveClrType(expr.ReceiverResultOkCaseType!)),
             tryGetOkMI.DeclaringType ?? receiverClrType);
         var okOutLocal = ILGenerator.DeclareLocal(okCaseClrType);
@@ -127,8 +127,8 @@ internal partial class ExpressionGenerator
         }
 
         var tryGetErrMI = GetMethodInfo(expr.ResultTryGetValueForErrorCaseMethod);
-        var errCaseClrType = CloseNestedCarrierCaseType(
-            TryGetOutLocalElementType(tryGetErrMI)
+        var errCaseClrType = RuntimeCarrierProjection.CloseNestedCarrierCaseType(
+            RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetErrMI)
                 ?? Generator.InstantiateType(ResolveClrType(expr.ReceiverResultErrorCaseType)),
             tryGetErrMI.DeclaringType ?? resultClrType);
         var errOutLocal = ILGenerator.DeclareLocal(errCaseClrType);
@@ -193,109 +193,6 @@ internal partial class ExpressionGenerator
         if (!((NamedTypeSymbol)expr.Type).TryGetUnionCarrierConstructor(expr.ResultErrorCaseType, out var errorCarrierCtor))
             throw new InvalidOperationException($"Missing carrier constructor for case '{expr.ResultErrorCaseType.Name}'.");
         ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(errorCarrierCtor));
-    }
-
-    private static Type? TryGetOutLocalElementType(MethodInfo methodInfo)
-    {
-        var parameters = methodInfo.GetParameters();
-        if (parameters.Length != 1)
-            return null;
-
-        var parameterType = parameters[0].ParameterType;
-        if (!parameterType.IsByRef)
-            return null;
-
-        var elementType = parameterType.GetElementType();
-        if (elementType is null)
-            return null;
-
-        return CloseTypeFromMethodContext(elementType, methodInfo.DeclaringType);
-    }
-
-    private static Type CloseTypeFromMethodContext(Type type, Type? declaringType)
-    {
-        if (type.IsByRef)
-            return CloseTypeFromMethodContext(type.GetElementType()!, declaringType).MakeByRefType();
-
-        if (type.IsPointer)
-            return CloseTypeFromMethodContext(type.GetElementType()!, declaringType).MakePointerType();
-
-        if (type.IsArray)
-        {
-            var closedElement = CloseTypeFromMethodContext(type.GetElementType()!, declaringType);
-            return RuntimeTypeSubstitution.WithElement(type, closedElement);
-        }
-
-        if (type.IsGenericParameter)
-        {
-            if (type.DeclaringMethod is not null)
-                return type;
-
-            if (declaringType is { IsGenericType: true, ContainsGenericParameters: false })
-            {
-                var typeArguments = declaringType.GetGenericArguments();
-                var ordinal = type.GenericParameterPosition;
-                if ((uint)ordinal < (uint)typeArguments.Length)
-                    return typeArguments[ordinal];
-            }
-
-            return type;
-        }
-
-        if (!type.IsGenericType)
-            return type;
-
-        var definition = type.IsGenericTypeDefinition ? type : type.GetGenericTypeDefinition();
-        var arguments = type.GetGenericArguments();
-        var substituted = new Type[arguments.Length];
-        var changed = false;
-
-        for (var i = 0; i < arguments.Length; i++)
-        {
-            var updated = CloseTypeFromMethodContext(arguments[i], declaringType);
-            substituted[i] = updated;
-            if (!ReferenceEquals(updated, arguments[i]))
-                changed = true;
-        }
-
-        if (!changed)
-            return type;
-
-        return definition.MakeGenericType(substituted);
-    }
-
-    private static Type CloseNestedCarrierCaseType(Type caseType, Type carrierType)
-    {
-        if (!caseType.ContainsGenericParameters)
-            return caseType;
-
-        if (!carrierType.IsGenericType || carrierType.ContainsGenericParameters)
-            return caseType;
-
-        var flags = BindingFlags.Public | BindingFlags.NonPublic;
-        var nestedType = carrierType.GetNestedType(caseType.Name, flags);
-        if (nestedType is null)
-        {
-            var caseBaseName = caseType.Name.Split('`')[0];
-            nestedType = carrierType.GetNestedTypes(flags)
-                .FirstOrDefault(type =>
-                    string.Equals(type.Name, caseType.Name, StringComparison.Ordinal) ||
-                    string.Equals(type.Name.Split('`')[0], caseBaseName, StringComparison.Ordinal));
-        }
-
-        if (nestedType is not null && nestedType.ContainsGenericParameters)
-        {
-            var nestedDefinition = nestedType.IsGenericTypeDefinition
-                ? nestedType
-                : nestedType.GetGenericTypeDefinition();
-            var carrierArguments = carrierType.GetGenericArguments();
-            if (nestedDefinition.GetGenericArguments().Length == carrierArguments.Length)
-            {
-                nestedType = nestedDefinition.MakeGenericType(carrierArguments);
-            }
-        }
-
-        return nestedType ?? caseType;
     }
 
     private void EmitResultOkWrap(Type resultClrType)
@@ -432,8 +329,8 @@ internal partial class ExpressionGenerator
 
         var someCaseSym = expr.OptionSomeCaseType
             ?? throw new InvalidOperationException("Missing Optional.Some case symbol");
-        var someOutType = CloseNestedCarrierCaseType(
-            TryGetOutLocalElementType(tryGetSome)
+        var someOutType = RuntimeCarrierProjection.CloseNestedCarrierCaseType(
+            RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetSome)
                 ?? Generator.InstantiateType(ResolveClrType(expr.OptionSomeValueGetter!.ContainingType!)),
             receiverClrType);
         var someOutLocal = ILGenerator.DeclareLocal(someOutType);

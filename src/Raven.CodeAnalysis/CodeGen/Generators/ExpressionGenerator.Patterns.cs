@@ -263,11 +263,7 @@ internal partial class ExpressionGenerator
                     var tryGetMethod = CloseMethodOnRuntimeCarrier(unionClrType, GetMethodInfo(tryGetSymbol));
                     var outParameter = MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
                         ? Generator.InstantiateType(ResolveClrType(tryGetSymbol.Parameters[0].GetByRefElementType()))
-                        : tryGetMethod.GetParameters() is [{ ParameterType: var outType }] &&
-                                       outType.IsByRef &&
-                                       outType.GetElementType() is Type outElementType
-                        ? CloseTypeFromMethodContext(outElementType, tryGetMethod.DeclaringType)
-                        : Generator.InstantiateType(clrType);
+                        : RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod) ?? Generator.InstantiateType(clrType);
 
                     if (inputType.TypeKind != TypeKind.Error)
                     {
@@ -3384,9 +3380,7 @@ internal partial class ExpressionGenerator
         if (tryGetMethod.DeclaringType is not null)
             unionClrType = tryGetMethod.DeclaringType;
 
-        var outElementType = TryGetOutLocalElementType(tryGetMethod);
-        if (outElementType is not null)
-            caseClrType = CloseNestedCarrierCaseType(outElementType, unionClrType);
+        caseClrType = RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod, unionClrType) ?? caseClrType;
 
         return tryGetMethod;
     }
@@ -3401,9 +3395,8 @@ internal partial class ExpressionGenerator
         var tryGetMethod = CloseMethodOnRuntimeCarrier(unionClrType, GetMethodInfo(unionMemberPattern.TryGetMethod));
         var memberClrType = MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
             ? Generator.InstantiateType(ResolveClrType(unionMemberPattern.MemberType))
-            : TryGetOutLocalElementType(tryGetMethod) is { } outElementType
-            ? CloseTypeFromMethodContext(outElementType, tryGetMethod.DeclaringType)
-            : Generator.InstantiateType(ResolveClrType(unionMemberPattern.MemberType));
+            : RuntimeCarrierProjection.TryGetOutLocalElementType(tryGetMethod)
+                ?? Generator.InstantiateType(ResolveClrType(unionMemberPattern.MemberType));
 
         if (inputType.TypeKind != TypeKind.Error)
         {

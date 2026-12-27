@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET carrier extraction throwing on generic method placeholders
+  or selecting a nested case with incompatible generic arity.
+
 - Fixed .NET member remapping missing nested method type parameters
   and throwing when inspecting signature placeholders.
 

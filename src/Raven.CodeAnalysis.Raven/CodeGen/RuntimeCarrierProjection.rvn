@@ -1,0 +1,95 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+
+internal static class RuntimeCarrierProjection {
+    internal static func TryGetOutLocalElementType(method: MethodInfo, carrier: Type? = null) -> Type? {
+        let parameters = method.GetParameters()
+        if parameters.Length != 1 {
+            return null
+        }
+
+        let parameter = parameters[0].ParameterType
+        if !parameter.IsByRef {
+            return null
+        }
+
+        let element: Type = parameter.GetElementType() else {
+            return null
+        }
+
+        let closed = CloseTypeFromMethodContext(element, method.DeclaringType)
+        return if let owner: Type = carrier {
+            CloseNestedCarrierCaseType(closed, owner)
+        } else {
+            closed
+        }
+    }
+
+    internal static func CloseTypeFromMethodContext(type: Type, owner: Type?) -> Type {
+        let declaring: Type = owner else {
+            return type
+        }
+
+        if !declaring.IsGenericType || declaring.ContainsGenericParameters {
+            return type
+        }
+
+        // Persisted builders can report ContainsGenericParameters=false even for
+        // open slots. Walk the type and substitute only the owner arguments.
+        return RuntimeTypeSubstitution.Apply(type, Type.EmptyTypes, declaring.GetGenericArguments())
+    }
+
+    internal static func CloseNestedCarrierCaseType(caseType: Type, carrier: Type) -> Type {
+        if !caseType.ContainsGenericParameters || !carrier.IsGenericType || carrier.ContainsGenericParameters {
+            return caseType
+        }
+
+        let flags = BindingFlags.Public | BindingFlags.NonPublic
+        let name = caseType.Name
+        if let exact: Type = carrier.GetNestedType(name, flags) {
+            return TryClose(exact, carrier) ?? caseType
+        }
+
+        // Providers can encode the generic arity differently. Match the entire base name.
+        let length = BaseNameLength(name)
+        for nested in carrier.GetNestedTypes(flags) {
+            let candidate = nested.Name
+            if BaseNameLength(candidate) == length && string.CompareOrdinal(name, 0, candidate, 0, length) == 0 {
+                if let closed: Type = TryClose(nested, carrier) {
+                    return closed
+                }
+            }
+        }
+
+        return caseType
+    }
+
+    private static func BaseNameLength(name: string) -> int {
+        let separator = name.IndexOf('`')
+        return if separator < 0 {
+            name.Length
+        } else {
+            separator
+        }
+    }
+
+    private static func TryClose(nested: Type, carrier: Type) -> Type? {
+        if !nested.ContainsGenericParameters {
+            return nested
+        }
+
+        let definition = if nested.IsGenericTypeDefinition {
+            nested
+        } else {
+            nested.GetGenericTypeDefinition()
+        }
+        let arguments = carrier.GetGenericArguments()
+        return if definition.GetGenericArguments().Length == arguments.Length {
+            definition.MakeGenericType(arguments)
+        } else {
+            null
+        }
+    }
+}

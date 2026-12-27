@@ -6,6 +6,88 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Fact]
+    public void CarrierProjectionLeavesMethodPlaceholdersAndUnchangedConstructionsIntact()
+    {
+        var owner = typeof(List<int>);
+        var placeholder = Type.MakeGenericMethodParameter(0).MakeArrayType().MakeByRefType();
+
+        Assert.Same(placeholder, RuntimeCarrierProjection.CloseTypeFromMethodContext(placeholder, owner));
+        Assert.Same(placeholder, RuntimeCarrierProjection.CloseTypeFromMethodContext(placeholder, null));
+        var slot = typeof(List<>).GetGenericArguments()[0];
+        var open = typeof(List<>).MakeGenericType(slot.MakeArrayType(1)).MakeByRefType();
+        Assert.Same(open, RuntimeCarrierProjection.CloseTypeFromMethodContext(open, typeof(List<>)));
+        Assert.Equal(typeof(List<>).MakeGenericType(typeof(int).MakeArrayType(1)).MakeByRefType(),
+            RuntimeCarrierProjection.CloseTypeFromMethodContext(open, owner));
+    }
+
+    [Fact]
+    public void CarrierProjectionSubstitutesUnfinishedBuilderSlotsInsideCases()
+    {
+        var assembly = new System.Reflection.Emit.PersistedAssemblyBuilder(
+            new System.Reflection.AssemblyName("CarrierProjection"), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("CarrierProjection");
+        var owner = module.DefineType("Result");
+        var slots = owner.DefineGenericParameters("T", "E");
+        var failure = owner.DefineNestedType("Failure");
+        failure.DefineGenericParameters("E");
+        var open = failure.MakeGenericType(slots[1]);
+        var closed = owner.MakeGenericType(typeof(int), typeof(string));
+
+        var projected = RuntimeCarrierProjection.CloseTypeFromMethodContext(open, closed);
+
+        Assert.Equal(failure, projected.GetGenericTypeDefinition());
+        Assert.Equal(typeof(string), Assert.Single(projected.GetGenericArguments()));
+    }
+
+    [Fact]
+    public void CarrierProjectionClosesOutputCaseFromOpenMethod()
+    {
+        var method = typeof(Carrier<>).GetMethod(nameof(Carrier<int>.TryGet))!;
+
+        var open = RuntimeCarrierProjection.TryGetOutLocalElementType(method);
+        Assert.NotNull(open);
+        Assert.Equal(typeof(Carrier<>.Case), open.GetGenericTypeDefinition());
+        Assert.Equal(typeof(Carrier<>).GetGenericArguments(), open.GetGenericArguments());
+        Assert.Equal(typeof(Carrier<string>.Case),
+            RuntimeCarrierProjection.TryGetOutLocalElementType(method, typeof(Carrier<string>)));
+        Assert.Equal(typeof(Carrier<int>.Case), RuntimeCarrierProjection.TryGetOutLocalElementType(
+            typeof(Carrier<int>).GetMethod(nameof(Carrier<int>.TryGet))!));
+        Assert.Null(RuntimeCarrierProjection.TryGetOutLocalElementType(typeof(List<int>).GetMethod("Add")!));
+        Assert.Null(RuntimeCarrierProjection.TryGetOutLocalElementType(typeof(List<int>).GetMethod("Clear")!));
+    }
+
+    [Fact]
+    public void CarrierProjectionMatchesWholeCaseNameAndRequiresCompatibleArity()
+    {
+        var original = typeof(Carrier<>.Case);
+        Assert.Same(original, RuntimeCarrierProjection.CloseNestedCarrierCaseType(original, typeof(Extra<int>)));
+        Assert.Same(original, RuntimeCarrierProjection.CloseNestedCarrierCaseType(original, typeof(Prefix<int>)));
+        Assert.Equal(typeof(Carrier<int>.Case),
+            RuntimeCarrierProjection.CloseNestedCarrierCaseType(typeof(Extra<>.Case<>), typeof(Carrier<int>)));
+    }
+
+    private sealed class Carrier<T>
+    {
+        public sealed class Case;
+
+        public bool TryGet(out Case value)
+        {
+            value = new Case();
+            return true;
+        }
+    }
+
+    private sealed class Extra<T>
+    {
+        public sealed class Case<U>;
+    }
+
+    private sealed class Prefix<T>
+    {
+        public sealed class CaseExtended;
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

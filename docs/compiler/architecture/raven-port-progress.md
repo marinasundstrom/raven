@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET carrier case projection (2026-12-27)
+
+Replaced the duplicate method-body and expression helpers with
+RuntimeCarrierProjection in C# and Raven. It uses RuntimeTypeSubstitution
+for owner arguments, preserves wrapped method placeholders and rejects
+incompatible nested case arities. Pattern matching, propagation,
+conditional access and entry-point bridges share the lookup.
+
+Both previous helpers threw on a wrapped signature placeholder. During
+the port, an early return based on ContainsGenericParameters produced
+invalid generic union locals. Persisted builders can report false even
+for open slots. The regression uses an unfinished nested failure case
+whose payload comes from the second owner argument.
+
+The .NET 11 baseline passed 185 focused cases. Both hosts matched 189
+focused and 7,601 shared passing cases by name. The Raven component
+passed IL verification. Native neoCLR was outside this reflection change.
+
 ## Port generic scope checks for .NET members (2026-12-27)
 
 RuntimeGenericScope now checks nested declaring-type arguments for both

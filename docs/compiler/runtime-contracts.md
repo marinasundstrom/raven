@@ -3987,6 +3987,18 @@ parameters and arrays. Array rank alone cannot distinguish a vector (`T[]`)
 from a rank-one multidimensional array (`T[*]`). Both rank and vector status
 must agree. This comparison does not change native neoCLR metadata identity.
 
+`RuntimeCarrierProjection` resolves the local type for a single by-reference
+parameter in .NET carrier extraction. Pattern matching, propagation,
+conditional access and entry-point bridges share this lookup. Only closed
+declaring types supply owner arguments. Method placeholders remain open,
+including inside arrays and by-reference types. A persisted reflection
+builder can report `ContainsGenericParameters` as false for an unfinished
+case containing open slots. Substitution walks its arguments before
+deciding whether the case can be reused. When closing a nested case,
+lookup prefers the exact metadata name. The fallback compares the entire
+name before the arity suffix and requires a compatible argument count.
+If the carrier cannot close the case, lookup preserves the original type.
+
 `RuntimeTypeSubstitution` preserves array shape when substituting a generic
 element or projecting a PE array symbol. Method placeholders expose their
 slot kind even when `DeclaringMethod` throws. Owner arguments are applied
