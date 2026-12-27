@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port async and iterator state machine body emission (2026-12-27)
+
+StateMachineEmission selects lowered methods, initializes heap and value
+type async state machines, and shares MoveNext syntax mapping and closure
+setup. Both implementations restore the previous closure on exit. Generic
+methods populate a fixed-size runtime type array directly and non-generic
+methods skip the alias scope. The host still supplies the iterator base
+constructor initializer and general lowered block emitter.
+
+Verified Raven IL and matched 723 focused and 7,638 parity cases by name
+on C# and hybrid .NET 11 hosts. The hybrid includes the Raven local and
+capture collectors and closure emitters. The rebuilt C# CLI also passed
+the ASP.NET minimal API PDB test. Native neoCLR was not exercised.
+
 ## Port capture lookup and closure receiver emission (2026-12-27)
 
 ClosureStorage resolves the field and owner as a single CapturedField value.

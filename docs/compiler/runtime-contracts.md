@@ -3958,6 +3958,13 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `StateMachineEmission` selects the lowered body for each async
+or iterator member. During `MoveNext` emission it maps lowered nodes back
+to source syntax and prepares persistent captures before declaring locals.
+It restores the previous lambda closure when emission exits. Generic
+methods bind source type parameters to state-machine slots for the duration
+of emission. Methods without type parameters skip that scope.
+
 On .NET, `StateMachineMetadata` emits attributes for async methods,
 iterators and async iterators. An open generated state machine is named
 by its generic type definition. A source parameter such as `T` cannot

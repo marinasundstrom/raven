@@ -1,0 +1,158 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class StateMachineEmission {
+    internal static func EmitIterator(host: MethodBodyGenerator, machine: SynthesizedIteratorTypeSymbol) {
+        let parameters = machine.TypeParameters
+        if parameters.IsDefaultOrEmpty {
+            EmitIteratorCore(host, machine)
+            return
+        }
+
+        // Source method parameters refer to the corresponding state-owned slots.
+        let generator = host.MethodGenerator.TypeGenerator
+        let types = Type[](parameters.Length)
+        for i in 0..parameters.Length {
+            types[i] = generator.ResolveClrType(parameters[i])
+        }
+
+        use aliases = generator.CodeGen.PushGenericParameterAliases(machine.IteratorMethod.TypeParameters, types)
+        EmitIteratorCore(host, machine)
+    }
+
+    private static func EmitIteratorCore(host: MethodBodyGenerator, machine: SynthesizedIteratorTypeSymbol) {
+        let method = host.MethodSymbol
+        let comparer = SymbolEqualityComparer.Default
+        if comparer.Equals(method, machine.Constructor) {
+            host.EmitConstructorInitializer()
+            host.ILGenerator.Emit(OpCodes.Ret)
+            return
+        }
+
+        let moveNext = comparer.Equals(method, machine.MoveNextMethod)
+        let selected = if moveNext then machine.MoveNextBody else GetIteratorBody(method, machine)
+        let body: BoundBlockStatement = selected else {
+            host.ILGenerator.Emit(OpCodes.Ret)
+            return
+        }
+
+        EmitBody(host, machine, machine.IteratorMethod, body, machine.OriginalBody, moveNext, machine.ClosureField is not null)
+    }
+
+    private static func GetIteratorBody(method: MethodSymbol, machine: SynthesizedIteratorTypeSymbol) -> BoundBlockStatement? {
+        let comparer = SymbolEqualityComparer.Default
+        if comparer.Equals(method, machine.DisposeMethod) {
+            return machine.DisposeBody
+        }
+        if comparer.Equals(method, machine.AsyncDisposeMethod) {
+            return machine.AsyncDisposeBody
+        }
+        if comparer.Equals(method, machine.ResetMethod) {
+            return machine.ResetBody
+        }
+        if comparer.Equals(method, machine.CurrentProperty.GetMethod) {
+            return machine.CurrentGetterBody
+        }
+        if comparer.Equals(method, machine.NonGenericCurrentProperty?.GetMethod) {
+            return machine.NonGenericCurrentGetterBody
+        }
+        if comparer.Equals(method, machine.GenericGetEnumeratorMethod) {
+            return machine.GenericGetEnumeratorBody
+        }
+        if comparer.Equals(method, machine.NonGenericGetEnumeratorMethod) {
+            return machine.NonGenericGetEnumeratorBody
+        }
+        if comparer.Equals(method, machine.AsyncMoveNextMethod) {
+            return machine.AsyncMoveNextBody
+        }
+        if comparer.Equals(method, machine.AsyncGetEnumeratorMethod) {
+            return machine.AsyncGetEnumeratorBody
+        }
+
+        return null
+    }
+
+    internal static func EmitAsync(host: MethodBodyGenerator, machine: SynthesizedAsyncStateMachineTypeSymbol) {
+        let method = host.MethodSymbol
+        let comparer = SymbolEqualityComparer.Default
+        if comparer.Equals(method, machine.Constructor) {
+            EmitAsyncConstructor(host, machine)
+            return
+        }
+
+        let moveNext = comparer.Equals(method, machine.MoveNextMethod)
+        let selected: BoundBlockStatement? = if moveNext {
+            machine.MoveNextBody
+        } else if comparer.Equals(method, machine.SetStateMachineMethod) {
+            machine.SetStateMachineBody
+        } else {
+            null
+        }
+        let body: BoundBlockStatement = selected else {
+            host.ILGenerator.Emit(OpCodes.Ret)
+            return
+        }
+
+        let source = machine.AsyncMethod
+        let parameters = source.TypeParameters
+        if parameters.IsDefaultOrEmpty {
+            EmitBody(host, machine, source, body, machine.OriginalBody, moveNext, true)
+            return
+        }
+
+        let types = Type[](parameters.Length)
+        for i in 0..parameters.Length {
+            types[i] = host.ResolveClrType(machine.SubstituteAsyncMethodTypeParameters(parameters[i]))
+        }
+
+        use aliases = host.MethodGenerator.TypeGenerator.CodeGen.PushGenericParameterAliases(parameters, types)
+        EmitBody(host, machine, source, body, machine.OriginalBody, moveNext, true)
+    }
+
+    private static func EmitAsyncConstructor(host: MethodBodyGenerator, machine: SynthesizedAsyncStateMachineTypeSymbol) {
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Ldarg_0)
+        if machine.IsValueType {
+            il.Emit(OpCodes.Initobj, host.ResolveClrType(machine))
+        } else {
+            il.Emit(OpCodes.Call, host.ResolveClrType(machine.BaseType!).GetConstructor(Type.EmptyTypes)!)
+            let fields = machine.ConstructorFields
+            for i in 0..fields.Length {
+                il.Emit(OpCodes.Ldarg_0)
+                il.Emit(OpCodes.Ldarg, i + 1)
+                il.Emit(OpCodes.Stfld, host.MethodGenerator.TypeGenerator.EnsureFieldBuilder(fields[i]))
+            }
+        }
+        il.Emit(OpCodes.Ret)
+    }
+
+    private static func EmitBody(host: MethodBodyGenerator, machine: NamedTypeSymbol, source: MethodSymbol,
+        body: BoundBlockStatement, original: BoundBlockStatement?, moveNext: bool, hasReceiver: bool) {
+        let previous = host.LambdaClosure
+        try {
+            if previous is null && hasReceiver {
+                host.LambdaClosure = ClosureStorage.GetStateMachineLambdaClosure(host.MethodGenerator, source)
+            }
+
+            let prepared = if moveNext {
+                let references = source.DeclaringSyntaxReferences
+                if !references.IsDefaultOrEmpty && references[0]?.SyntaxTree is SyntaxTree tree {
+                    host.Compilation.GetSemanticModel(tree).RegisterLoweredSyntaxMappings(body, references[0].GetSyntax())
+                }
+
+                MethodLocalEmission.PrepareStateMachine(host, source, original, body, machine)
+            } else {
+                body
+            }
+
+            host.EmitLoweredBody(prepared)
+        } finally {
+            host.LambdaClosure = previous
+        }
+    }
+}
