@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- neoCLR now emits nested `when` guards in patterns, including comparisons
+  against the matched value and Boolean expressions using earlier captures.
+
 - Union case patterns now skip payload getters for bare discards on both
   .NET and neoCLR. Typed discards still check the payload type.
 

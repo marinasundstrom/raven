@@ -10,6 +10,71 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class PatternWholeDesignationCodeGenTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetGuardedPatternChecksNestedCapturesOnlyAfterTheFirstTestSucceeds()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            union struct Choice {
+                case Pair(first: int, second: int)
+                case Empty
+            }
+
+            func Accept(first: int, second: int) -> bool {
+                WriteLine(first)
+                return second > first
+            }
+
+            func Read(value: Choice) -> int {
+                return match value {
+                    .Pair(let first when > 0, let second when Accept(first, second)) => first + second
+                    .Pair(_, _) => 0
+                    .Empty => 0
+                }
+            }
+
+            func Main() {
+                WriteLine(Read(.Pair(1, 41)))
+                WriteLine(Read(.Pair(0, 3)))
+                WriteLine(Read(.Pair(5, 2)))
+                WriteLine(Read(.Empty))
+            }
+            """);
+        Assert.Equal(["1", "42", "0", "5", "0", "0"], output);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetLogicalPatternsEvaluateInputOnceAndShortCircuitGetters()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Item(val Number: int) {
+                val Checked: int {
+                    get {
+                        WriteLine("read")
+                        return Number
+                    }
+                }
+            }
+
+            func Next(number: int) -> Item {
+                WriteLine("next")
+                return Item(number)
+            }
+
+            func Main() {
+                WriteLine(Next(0) is { Number: 1 } and { Checked: 1 })
+                WriteLine(Next(1) is { Number: 1 } or { Checked: 2 })
+                WriteLine(Next(2) is not { Number: 1 } and { Checked: 2 })
+            }
+            """);
+        Assert.Equal(["next", "False", "next", "True", "next", "read", "True"], output);
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("class")]

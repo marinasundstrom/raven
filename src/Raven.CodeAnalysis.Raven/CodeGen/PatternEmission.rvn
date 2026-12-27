@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PatternEmission {
+    internal static func Match(host: ExpressionGenerator, pattern: BoundPattern, input: TypeSymbol, scope: Generator, existing: IILocal?) {
+        if input is NamedTypeSymbol carrier && carrier.TryGetUnion() is not null &&
+            UnionFacts.GetMemberProvider(carrier) is NamedTypeSymbol provider &&
+            UnionProviderPatternEmission.TryEmit(host, pattern, carrier, provider, scope, existing) {
+            return
+        }
+
+        let il = host.ILGenerator
+        pattern match {
+            BoundDiscardPattern => {
+                il.Emit(OpCodes.Pop)
+                il.Emit(OpCodes.Ldc_I4_1)
+            }
+            BoundComparisonPattern comparison => ComparisonPatternEmission.Match(host, comparison, input, scope)
+            BoundRangePattern range => ComparisonPatternEmission.Range(host, range, input, scope)
+            BoundConstantPattern constant => ConstantPatternEmission.Match(host, constant, input, scope)
+            BoundUnionMemberPattern member => UnionPatternEmission.EmitMember(host, member, input, scope, existing)
+            BoundDeclarationPattern declaration => DeclarationPatternEmission.Emit(host, declaration, input, scope, existing)
+            BoundCasePattern variant => UnionPatternEmission.EmitCase(host, variant, input, scope, existing, null)
+            BoundGuardedPattern guarded => Guard(host, guarded, input, scope, existing)
+            BoundUnaryPattern { Kind: BoundUnaryPatternKind.Not } negated => {
+                Match(host, negated.Pattern, input, scope, existing)
+                il.Emit(OpCodes.Ldc_I4_0)
+                il.Emit(OpCodes.Ceq)
+            }
+            BoundBinaryPattern binary => Logical(host, binary, input, scope, existing)
+            BoundPositionalPattern positional => {
+                let type = if positional.IsSequence then input.GetNonNullableType() else input
+                if !positional.IsSequence || !SequencePatternEmission.TryMatch(host, positional, type, scope) {
+                    TuplePatternEmission.Match(host, positional, type, scope, null)
+                }
+            }
+            BoundDeconstructPattern deconstruct => DeconstructPatternEmission.Match(host, deconstruct, input, scope, null)
+            BoundPropertyPattern property => PropertyPatternEmission.Match(host, property, input, scope, null)
+            BoundDictionaryPattern dictionary => DictionaryPatternEmission.Match(host, dictionary, input, scope, null)
+            _ => throw InvalidOperationException("Unexpected bound pattern type '${pattern.GetType().Name}'.")
+        }
+    }
+
+    private static func Save(host: ExpressionGenerator, input: TypeSymbol, existing: IILocal?) -> IILocal {
+        if let saved: IILocal = existing {
+            host.ILGenerator.Emit(OpCodes.Pop)
+            return saved
+        }
+
+        let local = host.ILGenerator.DeclareLocal(host.ResolveClrType(input))
+        host.ILGenerator.Emit(OpCodes.Stloc, local)
+        return local
+    }
+
+    private static func Guard(host: ExpressionGenerator, guarded: BoundGuardedPattern, input: TypeSymbol, scope: Generator, existing: IILocal?) {
+        let il = host.ILGenerator
+        let failed = il.DefineLabel()
+        let done = il.DefineLabel()
+        if let test: BoundPattern = guarded.GuardPattern {
+            let subject = Save(host, input, existing)
+            il.Emit(OpCodes.Ldloc, subject)
+            BranchFalse(host, guarded.Pattern, input, scope, failed, subject)
+            il.Emit(OpCodes.Ldloc, subject)
+            Match(host, test, input, scope, subject)
+        } else {
+            BranchFalse(host, guarded.Pattern, input, scope, failed, existing)
+            if let condition: BoundExpression = guarded.GuardExpression {
+                host.EmitExpression(condition)
+            } else {
+                il.Emit(OpCodes.Ldc_I4_1)
+            }
+        }
+
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+
+    private static func Logical(host: ExpressionGenerator, binary: BoundBinaryPattern, input: TypeSymbol, scope: Generator, existing: IILocal?) {
+        let il = host.ILGenerator
+        let subject = Save(host, input, existing)
+        let skip = il.DefineLabel()
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldloc, subject)
+        let conjunction = binary.Kind == BoundPatternKind.And
+        if conjunction {
+            BranchFalse(host, binary.Left, input, scope, skip, subject)
+        } else if binary.Kind == BoundPatternKind.Or {
+            Match(host, binary.Left, input, scope, subject)
+            il.Emit(OpCodes.Brtrue, skip)
+        } else {
+            throw InvalidOperationException("Unexpected bound binary pattern kind '${binary.Kind}'.")
+        }
+
+        il.Emit(OpCodes.Ldloc, subject)
+        // Only a successful type test can narrow a collection on the right.
+        if conjunction && binary.Left is BoundDeclarationPattern declaration &&
+            binary.Right is (BoundDictionaryPattern or BoundPositionalPattern { IsSequence: true }) &&
+            !SymbolEqualityComparer.Default.Equals(input, declaration.DeclaredType) {
+            if ExpressionGenerator.RequiresValueTypeHandling(input) {
+                il.Emit(OpCodes.Box, host.ResolveClrType(input))
+            }
+            let target = host.ResolveClrType(declaration.DeclaredType)
+            il.Emit(if target.IsValueType then OpCodes.Unbox_Any else OpCodes.Castclass, target)
+            Match(host, binary.Right, declaration.DeclaredType, scope, null)
+        } else {
+            Match(host, binary.Right, input, scope, subject)
+        }
+
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(skip)
+        il.Emit(if conjunction then OpCodes.Ldc_I4_0 else OpCodes.Ldc_I4_1)
+        il.MarkLabel(done)
+    }
+
+    internal static func BranchFalse(host: ExpressionGenerator, pattern: BoundPattern, input: TypeSymbol, scope: Generator,
+        failed: ILLabel, existing: IILocal?) {
+        let il = host.ILGenerator
+        if pattern is BoundDiscardPattern {
+            il.Emit(OpCodes.Pop)
+            return
+        }
+
+        if pattern is BoundDeclarationPattern declaration && input.TypeKind != TypeKind.Error && declaration.Type.TypeKind != TypeKind.Error {
+            let declared = declaration.Type
+            if declared.TypeKind == TypeKind.Null {
+                ConstantPatternEmission.Null(host, input)
+                il.Emit(OpCodes.Brfalse, failed)
+                return
+            }
+
+            // Exact non-nullable reference tests must still reject a runtime null.
+            let actual = Generator.InstantiateType(host.ResolveClrType(input))
+            if (declared.IsNullable || actual.IsValueType) &&
+                ExpressionGenerator.ClrTypesMatch(actual, Generator.InstantiateType(host.ResolveClrType(declared))) {
+                PatternCaptureEmission.FromStack(host, declaration.Designator, scope)
+                return
+            }
+        }
+
+        if let variant: BoundCasePattern = pattern {
+            UnionPatternEmission.EmitCase(host, variant, input, scope, existing, failed)
+            return
+        }
+
+        // Union providers must expose their payload before we can test its tuple shape.
+        if pattern is BoundPositionalPattern { IsSequence: false } tuple && input.TryGetUnion() is null {
+            TuplePatternEmission.Match(host, tuple, input, scope, failed)
+            return
+        }
+
+        Match(host, pattern, input, scope, existing)
+        il.Emit(OpCodes.Brfalse, failed)
+    }
+}

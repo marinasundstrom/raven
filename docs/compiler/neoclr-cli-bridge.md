@@ -1,3 +1,10 @@
+> **Guarded patterns, 2026-12-28.** Portable lowering now tests the inner
+> pattern before evaluating a pattern or expression guard. Existing local
+> storage and branches suffice. Guard operands remain subject to ordinary
+> target support. The [native fixture](../../test/fixtures/neoclr/guarded-pattern)
+> exercises a comparison guard and a Boolean guard using two captured
+> payloads on the interpreter and JIT. No new CLI encoding is needed.
+
 > **Union case payloads, 2026-12-28.** Portable pattern lowering checks
 > the case with its selected extractor, then reads only required payload
 > properties. Both emitters share the property lookup. This uses existing

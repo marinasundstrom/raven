@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pattern dispatch, guards and logical patterns (2026-12-28)
+
+PatternEmission now dispatches value and branch tests in C# and Raven.
+Negation can use the input directly. Logical patterns reuse a saved
+subject and use the right operand's Boolean result directly. A successful
+type test can still narrow the receiver of a collection pattern. The
+original C# host passed the new tests for evaluation order, skipped getter
+calls and nested guard captures before the refactor.
+
+The native compiler rejected a guarded union payload with NEOMETA001.
+Portable lowering now evaluates an expression guard after binding the
+inner pattern. For a comparison guard it reuses the saved input. The
+fixture exercises both forms, including separate failures and an empty
+case. The language syntax and metadata formats are unchanged.
+
+On .NET 11 the C# host and both Raven hybrids matched 151 focused,
+200 adjacent and 7,664 parity tests by name. Both filters include the
+two new regression cases. Both Raven builds passed IL verification and
+the host called the Raven match and branch entry points. The neoCLR
+guard fixture passed on the interpreter and JIT with all three hosts.
+
 ## Port union case pattern emission (2026-12-28)
 
 UnionPatternEmission now uses the same receiver and extraction logic for

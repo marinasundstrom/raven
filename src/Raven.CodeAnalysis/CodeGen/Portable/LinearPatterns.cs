@@ -199,6 +199,31 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             return true;
         }
 
+        if (pattern is BoundGuardedPattern guarded)
+        {
+            if (guarded.GuardPattern is { } test)
+            {
+                var subject = StorePatternLocal(input, syntax);
+                if (subject < 0)
+                    return emitter.RejectPattern("unsupported guarded pattern input", syntax);
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject);
+                if (!Lower(ref emitter, input, guarded.Pattern, fail, syntax))
+                    return false;
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject);
+                return Lower(ref emitter, input, test, fail, syntax);
+            }
+
+            if (!Lower(ref emitter, input, guarded.Pattern, fail, syntax))
+                return false;
+            if (guarded.GuardExpression is { } condition)
+            {
+                if (!emitter.EmitCandidate(condition))
+                    return false;
+                builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail);
+            }
+            return true;
+        }
+
         var target = types.Capabilities;
         if (pattern is BoundPositionalPattern { IsSequence: false, RestIndex: < 0 } positional &&
             input is TupleTypeSymbol tuple && target?.Allows(LinearInstructionKind.LoadTupleElement) == true)

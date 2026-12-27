@@ -8667,6 +8667,20 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Guarded and logical patterns
+
+Both backends test the inner pattern before evaluating its guard. A
+pattern guard tests the same subject again. An expression guard evaluates
+a Boolean expression with the successful bindings in scope. Failure in
+either step proceeds to the enclosing failure path.
+
+On .NET, PatternEmission dispatches both Boolean and branching tests.
+Negation consumes the value already on the stack. Logical patterns reuse
+a saved subject and short-circuit the second operand. A type test on the
+left of `and` can narrow a collection on the right, which must then use
+the narrowed receiver. Portable lowering stores the subject for a pattern
+guard and emits an expression guard directly after the inner match.
+
 ## Union case patterns
 
 A case pattern calls the extractor selected by binding before it inspects

@@ -216,6 +216,32 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             return true
         }
 
+        if let guarded: BoundGuardedPattern = pattern {
+            if let test: BoundPattern = guarded.GuardPattern {
+                let subject = StorePatternLocal(input, syntax)
+                if subject < 0 {
+                    return emitter.RejectPattern("unsupported guarded pattern input", syntax)
+                }
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject)
+                if !Lower<T>(ref emitter, input, guarded.Pattern, fail, syntax) {
+                    return false
+                }
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, subject)
+                return Lower<T>(ref emitter, input, test, fail, syntax)
+            }
+
+            if !Lower<T>(ref emitter, input, guarded.Pattern, fail, syntax) {
+                return false
+            }
+            if let condition: BoundExpression = guarded.GuardExpression {
+                if !emitter.EmitCandidate(condition) {
+                    return false
+                }
+                builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+            }
+            return true
+        }
+
         if pattern is BoundPositionalPattern positional && !positional.IsSequence && positional.RestIndex < 0 &&
             input is TupleTypeSymbol tuple && types.Capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true {
             let fields = tuple.TupleElements
