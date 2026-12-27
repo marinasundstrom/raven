@@ -388,7 +388,7 @@ internal static class Int32Emitter
                         plans.Add(plan);
                     }
                 }
-                else throw Unsupported("only top-level functions and supported source type declarations");
+                else if (member is not NominalCallableDeclarationSyntax) throw Unsupported("only top-level functions and supported source type declarations");
             }
         }
         var primitiveOwners = new Dictionary<NamedTypeSymbol, PrimitiveType>(SymbolEqualityComparer.Default);
@@ -756,6 +756,11 @@ internal static class Int32Emitter
                     assembly.CompleteInterfaceReference(imported);
                 }
             }
+            // Constraint validation needs the nominal conformance of scalar arguments.
+            foreach (var parameter in original.TypeParameters.Where(p => !p.ConstraintTypes.IsEmpty))
+                if (type.TypeArguments[parameter.Ordinal] is NamedTypeSymbol argument && HasNativePrimitiveStorage(argument.SpecialType)
+                    && argument.ContainingAssembly is ImportedAssemblySymbol { ResolvedArtifact: not null })
+                    _ = ImportExternalType(argument);
             return imported.GenericArity == 0 ? imported : imported.MakeGenericInstance(type.TypeArguments
                 .Select(t => NeoClrTypeMapper.Map(t, owned =>
                 {
@@ -955,6 +960,8 @@ internal static class Int32Emitter
             CallableSignature.TryType(field.Type, false, out var fieldType, bodyCapabilities);
             var fieldScope = field.ContainingType is { OriginalDefinition: SynthesizedAsyncStateMachineTypeSymbol } fieldOwner ? NeoClrTypeMapper.OwnerParameters(fieldOwner) : [];
             var storageType = NeoClrTypeMapper.Map(fieldType, type => nativeTypes[type], named => ScopedExternal(named, fieldScope), p => ScopedParameter(p, fieldScope));
+            if (!field.IsStatic && Compilation.IsNominalCallable(field.ContainingType!))
+                nativeTypes[field.ContainingType!].SetCallableSignature(storageType);
             fields.Add(field, nativeTypes[field.ContainingType!].AddField(field.MetadataName, storageType, field.DeclaredAccessibility switch
             {
                 Accessibility.Public => FieldVisibility.Public,

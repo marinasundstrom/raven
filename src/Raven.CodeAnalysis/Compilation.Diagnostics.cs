@@ -69,6 +69,8 @@ public partial class Compilation : CompilationDiagnosticServices
         {
             if (services.GetTargetDiagnostic() is { } targetDiagnostic)
                 Add(targetDiagnostic);
+            foreach (var diagnostic in CallableDeclarations.Diagnostics)
+                Add(diagnostic);
             foreach (var diagnostic in GeneratorDiagnostics)
                 Add(diagnostic);
         }

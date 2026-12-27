@@ -25686,3 +25686,13 @@ Native images record each associated member on its declaring interface and ident
 ### Associated propagation payloads (2026-12-27)
 
 Native runtime contracts select the propagation interface by assembly and metadata name. Raven reads the associated requirements named `Output` and `Residual` from that interface, validates both extraction methods and resolves the carrier's static `FromResidual` factory. The .NET and existing CLI bridge contracts continue to use their three explicit parameters. Native generic method signatures may constrain a parameter to an associated interface declared in the same source file, including a two-member interface.
+
+### Native nominal callable declarations
+
+The neoCLR target emits the open structural function signature in the nominal
+TypeDef. A consuming compilation uses the declaration identity for overloads
+and the function type for lambda parameter inference. Boxing retains the
+constructed nominal identity. The source lowering uses one function-valued
+field and a forwarding Invoke method. The native image carries the distinction
+between a callable declaration and an ordinary value type with the same fields.
+The .NET target reports RAV0480 for this declaration.

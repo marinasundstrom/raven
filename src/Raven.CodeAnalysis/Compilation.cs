@@ -18,6 +18,7 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation : NamespaceLookupServices, SourceNamespaceServices, BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
 {
     private NamespaceSymbol? _globalNamespace;
+    private readonly SyntaxTree[] _authoredSyntaxTrees;
     private readonly SyntaxTree[] _syntaxTrees;
     private readonly SyntaxTree[] _macroSyntaxTrees;
     private readonly MetadataReference[] _references;
@@ -90,12 +91,13 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
             ValidateScriptCompilation(syntaxTrees, scriptCompilationInfo);
 
         AssemblyName = string.IsNullOrWhiteSpace(assemblyName) ? "assembly" : assemblyName;
-        _syntaxTrees = syntaxTrees;
-        _semanticModels = new SemanticModelStore<SemanticModel>(syntaxTrees, tree => new SemanticModel(this, tree));
+        Options = options ?? new CompilationOptions();
+        _authoredSyntaxTrees = syntaxTrees.Where(tree => !SourceCallables.TryGetValue(tree, out _)).ToArray();
+        _syntaxTrees = CallableDeclarations.Trees;
+        _semanticModels = new SemanticModelStore<SemanticModel>(_syntaxTrees, tree => new SemanticModel(this, tree));
         _macroSyntaxTrees = macroSyntaxTrees;
         _references = references;
         _macroReferences = macroReferences;
-        Options = options ?? new CompilationOptions();
         _target = new CompilationTarget(this);
         ScriptCompilationInfo = scriptCompilationInfo;
         _generatorDiagnostics = generatorDiagnostics.IsDefault

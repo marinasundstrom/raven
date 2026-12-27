@@ -239,6 +239,19 @@ internal class TypeDeclarationParser : SyntaxParser
         return CreateSkippedToken(skippedTokens, span);
     }
 
+    internal NominalCallableDeclarationSyntax ParseNominalCallable(SyntaxList attributes, SyntaxList modifiers)
+    {
+        var keyword = ReadToken();
+        var name = ReadIdentifierToken();
+        var parameters = PeekToken().Kind == SyntaxKind.LessThanToken ? ParseTypeParameterList() : null;
+        var equals = ExpectToken(SyntaxKind.EqualsToken);
+        var inputs = ParseParameterList();
+        var result = new TypeAnnotationClauseSyntaxParser(this).ParseReturnTypeAnnotation();
+        var constraints = new ConstrainClauseListParser(this).ParseConstraintClauseList();
+        TryConsumeTerminator(out var terminator);
+        return NominalCallableDeclaration(attributes, modifiers, keyword, name, parameters, equals, inputs, result, constraints, terminator);
+    }
+
     internal TypeParameterListSyntax ParseTypeParameterList()
     {
         var lessThanToken = ReadToken();
