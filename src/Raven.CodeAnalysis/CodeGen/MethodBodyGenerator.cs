@@ -2423,7 +2423,7 @@ internal partial class MethodBodyGenerator
 
     private void DeclareLocals(Scope targetScope, BoundBlockStatement block)
     {
-        var collector = new LocalCollector(MethodSymbol);
+        var collector = new LocalCollector();
         collector.Visit(block);
 
         // === SHARED CLOSURE HOISTING (reference-based capture) ===
@@ -2502,7 +2502,7 @@ internal partial class MethodBodyGenerator
         }
         // === END SHARED CLOSURE HOISTING ===
 
-        foreach (var localSymbol in collector.Locals)
+        foreach (var (localSymbol, isPinned) in collector.Locals)
         {
             if (localSymbol is SourceFunctionValueSymbol)
                 continue;
@@ -2535,7 +2535,6 @@ internal partial class MethodBodyGenerator
                 throw new InvalidOperationException($"Failed to resolve CLR type for local '{localSymbol.Name}' of type '{typeDisplay}' in method '{MethodSymbol}'.");
             }
 
-            var isPinned = collector.PinnedLocals.Contains(localSymbol);
             var builder = ILGenerator.DeclareLocal(clrType, isPinned);
             if (ShouldEmitDebugLocalName(localSymbol))
                 builder.SetLocalSymInfo(localSymbol.Name);
@@ -2759,244 +2758,6 @@ internal partial class MethodBodyGenerator
                 IsTerminatingStatement(ifStatement.ElseNode!),
             _ => false,
         };
-    }
-
-    private sealed class LocalCollector : Raven.CodeAnalysis.BoundTreeWalker
-    {
-        private readonly Symbol _containingSymbol;
-
-        public LocalCollector(Symbol containingSymbol)
-        {
-            _containingSymbol = containingSymbol;
-        }
-
-        public List<LocalSymbol> Locals { get; } = new();
-        public HashSet<LocalSymbol> PinnedLocals { get; } = new(SymbolEqualityComparer.Default);
-
-        public override void VisitLocalAccess(BoundLocalAccess node)
-        {
-            if (!Locals.Any(l => SymbolEqualityComparer.Default.Equals(l, node.Local)))
-                Locals.Add(node.Local);
-
-            base.VisitLocalAccess(node);
-        }
-
-        public override void VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)
-        {
-            base.VisitLocalDeclarationStatement(node);
-        }
-
-        public override void VisitVariableDeclarator(BoundVariableDeclarator node)
-        {
-            Locals.Add(node.Local);
-
-            if (node.FixedPinnedLocal is not null)
-            {
-                Locals.Add(node.FixedPinnedLocal);
-                PinnedLocals.Add(node.FixedPinnedLocal);
-            }
-
-            base.VisitVariableDeclarator(node);
-        }
-
-        public override void VisitAssignmentStatement(BoundAssignmentStatement node)
-        {
-            if (node.Expression is BoundPatternAssignmentExpression patternAssignment &&
-                patternAssignment.Pattern is { } pattern)
-            {
-                AddPatternDesignatorLocals(pattern);
-            }
-
-            base.VisitAssignmentStatement(node);
-        }
-
-        public override void VisitExpressionStatement(BoundExpressionStatement node)
-        {
-            if (node.Expression is BoundPatternAssignmentExpression { Pattern: { } pattern })
-                AddPatternDesignatorLocals(pattern);
-
-            base.VisitExpressionStatement(node);
-        }
-
-        public override void VisitIfStatement(BoundIfStatement node)
-        {
-            if (node.Condition is BoundIsPatternExpression { Pattern: { } pattern })
-                AddPatternDesignatorLocals(pattern);
-
-            base.VisitIfStatement(node);
-        }
-
-        public override void VisitConditionalGotoStatement(BoundConditionalGotoStatement node)
-        {
-            if (node.Condition is BoundIsPatternExpression { Pattern: { } pattern })
-                AddPatternDesignatorLocals(pattern);
-
-            base.VisitConditionalGotoStatement(node);
-        }
-
-        private void AddPatternDesignatorLocals(BoundPattern pattern)
-        {
-            foreach (var designator in EnumerateDesignators(pattern))
-            {
-                if (designator is BoundSingleVariableDesignator single &&
-                    !Locals.Any(l => SymbolEqualityComparer.Default.Equals(l, single.Local)))
-                {
-                    Locals.Add(single.Local);
-                }
-            }
-        }
-
-        private static IEnumerable<BoundDesignator> EnumerateDesignators(BoundPattern pattern)
-        {
-            switch (pattern)
-            {
-                case BoundNotPattern notPattern:
-                    foreach (var designator in EnumerateDesignators(notPattern.Pattern))
-                        yield return designator;
-                    yield break;
-
-                case BoundAndPattern andPattern:
-                    foreach (var designator in EnumerateDesignators(andPattern.Left))
-                        yield return designator;
-                    foreach (var designator in EnumerateDesignators(andPattern.Right))
-                        yield return designator;
-                    yield break;
-
-                case BoundOrPattern orPattern:
-                    foreach (var designator in EnumerateDesignators(orPattern.Left))
-                        yield return designator;
-                    foreach (var designator in EnumerateDesignators(orPattern.Right))
-                        yield return designator;
-                    yield break;
-            }
-
-            foreach (var designator in pattern.GetDesignators())
-                yield return designator;
-        }
-
-    }
-
-    /// <summary>
-    /// Collects all symbols captured by immediately-nested lambdas without recursing into
-    /// nested lambda bodies. Used to determine which outer-method variables should be
-    /// hoisted into a shared closure for reference-based capture semantics.
-    /// </summary>
-    private sealed class HoistedLocalsCollector : BoundTreeWalker
-    {
-        private readonly MethodSymbol _containingMethod;
-
-        public HoistedLocalsCollector(MethodSymbol containingMethod)
-        {
-            _containingMethod = containingMethod;
-        }
-
-        public HashSet<Symbol> CapturedSymbols { get; } = new(SymbolEqualityComparer.Default);
-        public List<LambdaSymbol> LambdaSymbols { get; } = new();
-        public List<SourceMethodSymbol> LocalFunctionSymbols { get; } = new();
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-            if (node.Symbol is LambdaSymbol lambdaSymbol)
-                LambdaSymbols.Add(lambdaSymbol);
-
-            foreach (var captured in node.CapturedVariables)
-            {
-                if (ShouldHoistCapture(captured) && !IsDeclaredInsideLambda(captured, node))
-                    CapturedSymbols.Add(captured);
-            }
-
-            // Recurse so nested lambdas that capture this method's locals share the
-            // same method closure as their containing lambda. Locals declared inside
-            // the lambda are filtered out by ShouldHoistCapture/IsDeclaredInsideLambda.
-            base.VisitFunctionExpression(node);
-        }
-
-        public override void VisitFunctionStatement(BoundFunctionStatement node)
-        {
-            if (node.Method is SourceMethodSymbol sourceMethod)
-            {
-                LocalFunctionSymbols.Add(sourceMethod);
-                foreach (var captured in sourceMethod.CapturedVariables)
-                {
-                    if (ShouldHoistCapture(captured))
-                        CapturedSymbols.Add(captured);
-                }
-            }
-
-            // Intentionally do NOT recurse into the local function body.
-        }
-
-        private bool ShouldHoistCapture(Symbol? captured)
-        {
-            if (captured is null)
-                return false;
-
-            // Compiler-generated expression temporaries, including collection-comprehension
-            // iteration locals, have value semantics at the point where a nested lambda is
-            // created. Let the lambda emitter snapshot them into a fresh closure instead of
-            // sharing the outer method's reference-based closure across iterations.
-            if (IsCompilerGeneratedLocal(captured))
-                return false;
-
-            if (captured is LocalSymbol or ParameterSymbol)
-                return SymbolEqualityComparer.Default.Equals(captured.ContainingSymbol, _containingMethod);
-
-            if (captured is TypeSymbol typeSymbol)
-                return SymbolEqualityComparer.Default.Equals(typeSymbol, _containingMethod.ContainingType);
-
-            return SymbolEqualityComparer.Default.Equals(captured.ContainingSymbol, _containingMethod);
-        }
-
-        private static bool IsCompilerGeneratedLocal(Symbol symbol)
-        {
-            return symbol is LocalSymbol { IsImplicitlyDeclared: true };
-        }
-
-        private static bool IsDeclaredInsideLambda(Symbol? captured, BoundFunctionExpression lambda)
-        {
-            if (captured is null)
-                return false;
-
-            foreach (var parameter in lambda.Parameters)
-            {
-                if (SymbolEqualityComparer.Default.Equals(captured, parameter) ||
-                    HaveSameDeclaration(captured, parameter))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var capturedReference in captured.DeclaringSyntaxReferences)
-            {
-                foreach (var lambdaReference in lambda.Symbol?.DeclaringSyntaxReferences ?? [])
-                {
-                    if (capturedReference.SyntaxTree == lambdaReference.SyntaxTree &&
-                        lambdaReference.Span.Contains(capturedReference.Span))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static bool HaveSameDeclaration(Symbol left, Symbol right)
-        {
-            foreach (var leftReference in left.DeclaringSyntaxReferences)
-            {
-                foreach (var rightReference in right.DeclaringSyntaxReferences)
-                {
-                    if (leftReference.SyntaxTree == rightReference.SyntaxTree &&
-                        leftReference.Span == rightReference.Span)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
     }
 
     private void EmitIL(IEnumerable<StatementSyntax> statements, ImmutableArray<LocalSymbol> localsToDispose, bool withReturn = true)

@@ -1,0 +1,171 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Text.*
+
+internal class LocalCollector : BoundTreeWalker {
+    // Equal locals must have the same ordinal name. Avoid hashing the entire
+    // containing method and type graph on every read, but still distinguish shadows.
+    private class LocalComparer : IEqualityComparer<LocalSymbol> {
+        static readonly field Instance: LocalComparer = LocalComparer()
+
+        func Equals(x: LocalSymbol?, y: LocalSymbol?) -> bool => SymbolEqualityComparer.Default.Equals(x, y)
+
+        func GetHashCode(local: LocalSymbol) -> int => local.Name.GetHashCode()
+    }
+
+    // Preserve first-use order and upgrade an existing entry when its pinned declaration is visited.
+    val Locals: OrderedDictionary<LocalSymbol, bool> { get; } = OrderedDictionary<LocalSymbol, bool>(LocalComparer.Instance)
+
+    override func VisitLocalAccess(node: BoundLocalAccess) {
+        Locals.TryAdd(node.Local, false)
+    }
+
+    override func VisitVariableDeclarator(node: BoundVariableDeclarator) {
+        Locals.TryAdd(node.Local, false)
+        if let pinned: LocalSymbol = node.FixedPinnedLocal {
+            Locals[pinned] = true
+        }
+
+        base.VisitVariableDeclarator(node)
+    }
+
+    override func VisitAssignmentStatement(node: BoundAssignmentStatement) {
+        if node.Expression is BoundPatternAssignmentExpression { Pattern: { } pattern } {
+            AddPatternDesignatorLocals(pattern)
+        }
+
+        base.VisitAssignmentStatement(node)
+    }
+
+    override func VisitExpressionStatement(node: BoundExpressionStatement) {
+        if node.Expression is BoundPatternAssignmentExpression { Pattern: { } pattern } {
+            AddPatternDesignatorLocals(pattern)
+        }
+
+        base.VisitExpressionStatement(node)
+    }
+
+    override func VisitIfStatement(node: BoundIfStatement) {
+        if node.Condition is BoundIsPatternExpression { Pattern: { } pattern } {
+            AddPatternDesignatorLocals(pattern)
+        }
+
+        base.VisitIfStatement(node)
+    }
+
+    override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) {
+        if node.Condition is BoundIsPatternExpression { Pattern: { } pattern } {
+            AddPatternDesignatorLocals(pattern)
+        }
+
+        base.VisitConditionalGotoStatement(node)
+    }
+
+    private func AddPatternDesignatorLocals(pattern: BoundPattern) {
+        match pattern {
+            BoundNotPattern negated => {
+                AddPatternDesignatorLocals(negated.Pattern)
+                return
+            }
+            BoundBinaryPattern binary => {
+                AddPatternDesignatorLocals(binary.Left)
+                AddPatternDesignatorLocals(binary.Right)
+                return
+            }
+            _ => {}
+        }
+
+        for designator in pattern.GetDesignators() {
+            if let single: BoundSingleVariableDesignator = designator {
+                Locals.TryAdd(single.Local, false)
+            }
+        }
+    }
+}
+
+internal class HoistedLocalsCollector(containingMethod: MethodSymbol) : BoundTreeWalker {
+    val CapturedSymbols: HashSet<Symbol> { get; } = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    val LambdaSymbols: List<LambdaSymbol> { get; } = List<LambdaSymbol>()
+
+    val LocalFunctionSymbols: List<SourceMethodSymbol> { get; } = List<SourceMethodSymbol>()
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) {
+        if let lambda: LambdaSymbol = node.Symbol {
+            LambdaSymbols.Add(lambda)
+        }
+
+        for captured in node.CapturedVariables {
+            if ShouldHoistCapture(captured) && !IsDeclaredInsideLambda(captured, node) {
+                CapturedSymbols.Add(captured)
+            }
+        }
+
+        // Nested lambdas can share locals belonging to the enclosing method.
+        base.VisitFunctionExpression(node)
+    }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) {
+        // Local functions report their own captures. Do not descend into their bodies.
+        let source: SourceMethodSymbol = node.Method else {
+            return
+        }
+
+        LocalFunctionSymbols.Add(source)
+        for captured in source.CapturedVariables {
+            if ShouldHoistCapture(captured) {
+                CapturedSymbols.Add(captured)
+            }
+        }
+    }
+
+    private func ShouldHoistCapture(captured: Symbol?) -> bool => captured match {
+        // Snapshot compiler temporaries separately for each comprehension iteration.
+        null or LocalSymbol { IsImplicitlyDeclared: true } => false
+        TypeSymbol type => SymbolEqualityComparer.Default.Equals(type, containingMethod.ContainingType)
+        Symbol symbol => SymbolEqualityComparer.Default.Equals(symbol.ContainingSymbol, containingMethod)
+    }
+
+    private static func IsDeclaredInsideLambda(captured: Symbol, lambda: BoundFunctionExpression) -> bool {
+        let declarations = captured.DeclaringSyntaxReferences
+        for parameter in lambda.Parameters {
+            if SymbolEqualityComparer.Default.Equals(captured, parameter) {
+                return true
+            }
+
+            if declarations.IsDefaultOrEmpty {
+                continue
+            }
+
+            let parameterDeclarations = parameter.DeclaringSyntaxReferences
+            for declaration in declarations {
+                for other in parameterDeclarations {
+                    if declaration.SyntaxTree == other.SyntaxTree && declaration.Span == other.Span {
+                        return true
+                    }
+                }
+            }
+        }
+
+        if declarations.IsDefaultOrEmpty {
+            return false
+        }
+        let symbol: Symbol = lambda.Symbol else {
+            return false
+        }
+
+        let lambdaDeclarations = symbol.DeclaringSyntaxReferences
+        for declaration in declarations {
+            for other in lambdaDeclarations {
+                if declaration.SyntaxTree == other.SyntaxTree && other.Span.Contains(declaration.Span) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

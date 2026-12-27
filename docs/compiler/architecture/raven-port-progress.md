@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method local and capture discovery (2026-12-27)
+
+Extracted LocalCollector and HoistedLocalsCollector from MethodBodyGenerator.
+Both implementations keep pinning and first-use order in one ordered dictionary.
+Local name hashes avoid walking the containing symbol graph on every lookup,
+while equality still compares complete symbols. Logical patterns visit their
+branches directly. Capture discovery follows nested lambdas and consumes the
+captures reported by local functions without entering their bodies.
+
+Verified the Raven collectors together with StateMachineClosure. The .NET 11
+C# and hybrid runs matched all 483 baseline cases plus two new collector
+tests and 7,638 parity cases by name. Native neoCLR was not exercised.
+Allocation and timing improvements have not been benchmarked.
+
 ## Port persistent async and iterator closure emission (2026-12-27)
 
 Extracted state machine closure initialization and captured local rewriting
