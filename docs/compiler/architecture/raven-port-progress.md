@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port associated type declaration queries (2026-12-27)
+
+Integrated the RavenDoc changes through `eed7066d0` (main `01213aa17`).
+The requirement and projection records live together in a separate file
+in both implementations. This lets the hybrid compile and exercise
+`AssociatedTypeRequirement.GetNames` without replacing the whole semantic
+model. Both qualified and unqualified tests check declaration order on a
+constructed interface and an empty result for the implementing struct.
+
+The .NET 11 seed and hybrid passed the same 124 focused and 7,648 parity
+cases. Both records and the associated binding implementation were forwarded
+to the IL-verified Raven assembly. The renderer built without generating
+documentation. Native neoCLR execution was not repeated.
+
 ## Reconcile neoCLR associated types (2026-12-27)
 
 Integrated the port adaptation `875e71109` of main `91ca41e67`. The two

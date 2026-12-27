@@ -5,13 +5,6 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-/// <summary>A type-valued requirement identified by its declaring interface and member name.</summary>
-public sealed record AssociatedTypeRequirement(NamedTypeSymbol DeclaringInterface, string Name);
-
-/// <summary>The selected interface conformance and its type argument, which may still be open.</summary>
-public sealed record AssociatedTypeProjectionInfo(TypeSymbol Receiver, AssociatedTypeRequirement Requirement,
-    NamedTypeSymbol Conformance, TypeSymbol BoundType);
-
 public partial class SemanticModel
 {
     /// <summary>Returns the unique association selected by a native projection, including its open witness.</summary>

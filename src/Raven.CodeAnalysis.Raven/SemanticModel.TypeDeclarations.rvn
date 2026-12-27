@@ -6,13 +6,6 @@ import System.Linq.*
 import System.Threading.*
 import Raven.CodeAnalysis.Syntax.*
 
-/// A type-valued requirement identified by its declaring interface and member name.
-public record class AssociatedTypeRequirement(val DeclaringInterface: NamedTypeSymbol, val Name: string)
-
-/// The selected interface conformance and its type argument, which may still be open.
-public record class AssociatedTypeProjectionInfo(val Receiver: TypeSymbol, val Requirement: AssociatedTypeRequirement,
-    val Conformance: NamedTypeSymbol, val BoundType: TypeSymbol)
-
 public open partial class SemanticModel {
     /// Returns the unique association selected by a native projection, including its open witness.
     func GetAssociatedTypeInfo(syntax: AssociatedTypeSyntax) -> AssociatedTypeProjectionInfo? {

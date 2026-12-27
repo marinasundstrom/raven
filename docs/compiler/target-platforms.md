@@ -41,6 +41,13 @@ implementation gaps are stated separately from permanent target restrictions.
 Native `Self` contracts, associated types, intersection types and structural function category
 constraints are grouped under [neoCLR-only language features](../lang/spec/neoclr-features.md).
 
+For **neoCLR only** associated types, `AssociatedTypeRequirement.GetNames`
+returns the interface's member names in declaration order, even when the
+implementation binds them in a different order. Non-interface types return
+an empty array. Use `Compilation.GetAssociatedTypeBindings(receiver, name)`
+to inspect all matching conformances and `SemanticModel.GetAssociatedTypeInfo`
+to inspect a resolved projection. An unresolved projection has no result.
+
 Structural unions are shared language features with target-specific runtime
 implementations. Intersection types are **neoCLR only**, while `A & B` in generic
 constraints remains supported on .NET as ordinary conjunctive bounds.

@@ -101,6 +101,8 @@ public class NativeSelfContractTests
         var item = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Item"));
         var error = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Error"));
         Assert.Equal("Source", item.Requirement.DeclaringInterface.Name);
+        Assert.Equal<string>(["Item", "Error"], AssociatedTypeRequirement.GetNames(item.Conformance));
+        Assert.Empty(AssociatedTypeRequirement.GetNames(receiver));
         Assert.Equal(item.Requirement.DeclaringInterface, error.Requirement.DeclaringInterface);
         Assert.Equal(SpecialType.System_String, item.BoundType.SpecialType);
         Assert.Equal(SpecialType.System_Int32, error.BoundType.SpecialType);
