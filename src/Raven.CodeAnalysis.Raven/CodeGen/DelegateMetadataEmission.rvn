@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DelegateMetadataEmission {
+    internal static func Define(host: TypeGenerator, delegateType: NamedTypeSymbol) {
+        let builder = host.TypeBuilder ?? throw InvalidOperationException("Type builder must be defined before creating delegate members.")
+        let codeGen = host.CodeGen
+        let constructor = delegateType.Constructors.FirstOrDefault()
+        let types: Type[] = if let declared: MethodSymbol = constructor {
+            ParameterTypes(host, declared)
+        } else {
+            [host.ResolveClrType(codeGen.Compilation.GetSpecialType(SpecialType.System_Object)),
+             host.ResolveClrType(codeGen.Compilation.GetSpecialType(SpecialType.System_IntPtr))]
+        }
+        let ctor = builder.DefineConstructor(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.RTSpecialName | MethodAttributes.SpecialName,
+            CallingConventions.Standard, types)
+        ctor.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed)
+        if let ctorSymbol: MethodSymbol = constructor {
+            codeGen.ApplyCustomAttributes(ctorSymbol.GetAttributes(), ctor.SetCustomAttribute)
+            if let source: SourceSymbol = ctorSymbol {
+                codeGen.AddMemberBuilder(source, ctor)
+            }
+        }
+
+        let invoke: MethodSymbol = delegateType.GetDelegateInvokeMethod() else {
+            return
+        }
+
+        let method = builder.DefineMethod(invoke.Name,
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
+            host.GetMethodReturnClrType(invoke.ReturnType), ParameterTypes(host, invoke))
+        method.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed)
+        ParameterMetadataEmission.DefineReturn(codeGen, method, invoke)
+        let parameters = invoke.Parameters
+        for i in 0..parameters.Length {
+            ParameterMetadataEmission.Define(codeGen, method, i + 1, parameters[i])
+        }
+
+        codeGen.ApplyCustomAttributes(invoke.GetAttributes(), method.SetCustomAttribute)
+        if let invokeSource: SourceSymbol = invoke {
+            codeGen.AddMemberBuilder(invokeSource, method)
+        }
+    }
+
+    private static func ParameterTypes(host: TypeGenerator, method: MethodSymbol) -> Type[] {
+        let parameters = method.Parameters
+        if parameters.IsDefaultOrEmpty {
+            return Type.EmptyTypes
+        }
+
+        let types = Type[](parameters.Length)
+        for i in 0..parameters.Length {
+            types[i] = host.GetParameterClrType(parameters[i])
+        }
+
+        return types
+    }
+}

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET delegate `Invoke` losing nullability, tuple element names
+  and fixed array lengths on parameters and return values.
+
 - .NET extension property emission now checks each accessor independently
   so a previously registered getter cannot cause the setter to be skipped.
 

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET delegate and parameter metadata (2026-12-27)
+
+`DelegateMetadataEmission` creates the runtime constructor and `Invoke`.
+`ParameterMetadataEmission` shares parameter and return slots with
+ordinary methods and constructors. It preserves the caller's position
+for captured local functions and delegates default values to
+`ParameterDefaultMetadata`. The two implementations fill one array of
+runtime parameter types directly for each nonempty delegate signature.
+
+Three reflection tests failed against the original host. Delegate
+`Invoke` reported a nullable string as non-nullable and omitted tuple
+names and fixed array lengths. The shared tests inspect both the argument
+and the return value, including nullability inside a named tuple.
+These are .NET reflection attributes. The portable callable signature
+does not construct Reflection.Emit parameter builders.
+
+The .NET 11 C# host and both hybrid builds passed the same 569 distinct
+focused compiler cases and 7,648 parity cases. The focused count excludes
+a RavenDoc navigation test selected by the initial C# filter. Both Raven
+builds passed IL verification. Forwarding checks confirmed that the
+hybrids use Raven delegate, parameter and default value emission. Native
+neoCLR execution was outside this slice.
+
 ## Port .NET property and indexer metadata (2026-12-27)
 
 `PropertyMetadataEmission` builds ordinary properties and indexers, skips

@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
@@ -9,6 +11,43 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public sealed class DelegateDefaultMetadataTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("string?")]
+    [InlineData("(key: int, name: string?)")]
+    [InlineData("int[3]")]
+    public void DotNet_InvokePreservesSignatureMetadata(string signature)
+    {
+        var tree = SyntaxTree.ParseText($"public delegate Echo(value: {signature}) -> {signature}");
+        var compilation = Compilation.Create("DelegateSignature", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, compilation.References);
+        var invoke = loaded.Assembly.GetType("Echo")!.GetMethod("Invoke")!;
+        var context = new NullabilityInfoContext();
+        foreach (var parameter in new[] { Assert.Single(invoke.GetParameters()), invoke.ReturnParameter })
+        {
+            switch (signature)
+            {
+                case "string?":
+                    Assert.Equal(NullabilityState.Nullable, context.Create(parameter).ReadState);
+                    break;
+                case "int[3]":
+                    var length = Assert.Single(parameter.CustomAttributes,
+                        a => a.AttributeType.FullName == "System.Runtime.CompilerServices.FixedLengthArrayAttribute");
+                    Assert.Equal(3, Assert.Single(length.ConstructorArguments).Value);
+                    break;
+                default:
+                    var names = parameter.GetCustomAttribute<TupleElementNamesAttribute>();
+                    Assert.NotNull(names);
+                    Assert.Equal(["key", "name"], names.TransformNames);
+                    Assert.Equal(NullabilityState.Nullable, context.Create(parameter).GenericTypeArguments[1].ReadState);
+                    break;
+            }
+        }
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]

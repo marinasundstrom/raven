@@ -869,7 +869,7 @@ internal class TypeGenerator
 
         if (TypeSymbol is NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType)
         {
-            DefineDelegateMembers(delegateType);
+            DelegateMetadataEmission.Define(this, delegateType);
             return;
         }
 
@@ -1025,82 +1025,6 @@ internal class TypeGenerator
             }
         }
 
-    }
-
-    private void DefineDelegateMembers(NamedTypeSymbol delegateType)
-    {
-        if (TypeBuilder is null)
-            throw new InvalidOperationException("Type builder must be defined before creating delegate members.");
-
-        var ctorSymbol = delegateType.Constructors.FirstOrDefault();
-        if (ctorSymbol is not null)
-        {
-            var ctorParameters = ctorSymbol.Parameters
-                .Select(p => ResolveClrType(p.Type))
-                .ToArray();
-
-            var ctorBuilder = TypeBuilder.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.RTSpecialName | MethodAttributes.SpecialName,
-                CallingConventions.Standard,
-                ctorParameters);
-            ctorBuilder.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed);
-            CodeGen.ApplyCustomAttributes(ctorSymbol.GetAttributes(), attribute => ctorBuilder.SetCustomAttribute(attribute));
-            if (ctorSymbol is SourceSymbol ctorSource)
-                CodeGen.AddMemberBuilder(ctorSource, ctorBuilder);
-        }
-        else
-        {
-            var objectType = ResolveClrType(CodeGen.Compilation.GetSpecialType(SpecialType.System_Object));
-            var intPtrType = ResolveClrType(CodeGen.Compilation.GetSpecialType(SpecialType.System_IntPtr));
-            var ctorBuilder = TypeBuilder.DefineConstructor(
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.RTSpecialName | MethodAttributes.SpecialName,
-                CallingConventions.Standard,
-                [objectType, intPtrType]);
-            ctorBuilder.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed);
-        }
-
-        var invokeSymbol = delegateType.GetDelegateInvokeMethod();
-        if (invokeSymbol is not null)
-        {
-            var invokeParameters = invokeSymbol.Parameters
-                .Select(GetParameterClrType)
-                .ToArray();
-
-            var invokeBuilder = TypeBuilder.DefineMethod(
-                invokeSymbol.Name,
-                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
-                GetMethodReturnClrType(invokeSymbol.ReturnType),
-                invokeParameters);
-            invokeBuilder.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed);
-            for (var i = 0; i < invokeSymbol.Parameters.Length; i++)
-            {
-                var parameter = invokeSymbol.Parameters[i];
-                var parameterBuilder = invokeBuilder.DefineParameter(
-                    i + 1,
-                    GetParameterAttributes(parameter) | ParameterDefaultMetadata.Attributes(parameter),
-                    parameter.Name);
-                CodeGen.ApplyParamsAttribute(parameter, parameterBuilder.SetCustomAttribute);
-                var hasImplicitScopedDefault =
-                    parameter.RefKind == RefKind.Out ||
-                    parameter.RefKind == RefKind.Ref &&
-                    SemanticFacts.MayBeRefLike(parameter.Type);
-                if (parameter.ScopedKind != ScopedKind.None && !hasImplicitScopedDefault)
-                {
-                    var scopedRefAttribute = CodeGen.CreateScopedRefAttributeBuilder();
-                    if (scopedRefAttribute is not null)
-                        parameterBuilder.SetCustomAttribute(scopedRefAttribute);
-                }
-
-                CodeGen.ApplyCustomAttributes(
-                    parameter.GetAttributes(),
-                    attribute => parameterBuilder.SetCustomAttribute(attribute));
-                ParameterDefaultMetadata.Apply(CodeGen, parameterBuilder, parameter);
-            }
-
-            CodeGen.ApplyCustomAttributes(invokeSymbol.GetAttributes(), attribute => invokeBuilder.SetCustomAttribute(attribute));
-            if (invokeSymbol is SourceSymbol invokeSource)
-                CodeGen.AddMemberBuilder(invokeSource, invokeBuilder);
-        }
     }
 
     public void EmitMemberILBodies()
@@ -2936,7 +2860,7 @@ internal class TypeGenerator
         return bridge;
     }
 
-    private Type GetParameterClrType(ParameterSymbol parameter)
+    internal Type GetParameterClrType(ParameterSymbol parameter)
     {
         var parameterType = ResolveClrType(parameter.Type);
         return parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter
@@ -2944,20 +2868,10 @@ internal class TypeGenerator
             : parameterType;
     }
 
-    private Type GetMethodReturnClrType(TypeSymbol returnType)
+    internal Type GetMethodReturnClrType(TypeSymbol returnType)
         => returnType.SpecialType == SpecialType.System_Unit
             ? typeof(void)
             : ResolveClrType(returnType);
-
-    private static ParameterAttributes GetParameterAttributes(ParameterSymbol parameter)
-    {
-        return parameter.RefKind switch
-        {
-            RefKind.Out => ParameterAttributes.Out,
-            RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter => ParameterAttributes.In,
-            _ => ParameterAttributes.None
-        };
-    }
 
     private void ApplyTopLevelAttributeIfNamespaceMembersContainer()
     {

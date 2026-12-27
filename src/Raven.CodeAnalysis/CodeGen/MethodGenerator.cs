@@ -283,23 +283,7 @@ internal class MethodGenerator
                 neverMethod.SetCustomAttribute(new CustomAttributeBuilder(
                     typeof(System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute).GetConstructor(Type.EmptyTypes)!, []));
 
-            ParameterBuilder? returnParamBuilder = MethodBase is MethodBuilder methodBuilderInstance
-                ? methodBuilderInstance.DefineParameter(0, ParameterAttributes.Retval, null)
-                : ((ConstructorBuilder)MethodBase).DefineParameter(0, ParameterAttributes.Retval, null);
-
-            TypeGenerator.CodeGen.ApplyNullableAttribute(
-                MethodSymbol.ReturnType,
-                returnParamBuilder.SetCustomAttribute);
-
-            var tupleReturnAttr = TypeGenerator.CodeGen.CreateTupleElementNamesAttribute(MethodSymbol.ReturnType);
-            if (tupleReturnAttr is not null)
-                returnParamBuilder.SetCustomAttribute(tupleReturnAttr);
-
-            var fixedReturnArrayAttr = TypeGenerator.CodeGen.CreateFixedLengthArrayAttribute(MethodSymbol.ReturnType);
-            if (fixedReturnArrayAttr is not null)
-                returnParamBuilder.SetCustomAttribute(fixedReturnArrayAttr);
-
-            TypeGenerator.CodeGen.ApplyCustomAttributes(MethodSymbol.GetReturnTypeAttributes(), attribute => returnParamBuilder.SetCustomAttribute(attribute));
+            ParameterMetadataEmission.DefineReturn(TypeGenerator.CodeGen, MethodBase, MethodSymbol);
         }
         finally
         {
@@ -317,51 +301,7 @@ internal class MethodGenerator
 
         foreach (var parameterSymbol in MethodSymbol.Parameters)
         {
-            ParameterAttributes attrs = ParameterAttributes.None;
-            if (parameterSymbol.RefKind == RefKind.Out)
-                attrs |= ParameterAttributes.Out;
-            else if (parameterSymbol.RefKind == RefKind.In)
-                attrs |= ParameterAttributes.In;
-            attrs |= ParameterDefaultMetadata.Attributes(parameterSymbol);
-
-            ParameterBuilder parameterBuilder;
-            if (MethodBase is MethodBuilder mb)
-                parameterBuilder = mb.DefineParameter(i, attrs, parameterSymbol.Name);
-            else
-                parameterBuilder = ((ConstructorBuilder)MethodBase).DefineParameter(i, attrs, parameterSymbol.Name);
-
-            TypeGenerator.CodeGen.ApplyParamsAttribute(parameterSymbol, parameterBuilder.SetCustomAttribute);
-
-            TypeGenerator.CodeGen.ApplyNullableAttribute(
-                parameterSymbol.Type,
-                parameterBuilder.SetCustomAttribute);
-
-            var tupleNamesAttr = TypeGenerator.CodeGen.CreateTupleElementNamesAttribute(parameterSymbol.Type);
-            if (tupleNamesAttr is not null)
-                parameterBuilder.SetCustomAttribute(tupleNamesAttr);
-
-            var patternAttribute = TypeGenerator.CodeGen.CreatePatternParameterAttribute(parameterSymbol);
-            if (patternAttribute is not null)
-                parameterBuilder.SetCustomAttribute(patternAttribute);
-
-            var fixedLengthArrayAttr = TypeGenerator.CodeGen.CreateFixedLengthArrayAttribute(parameterSymbol.Type);
-            if (fixedLengthArrayAttr is not null)
-                parameterBuilder.SetCustomAttribute(fixedLengthArrayAttr);
-
-            var hasImplicitScopedDefault =
-                parameterSymbol.RefKind == RefKind.Out ||
-                parameterSymbol.RefKind == RefKind.Ref &&
-                SemanticFacts.MayBeRefLike(parameterSymbol.Type);
-            if (parameterSymbol.ScopedKind != ScopedKind.None && !hasImplicitScopedDefault)
-            {
-                var scopedRefAttr = TypeGenerator.CodeGen.CreateScopedRefAttributeBuilder();
-                if (scopedRefAttr is not null)
-                    parameterBuilder.SetCustomAttribute(scopedRefAttr);
-            }
-
-            TypeGenerator.CodeGen.ApplyCustomAttributes(parameterSymbol.GetAttributes(), attribute => parameterBuilder.SetCustomAttribute(attribute));
-            ParameterDefaultMetadata.Apply(TypeGenerator.CodeGen, parameterBuilder, parameterSymbol);
-
+            var parameterBuilder = ParameterMetadataEmission.Define(TypeGenerator.CodeGen, MethodBase, i, parameterSymbol);
             _parameterBuilders.Add((parameterSymbol, parameterBuilder));
             i++;
         }

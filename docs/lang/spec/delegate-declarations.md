@@ -52,11 +52,15 @@ from the assembly. A delegate nested inside another type defaults to `public`.
 
 ## .NET representation
 
-Delegates are emitted as sealed, abstract types derived from
+Delegates are emitted as sealed types derived from
 `System.MulticastDelegate`. For every declaration, the compiler provides:
 
 * A constructor `.ctor(object, IntPtr)` that binds a target and method pointer.
 * An `Invoke` method whose parameters (including any `ref`/`out`/`in` modifiers) and return type match the declaration.
+
+The parameters and return value of `Invoke` carry the same nullability,
+tuple element names, and fixed array lengths as an ordinary method with
+that signature.
 
 The generated `Invoke` method preserves parameter lifetime metadata. In
 particular, `scoped` parameters emit `ScopedRefAttribute` when required,

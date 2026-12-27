@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ParameterMetadataEmission {
+    internal static func DefineReturn(codeGen: CodeGenerator, method: MethodBase, symbol: MethodSymbol) {
+        let builder = DefineSlot(method, 0, ParameterAttributes.Retval, null)
+        ApplyType(codeGen, builder, symbol.ReturnType)
+        codeGen.ApplyCustomAttributes(symbol.GetReturnTypeAttributes(), builder.SetCustomAttribute)
+    }
+
+    internal static func Define(codeGen: CodeGenerator, method: MethodBase, position: int, parameter: ParameterSymbol) -> ParameterBuilder {
+        let direction = match parameter.RefKind {
+            RefKind.Out => ParameterAttributes.Out
+            RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter => ParameterAttributes.In
+            _ => ParameterAttributes.None
+        }
+        let builder = DefineSlot(method, position, direction | ParameterDefaultMetadata.Attributes(parameter), parameter.Name)
+        codeGen.ApplyParamsAttribute(parameter, builder.SetCustomAttribute)
+        ApplyType(codeGen, builder, parameter.Type)
+        if let pattern: CustomAttributeBuilder = codeGen.CreatePatternParameterAttribute(parameter) {
+            builder.SetCustomAttribute(pattern)
+        }
+
+        if parameter.ScopedKind != ScopedKind.None && parameter.RefKind != RefKind.Out &&
+            !(parameter.RefKind == RefKind.Ref && SemanticFacts.MayBeRefLike(parameter.Type)) {
+            if let scopedAttribute: CustomAttributeBuilder = codeGen.CreateScopedRefAttributeBuilder() {
+                builder.SetCustomAttribute(scopedAttribute)
+            }
+        }
+
+        codeGen.ApplyCustomAttributes(parameter.GetAttributes(), builder.SetCustomAttribute)
+        ParameterDefaultMetadata.Apply(codeGen, builder, parameter)
+        return builder
+    }
+
+    private static func DefineSlot(method: MethodBase, position: int, attributes: ParameterAttributes, name: string?) -> ParameterBuilder {
+        return if let builder: MethodBuilder = method {
+            builder.DefineParameter(position, attributes, name)
+        } else {
+            ((ConstructorBuilder)method).DefineParameter(position, attributes, name)
+        }
+    }
+
+    private static func ApplyType(codeGen: CodeGenerator, builder: ParameterBuilder, type: TypeSymbol) {
+        codeGen.ApplyNullableAttribute(type, builder.SetCustomAttribute)
+        if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(type) {
+            builder.SetCustomAttribute(tupleNames)
+        }
+        if let fixedLength: CustomAttributeBuilder = codeGen.CreateFixedLengthArrayAttribute(type) {
+            builder.SetCustomAttribute(fixedLength)
+        }
+    }
+}

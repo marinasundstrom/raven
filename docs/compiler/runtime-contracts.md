@@ -4090,6 +4090,14 @@ reloads any saved return value. The block and conditional statement emitters
 use the same check for terminating branches, including terminal runtime
 faults. Nested initializer blocks leave the final return to their caller.
 
+On .NET, `DelegateMetadataEmission` defines the runtime-managed delegate
+constructor and `Invoke`. It shares `ParameterMetadataEmission` with
+ordinary methods and constructors. Position zero describes the return
+value. Callers supply the positions of explicit parameters so a hidden
+closure argument retains its own slot. Nullability, tuple element names
+and fixed array lengths apply to both inputs and results. Default values,
+parameter direction and lifetime annotations apply to inputs.
+
 On .NET, `AccessorMetadataEmission` registers property and event methods
 with their containing type and the member builder cache. It reuses each
 accessor independently. An existing getter therefore cannot prevent
