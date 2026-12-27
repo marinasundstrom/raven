@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET P/Invoke declarations (2026-12-27)
+
+PInvokeImport and the ordinary custom attribute emitter now encode .NET
+imports. MethodGenerator reads the method attributes once and uses the
+ordinary method signature path. The full attribute name distinguishes an
+import from an unrelated attribute with the same short name.
+
+A .NET 11 comparison with C# exposed two PersistedAssemblyBuilder defaults.
+DefinePInvokeMethod maps CharSet.None to Auto. Encoding DllImportAttribute
+without a calling convention selects Cdecl. Both compiler implementations
+omit the None setting and supply Winapi when the convention is absent.
+Omitting EntryPoint uses the method name. PreserveSig defaults to true and
+can be disabled. The tests also check SetLastError and ExactSpelling.
+
+Five new cases failed on the previous C# compiler. The updated compiler,
+hybrid using Raven PInvokeImport and CustomAttributeEmission, and its rebuild
+matched on 27 focused tests and 7,648 parity cases each. Both Raven builds
+passed IL verification and forwarding checks. Tests inspect .NET metadata
+without invoking a native library. neoCLR uses separate interop contracts.
+
 ## Port .NET method definition flags and naming (2026-12-27)
 
 MethodDefinitionEmission selects accessibility, special names and virtual

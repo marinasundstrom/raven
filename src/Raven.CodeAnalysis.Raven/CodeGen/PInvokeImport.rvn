@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Runtime.InteropServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PInvokeImport {
+    // Let PersistedAssemblyBuilder encode the pseudo-attribute. DefinePInvokeMethod
+    // maps CharSet.None to Auto and cannot express all the import flags.
+    internal static func Prepare(ref attributes: ImmutableArray<AttributeData>, isGeneric: bool) -> bool {
+        for i in 0..attributes.Length {
+            let attribute = attributes[i]
+            if attribute.AttributeClass.ToFullyQualifiedMetadataName() != typeof(DllImportAttribute).FullName {
+                continue
+            }
+
+            let arguments = attribute.ConstructorArguments
+            if isGeneric || arguments.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(arguments[0].Value as string) {
+                attributes = attributes.RemoveAt(i)
+                return false
+            }
+
+            var named = attribute.NamedArguments
+            var hasConvention = false
+            var j = named.Length
+            while j > 0 {
+                j -= 1
+                let pair = named[j]
+                let value = pair.Value.Value
+                match pair.Key {
+                    "CallingConvention" => {
+                        hasConvention = true
+                    }
+                    "CharSet" when value is CharSet.None || value is int number && number == (int)CharSet.None => {
+                        named = named.RemoveAt(j)
+                    }
+                    "EntryPoint" when string.IsNullOrWhiteSpace(value as string) => {
+                        named = named.RemoveAt(j)
+                    }
+                    _ => {
+                        continue
+                    }
+                }
+            }
+
+            // The attribute encoder defaults to Cdecl. .NET declarations default to Winapi.
+            if !hasConvention {
+                named = named.Add(KeyValuePair<string, TypedConstant>("CallingConvention", TypedConstant.CreateEnum(null, (int)CallingConvention.Winapi)))
+            }
+
+            if named != attribute.NamedArguments {
+                attributes = attributes.SetItem(i, AttributeData(attribute.AttributeClass, attribute.AttributeConstructor,
+                    arguments, named, attribute.ApplicationSyntaxReference))
+            }
+
+            return true
+        }
+
+        return false
+    }
+}

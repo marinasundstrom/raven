@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET P/Invoke emission when `DllImport` omits `EntryPoint`. Imports now
+  use the method name and preserve .NET signature and character set defaults.
+  Unrelated attributes named `DllImportAttribute` remain ordinary attributes.
+
 - Restored internal access for the neoCLR metadata adapter when the Raven
   compiler assembly supplies the imported Self and associated type contracts.
 

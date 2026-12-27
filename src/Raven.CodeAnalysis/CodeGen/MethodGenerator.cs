@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.InteropServices;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -52,6 +51,7 @@ internal class MethodGenerator
 
     internal void DefineMethodBuilder()
     {
+        var methodAttributes = MethodSymbol.GetAttributes();
         var targetTypeBuilder = _lambdaClosure?.TypeBuilder ?? TypeGenerator.TypeBuilder
             ?? throw new InvalidOperationException("Type builder must be defined before creating method builders.");
         LiftedLexicalParameters = TypeGenerator.GetLexicalMethodTypeParameters(MethodSymbol)
@@ -81,11 +81,8 @@ internal class MethodGenerator
             }
             else
             {
-                var methodAttributes = MethodSymbol.GetAttributes();
-                var dllImportData = default(DllImportData);
-                var hasPInvokeSignature = MethodSymbol.IsExtern
-                    && !MethodSymbol.IsGenericMethod
-                    && TryGetDllImportData(methodAttributes, out dllImportData);
+                var hasPInvokeSignature = MethodSymbol.IsExtern &&
+                    PInvokeImport.Prepare(ref methodAttributes, MethodSymbol.IsGenericMethod);
                 // Accessors and operators must retain the value type required by their CLI signature.
                 var neverReturnsVoid = MethodSymbol.ReturnType.IsNever() &&
                     MethodSymbol.MethodKind is MethodKind.Function or MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
@@ -93,30 +90,9 @@ internal class MethodGenerator
 
                 MethodBuilder methodBuilder;
                 var sharedSignatureDefined = false;
-                if (hasPInvokeSignature)
-                {
-                    var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
-                        ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
-                        : ResolveClrType(MethodSymbol.ReturnType);
-
-                    parameterTypes = BuildParameterTypes();
-
-                    methodBuilder = targetTypeBuilder.DefinePInvokeMethod(
-                        emittedMethodName,
-                        dllImportData.LibraryName,
-                        dllImportData.EntryPoint,
-                        attributes,
-                        CallingConventions.Standard,
-                        returnType,
-                        parameterTypes,
-                        dllImportData.CallingConvention,
-                        dllImportData.CharSet);
-
-                    MethodBase = methodBuilder;
-                }
                 // Generic declarations use the registration below before resolving their signatures;
                 // their bodies can still use the shared target-neutral plan.
-                else if (!neverReturnsVoid && _lambdaClosure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
+                if (!neverReturnsVoid && _lambdaClosure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
                     MethodSymbol.MethodKind is (MethodKind.Ordinary or MethodKind.Function) &&
                     LiftedLexicalParameters.IsEmpty && TypeGenerator.GetExtensionTypeParameters().IsDefaultOrEmpty &&
                     Portable.SourceCallablePlan.TryCreate(MethodSymbol, out var declaration, Portable.ReflectionEmitCapabilities.Shared))
@@ -181,7 +157,7 @@ internal class MethodGenerator
 
                 try
                 {
-                    if (!hasPInvokeSignature && !sharedSignatureDefined)
+                    if (!sharedSignatureDefined)
                     {
                         var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
                             ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
@@ -251,15 +227,7 @@ internal class MethodGenerator
             _ => throw new InvalidOperationException("Unexpected method base type for attribute emission.")
         };
 
-        var methodAttributesToEmit = MethodSymbol.GetAttributes();
-        if (MethodSymbol.IsExtern)
-        {
-            methodAttributesToEmit = methodAttributesToEmit
-                .Where(static attribute => !IsDllImportAttribute(attribute))
-                .ToImmutableArray();
-        }
-
-        TypeGenerator.CodeGen.ApplyCustomAttributes(methodAttributesToEmit, applyMethodAttribute);
+        TypeGenerator.CodeGen.ApplyCustomAttributes(methodAttributes, applyMethodAttribute);
         TypeGenerator.ApplyExtensionMarkerNameAttribute(MethodSymbol, applyMethodAttribute);
 
         StateMachineMetadata.Apply(TypeGenerator.CodeGen, MethodSymbol, MethodBase);
@@ -484,83 +452,4 @@ internal class MethodGenerator
     }
 
     public override string ToString() => this.MethodSymbol.ToDisplayString();
-
-    private static bool IsDllImportAttribute(AttributeData attribute)
-    {
-        var metadataName = attribute.AttributeClass?.ToDisplayString() ?? string.Empty;
-        if (string.Equals(metadataName, typeof(DllImportAttribute).FullName, StringComparison.Ordinal))
-            return true;
-
-        return string.Equals(attribute.AttributeClass?.Name, nameof(DllImportAttribute), StringComparison.Ordinal);
-    }
-
-    private static bool TryGetDllImportData(ImmutableArray<AttributeData> attributes, out DllImportData data)
-    {
-        foreach (var attribute in attributes)
-        {
-            if (!IsDllImportAttribute(attribute))
-                continue;
-
-            if (attribute.ConstructorArguments.IsDefaultOrEmpty ||
-                attribute.ConstructorArguments[0].Value is not string libraryName ||
-                string.IsNullOrWhiteSpace(libraryName))
-            {
-                continue;
-            }
-
-            var entryPoint = default(string);
-            var charSet = CharSet.None;
-            var callingConvention = CallingConvention.Winapi;
-
-            foreach (var named in attribute.NamedArguments)
-            {
-                if (named.Key.Equals(nameof(DllImportAttribute.EntryPoint), StringComparison.Ordinal) &&
-                    named.Value.Value is string configuredEntryPoint &&
-                    !string.IsNullOrWhiteSpace(configuredEntryPoint))
-                {
-                    entryPoint = configuredEntryPoint;
-                }
-                else if (named.Key.Equals(nameof(DllImportAttribute.CharSet), StringComparison.Ordinal))
-                {
-                    charSet = CoerceEnumValue(named.Value, CharSet.None);
-                }
-                else if (named.Key.Equals(nameof(DllImportAttribute.CallingConvention), StringComparison.Ordinal))
-                {
-                    callingConvention = CoerceEnumValue(named.Value, CallingConvention.Winapi);
-                }
-            }
-
-            data = new DllImportData(libraryName, entryPoint, callingConvention, charSet);
-            return true;
-        }
-
-        data = default;
-        return false;
-    }
-
-    private static TEnum CoerceEnumValue<TEnum>(TypedConstant constant, TEnum fallback)
-        where TEnum : struct, Enum
-    {
-        if (constant.Value is TEnum enumValue)
-            return enumValue;
-
-        if (constant.Value is null)
-            return fallback;
-
-        try
-        {
-            var converted = Convert.ToInt32(constant.Value);
-            return (TEnum)Enum.ToObject(typeof(TEnum), converted);
-        }
-        catch
-        {
-            return fallback;
-        }
-    }
-
-    private readonly record struct DllImportData(
-        string LibraryName,
-        string? EntryPoint,
-        CallingConvention CallingConvention,
-        CharSet CharSet);
 }

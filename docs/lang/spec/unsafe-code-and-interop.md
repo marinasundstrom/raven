@@ -153,24 +153,27 @@ unsafe func writeSecond(values: int[]) -> int {
 Use an `extern` declaration for a function whose implementation is supplied
 outside Raven, such as a native library entry point.
 
-Methods and function statements can be marked `extern` to declare that their
-implementation is provided externally (for example via P/Invoke). Extern
-declarations do not include a body.
+An `extern` method or function has no block or expression body. An `extern`
+type member must also be `static`.
 
-Rules:
+### P/Invoke (.NET only)
 
-* Type members marked `extern` must also be `static`.
-* `extern` members/functions cannot declare a block body or expression body.
-* P/Invoke declarations are expressed with `[DllImport(...)]` on static extern methods.
+Apply `System.Runtime.InteropServices.DllImportAttribute` to a static
+`extern` method. The method name supplies the entry point unless you set
+`EntryPoint`. The defaults are `CallingConvention.Winapi`, `CharSet.None`
+and `PreserveSig: true`.
 
 ```raven
 import System.Runtime.InteropServices.*
 
 class Native {
-    [DllImport("kernel32", EntryPoint: "GetTickCount")]
-    extern static GetTickCount() -> uint;
+    [DllImport("kernel32")]
+    public extern static func GetTickCount() -> uint;
 }
 ```
+
+This example imports a Windows function. For a different managed name,
+specify the exported name with `EntryPoint: "GetTickCount"`.
 
 ## Pass by reference
 
