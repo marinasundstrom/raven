@@ -804,103 +804,13 @@ internal class TypeGenerator
         return TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, CodeGen);
     }
 
-    internal ImmutableArray<TypeParameterSymbol> GetLexicalMethodTypeParameters(MethodSymbol owner)
-    {
-        var declaration = owner.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (declaration is not (FunctionStatementSyntax or FunctionExpressionSyntax))
-            return [];
-        var model = Compilation.GetSemanticModel(declaration.SyntaxTree);
-        return declaration.Ancestors()
-            .Where(node => node is MethodDeclarationSyntax or FunctionStatementSyntax)
-            .Reverse()
-            .Select(model.GetDeclaredSymbol)
-            .OfType<MethodSymbol>()
-            .SelectMany(method => method.TypeParameters)
-            .ToImmutableArray();
-    }
+    internal int NextClosureOrdinal() => _lambdaClosureOrdinal++;
 
-    internal LambdaClosure CreateClosure(MethodSymbol owner, ImmutableArray<Symbol> capturedVariables, bool useOwnerFrame)
-    {
-        if (TypeBuilder is null)
-            throw new InvalidOperationException("Type builder must be defined before creating a lambda closure.");
+    internal ImmutableArray<TypeParameterSymbol> GetLexicalMethodTypeParameters(MethodSymbol owner) =>
+        ClosureFrameEmission.LexicalParameters(this, owner);
 
-        var closureSymbol = useOwnerFrame ? owner switch
-        {
-            SourceLambdaSymbol { ClosureFrameType: { } lambdaClosureFrame } => lambdaClosureFrame,
-            SourceMethodSymbol { ClosureFrameType: { } methodClosureFrame } => methodClosureFrame,
-            _ => null
-        } : null;
-
-        var createdSymbol = false;
-        if (closureSymbol is null)
-        {
-            var closureName = $"<>c__DisplayClass{_lambdaClosureOrdinal++}";
-            var baseType = Compilation.GetSpecialType(SpecialType.System_Object);
-            closureSymbol = new SourceNamedTypeSymbol(
-                closureName,
-                baseType,
-                TypeKind.Class,
-                owner.ContainingSymbol,
-                containingType: TypeSymbol as NamedTypeSymbol,
-                containingNamespace: TypeSymbol.ContainingNamespace,
-                locations: owner.Locations.ToArray(),
-                declaringSyntaxReferences: owner.DeclaringSyntaxReferences.ToArray(),
-                isSealed: true,
-                declaredAccessibility: Accessibility.Private);
-            createdSymbol = true;
-        }
-
-        var aliasTypeParameters = GetLexicalMethodTypeParameters(owner).AddRange(owner.TypeParameters);
-        if (!aliasTypeParameters.IsDefaultOrEmpty &&
-            (createdSymbol || closureSymbol.TypeParameters.Length != aliasTypeParameters.Length))
-            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(aliasTypeParameters, closureSymbol));
-
-        var closureGenerator = CodeGen.GetOrCreateTypeGenerator(closureSymbol);
-        if (closureGenerator.TypeBuilder is null)
-            closureGenerator.DefineTypeBuilder();
-
-        var closureBuilder = closureGenerator.TypeBuilder
-            ?? throw new InvalidOperationException("Failed to define closure type builder.");
-
-        var ctor = closureBuilder.DefineDefaultConstructor(MethodAttributes.Public);
-
-        var closure = new LambdaClosure(closureSymbol, this, closureBuilder, ctor, aliasTypeParameters);
-        closure.EnsureFields(capturedVariables);
-        return closure;
-    }
-
-    private static ImmutableArray<TypeParameterSymbol> CloneClosureTypeParameters(
-        ImmutableArray<TypeParameterSymbol> parameters,
-        SourceNamedTypeSymbol closureSymbol)
-    {
-        if (parameters.IsDefaultOrEmpty)
-            return ImmutableArray<TypeParameterSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(parameters.Length);
-        foreach (var typeParameter in parameters)
-        {
-            var clone = new SourceTypeParameterSymbol(
-                typeParameter.Name,
-                closureSymbol,
-                closureSymbol,
-                closureSymbol.ContainingNamespace,
-                typeParameter.Locations.ToArray(),
-                typeParameter.DeclaringSyntaxReferences.ToArray(),
-                builder.Count,
-                typeParameter.ConstraintKind,
-                typeParameter is SourceTypeParameterSymbol sourceTypeParameter
-                    ? sourceTypeParameter.ConstraintTypeReferences
-                    : ImmutableArray<SyntaxReference>.Empty,
-                typeParameter.Variance);
-
-            if (!typeParameter.ConstraintTypes.IsDefaultOrEmpty)
-                clone.SetConstraintTypes(typeParameter.ConstraintTypes);
-
-            builder.Add(clone);
-        }
-
-        return builder.ToImmutable();
-    }
+    internal LambdaClosure CreateClosure(MethodSymbol owner, ImmutableArray<Symbol> capturedVariables, bool useOwnerFrame) =>
+        ClosureFrameEmission.Create(this, owner, capturedVariables, useOwnerFrame);
 
     private ImmutableArray<NamedTypeSymbol> _projectedInterfaces;
     private InterfaceDispatchPlan? _dispatch;

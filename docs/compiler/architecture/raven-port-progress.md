@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET closure construction and generic parameter lifting (2026-12-27)
+
+`ClosureFrameEmission` creates or reuses the owner's frame, defines its
+constructor and registers captured fields. It collects generic parameters
+from enclosing methods in outermost-first order. Non-generic scopes need no
+parameter buffer, and a single generic scope reuses its immutable array.
+Symbol creation and emission share `ClosureFrameSymbolFactory` to copy
+constraints and assign consecutive frame ordinals across method boundaries.
+
+Two new cases verify the captured value and runtime generic argument order
+for a generic local function inside a generic method. Both passed on the
+original seed. The updated .NET 11 seed and both hybrid runs matched on
+165 focused and 143 adjacent cases (263 distinct), seven event cases and
+7,648 parity cases each. Both Raven assemblies passed IL verification and
+forwarding checks, including the assembly rebuilt by the hybrid compiler.
+Native neoCLR was not run.
+
 ## Port .NET closure ownership and sharing (2026-12-27)
 
 `ClosureRegistry` tracks incoming environments, per-invocation frames and

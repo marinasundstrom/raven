@@ -8,6 +8,33 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class GenericClosureFieldTests
 {
     [Theory]
+    [InlineData(typeof(int), 42)]
+    [InlineData(typeof(string), "value")]
+    public void DotNet_LocalGenericFactoryKeepsOuterAndInnerTypes(Type outer, object value)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.*
+
+            public class Probe {
+                static func Make<T>(value: T) -> Func<T> {
+                    func Capture<U>(item: T, marker: U) -> Func<T> => () => item
+                    return Capture<bool>(value, true)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("LocalGenericFactory", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var factory = loaded.Assembly.GetType("Probe")!.GetMethod("Make")!.MakeGenericMethod(outer);
+        var read = Assert.IsAssignableFrom<Delegate>(factory.Invoke(null, [value]));
+        Assert.Equal(value, read.DynamicInvoke());
+        Assert.Equal(new[] { outer, typeof(bool) }, read.Target!.GetType().GetGenericArguments());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void DotNet_OverloadedFactoriesKeepIndependentFrames(bool stringsFirst)

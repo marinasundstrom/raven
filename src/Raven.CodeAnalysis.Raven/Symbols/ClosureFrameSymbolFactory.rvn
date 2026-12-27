@@ -24,7 +24,7 @@ internal static class ClosureFrameSymbolFactory {
             declaringSyntaxReferences: owner.DeclaringSyntaxReferences.ToArray(),
             isSealed: true, declaredAccessibility: Accessibility.Private, metadataName: name)
         if !owner.TypeParameters.IsDefaultOrEmpty {
-            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner, closureSymbol))
+            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner.TypeParameters, closureSymbol))
         }
         return closureSymbol
     }
@@ -49,12 +49,12 @@ internal static class ClosureFrameSymbolFactory {
         return builder.ToString()
     }
 
-    private static func CloneClosureTypeParameters(owner: MethodSymbol, closureSymbol: SourceNamedTypeSymbol) -> ImmutableArray<TypeParameterSymbol> {
-        let builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(owner.TypeParameters.Length)
-        for typeParameter in owner.TypeParameters {
+    internal static func CloneClosureTypeParameters(parameters: ImmutableArray<TypeParameterSymbol>, closureSymbol: SourceNamedTypeSymbol) -> ImmutableArray<TypeParameterSymbol> {
+        let builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(parameters.Length)
+        for typeParameter in parameters {
             let clone = SourceTypeParameterSymbol(typeParameter.Name, closureSymbol, closureSymbol,
                 closureSymbol.ContainingNamespace, typeParameter.Locations.ToArray(),
-                typeParameter.DeclaringSyntaxReferences.ToArray(), typeParameter.Ordinal,
+                typeParameter.DeclaringSyntaxReferences.ToArray(), builder.Count,
                 typeParameter.ConstraintKind,
                 if let sourceTypeParameter: SourceTypeParameterSymbol = typeParameter {
                     sourceTypeParameter.ConstraintTypeReferences
@@ -67,6 +67,6 @@ internal static class ClosureFrameSymbolFactory {
             }
             builder.Add(clone)
         }
-        return builder.ToImmutable()
+        return builder.MoveToImmutable()
     }
 }

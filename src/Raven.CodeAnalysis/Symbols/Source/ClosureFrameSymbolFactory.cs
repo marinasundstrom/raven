@@ -33,7 +33,7 @@ internal static class ClosureFrameSymbolFactory
             metadataName: name);
 
         if (!owner.TypeParameters.IsDefaultOrEmpty)
-            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner, closureSymbol));
+            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner.TypeParameters, closureSymbol));
 
         return closureSymbol;
     }
@@ -51,12 +51,12 @@ internal static class ClosureFrameSymbolFactory
         return builder.ToString();
     }
 
-    private static ImmutableArray<TypeParameterSymbol> CloneClosureTypeParameters(
-        MethodSymbol owner,
+    internal static ImmutableArray<TypeParameterSymbol> CloneClosureTypeParameters(
+        ImmutableArray<TypeParameterSymbol> parameters,
         SourceNamedTypeSymbol closureSymbol)
     {
-        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(owner.TypeParameters.Length);
-        foreach (var typeParameter in owner.TypeParameters)
+        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(parameters.Length);
+        foreach (var typeParameter in parameters)
         {
             var clone = new SourceTypeParameterSymbol(
                 typeParameter.Name,
@@ -65,7 +65,7 @@ internal static class ClosureFrameSymbolFactory
                 closureSymbol.ContainingNamespace,
                 typeParameter.Locations.ToArray(),
                 typeParameter.DeclaringSyntaxReferences.ToArray(),
-                typeParameter.Ordinal,
+                builder.Count,
                 typeParameter.ConstraintKind,
                 typeParameter is SourceTypeParameterSymbol sourceTypeParameter
                     ? sourceTypeParameter.ConstraintTypeReferences
@@ -79,6 +79,6 @@ internal static class ClosureFrameSymbolFactory
             builder.Add(clone);
         }
 
-        return builder.ToImmutable();
+        return builder.MoveToImmutable();
     }
 }
