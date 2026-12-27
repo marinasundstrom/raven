@@ -2638,6 +2638,17 @@ partial class BlockBinder
             kind == BoundCarrierKind.Result ? carrierGeneric.Construct(u, errorType!) :
             throw new InvalidOperationException();
 
+        if (!compose && memberOperation && kind == BoundCarrierKind.Result &&
+            Compilation.Options.MetadataImportOptions?.UseNativeMetadata == true &&
+            u is INamedTypeSymbol memberResult &&
+            SymbolEqualityComparer.Default.Equals(carrierGeneric.OriginalDefinition, Compilation.GetTypeByMetadataName("System.Result`2")) &&
+            SymbolEqualityComparer.Default.Equals(memberResult.OriginalDefinition, carrierGeneric.OriginalDefinition) &&
+            GetCommonErrorInterface(errorType!, memberResult.TypeArguments[1]) is { } commonError)
+        {
+            resultType = carrierGeneric.Construct(memberResult.TypeArguments[0], commonError);
+            errorType = commonError;
+        }
+
         ValidateCarrierConditionalAccessReturnCompatibility(syntax, kind, resultType, errorType);
 
         // Resolve carrier APIs as symbols so codegen doesn't have to guess via reflection.
@@ -2761,6 +2772,24 @@ partial class BlockBinder
             optionNoneCtorOrFactory: optNoneCtor,
             optionImplicitFromSome: optImplSome,
             optionImplicitFromNone: optImplNone);
+    }
+
+    private INamedTypeSymbol? GetCommonErrorInterface(ITypeSymbol left, ITypeSymbol right)
+    {
+        static IEnumerable<INamedTypeSymbol> Interfaces(ITypeSymbol type) =>
+            type is INamedTypeSymbol { TypeKind: TypeKind.Interface } contract
+                ? type.AllInterfaces.Prepend(contract)
+                : type.AllInterfaces;
+
+        var comparer = SymbolEqualityComparer.Default;
+        if (Compilation.GetTypeByMetadataName("System.Error") is not INamedTypeSymbol errorInterface)
+            return null;
+
+        var rightInterfaces = Interfaces(right).ToHashSet(comparer);
+        var common = Interfaces(left).Where(i => rightInterfaces.Contains(i) &&
+            (comparer.Equals(i, errorInterface) || i.AllInterfaces.Contains(errorInterface, comparer))).ToArray();
+        return common.FirstOrDefault(candidate =>
+            common.All(other => comparer.Equals(candidate, other) || candidate.AllInterfaces.Contains(other, comparer)));
     }
 
     private void ValidateCarrierConditionalAccessReturnCompatibility(

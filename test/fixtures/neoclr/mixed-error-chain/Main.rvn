@@ -1,0 +1,92 @@
+import System.*
+import System.Diagnostics.*
+import System.Result.*
+
+interface WebApplicationError : Error { }
+
+class RouteError : WebApplicationError {
+    val Path: string
+    init(value: string) { Path = value }
+    val Message: string => Path
+    val Cause: Optional<Error> => Optional<Error>.None
+    val StackTrace: Optional<StackTrace> => Optional<StackTrace>.None
+}
+
+class NameError : WebApplicationError {
+    val Name: string
+    init(value: string) { Name = value }
+    val Message: string => Name
+    val Cause: Optional<Error> => Optional<Error>.None
+    val StackTrace: Optional<StackTrace> => Optional<StackTrace>.None
+}
+
+union TagError : WebApplicationError {
+    case InvalidTag(value: string)
+    val Message: string => "Invalid endpoint tag"
+    val Cause: Optional<Error> => Optional<Error>.None
+    val StackTrace: Optional<StackTrace> => Optional<StackTrace>.None
+}
+
+class Registration {
+    func WithTag(tag: string) -> Result<Registration, TagError> => Failure(TagError.InvalidTag(tag))
+
+    val RouteFailure = RouteError("/duplicate")
+    val NameFailure = NameError("duplicate")
+    var Calls = 0
+    var Arguments = 0
+
+    func MapGet(fail: bool) -> Result<Registration, RouteError> {
+        if fail { return Failure(RouteFailure) }
+        return Ok(self)
+    }
+
+    func NameArgument(name: string) -> string {
+        Arguments += 1
+        return name
+    }
+
+    func WithName(name: string) -> Result<Registration, NameError> {
+        Calls += 1
+        if name == NameFailure.Name { return Failure(NameFailure) }
+        return Ok(self)
+    }
+}
+
+func Configure(app: Registration, fail: bool, name: string) -> Result<Registration, WebApplicationError> {
+    let result = app.MapGet(fail)?
+        .WithName(app.NameArgument(name))
+    return result
+}
+
+func Start(app: Registration, name: string) -> Result<(), Error> {
+    let builder = Configure(app, false, name)?
+    return Ok(())
+}
+
+func Main() -> Result<(), Error> {
+    let app = Registration()
+    let Failure(route) = Configure(app, true, "skipped") else { Panic("Expected route failure") }
+    if !Object.ReferenceEquals(route, app.RouteFailure) || app.Arguments != 0 || app.Calls != 0 {
+        Panic("Route failure must skip the name and its argument")
+    }
+    let Failure(name) = Configure(app, false, "duplicate") else { Panic("Expected name failure") }
+    if !Object.ReferenceEquals(name, app.NameFailure) || name.Message != "duplicate" || app.Arguments != 1 || app.Calls != 1 {
+        Panic("Expected original name failure")
+    }
+    let builder = Configure(app, false, "ReadItem")?
+    if !Object.ReferenceEquals(builder, app) || app.Arguments != 2 || app.Calls != 2 {
+        Panic("Expected original builder and exactly one name evaluation per mapped endpoint")
+    }
+    let tagged: Result<Registration, WebApplicationError> = app.MapGet(false)?.WithTag(" ")
+    let Failure(tagError) = tagged else { Panic("Expected a tag error") }
+    if tagError is TagError concrete {
+        let TagError.InvalidTag(value) = concrete else { Panic("Expected rejected tag") }
+        if value != " " { Panic("Lost rejected tag") }
+    } else { Panic("Lost tag error type") }
+    let Failure(startupError) = Start(app, "duplicate") else { Panic("Expected a startup error") }
+    if !Object.ReferenceEquals(startupError, app.NameFailure) { Panic("Lost error at program boundary") }
+    let report = startupError.WithContext("Configuring endpoint")
+    if !Object.ReferenceEquals(report.Cause, startupError) { Panic("Unexpected diagnostic cause") }
+    Console.WriteLine("Passed mixed-error fluent chaining")
+    return Ok(())
+}

@@ -23741,3 +23741,12 @@ between a callable declaration and an ordinary value type with the same fields.
 The .NET target reports RAV0480 for this declaration.
 
 Native nominal callable parameters accept a method group by binding its method and receiver against the declared function signature and then applying the nominal conversion. Async middleware can capture that bound value across suspension. This uses the native runtime contract.
+
+### Experimental mixed-error Result member chains
+
+With native neoCLR metadata selected, the binder can infer a common diagnostic
+interface for a chain of Result-returning member calls. The lowerer reads the
+output or residual of each evaluated Result and builds one Result at the
+boundary. Each individual method retains its declared error type. This uses
+the existing native Result and interface representations. See the
+[rule and executable fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
