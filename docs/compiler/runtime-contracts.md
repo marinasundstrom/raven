@@ -3920,6 +3920,19 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
+`RuntimeMemberLookup` resolves .NET methods and constructors from symbols.
+For a constructed owner, it matches the original declaration before
+substitution can give two overloads the same parameter types. It then
+projects the selected member onto the requested owner. Wrappers exposing
+only a substituted signature can also match directly on the owner.
+
+A constructed constructor gets its generic arguments from the declaring
+type even when the method has no type arguments. For example, resolving
+the parameterless constructor for `List<string>` yields a constructor
+that can create a `List<string>`. Constructor parameter lookup applies
+by-reference passing after resolving the active element type. The
+emission cache stores the final constructor after owner correction.
+
 `RuntimeMemberMapping` projects a selected .NET method or constructor
 onto another construction of its declaring type. Within a reflection
 context it uses `GetMemberWithSameMetadataDefinitionAs`, so changing an

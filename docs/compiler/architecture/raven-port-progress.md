@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET member lookup and constructor closure (2026-12-27)
+
+RuntimeMemberLookup matches open declarations and projects the selected
+members onto the requested owner. Previously the List<string> lookup
+returned open constructors and missed Add(string) and the collection
+constructor. Constructed constructors now use the containing type even
+when method arguments are empty. Both implementations preserve by-reference
+passing after slot substitution. The host checks closure and caches the
+result once per constructor resolution.
+
+The .NET 11 baseline passed 334 focused cases. Both hosts matched 340
+focused and 7,611 shared passing tests by name. The Raven component passed
+IL verification. Native neoCLR was outside this reflection change.
+
 ## Port generic member remapping (2026-12-27)
 
 RuntimeMemberMapping replaces the repeated method and constructor shape

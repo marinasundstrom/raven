@@ -4660,7 +4660,7 @@ internal partial class ExpressionGenerator : Generator
                 return mapped;
         }
 
-        var reboundBySignature = MethodSymbolCodeGenResolver.TryResolveConstructorBySymbolSignatureForType(
+        var reboundBySignature = RuntimeMemberLookup.TryResolveConstructor(
             constructorSymbol,
             targetRuntimeType,
             MethodGenerator.TypeGenerator.CodeGen);

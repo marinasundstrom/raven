@@ -7,6 +7,75 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Fact]
+    public void MemberLookupProjectsOpenAndSubstitutedSignaturesOntoClosedOwner()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var list = Assert.IsType<ConstructedNamedTypeSymbol>(
+            definition.Construct(compilation.GetSpecialType(SpecialType.System_String)));
+        var owner = typeof(List<string>);
+        var capacity = Assert.Single(list.InstanceConstructors.Where(ctor =>
+            ctor.Parameters.Length == 1 && ctor.Parameters[0].Type.SpecialType == SpecialType.System_Int32));
+        var collection = Assert.Single(list.InstanceConstructors.Where(ctor =>
+            ctor.Parameters.Length == 1 && ctor.Parameters[0].Type.SpecialType != SpecialType.System_Int32));
+        var add = Assert.Single(list.GetMembers("Add").OfType<MethodSymbol>().Where(method =>
+            method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 1));
+
+        var constructor = RuntimeMemberLookup.TryResolveConstructor(collection, owner, generator);
+        var method = RuntimeMemberLookup.TryResolveMethod(add, owner, generator);
+
+        Assert.Equal(owner.GetConstructor([typeof(int)]),
+            RuntimeMemberLookup.TryResolveConstructor(capacity, owner, generator));
+        Assert.Equal(owner.GetConstructor([typeof(IEnumerable<string>)]), constructor);
+        Assert.Equal(owner.GetMethod("Add"), method);
+        Assert.NotNull(constructor);
+        Assert.NotNull(method);
+        var instance = Assert.IsType<List<string>>(constructor.Invoke([new[] { "first" }]));
+        method.Invoke(instance, ["second"]);
+        Assert.Equal(new[] { "first", "second" }, instance);
+        Assert.Null(RuntimeMemberLookup.TryResolveMethod(add, typeof(Dictionary<string, int>), generator));
+        Assert.Null(RuntimeMemberLookup.TryResolveConstructor(collection, typeof(Dictionary<string, int>), generator));
+    }
+
+    [Fact]
+    public void ConstructedConstructorUsesOwnerEvenWithoutMethodArguments()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var constructor = Assert.Single(definition.InstanceConstructors.Where(ctor => ctor.Parameters.IsEmpty));
+        var strings = new ConstructedMethodSymbol(constructor, [],
+            Assert.IsType<ConstructedNamedTypeSymbol>(definition.Construct(compilation.GetSpecialType(SpecialType.System_String))));
+        var numbers = new ConstructedMethodSymbol(constructor, [],
+            Assert.IsType<ConstructedNamedTypeSymbol>(definition.Construct(compilation.GetSpecialType(SpecialType.System_Int32))));
+
+        var first = generator.RuntimeSymbolResolver.GetConstructorInfo(strings);
+        Assert.IsType<List<string>>(first.Invoke(null));
+        Assert.IsType<List<int>>(generator.RuntimeSymbolResolver.GetConstructorInfo(numbers).Invoke(null));
+        Assert.Same(first, generator.RuntimeSymbolResolver.GetConstructorInfo(strings));
+        Assert.Equal(typeof(List<>), generator.RuntimeSymbolResolver.GetConstructorInfo(constructor).DeclaringType);
+    }
+
+    [Theory]
+    [InlineData(RefKind.Ref)]
+    [InlineData(RefKind.Out)]
+    [InlineData(RefKind.In)]
+    [InlineData(RefKind.RefReadOnlyParameter)]
+    public void ConstructorLookupPreservesByRefAfterSlotSubstitution(RefKind kind)
+    {
+        var generator = CreateGenerator();
+        var definition = generator.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var constructor = Assert.Single(definition.InstanceConstructors.Where(ctor => ctor.Parameters.IsEmpty));
+        var slot = Assert.Single(definition.TypeParameters);
+        var parameter = new SourceParameterSymbol("value", slot, constructor, definition,
+            definition.ContainingNamespace, [], [], kind);
+        generator.CacheRuntimeTypeParameter(slot, typeof(int));
+
+        Assert.Equal(typeof(int).MakeByRefType(), RuntimeMemberLookup.ConstructorParameterType(parameter, generator));
+    }
+
+    [Fact]
     public void MemberMappingPreservesByRefOverloadsOnConstructedOwners()
     {
         var source = typeof(Overloads<string>);

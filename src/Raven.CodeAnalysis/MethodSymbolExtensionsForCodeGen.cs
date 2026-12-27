@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -134,7 +133,7 @@ internal static class MethodSymbolCodeGenResolver
             return resolvedUnderlying;
 
         var containingClrType = codeGen.RuntimeSymbolResolver.GetType(containingType, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-        var directFromWrapper = TryResolveMethodBySymbolSignature(wrapper, containingClrType, codeGen);
+        var directFromWrapper = RuntimeMemberLookup.TryResolveMethod(wrapper, containingClrType, codeGen);
         if (directFromWrapper is not null)
             return directFromWrapper;
 
@@ -314,20 +313,20 @@ internal static class MethodSymbolCodeGenResolver
         var resolved = constructorSymbol switch
         {
             MethodSymbol wrapper when wrapper.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, wrapper)
-                => codeGen.CacheRuntimeConstructor(constructorSymbol, ResolveWrappedConstructorInfo(wrapper, underlying, codeGen)),
+                => ResolveWrappedConstructorInfo(wrapper, underlying, codeGen),
             AliasSymbol aliasSymbol when aliasSymbol.UnderlyingSymbol is MethodSymbol underlying
-                => codeGen.CacheRuntimeConstructor(constructorSymbol, GetClrConstructorInfo(underlying, codeGen)),
+                => GetClrConstructorInfo(underlying, codeGen),
             SourceMethodSymbol sourceConstructor
-                => codeGen.CacheRuntimeConstructor(constructorSymbol, (ConstructorInfo)codeGen.GetMemberBuilder(sourceConstructor)),
+                => (ConstructorInfo)codeGen.GetMemberBuilder(sourceConstructor),
             SubstitutedMethodSymbol substitutedConstructor
-                => codeGen.CacheRuntimeConstructor(constructorSymbol, SubstitutedMemberCodeGenResolver.GetConstructorInfo(substitutedConstructor, codeGen)),
+                => SubstitutedMemberCodeGenResolver.GetConstructorInfo(substitutedConstructor, codeGen),
             ConstructedMethodSymbol constructedConstructor
-                => codeGen.CacheRuntimeConstructor(constructorSymbol, ResolveConstructedConstructorInfo(constructedConstructor, codeGen)),
-            PEMethodSymbol peConstructor => codeGen.CacheRuntimeConstructor(constructorSymbol, ImportedMemberResolver.GetConstructorInfo(peConstructor, codeGen)),
+                => RuntimeMemberLookup.GetConstructedConstructor(constructedConstructor, codeGen),
+            PEMethodSymbol peConstructor => ImportedMemberResolver.GetConstructorInfo(peConstructor, codeGen),
             _ => throw new InvalidOperationException($"Unsupported constructor symbol type '{constructorSymbol.GetType()}'.")
         };
 
-        resolved = EnsureClosedConstructedConstructorInfo(constructorSymbol, resolved, codeGen);
+        resolved = RuntimeMemberLookup.EnsureClosedConstructor(constructorSymbol, resolved, codeGen);
         if (CodeGenFlags.PrintDebug)
         {
             PrintDebug(
@@ -382,7 +381,7 @@ internal static class MethodSymbolCodeGenResolver
                 }
             }
 
-            var directFromWrapper = TryResolveConstructorBySymbolSignature(wrapper, containingClrType, codeGen);
+            var directFromWrapper = RuntimeMemberLookup.TryResolveConstructor(wrapper, containingClrType, codeGen);
             if (directFromWrapper is not null)
             {
                 if (CodeGenFlags.PrintDebug)
@@ -391,198 +390,7 @@ internal static class MethodSymbolCodeGenResolver
             }
         }
 
-        var resolvedUnderlying = GetClrConstructorInfo(underlying, codeGen);
-        return EnsureClosedConstructedConstructorInfo(wrapper, resolvedUnderlying, codeGen);
-    }
-
-    private static MethodInfo? TryResolveMethodBySymbolSignature(
-        MethodSymbol methodSymbol,
-        Type constructedDeclaringType,
-        CodeGenerator codeGen)
-    {
-        var flags = BindingFlags.Public | BindingFlags.NonPublic |
-                    (methodSymbol.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-        var searchType = constructedDeclaringType;
-        var projectFromDefinition = false;
-
-        if (constructedDeclaringType.IsGenericType && !constructedDeclaringType.IsGenericTypeDefinition)
-        {
-            try
-            {
-                searchType = constructedDeclaringType.GetGenericTypeDefinition();
-                projectFromDefinition = true;
-            }
-            catch
-            {
-                searchType = constructedDeclaringType;
-            }
-        }
-
-        try
-        {
-            foreach (var candidate in searchType.GetMethods(flags))
-            {
-                if (!RuntimeMemberSignature.MatchesMethod(candidate, methodSymbol, codeGen))
-                    continue;
-
-                if (!projectFromDefinition)
-                    return candidate;
-
-                try
-                {
-                    return TypeBuilder.GetMethod(constructedDeclaringType, candidate);
-                }
-                catch
-                {
-                    return candidate;
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        return null;
-    }
-
-    private static ConstructorInfo? TryResolveConstructorBySymbolSignature(
-        MethodSymbol constructorSymbol,
-        Type constructedDeclaringType,
-        CodeGenerator codeGen)
-    {
-        var flags = BindingFlags.Public | BindingFlags.NonPublic |
-                    (constructorSymbol.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
-        var searchType = constructedDeclaringType;
-        var projectFromDefinition = false;
-
-        if (constructedDeclaringType.IsGenericType && !constructedDeclaringType.IsGenericTypeDefinition)
-        {
-            try
-            {
-                searchType = constructedDeclaringType.GetGenericTypeDefinition();
-                projectFromDefinition = true;
-            }
-            catch
-            {
-                searchType = constructedDeclaringType;
-            }
-        }
-
-        try
-        {
-            foreach (var candidate in searchType.GetConstructors(flags))
-            {
-                if (!RuntimeMemberSignature.MatchesConstructor(candidate, constructorSymbol, codeGen))
-                    continue;
-
-                if (!projectFromDefinition)
-                    return candidate;
-
-                try
-                {
-                    return TypeBuilder.GetConstructor(constructedDeclaringType, candidate);
-                }
-                catch
-                {
-                    return candidate;
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        return null;
-    }
-
-    private static ConstructorInfo EnsureClosedConstructedConstructorInfo(
-        MethodSymbol constructorSymbol,
-        ConstructorInfo resolved,
-        CodeGenerator codeGen)
-    {
-        if (!RuntimeGenericScope.NeedsClosureFix(resolved))
-            return resolved;
-
-        if (constructorSymbol.ContainingType is null)
-            return resolved;
-
-        Type targetDeclaringType;
-        try
-        {
-            targetDeclaringType = codeGen.RuntimeSymbolResolver.GetType(constructorSymbol.ContainingType, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-        }
-        catch
-        {
-            return resolved;
-        }
-
-        if (resolved.DeclaringType == targetDeclaringType)
-            return resolved;
-
-        var original = resolved;
-        if (resolved.DeclaringType is { IsConstructedGenericType: true } declaring &&
-            declaring.GetGenericTypeDefinition() is TypeBuilder builder && !builder.IsCreated())
-        {
-            // Generated carriers cannot enumerate their constructors before completion.
-            if (constructorSymbol.OriginalDefinition is not SourceMethodSymbol source ||
-                !codeGen.TryGetMemberBuilder(source, out var member) ||
-                member is not ConstructorInfo sourceConstructor)
-                return resolved;
-
-            original = sourceConstructor;
-        }
-
-        if (RuntimeMemberMapping.TryMapConstructor(targetDeclaringType, original) is { } mapped)
-            return mapped;
-
-        try
-        {
-            var runtimeParameterTypes = constructorSymbol.Parameters
-                .Select(parameter => ResolveRuntimeConstructorParameterType(parameter, codeGen))
-                .ToArray();
-
-            var direct = targetDeclaringType.GetConstructor(
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null,
-                types: runtimeParameterTypes,
-                modifiers: null);
-
-            if (direct is not null)
-                return direct;
-        }
-        catch (NotSupportedException)
-        {
-            // Reflection over TypeBuilderInstantiation can throw here.
-        }
-        catch (ArgumentException)
-        {
-            // A signature placeholder may not be usable for direct lookup.
-        }
-
-        return resolved;
-    }
-
-    private static Type ResolveRuntimeConstructorParameterType(ParameterSymbol parameter, CodeGenerator codeGen)
-    {
-        var parameterType = parameter.Type;
-
-        if (parameterType is TypeParameterSymbol typeParameter &&
-            codeGen.TryResolveRuntimeTypeParameter(typeParameter, RuntimeTypeUsage.MethodBody, out var resolved))
-        {
-            return resolved;
-        }
-
-        if (parameter.IsByRefParameter)
-        {
-            var byRefElementType = parameter.GetByRefElementType();
-            if (byRefElementType is TypeParameterSymbol byRefTypeParameter &&
-                codeGen.TryResolveRuntimeTypeParameter(byRefTypeParameter, RuntimeTypeUsage.MethodBody, out var resolvedByRef))
-            {
-                return resolvedByRef.MakeByRefType();
-            }
-        }
-
-        return TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(parameterType, codeGen);
+        return GetClrConstructorInfo(underlying, codeGen);
     }
 
     private static MethodSymbol EnsureConstructedConstructor(MethodSymbol constructorSymbol)
@@ -597,74 +405,5 @@ internal static class MethodSymbolCodeGenResolver
             return constructorSymbol;
 
         return new SubstitutedMethodSymbol(constructorSymbol, constructed);
-    }
-
-    internal static ConstructorInfo? TryResolveConstructorBySymbolSignatureForType(
-        MethodSymbol constructorSymbol,
-        Type constructedDeclaringType,
-        CodeGenerator codeGen)
-        => TryResolveConstructorBySymbolSignature(constructorSymbol, constructedDeclaringType, codeGen);
-
-    private static ConstructorInfo ResolveConstructedConstructorInfo(ConstructedMethodSymbol constructedConstructor, CodeGenerator codeGen)
-    {
-        if (constructedConstructor is null)
-            throw new ArgumentNullException(nameof(constructedConstructor));
-
-        if (constructedConstructor.Definition is SourceMethodSymbol sourceDefinition &&
-            codeGen.TryGetMemberBuilder(sourceDefinition, constructedConstructor.TypeArguments, out var cachedMember) &&
-            cachedMember is ConstructorInfo cachedConstructor)
-        {
-            return cachedConstructor;
-        }
-
-        var definitionInfo = GetClrConstructorInfo(constructedConstructor.Definition, codeGen);
-        var declaringType = definitionInfo.DeclaringType;
-
-        if (declaringType is null)
-            return definitionInfo;
-
-        if (constructedConstructor.TypeArguments.IsDefaultOrEmpty || constructedConstructor.TypeArguments.Length == 0)
-            return definitionInfo;
-
-        if (!declaringType.IsGenericTypeDefinition && !declaringType.ContainsGenericParameters)
-            return definitionInfo;
-
-        var runtimeArguments = constructedConstructor.TypeArguments
-            .Select(arg => TypeSymbolExtensionsForCodeGen.GetClrType(arg, codeGen))
-            .ToArray();
-
-        var constructedRuntimeType = declaringType.IsGenericTypeDefinition
-            ? declaringType.MakeGenericType(runtimeArguments)
-            : declaringType;
-
-        if (constructedRuntimeType is TypeBuilder typeBuilder)
-        {
-            var constructed = TypeBuilder.GetConstructor(typeBuilder, definitionInfo)
-                ?? throw new InvalidOperationException($"Unable to map constructed constructor '{constructedConstructor}' to runtime info.");
-
-            if (constructedConstructor.Definition is SourceMethodSymbol sourceConstructor)
-                codeGen.AddMemberBuilder(sourceConstructor, constructed, constructedConstructor.TypeArguments);
-
-            return constructed;
-        }
-
-        var parameterTypes = constructedConstructor.Parameters
-            .Select(p => TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(p.Type, codeGen))
-            .ToArray();
-
-        var resolved = constructedRuntimeType.GetConstructor(
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null,
-            types: parameterTypes,
-            modifiers: null);
-
-        if (resolved is not null)
-        {
-            if (constructedConstructor.Definition is SourceMethodSymbol sourceConstructor)
-                codeGen.AddMemberBuilder(sourceConstructor, resolved, constructedConstructor.TypeArguments);
-            return resolved;
-        }
-
-        return definitionInfo;
     }
 }

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET signature lookup missing substituted methods or returning
+  constructors on open generic types. Constructor lookup now preserves
+  by-reference passing when substituting a type parameter.
+
 - Fixed .NET generic member remapping selecting the wrong by-reference
   overload or losing constructed method arguments when the declaring
   type changes.
