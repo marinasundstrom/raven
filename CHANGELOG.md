@@ -7,6 +7,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fixed .NET emission so a custom portable PDB filename survives final
   assembly rewriting. CodeView records the filename without its directory.
 
+- On neoCLR, a Result-returning Main prints `FormatError()` for a failure implementing `System.Error`, including causes and one available stack trace. Other non-null failures use `ToString()`.
+
 - Fixed .NET calls to imported generic methods on generic types when the
   caller supplies different type parameters for the owner and the method.
 

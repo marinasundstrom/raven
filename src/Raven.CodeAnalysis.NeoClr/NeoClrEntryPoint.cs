@@ -47,7 +47,8 @@ internal static class NeoClrEntryPoint
                     let writer = Console.Error
                     let boxed: object? = error
                     var text = ""
-                    if boxed is object value { text = value.ToString() }
+                    if boxed is System.Error diagnostic { text = diagnostic.FormatError() }
+                    else if boxed is object value { text = value.ToString() }
                     _ = writer.WriteLine(text)
                     return 1
                 }
