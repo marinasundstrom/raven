@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port deconstruction pattern emission (2026-12-27)
+
+`DeconstructPatternEmission` shares the .NET call and output storage
+between matching and assignment. `PatternReceiverEmission` handles
+narrowing and struct copies for property and deconstruction patterns.
+A mutating method previously changed a whole capture from 42 to 99.
+The struct and ref struct regression cases now check the output, original
+capture and source independently.
+
+The C# host, hybrid and rebuilt hybrid matched all 472 focused, 72 adjacent
+and 7,658 parity cases on .NET 11. Both Raven builds passed IL verification
+and dispatch checks. The hybrid includes the portable pattern emitter.
+
+Portable lowering now binds the original receiver after successful output
+tests. All three hosts compiled the neoCLR deconstruction fixture. Each
+program printed 42 twice under both interpreter and JIT, covering a record,
+a mutable struct and failed matches. Portable extension deconstruction
+remains unsupported.
+
 ## Port .NET property pattern emission (2026-12-27)
 
 `PropertyPatternEmission` shares member reads between matching and

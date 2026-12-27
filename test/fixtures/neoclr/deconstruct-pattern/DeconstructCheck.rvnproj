@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(NeoClrBundleRoot)/lib/NeoCLR.ClassLibrary.props" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RavenEmitCoreTypesOnly>true</RavenEmitCoreTypesOnly>
+    <AssemblyName>DeconstructCheck</AssemblyName>
+  </PropertyGroup>
+</Project>

@@ -1,3 +1,13 @@
+> **Whole deconstruction captures, 2026-12-27.** The portable emitter
+> preserves the matched receiver in a local before invoking an instance
+> `Deconstruct` on a working copy. It binds that original value only
+> when the output patterns succeed. This extends the earlier native
+> deconstruction support without adding a CLI encoding, metadata marker
+> or runtime instruction. Extension methods remain outside the portable
+> path. The interpreter and JIT fixture in
+> `test/fixtures/neoclr/deconstruct-pattern` covers synthesized record
+> outputs, a mutating struct method and rejected matches.
+
 > **Async provider lookup, 2026-12-20.** When neoCLR selects an async
 > library, the compiler resolves metadata names for the generic task,
 > builder and state-machine interface through the same provider as the

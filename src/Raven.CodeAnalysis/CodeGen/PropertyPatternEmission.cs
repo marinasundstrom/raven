@@ -13,41 +13,8 @@ internal static class PropertyPatternEmission
         var il = host.ILGenerator;
         var failed = failure ?? il.DefineLabel();
         var type = pattern.ReceiverType;
-        var actual = host.ResolveClrType(input);
-        var target = host.ResolveClrType(type);
-        var exact = ExpressionGenerator.ClrTypesMatch(actual, target);
-        if (!exact)
-        {
-            if (ExpressionGenerator.RequiresValueTypeHandling(input))
-                il.Emit(OpCodes.Box, actual);
-            il.Emit(OpCodes.Isinst, target);
-        }
-
-        if (!exact || !actual.IsValueType)
-        {
-            var present = il.DefineLabel();
-            il.Emit(OpCodes.Dup);
-            if (exact && actual.IsGenericParameter)
-                il.Emit(OpCodes.Box, actual);
-            il.Emit(OpCodes.Brtrue, present);
-            il.Emit(OpCodes.Pop);
-            il.Emit(OpCodes.Br, failed);
-            il.MarkLabel(present);
-            if (!exact && (target.IsValueType || target.IsGenericParameter))
-                il.Emit(OpCodes.Unbox_Any, target);
-        }
-
-        var receiver = il.DeclareLocal(target);
-        il.Emit(OpCodes.Stloc, receiver);
-        var capture = receiver;
-        // A struct getter may mutate its receiver. Preserve the value before reading members.
-        if (pattern.Designator is not null and not BoundDiscardDesignator &&
-            !pattern.Properties.IsEmpty && ExpressionGenerator.RequiresValueTypeHandling(type))
-        {
-            capture = il.DeclareLocal(target);
-            il.Emit(OpCodes.Ldloc, receiver);
-            il.Emit(OpCodes.Stloc, capture);
-        }
+        var preserve = !pattern.Properties.IsEmpty && pattern.Designator is not null and not BoundDiscardDesignator;
+        var receiver = PatternReceiverEmission.Prepare(host, input, type, failed, preserve, out var capture);
 
         foreach (var item in pattern.Properties)
         {

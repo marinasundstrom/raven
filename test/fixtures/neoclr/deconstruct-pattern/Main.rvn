@@ -1,0 +1,36 @@
+import System.*
+import System.Console.*
+
+record struct Pair(Left: int, Right: int)
+
+func Check(value: Pair) -> int {
+    if value is Pair(40, let right) original {
+        return original.Left + right
+    }
+    return 0
+}
+
+struct Counter {
+    field Value: int
+
+    init(value: int) {
+        Value = value
+    }
+
+    func Deconstruct(out value: int) {
+        value = Value
+        Value = 99
+    }
+}
+
+func CheckCounter(value: Counter) -> int {
+    if value is Counter(42) original {
+        return original.Value
+    }
+    return 0
+}
+
+func Main() {
+    WriteLine(Check(Pair(40, 2)) + Check(Pair(1, 2)))
+    WriteLine(CheckCounter(Counter(42)) + CheckCounter(Counter(1)))
+}

@@ -145,9 +145,10 @@ public class PositionalPatternCodeGenTests
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("struct")]
     [InlineData("ref struct")]
-    public void NominalValueDeconstruction_UsesCopy(string kind)
+    public void DotNetNominalValueDeconstruction_UsesCopy(string kind)
     {
         var code = $$"""
             import System.*
@@ -164,14 +165,15 @@ public class PositionalPatternCodeGenTests
             func Main() {
                 var counter = Counter()
                 counter.Value = 42
-                if counter is Counter(let value) {
+                if counter is Counter(let value) original {
                     Console.WriteLine(value)
+                    Console.WriteLine(original.Value)
                 }
                 Console.WriteLine(counter.Value)
             }
             """;
 
-        Assert.Equal("42\n42", CompileAndRun(code, "nominal_value_deconstruction"));
+        Assert.Equal("42\n42\n42", CompileAndRun(code, "nominal_value_deconstruction"));
     }
 
     [Fact]

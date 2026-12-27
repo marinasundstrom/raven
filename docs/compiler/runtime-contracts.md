@@ -8667,6 +8667,23 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Deconstruction pattern receivers
+
+In `Counter(42) original`, the designation binds the value that passed
+the type test, even when `Deconstruct` changes the struct it receives.
+The binding occurs after every output pattern succeeds. A discard still
+requires an output argument, but matching does not read that output.
+
+On .NET, property and deconstruction patterns share narrowing, null
+checks and preservation of the original value. The receiver can be
+more specific than the owner of an inherited method. Matching and
+assignment share the call and output storage. An extension receiver
+occupies the first parameter and is excluded from output indexing.
+
+Portable lowering retains the original receiver separately for a whole
+capture. It still requires a supported instance method with `out`
+parameters. See the [neoCLR fixture](../../test/fixtures/neoclr/deconstruct-pattern).
+
 ## Property pattern captures
 
 The whole-pattern designation becomes visible only after every member

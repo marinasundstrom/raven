@@ -1,0 +1,49 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PatternReceiverEmission {
+    internal static func Prepare(host: ExpressionGenerator, input: TypeSymbol, type: TypeSymbol,
+        failed: ILLabel, preserve: bool, out capture: IILocal) -> IILocal {
+        let il = host.ILGenerator
+        let actual = host.ResolveClrType(input)
+        let target = host.ResolveClrType(type)
+        let exact = ExpressionGenerator.ClrTypesMatch(actual, target)
+        if !exact {
+            if ExpressionGenerator.RequiresValueTypeHandling(input) {
+                il.Emit(OpCodes.Box, actual)
+            }
+            il.Emit(OpCodes.Isinst, target)
+        }
+
+        if !exact || !actual.IsValueType {
+            let present = il.DefineLabel()
+            il.Emit(OpCodes.Dup)
+            if exact && actual.IsGenericParameter {
+                il.Emit(OpCodes.Box, actual)
+            }
+            il.Emit(OpCodes.Brtrue, present)
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Br, failed)
+            il.MarkLabel(present)
+            if !exact && (target.IsValueType || target.IsGenericParameter) {
+                il.Emit(OpCodes.Unbox_Any, target)
+            }
+        }
+
+        let receiver = il.DeclareLocal(target)
+        il.Emit(OpCodes.Stloc, receiver)
+        capture = receiver
+        // Getters and Deconstruct may mutate a struct. Capture the original on success.
+        if preserve && ExpressionGenerator.RequiresValueTypeHandling(type) {
+            capture = il.DeclareLocal(target)
+            il.Emit(OpCodes.Ldloc, receiver)
+            il.Emit(OpCodes.Stloc, capture)
+        }
+
+        return receiver
+    }
+}

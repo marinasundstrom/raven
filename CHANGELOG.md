@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Whole-pattern captures now retain the original struct when a .NET
+  `Deconstruct` method mutates its receiver. neoCLR now supports these
+  captures for supported instance deconstruction patterns.
+
 - Fixed .NET property patterns overwriting a closure's earlier capture
   when a later value passed the type check but failed a member check.
 

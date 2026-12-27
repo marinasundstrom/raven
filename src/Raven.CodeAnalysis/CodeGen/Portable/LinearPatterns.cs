@@ -308,17 +308,33 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail);
             return true;
         }
-        if (pattern is BoundDeconstructPattern { Designator: null or BoundDiscardDesignator } deconstruct)
+        if (pattern is BoundDeconstructPattern deconstruct)
         {
-            if (Receiver.Deconstruction(input, deconstruct.ReceiverType, deconstruct.NarrowedType, syntax, fail) is { } receiverError)
+            var whole = deconstruct.Designator as BoundSingleVariableDesignator;
+            var type = whole?.Local.Type ?? deconstruct.ReceiverType;
+            if (Receiver.Deconstruction(input, type, deconstruct.NarrowedType, syntax, fail) is { } receiverError)
                 return emitter.RejectPattern(receiverError, syntax);
+            var original = -1;
+            if (whole is not null)
+            {
+                original = StorePatternLocal(type, syntax);
+                if (original < 0)
+                    return emitter.RejectPattern("unsupported deconstruction capture", syntax);
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, original);
+            }
             if (Bindings.Deconstruct(deconstruct, members, syntax, out var firstOutput) is { } error)
                 return emitter.RejectPattern(error, syntax);
             var parameters = deconstruct.DeconstructMethod.Parameters;
             for (var index = 0; index < deconstruct.Arguments.Length; index++)
             {
+                if (deconstruct.Arguments[index] is BoundDiscardPattern) continue;
                 builder.Emit(LinearInstructionKind.LoadLocal, syntax, firstOutput + index);
                 if (!Payload(ref emitter, parameters[index].Type, deconstruct.Arguments[index], fail, syntax)) return false;
+            }
+            if (whole is not null)
+            {
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, original);
+                return emitter.BindPattern(whole, type, syntax);
             }
             return true;
         }

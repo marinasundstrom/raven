@@ -559,7 +559,7 @@ internal partial class ExpressionGenerator
 
         if (pattern is BoundDeconstructPattern deconstructPattern)
         {
-            EmitDeconstructPattern(deconstructPattern, inputType, scope);
+            DeconstructPatternEmission.Match(this, deconstructPattern, inputType, scope, null);
             return;
         }
 
@@ -887,181 +887,6 @@ internal partial class ExpressionGenerator
     // ============================================
     // Property patterns
     // ============================================
-
-    private void EmitDeconstructPattern(BoundDeconstructPattern deconstructPattern, TypeSymbol inputType, Generator scope)
-    {
-        // Deconstruct known values on a local copy. Other receivers may need
-        // an object view for null checks and narrowed type tests.
-
-        var labelFail = ILGenerator.DefineLabel();
-        var labelDone = ILGenerator.DefineLabel();
-
-        var receiverType = deconstructPattern.ReceiverType;
-        var receiverClrType = ResolveClrType(receiverType);
-        IILocal receiverLocal;
-        var directValue = inputType.IsValueType && inputType is not TypeParameterSymbol &&
-            SymbolEqualityComparer.Default.Equals(inputType, receiverType) &&
-            (deconstructPattern.NarrowedType is null ||
-             SymbolEqualityComparer.Default.Equals(inputType, deconstructPattern.NarrowedType));
-        if (directValue)
-        {
-            receiverLocal = ILGenerator.DeclareLocal(receiverClrType);
-            ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
-        }
-        else
-        {
-            IILocal? objLocal = null;
-            IILocal inputLocal;
-
-            var requiresBoxing = RequiresValueTypeHandling(inputType) && inputType.TypeKind != TypeKind.Error;
-
-            if (requiresBoxing)
-            {
-                // Box value-type scrutinee into object local.
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(inputType));
-                objLocal = ILGenerator.DeclareLocal(typeof(object));
-                ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                inputLocal = objLocal;
-            }
-            else
-            {
-                // Keep the scrutinee in its native reference type.
-                var inputClr = ResolveClrType(inputType);
-                inputLocal = ILGenerator.DeclareLocal(inputClr);
-                ILGenerator.Emit(OpCodes.Stloc, inputLocal);
-            }
-
-            // Null fails for deconstruct patterns
-            ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-            ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-
-            // Optional narrowed type-test
-            if (deconstructPattern.NarrowedType is not null)
-            {
-                if (!requiresBoxing)
-                {
-                    // Create object view lazily for isinst.
-                    objLocal = ILGenerator.DeclareLocal(typeof(object));
-                    ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                    ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                }
-
-                var narrowedClrType = ResolveClrType(deconstructPattern.NarrowedType);
-                ILGenerator.Emit(OpCodes.Ldloc, objLocal);
-                ILGenerator.Emit(OpCodes.Isinst, narrowedClrType);
-                ILGenerator.Emit(OpCodes.Brfalse, labelFail);
-            }
-
-            // We need a receiver local typed as the deconstruct receiver type.
-            // Prefer reusing the typed input local when possible.
-            if (receiverClrType == typeof(object))
-            {
-                objLocal ??= ILGenerator.DeclareLocal(typeof(object));
-
-                if (requiresBoxing)
-                {
-                    // inputLocal already is object.
-                    receiverLocal = objLocal;
-                    if (!ReferenceEquals(objLocal, inputLocal))
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                        ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                    }
-                }
-                else
-                {
-                    // Store reference-typed input into object view.
-                    ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                    ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                    receiverLocal = objLocal;
-                }
-            }
-            else if (receiverType.IsValueType)
-            {
-                // Need object view for Unbox_Any.
-                objLocal ??= ILGenerator.DeclareLocal(typeof(object));
-                if (!requiresBoxing)
-                {
-                    ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                    ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                }
-
-                receiverLocal = ILGenerator.DeclareLocal(receiverClrType);
-                ILGenerator.Emit(OpCodes.Ldloc, objLocal);
-                ILGenerator.Emit(OpCodes.Unbox_Any, receiverClrType);
-                ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
-            }
-            else
-            {
-                // Reference receiver
-                var inputClrType = ResolveClrType(inputType);
-
-                if (!requiresBoxing && inputClrType == receiverClrType)
-                {
-                    receiverLocal = inputLocal;
-                }
-                else
-                {
-                    objLocal ??= ILGenerator.DeclareLocal(typeof(object));
-                    if (!requiresBoxing)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, inputLocal);
-                        ILGenerator.Emit(OpCodes.Stloc, objLocal);
-                    }
-
-                    receiverLocal = ILGenerator.DeclareLocal(receiverClrType);
-                    ILGenerator.Emit(OpCodes.Ldloc, objLocal);
-                    ILGenerator.Emit(OpCodes.Castclass, receiverClrType);
-                    ILGenerator.Emit(OpCodes.Stloc, receiverLocal);
-                }
-            }
-
-        }
-
-        var parameters = deconstructPattern.DeconstructMethod.Parameters;
-        var parameterOffset = deconstructPattern.DeconstructMethod.IsExtensionMethod ? 1 : 0;
-        var parameterCount = parameters.Length - parameterOffset;
-        var argumentLocals = new IILocal[parameterCount];
-
-        for (var i = 0; i < parameterCount; i++)
-        {
-            var parameterClrType = ResolveClrType(parameters[i + parameterOffset].Type);
-            argumentLocals[i] = ILGenerator.DeclareLocal(parameterClrType);
-        }
-
-        if (!deconstructPattern.DeconstructMethod.IsExtensionMethod && receiverType.IsValueType)
-            ILGenerator.Emit(OpCodes.Ldloca, receiverLocal);
-        else
-            ILGenerator.Emit(OpCodes.Ldloc, receiverLocal);
-
-        for (var i = 0; i < argumentLocals.Length; i++)
-            ILGenerator.Emit(OpCodes.Ldloca, argumentLocals[i]);
-
-        var callOpCode = deconstructPattern.DeconstructMethod.IsExtensionMethod
-            ? OpCodes.Call
-            : receiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt;
-        ILGenerator.Emit(callOpCode, GetMethodInfo(deconstructPattern.DeconstructMethod));
-
-        for (var i = 0; i < parameterCount; i++)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, argumentLocals[i]);
-            EmitPatternTestBranchFalse(
-                deconstructPattern.Arguments[i],
-                parameters[i + parameterOffset].Type,
-                scope,
-                labelFail,
-                scrutineeLocal2: null);
-        }
-
-        PatternCaptureEmission.FromLocal(this, deconstructPattern.Designator, receiverLocal, scope);
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(OpCodes.Br, labelDone);
-
-        ILGenerator.MarkLabel(labelFail);
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-        ILGenerator.MarkLabel(labelDone);
-    }
 
     // The left side of a type-and-collection pattern already checked the runtime type.
     // Present the right side with that type, including for a base-class subject.
@@ -2215,6 +2040,12 @@ internal partial class ExpressionGenerator
         {
             EmitRangePattern(rpRange, inputType, scope, scrutineeLocal2);
             ILGenerator.Emit(OpCodes.Brfalse, labelFail);
+            return;
+        }
+
+        if (pattern is BoundDeconstructPattern deconstructPattern)
+        {
+            DeconstructPatternEmission.Match(this, deconstructPattern, inputType, scope, labelFail);
             return;
         }
 
