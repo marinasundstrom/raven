@@ -3958,6 +3958,13 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `EventAccessorEmission` emits field-like event subscriptions and
+removals using the two-delegate overloads of `Delegate.Combine` and
+`Delegate.Remove`. The emitter caches those methods across compilations.
+It resolves the backing field and delegate type in the current compilation
+so generic and static events use the correct storage. Custom accessor
+bodies, including partial event implementations, use ordinary body emission.
+
 On .NET, `ConstructorEmission` uses `FieldInitializationPlan` to emit
 instance field initializers before the base call for reference types and
 after receiver initialization for value types. Explicit `self` delegation

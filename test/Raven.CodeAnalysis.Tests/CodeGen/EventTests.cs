@@ -8,6 +8,48 @@ namespace Raven.CodeAnalysis.Tests;
 public class EventTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StaticEvent_RemovesLastMatchingSubscription()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Publisher {
+                static event Changed: System.Action<int>?
+
+                static func Raise(value: int) -> unit {
+                    Changed?.Invoke(value)
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("StaticEvent", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var publisher = loaded.Assembly.GetType("Publisher", throwOnError: true)!;
+        var changed = publisher.GetEvent("Changed")!;
+        var raise = publisher.GetMethod("Raise")!.CreateDelegate<Action<int>>();
+        var calls = new System.Collections.Generic.List<int>();
+        Action<int> first = calls.Add;
+        Action<int> second = value => calls.Add(-value);
+
+        changed.AddEventHandler(null, first);
+        changed.AddEventHandler(null, second);
+        changed.AddEventHandler(null, first);
+        changed.RemoveEventHandler(null, first);
+        raise(7);
+        changed.RemoveEventHandler(null, first);
+        changed.RemoveEventHandler(null, second);
+        raise(8);
+
+        Assert.Equal([7, -7], calls);
+    }
+
+    [Fact]
     public void Event_AddRemoveInvoke_WiresHandlers()
     {
         var code = """

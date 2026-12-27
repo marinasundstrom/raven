@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET event accessor emission (2026-12-27)
+
+EventAccessorEmission handles static and instance backing fields in both
+implementations. It caches the two delegate update methods and leaves custom
+accessor bodies with the ordinary method emitter. A shared C# runtime test
+subscribes the same handler twice around another handler, removes the last
+match, checks invocation order, then removes all handlers and raises again.
+
+The original C# host and both updated .NET 11 hosts passed the same 54
+focused cases. The C# and hybrid hosts also matched all 7,638 parity cases.
+The hybrid replaced the C# event emitter with IL-verified Raven code alongside
+the constructor, state machine, local and closure helpers. Native neoCLR
+execution was outside this slice.
+
 ## Port .NET constructor emission (2026-12-27)
 
 ConstructorEmission handles base and self calls, synthesized record copies,

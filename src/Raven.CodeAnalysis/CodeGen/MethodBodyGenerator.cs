@@ -1270,14 +1270,9 @@ internal class MethodBodyGenerator
 
                         ILGenerator.Emit(OpCodes.Ret);
                     }
-                    else if (MethodSymbol.ContainingSymbol is SourceEventSymbol eventSymbol &&
-                             eventSymbol.BackingField is SourceFieldSymbol eventBackingField)
-                    {
-                        EmitAutoEventAccessor(eventSymbol, eventBackingField);
-                    }
                     else
                     {
-                        ILGenerator.Emit(OpCodes.Ret);
+                        EventAccessorEmission.EmitOrReturn(this);
                     }
                     break;
                 }
@@ -1308,18 +1303,8 @@ internal class MethodBodyGenerator
                 break;
 
             case EventDeclarationSyntax:
-                {
-                    if (MethodSymbol.ContainingSymbol is SourceEventSymbol eventSymbol &&
-                        eventSymbol.BackingField is SourceFieldSymbol backingField)
-                    {
-                        EmitAutoEventAccessor(eventSymbol, backingField);
-                    }
-                    else
-                    {
-                        ILGenerator.Emit(OpCodes.Ret);
-                    }
-                    break;
-                }
+                EventAccessorEmission.EmitOrReturn(this);
+                break;
 
             case ClassDeclarationSyntax:
             case RecordDeclarationSyntax:
@@ -1704,39 +1689,6 @@ internal class MethodBodyGenerator
             ILGenerator.Emit(OpCodes.Ldarg, position);
             ILGenerator.Emit(OpCodes.Stfld, fieldBuilder);
         }
-    }
-
-    private void EmitAutoEventAccessor(SourceEventSymbol eventSymbol, SourceFieldSymbol backingField)
-    {
-        var fieldInfo = MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(backingField);
-        var delegateType = MethodGenerator.ResolveClrType(eventSymbol.Type);
-        var combineMethod = typeof(Delegate).GetMethod(nameof(Delegate.Combine), [typeof(Delegate), typeof(Delegate)]);
-        var removeMethod = typeof(Delegate).GetMethod(nameof(Delegate.Remove), [typeof(Delegate), typeof(Delegate)]);
-        var updateMethod = MethodSymbol.MethodKind == MethodKind.EventAdd ? combineMethod : removeMethod;
-
-        if (updateMethod is null)
-            throw new InvalidOperationException("Delegate combine/remove method not found.");
-
-        if (eventSymbol.IsStatic)
-        {
-            ILGenerator.Emit(OpCodes.Ldsfld, fieldInfo);
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Call, updateMethod);
-            ILGenerator.Emit(OpCodes.Castclass, delegateType);
-            ILGenerator.Emit(OpCodes.Stsfld, fieldInfo);
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Dup);
-            ILGenerator.Emit(OpCodes.Ldfld, fieldInfo);
-            ILGenerator.Emit(OpCodes.Ldarg_1);
-            ILGenerator.Emit(OpCodes.Call, updateMethod);
-            ILGenerator.Emit(OpCodes.Castclass, delegateType);
-            ILGenerator.Emit(OpCodes.Stfld, fieldInfo);
-        }
-
-        ILGenerator.Emit(OpCodes.Ret);
     }
 
     internal void EmitExpressionBody(BoundExpression expression, bool includeReturn = true)
