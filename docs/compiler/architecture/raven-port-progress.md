@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET runtime async method flags (2026-12-27)
+
+MethodDefinitionEmission now applies the runtime async flag in C# and Raven.
+Both use the named MethodImplAttributes.Async constant available on the .NET
+10 and 11 compiler hosts. This removes the enum name lookup and numeric
+fallback while preserving existing flags and runtime contract checks.
+
+The C# library built for .NET 10 and 11. On .NET 11 the baseline, updated
+compiler, hybrid and hybrid rebuild passed the same 51 focused tests.
+The three updated builds also matched all 7,648 parity cases by name.
+Both hybrids forwarded MethodDefinitionEmission to IL-verified Raven code.
+MethodGenerator still coordinates method creation and body emission in C#.
+The native neoCLR backend does not use this .NET implementation flag.
+
 ## Bind named methods to neoCLR nominal callables (2026-12-27)
 
 Named methods and lambdas now use the same target check when resolving

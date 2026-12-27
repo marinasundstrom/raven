@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -8,6 +9,16 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class MethodDefinitionEmission
 {
+    internal static void ApplyRuntimeAsyncFlag(Compilation compilation, MethodSymbol method, MethodBase definition)
+    {
+        if (!method.IsAsync || method.IsIterator || definition is not MethodBuilder builder ||
+            !compilation.IsRuntimeAsyncEnabled ||
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, method.ReturnType) is null)
+            return;
+
+        builder.SetImplementationFlags(builder.GetMethodImplementationFlags() | MethodImplAttributes.Async);
+    }
+
     internal static MethodAttributes Attributes(TypeGenerator host, MethodSymbol method,
         bool isInterface, bool isClosure, out bool interfaceDeclarationOnly)
     {

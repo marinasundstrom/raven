@@ -11,8 +11,6 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal class MethodGenerator
 {
-    private const int RuntimeAsyncMethodImplBit = 0x2000;
-    private static readonly MethodImplAttributes RuntimeAsyncMethodImplFlag = ResolveRuntimeAsyncMethodImplFlag();
     private MethodParameterEmission _parameters = new([], []);
     private bool _bodyEmitted;
     private bool _interfaceDeclarationOnly;
@@ -174,42 +172,13 @@ internal class MethodGenerator
         TypeGenerator.ApplyExtensionMarkerNameAttribute(MethodSymbol, applyMethodAttribute);
 
         StateMachineMetadata.Apply(TypeGenerator.CodeGen, MethodSymbol, MethodBase);
-        ApplyRuntimeAsyncMethodImplFlags();
+        MethodDefinitionEmission.ApplyRuntimeAsyncFlag(Compilation, MethodSymbol, MethodBase);
 
         if (TypeGenerator.CodeGen.Compilation.IsEntryPointCandidate(MethodSymbol))
         {
             IsEntryPointCandidate = true;
         }
     }
-
-    private void ApplyRuntimeAsyncMethodImplFlags()
-    {
-        if (!Compilation.IsRuntimeAsyncEnabled)
-            return;
-
-        if (!MethodSymbol.IsAsync)
-            return;
-
-        if (MethodSymbol.IsIterator)
-            return;
-
-        if (AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType) is null)
-            return;
-
-        if (MethodBase is not MethodBuilder methodBuilder)
-            return;
-
-        if (RuntimeAsyncMethodImplFlag == default)
-            return;
-
-        var currentFlags = methodBuilder.GetMethodImplementationFlags();
-        methodBuilder.SetImplementationFlags(currentFlags | RuntimeAsyncMethodImplFlag);
-    }
-
-    private static MethodImplAttributes ResolveRuntimeAsyncMethodImplFlag()
-        => Enum.TryParse<MethodImplAttributes>("Async", ignoreCase: false, out var flag)
-            ? flag
-            : (MethodImplAttributes)RuntimeAsyncMethodImplBit;
 
     public ParameterBuilder GetParameterBuilder(ParameterSymbol parameterSymbol) => _parameters.Find(parameterSymbol);
 

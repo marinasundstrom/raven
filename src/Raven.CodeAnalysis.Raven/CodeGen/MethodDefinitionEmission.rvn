@@ -2,11 +2,26 @@ namespace Raven.CodeAnalysis.CodeGen
 
 import System.*
 import System.Reflection.*
+import System.Reflection.Emit.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class MethodDefinitionEmission {
+    internal static func ApplyRuntimeAsyncFlag(compilation: Compilation, method: MethodSymbol, definition: MethodBase) {
+        if !method.IsAsync || method.IsIterator || !compilation.IsRuntimeAsyncEnabled {
+            return
+        }
+        let builder: MethodBuilder = definition else {
+            return
+        }
+        if AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, method.ReturnType) is null {
+            return
+        }
+
+        builder.SetImplementationFlags(builder.GetMethodImplementationFlags() | MethodImplAttributes.Async)
+    }
+
     internal static func Attributes(host: TypeGenerator, method: MethodSymbol,
         isInterface: bool, isClosure: bool, out interfaceDeclarationOnly: bool) -> MethodAttributes {
         // A closure inside an interface belongs to its emitted carrier.

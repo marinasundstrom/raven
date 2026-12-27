@@ -8526,6 +8526,13 @@ class in the same assembly. The helper must declare a static, nongeneric
 shared by lowering and emission within that compilation. A disabled option
 skips the lookup.
 
+The .NET method emitter sets `MethodImplAttributes.Async` on a method builder
+only when the compilation enables runtime async and the method is a non-iterator
+async method with a recognized async result. It preserves any existing
+implementation flags. The flag is available in both compiler host reference
+packs (.NET 10 and 11). Its availability on the host does not enable runtime
+async for the output target.
+
 Both compiler sources expose async preparation, iterator rewriting, disposal,
 cancellation and state-machine construction through the lowering services.
 The CLI helper check is independent of the experimental neoCLR native
