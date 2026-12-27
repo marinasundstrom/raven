@@ -31,11 +31,11 @@ use top-level visibility and retain the original owner path in their names.
 `TypeGenerator` registers enclosing and local generic parameters before
 resolving class bases and inherited interfaces.
 
-Only a symbol with
-`TypeKind.Enum` receives the special `value__` field. A user-defined base
-class named `Enum` has no effect on that decision. The portable source plan
-also classifies enums by symbol kind. Layout flags and backing-field encoding
-belong to the .NET emitter.
+Both builder creation and member emission identify enums by `TypeKind.Enum`.
+Only enums receive the special `value__` field and the enum-specific member
+pass. A base class named `Example.System.Enum` leaves ordinary members intact.
+The portable source plan also classifies enums by symbol kind. Layout flags
+and backing-field encoding belong to the .NET emitter.
 
 ## Two independent authoring boundaries
 

@@ -14,6 +14,30 @@ public class EnumCodeGenTests
 {
     [Fact]
     [Trait("Target", "DotNet")]
+    public void DotNet_SystemNamespaceSuffixDoesNotSuppressOrdinaryMembers()
+    {
+        const string code = """
+            namespace Example.System
+
+            public open class Enum {}
+            public class Derived : Enum {
+                static func Answer() -> int => 42
+            }
+            """;
+        var compilation = Compilation.Create("EnumNamespaceSuffix", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code)).AddReferences(TestMetadataReferences.Default);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var derived = loaded.Assembly.GetType("Example.System.Derived", throwOnError: true)!;
+        var answer = derived.GetMethod("Answer");
+        Assert.NotNull(answer);
+        Assert.Equal(42, answer.Invoke(null, null));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNet_UserDefinedEnumBaseDoesNotIntroduceAnEnumBackingField()
     {
         const string code = """

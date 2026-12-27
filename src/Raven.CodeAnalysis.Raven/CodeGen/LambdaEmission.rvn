@@ -79,7 +79,7 @@ internal static class LambdaEmission {
 
     private static func FindClosure(owner: TypeGenerator, symbol: LambdaSymbol) -> LambdaClosure {
         if owner.TryGetLambdaClosure(symbol, out let closure) {
-            return closure
+            return closure!
         }
         throw InvalidOperationException("Missing closure information for lambda.")
     }

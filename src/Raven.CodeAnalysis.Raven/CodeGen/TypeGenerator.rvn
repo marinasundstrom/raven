@@ -1,0 +1,306 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class TypeGenerator(val CodeGen: CodeGenerator, val TypeSymbol: TypeSymbol) {
+    private readonly field _methodGenerators: Dictionary<MethodSymbol, MethodGenerator> = Dictionary<MethodSymbol, MethodGenerator>(SymbolEqualityComparer.Default)
+
+    private field _fieldBuilders: Dictionary<FieldSymbol, FieldBuilder>?
+
+    private field _closures: ClosureRegistry?
+
+    internal val Closures: ClosureRegistry {
+        get {
+            _closures ??= ClosureRegistry(self)
+            return _closures!
+        }
+    }
+
+    private field _baseCallBridges: Dictionary<MethodSymbol, MethodBuilder>?
+
+    private field _inheritedInterfaceSlots: HashSet<MethodSymbol>?
+
+    private field _importedInterfaceForwarders: List<InterfaceForwarder>?
+
+    private field _lambdaClosureOrdinal: int
+
+    private field _extensionGroup: ExtensionGroupEmission?
+
+    val Compilation: Compilation => CodeGen.Compilation
+
+    val TypeBuilder: TypeBuilder? { get; private set; }
+
+    val MethodGenerators: IEnumerable<MethodGenerator> => _methodGenerators.Values
+
+    val Type: Type? { get; private set; }
+
+    private field _inheritedTypeParameters: ImmutableArray<TypeParameterSymbol> = ImmutableArray<TypeParameterSymbol>.Empty
+
+    private field _releasedInheritedTypeParameters: bool
+
+    private field _memberBuildersDefined: bool
+
+    func DefineTypeBuilder() {
+        let named = (NamedTypeSymbol)TypeSymbol
+        if named is SourceNamedTypeSymbol { IsExtensionDeclaration: true } source {
+            let container = ExtensionGroupEmission.DefineContainer(self, source)
+            TypeBuilder = container
+            TypeAttributeEmission.ApplyCommon(self, container)
+            TypeAttributeEmission.ApplyClosure(self, container)
+            _extensionGroup = ExtensionGroupEmission.Define(self, container, source)
+            return
+        }
+
+        let declared = !named.DeclaringSyntaxReferences.IsDefaultOrEmpty
+        let builder = TypeDefinitionEmission.Define(self, named, declared)
+        TypeBuilder = builder
+        if named.TypeKind != TypeKind.Enum {
+            _inheritedTypeParameters = TypeParameterEmission.Define(CodeGen, builder, named)
+        }
+
+        if named.TypeKind is TypeKind.Delegate or TypeKind.Enum {
+            TypeAttributeEmission.ApplyCommon(self, builder)
+            return
+        }
+
+        if declared && named.TypeKind == TypeKind.Interface {
+            if !named.Interfaces.IsDefaultOrEmpty {
+                for iface in InterfaceDispatchPlan.Collect(named, null) {
+                    builder.AddInterfaceImplementation(ResolveClrType(iface))
+                }
+            }
+
+            TypeAttributeEmission.ApplyCommon(self, builder)
+            TypeAttributeEmission.ApplyClosedHierarchy(self, builder)
+            return
+        }
+
+        if named.TypeKind != TypeKind.Struct && named.BaseType is NamedTypeSymbol baseType {
+            builder.SetParent(ResolveClrType(baseType))
+        }
+
+        if !named.Interfaces.IsDefaultOrEmpty {
+            for iface in GetProjectedInterfaces(named) {
+                builder.AddInterfaceImplementation(ResolveClrType(iface))
+            }
+        }
+
+        let hasRavenStructuredDisplay = TypeSymbol is SourceUnionSymbol or
+            SourceUnionCaseTypeSymbol or SourceNamedTypeSymbol { IsRecord: true }
+        if hasRavenStructuredDisplay &&
+            RavenRuntimeTypeNames.GetStructuredDisplayInterface(Compilation) is NamedTypeSymbol display {
+            builder.AddInterfaceImplementation(ResolveClrType(display))
+        }
+
+        TypeAttributeEmission.ApplyOrdinary(self, builder)
+    }
+
+    private field _ravenUnionCaseAttributesApplied: bool
+
+    internal func ApplyDeferredTypeBuilderAttributes() {
+        if !_ravenUnionCaseAttributesApplied && TypeBuilder is TypeBuilder builder && TypeSymbol is SourceUnionSymbol carrier {
+            _ravenUnionCaseAttributesApplied = TypeAttributeEmission.ApplyUnionCases(CodeGen, builder, carrier)
+        }
+    }
+
+    internal func EnsureFieldBuilder(fieldSymbol: SourceFieldSymbol) -> FieldBuilder {
+        ArgumentNullException.ThrowIfNull(fieldSymbol, nameof(fieldSymbol))
+        return EnsureFieldBuilder(fieldSymbol, fieldSymbol)
+    }
+
+    internal func EnsureFieldBuilder(@field: FieldSymbol, source: SourceSymbol) -> FieldBuilder {
+        _fieldBuilders ??= Dictionary<FieldSymbol, FieldBuilder>(SymbolEqualityComparer.Default)
+        let fields = _fieldBuilders!
+        if fields.TryGetValue(@field, out let existing) {
+            return existing!
+        }
+
+        if TypeBuilder is null {
+            DefineTypeBuilder()
+        }
+
+        let owner = TypeBuilder ?? throw InvalidOperationException("Type builder must be defined before creating field builders.")
+        let builder = FieldMetadataEmission.Define(self, owner, @field)
+        fields[@field] = builder
+        CodeGen.AddMemberBuilder(source, builder)
+        return builder
+    }
+
+    func DefineMemberBuilders() {
+        if _memberBuildersDefined {
+            return
+        }
+
+        _memberBuildersDefined = true
+        TypeMemberEmission.Define(self, _extensionGroup)
+    }
+
+    func EmitMemberILBodies() => TypeMemberEmission.EmitBodies(self)
+
+    func CreateType() -> Type {
+        _closures?.CreateTypes()
+        _extensionGroup?.CreateTypes()
+        Type ??= TypeBuilder!.CreateType()
+        ReleaseInheritedGenericParameters()
+        return Type!
+    }
+
+    internal func ApplyExtensionMarkerNameAttribute(method: MethodSymbol, apply: (CustomAttributeBuilder) -> unit) {
+        if _extensionGroup?.Marker is CustomAttributeBuilder marker && method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor) {
+            apply(marker)
+        }
+    }
+
+    internal func ApplyExtensionMarkerNameAttribute(property: PropertySymbol, apply: (CustomAttributeBuilder) -> unit) {
+        if let marker: CustomAttributeBuilder = _extensionGroup?.Marker {
+            apply(marker)
+        }
+    }
+
+    internal func GetExtensionTypeParameters() -> ImmutableArray<TypeParameterSymbol> {
+        return if TypeSymbol is SourceNamedTypeSymbol { IsExtensionDeclaration: true } source {
+            source.TypeParameters
+        } else {
+            ImmutableArray<TypeParameterSymbol>.Empty
+        }
+    }
+
+    private func ReleaseInheritedGenericParameters() {
+        if _releasedInheritedTypeParameters {
+            return
+        }
+
+        if !_inheritedTypeParameters.IsDefaultOrEmpty {
+            CodeGen.UnregisterGenericParameters(_inheritedTypeParameters)
+        }
+
+        _releasedInheritedTypeParameters = true
+    }
+
+    func HasMethodGenerator(methodSymbol: MethodSymbol) -> bool => _methodGenerators.ContainsKey(methodSymbol)
+
+    func GetMethodGenerator(methodSymbol: MethodSymbol) -> MethodGenerator? =>
+        if _methodGenerators.TryGetValue(methodSymbol, out let generator) then generator else null
+
+    func Add(methodSymbol: MethodSymbol, methodGenerator: MethodGenerator) {
+        _methodGenerators[methodSymbol] = methodGenerator
+    }
+
+    func TryGetLambdaClosure(lambda: LambdaSymbol, [NotNullWhen(true)] out closure: LambdaClosure?) -> bool {
+        closure = _closures?.FindLambda(lambda)
+        return closure is not null
+    }
+
+    func TryGetMethodClosure(method: MethodSymbol, [NotNullWhen(true)] out closure: LambdaClosure?) -> bool {
+        closure = _closures?.FindMethod(method)
+        if closure is not null {
+            return true
+        }
+
+        if TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol machine &&
+            machine.AsyncMethod.ContainingType is NamedTypeSymbol owner &&
+            !SymbolEqualityComparer.Default.Equals(owner, TypeSymbol) {
+            return CodeGen.GetOrCreateTypeGenerator(owner).TryGetMethodClosure(method, out closure)
+        }
+
+        return false
+    }
+
+    internal func EnsureLambdaClosure(lambda: SourceLambdaSymbol) -> LambdaClosure => Closures.EnsureLambda(lambda)
+
+    internal func EnsureMethodClosure(method: SourceMethodSymbol, captures: ImmutableArray<Symbol>) -> LambdaClosure =>
+        Closures.EnsureMethod(method, captures)
+
+    internal func EnsureSharedMethodClosure(owner: MethodSymbol, captures: ImmutableArray<Symbol>,
+        lambdas: IReadOnlyList<LambdaSymbol>, localFunctions: IReadOnlyList<SourceMethodSymbol>? = null) -> LambdaClosure =>
+        Closures.Share(owner, captures, lambdas, localFunctions)
+
+    func ResolveClrType(typeSymbol: TypeSymbol) -> Type => TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, CodeGen)
+
+    internal func NextClosureOrdinal() -> int {
+        let ordinal = _lambdaClosureOrdinal
+        _lambdaClosureOrdinal += 1
+        return ordinal
+    }
+
+    internal func GetLexicalMethodTypeParameters(owner: MethodSymbol) -> ImmutableArray<TypeParameterSymbol> =>
+        ClosureFrameEmission.LexicalParameters(self, owner)
+
+    internal func CreateClosure(owner: MethodSymbol, capturedVariables: ImmutableArray<Symbol>, useOwnerFrame: bool) -> LambdaClosure =>
+        ClosureFrameEmission.Create(self, owner, capturedVariables, useOwnerFrame)
+
+    private field _projectedInterfaces: ImmutableArray<NamedTypeSymbol>
+
+    private field _dispatch: InterfaceDispatchPlan?
+
+    private func GetProjectedInterfaces(named: NamedTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
+        if _projectedInterfaces.IsDefault {
+            _projectedInterfaces = InterfaceDispatchPlan.Collect(named, Compilation)
+        }
+        return _projectedInterfaces
+    }
+
+    internal func GetDispatch(named: NamedTypeSymbol) -> InterfaceDispatchPlan? {
+        let interfaces = GetProjectedInterfaces(named)
+        if interfaces.IsEmpty {
+            return null
+        }
+        _dispatch ??= InterfaceDispatchPlan.Create(named, interfaces)
+        return _dispatch
+    }
+
+    internal func PrepareInheritedInterfaceSlots() => InterfaceSlotEmission.Prepare(self)
+
+    internal func AddInheritedSlot(definition: MethodSymbol) {
+        _inheritedInterfaceSlots ??= HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+        _inheritedInterfaceSlots!.Add(definition)
+    }
+
+    internal func AddInterfaceForwarder(forwarder: InterfaceForwarder) {
+        _importedInterfaceForwarders ??= List<InterfaceForwarder>()
+        _importedInterfaceForwarders!.Add(forwarder)
+    }
+
+    internal func ImplementsInterfaceMethod(methodSymbol: MethodSymbol) -> bool =>
+        InterfaceSlotEmission.Implements(self, methodSymbol, _inheritedInterfaceSlots)
+
+    internal func CompleteInterfaceImplementations() {
+        if TypeBuilder is TypeBuilder builder && TypeSymbol is NamedTypeSymbol { TypeKind: not TypeKind.Interface } named {
+            OverrideEmission.Complete(self, builder, named, GetDispatch(named), _importedInterfaceForwarders)
+        }
+    }
+
+    // A state machine holds the derived receiver in a field. The CLI requires
+    // a direct call to a virtual base member to use the calling method's own this.
+    internal func GetOrCreateBaseCallBridge(method: MethodSymbol, target: MethodInfo) -> MethodBuilder {
+        _baseCallBridges ??= Dictionary<MethodSymbol, MethodBuilder>(SymbolEqualityComparer.Default)
+        let bridges = _baseCallBridges!
+        if bridges.TryGetValue(method, out let existing) {
+            return existing!
+        }
+
+        let bridge = OverrideEmission.DefineBridge(self, "<>__baseCall${bridges.Count}", 0, method, target)
+        bridges.Add(method, bridge)
+        return bridge
+    }
+
+    internal func GetParameterClrType(parameter: ParameterSymbol) -> Type {
+        let parameterType = ResolveClrType(parameter.Type)
+        return if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter {
+            parameterType.MakeByRefType()
+        } else {
+            parameterType
+        }
+    }
+
+    internal func GetMethodReturnClrType(returnType: TypeSymbol) -> Type =>
+        if returnType.SpecialType == SpecialType.System_Unit then typeof(System.Void) else ResolveClrType(returnType)
+}

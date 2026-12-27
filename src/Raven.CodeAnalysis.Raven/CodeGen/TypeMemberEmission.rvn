@@ -14,7 +14,7 @@ internal static class TypeMemberEmission {
             return
         }
 
-        if type.BaseType is NamedTypeSymbol { ContainingNamespace: { Name: "System" }, Name: "Enum" } {
+        if type.TypeKind == TypeKind.Enum {
             // The type builder already defines the runtime backing field.
             for member in type.GetMembers() {
                 if member is FieldSymbol symbol && symbol.Name != "value__" && member is SourceSymbol source {

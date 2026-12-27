@@ -17,7 +17,7 @@ internal static class TypeMemberEmission
             return;
         }
 
-        if (type.BaseType is { ContainingNamespace.Name: "System", Name: "Enum" })
+        if (type.TypeKind == TypeKind.Enum)
         {
             // The type builder already defines the runtime backing field.
             foreach (var member in type.GetMembers())

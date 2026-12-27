@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission dropping methods from classes whose base type has a
+  name such as `Example.System.Enum`.
+
 - Fixed .NET emission adding an enum backing field and sealing ordinary
   classes that inherit from a user-defined class named `Enum`.
 

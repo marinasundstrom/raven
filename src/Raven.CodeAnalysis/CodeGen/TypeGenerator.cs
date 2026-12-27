@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -10,10 +11,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-internal class TypeGenerator
+internal sealed class TypeGenerator(CodeGenerator codeGen, TypeSymbol typeSymbol)
 {
-    readonly Dictionary<MethodSymbol, MethodGenerator> _methodGenerators = new Dictionary<MethodSymbol, MethodGenerator>(SymbolEqualityComparer.Default);
-    readonly Dictionary<FieldSymbol, FieldBuilder> _fieldBuilders = new Dictionary<FieldSymbol, FieldBuilder>(SymbolEqualityComparer.Default);
+    private readonly Dictionary<MethodSymbol, MethodGenerator> _methodGenerators = new(SymbolEqualityComparer.Default);
+    private Dictionary<FieldSymbol, FieldBuilder>? _fieldBuilders;
     private ClosureRegistry? _closures;
 
     internal ClosureRegistry Closures => _closures ??= new ClosureRegistry(this);
@@ -23,27 +24,20 @@ internal class TypeGenerator
     private List<InterfaceForwarder>? _importedInterfaceForwarders;
     private int _lambdaClosureOrdinal;
 
-    private Compilation _compilation;
     private ExtensionGroupEmission? _extensionGroup;
 
-    public CodeGenerator CodeGen { get; }
-    public Compilation Compilation => _compilation ??= CodeGen.Compilation;
-    public TypeSymbol TypeSymbol { get; }
+    public CodeGenerator CodeGen { get; } = codeGen;
+    public Compilation Compilation => CodeGen.Compilation;
+    public TypeSymbol TypeSymbol { get; } = typeSymbol;
     public TypeBuilder? TypeBuilder { get; private set; }
 
     public IEnumerable<MethodGenerator> MethodGenerators => _methodGenerators.Values;
 
     public Type? Type { get; private set; }
 
-    ImmutableArray<TypeParameterSymbol> _inheritedTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
-    bool _releasedInheritedTypeParameters;
-    bool _memberBuildersDefined;
-
-    public TypeGenerator(CodeGenerator codeGen, TypeSymbol typeSymbol)
-    {
-        CodeGen = codeGen;
-        TypeSymbol = typeSymbol;
-    }
+    private ImmutableArray<TypeParameterSymbol> _inheritedTypeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
+    private bool _releasedInheritedTypeParameters;
+    private bool _memberBuildersDefined;
 
     public void DefineTypeBuilder()
     {
@@ -118,7 +112,8 @@ internal class TypeGenerator
 
     internal FieldBuilder EnsureFieldBuilder(FieldSymbol field, SourceSymbol source)
     {
-        if (_fieldBuilders.TryGetValue(field, out var existing))
+        var fields = _fieldBuilders ??= new(SymbolEqualityComparer.Default);
+        if (fields.TryGetValue(field, out var existing))
             return existing;
 
         if (TypeBuilder is null)
@@ -126,7 +121,7 @@ internal class TypeGenerator
 
         var owner = TypeBuilder ?? throw new InvalidOperationException("Type builder must be defined before creating field builders.");
         var builder = FieldMetadataEmission.Define(this, owner, field);
-        _fieldBuilders[field] = builder;
+        fields[field] = builder;
         CodeGen.AddMemberBuilder(source, builder);
         return builder;
     }
@@ -196,15 +191,15 @@ internal class TypeGenerator
         _methodGenerators[methodSymbol] = methodGenerator;
     }
 
-    public bool TryGetLambdaClosure(LambdaSymbol lambda, out LambdaClosure closure)
+    public bool TryGetLambdaClosure(LambdaSymbol lambda, [NotNullWhen(true)] out LambdaClosure? closure)
     {
-        closure = _closures?.FindLambda(lambda)!;
+        closure = _closures?.FindLambda(lambda);
         return closure is not null;
     }
 
-    public bool TryGetMethodClosure(MethodSymbol method, out LambdaClosure closure)
+    public bool TryGetMethodClosure(MethodSymbol method, [NotNullWhen(true)] out LambdaClosure? closure)
     {
-        closure = _closures?.FindMethod(method)!;
+        closure = _closures?.FindMethod(method);
         if (closure is not null)
             return true;
 

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET type generator (2026-12-27)
+
+`TypeGenerator` coordinates type construction, members, closures, dispatch,
+base-call bridges and creation of runtime types. Both implementations use
+primary constructors and read the compilation from the code generator.
+They allocate the field map on first use and annotate nullable closure
+outputs with `NotNullWhen(true)`. Raven explicitly unwraps a successful
+lookup when a lambda requires a closure.
+
+Member emission now tests `TypeKind.Enum`, matching builder creation. On the
+original seed, an ordinary class derived from `Example.System.Enum` lost its
+static method. The new .NET reflection test finds and invokes that method.
+
+The .NET 11 seed and two hybrid runs matched on 233 focused and 7,648 parity
+cases each. The hybrid host constructs the Raven type generator. Both the
+initial and rebuilt Raven component assemblies passed IL verification,
+forwarding checks and inspection of the closure output annotations.
+Native neoCLR execution was not run.
+
 ## Port .NET type builder creation (2026-12-27)
 
 `TypeDefinitionEmission.Define` now creates nested and top-level builders
