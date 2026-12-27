@@ -419,8 +419,7 @@ that shapes RavenDoc's APIs.
 The current HTML renderer provides a Raven-specific, responsive API-reference
 presentation with light and dark color schemes. Page titles use a compact
 reference-heading scale, while editor-like Raven signatures carry the primary
-visual weight. Generic interface declarations preserve `out` and `in` qualifiers from source or imported metadata; constructed type arguments remain unannotated. Since RavenDoc presents the exported Raven API, signatures omit
-the redundant leading `public` modifier. Private and internal accessor details
+visual weight. Generic interface declarations preserve `out` and `in` qualifiers from source or imported metadata; constructed type arguments remain unannotated. Type-page declarations include visibility. Compact member signatures omit the leading `public` modifier. Private and internal accessor details
 remain implementation details; restricted accessors are shown only when they
 contribute to the inheritable surface through protected accessibility.
 Compiler-emitted extension grouping and marker types are also excluded from
@@ -1114,3 +1113,5 @@ symbols use these same IDs to find XML comments; source XML and Markdown sidecar
 must agree. Target-specific representation does not change ordinary .NET IDs.
 
 Native interface pages list associated declarations such as `type ParseError`. Implementing types show the binding and its interface owner. Method signatures and return types show projections such as `Self::ParseError`. Metadata arity remains part of the documentation URL.
+
+Type-page signatures include accessibility and direct inheritance, for example `public class DefaultHttpResultMapper : HttpResultMapper`. The inheritance details below the signature continue to show the full ancestry, including Object.

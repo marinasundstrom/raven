@@ -170,6 +170,8 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
         {
             if (assembly is null) DocumentationGenerator.ProcessCompilation(compilation, output);
             else DocumentationGenerator.ProcessAssembly(compilation, assembly, output);
+            var child = File.ReadAllText(Path.Combine(output, "Related", "Child0", "index.html"));
+            child.ShouldContain("<code class=\"language-raven\">public class Child0 : Parent, Contract</code>");
             foreach (var (owner, section, prefix) in new[] {
                 ("Parent", "derived-types", "Child"),
                 ("Contract", "implementing-types", "Child"),

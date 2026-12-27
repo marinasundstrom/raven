@@ -1843,6 +1843,29 @@ public static partial class DocumentationGenerator
         return $"[{memberName}]({RelLink(currentDir, target)})";
     }
 
+    private static string FormatTypeDeclaration(ITypeSymbol type)
+    {
+        var signature = FormatSignature(type);
+        if (signature.Length == 0)
+            return signature;
+        var accessibility = type.DeclaredAccessibility == Accessibility.Public
+            ? "public" : GetAccessibilityDisplayText(type.DeclaredAccessibility);
+        if (accessibility.Length != 0 && !signature.StartsWith(accessibility + " ", StringComparison.Ordinal))
+            signature = accessibility + " " + signature;
+        if (IsStaticType(type) || type.TypeKind == TypeKind.Delegate || type is IUnionCaseTypeSymbol { IsUnionCase: true })
+            return signature;
+
+        var bases = new List<string>();
+        if (type.TypeKind == TypeKind.Class && type.BaseType is { } parent &&
+            parent.SpecialType != SpecialType.System_Object)
+            bases.Add(GetTypeName(parent));
+        bases.AddRange(type.Interfaces.Select(GetTypeName));
+        if (bases.Count == 0)
+            return signature;
+        var where = signature.IndexOf(" where ", StringComparison.Ordinal);
+        return signature.Insert(where < 0 ? signature.Length : where, " : " + string.Join(", ", bases));
+    }
+
     private static void GenerateTypePage(Compilation compilation, ITypeSymbol typeSymbol)
     {
         var commentInfo = GetOrCreateDocInfo(typeSymbol);
@@ -1852,7 +1875,7 @@ public static partial class DocumentationGenerator
         var currentDir = Path.GetDirectoryName(indexPath)!;
 
         string name = GetTypeName(typeSymbol);
-        var signature = FormatSignature(typeSymbol);
+        var signature = FormatTypeDeclaration(typeSymbol);
         var heroHtml = SiteTemplate.RenderHero(
             GetTemplateSymbolKind(typeSymbol),
             GetSymbolKindLabel(typeSymbol),
