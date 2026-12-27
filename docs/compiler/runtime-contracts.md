@@ -3920,6 +3920,20 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
+`ImportedMemberResolver` resolves .NET methods and constructors against
+the declaring type for the current emission. A PE symbol can own a member
+on an open generic definition even when the reflected declaration is closed.
+If both refer to the same definition, the resolver projects the closed
+metadata type into the emission context before lookup. For example,
+`Dictionary<string, int[]>.ContainsKey` retains the value type even though
+only the key type appears in the method signature.
+
+If the owner remains open, method lookup can infer owner slots from the
+signature. It reuses the candidate list, checks array shape and ignores
+method-owned slots. An inferred member must match the original module,
+metadata token and signature. A constraint failure for one candidate
+allows lookup to continue.
+
 `ConstructedMethodCodeGenResolver` handles generic method reflection lookup
 and signature matching. The .NET backend uses `ConstructedMethodProjection`
 to map symbols to runtime arguments and resolve async state machine slots.

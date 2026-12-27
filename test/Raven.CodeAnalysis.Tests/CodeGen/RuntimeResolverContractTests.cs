@@ -7,6 +7,71 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Fact]
+    public void ImportedParameterlessMembersKeepClosedMetadataOwner()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var closed = typeof(List<string>);
+        var constructor = new PEMethodSymbol(compilation.ReflectionTypeLoader, closed.GetConstructor(Type.EmptyTypes)!,
+            definition, [], addAsMember: false);
+        var clear = new PEMethodSymbol(compilation.ReflectionTypeLoader, closed.GetMethod(nameof(List<string>.Clear))!,
+            definition, [], addAsMember: false);
+
+        var runtimeConstructor = generator.RuntimeSymbolResolver.GetConstructorInfo(constructor);
+        var runtimeMethod = generator.RuntimeSymbolResolver.GetMethodInfo(clear);
+
+        Assert.Equal(closed, runtimeConstructor.DeclaringType);
+        Assert.Equal(closed, runtimeMethod.DeclaringType);
+        var list = Assert.IsType<List<string>>(runtimeConstructor.Invoke(null));
+        list.Add("item");
+        runtimeMethod.Invoke(list, null);
+        Assert.Empty(list);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImportedMethodKeepsOwnerArgumentsAbsentFromSignature(bool metadataContext)
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")!;
+        var closed = typeof(Dictionary<string, int[]>);
+        var assembly = Assert.IsType<PEAssemblySymbol>(definition.ContainingAssembly).GetAssemblyInfo();
+        var declaring = metadataContext
+            ? assembly.GetType("System.Collections.Generic.Dictionary`2")!.MakeGenericType(
+                assembly.GetType("System.String")!, assembly.GetType("System.Int32")!.MakeArrayType())
+            : closed;
+        var method = new PEMethodSymbol(compilation.ReflectionTypeLoader, declaring.GetMethod("ContainsKey")!,
+            definition, [], addAsMember: false);
+
+        var runtime = generator.RuntimeSymbolResolver.GetMethodInfo(method);
+
+        Assert.Equal(closed, runtime.DeclaringType);
+        Assert.True(Assert.IsType<bool>(runtime.Invoke(new Dictionary<string, int[]> { ["key"] = [42] }, ["key"])));
+    }
+
+    [Fact]
+    public void ImportedMethodResolvesOverloadedGenericOwnerAndByRefArgument()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var definition = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")!;
+        var closed = typeof(Dictionary<string, int>);
+        var remove = closed.GetMethod("Remove", [typeof(string), typeof(int).MakeByRefType()])!;
+        var method = new PEMethodSymbol(compilation.ReflectionTypeLoader, remove, definition, [], addAsMember: false);
+
+        var runtime = generator.RuntimeSymbolResolver.GetMethodInfo(method);
+        var values = new Dictionary<string, int> { ["key"] = 42 };
+        object?[] arguments = ["key", null];
+
+        Assert.True(Assert.IsType<bool>(runtime.Invoke(values, arguments)));
+        Assert.Equal(42, arguments[1]);
+        Assert.Empty(values);
+    }
+
+    [Fact]
     public void MemberSignaturesUseSlotPositionAndOwnerInsteadOfParameterNames()
     {
         var generator = CreateGenerator();

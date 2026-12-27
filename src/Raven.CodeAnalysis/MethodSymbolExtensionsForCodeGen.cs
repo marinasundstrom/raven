@@ -46,7 +46,7 @@ internal static class MethodSymbolCodeGenResolver
             ConstructedMethodSymbol constructedMethod
                 => ConstructedMethodCodeGenResolver.GetMethodInfo(constructedMethod, codeGen),
             PEMethodSymbol peMethod
-                => ResolveRuntimeMethodInfo(peMethod, codeGen),
+                => ImportedMemberResolver.GetMethodInfo(peMethod, codeGen),
             _ when methodSymbol.UnderlyingSymbol is MethodSymbol underlying &&
                    !ReferenceEquals(underlying, methodSymbol)
                 => ResolveWrappedMethodInfo(methodSymbol, underlying, codeGen),
@@ -676,7 +676,7 @@ internal static class MethodSymbolCodeGenResolver
                 => codeGen.CacheRuntimeConstructor(constructorSymbol, SubstitutedMemberCodeGenResolver.GetConstructorInfo(substitutedConstructor, codeGen)),
             ConstructedMethodSymbol constructedConstructor
                 => codeGen.CacheRuntimeConstructor(constructorSymbol, ResolveConstructedConstructorInfo(constructedConstructor, codeGen)),
-            PEMethodSymbol peConstructor => codeGen.CacheRuntimeConstructor(constructorSymbol, ResolveRuntimeConstructorInfo(peConstructor, codeGen)),
+            PEMethodSymbol peConstructor => codeGen.CacheRuntimeConstructor(constructorSymbol, ImportedMemberResolver.GetConstructorInfo(peConstructor, codeGen)),
             _ => throw new InvalidOperationException($"Unsupported constructor symbol type '{constructorSymbol.GetType()}'.")
         };
 
@@ -1025,180 +1025,6 @@ internal static class MethodSymbolCodeGenResolver
             return constructorSymbol;
 
         return new SubstitutedMethodSymbol(constructorSymbol, constructed);
-    }
-
-    private static MethodInfo ResolveRuntimeMethodInfo(PEMethodSymbol methodSymbol, CodeGenerator codeGen)
-    {
-        var runtimeType = GetContainingRuntimeType(methodSymbol, codeGen);
-        var bindingFlags = GetBindingFlags(methodSymbol);
-
-        foreach (var candidate in GetCandidateRuntimeMethods(runtimeType, methodSymbol, bindingFlags))
-        {
-            if (!RuntimeMemberSignature.MatchesMethod(candidate, methodSymbol, codeGen))
-                continue;
-
-            return candidate;
-        }
-
-        if (TryResolveConstructedGenericDefinitionMethod(runtimeType, methodSymbol, bindingFlags, codeGen) is { } constructedMethod)
-            return constructedMethod;
-
-        throw new InvalidOperationException($"Unable to resolve runtime MethodInfo for '{methodSymbol}' on '{runtimeType}'.");
-    }
-
-    private static MethodInfo? TryResolveConstructedGenericDefinitionMethod(
-        Type runtimeType,
-        PEMethodSymbol methodSymbol,
-        BindingFlags bindingFlags,
-        CodeGenerator codeGen)
-    {
-        if (!runtimeType.IsGenericTypeDefinition)
-            return null;
-
-        foreach (var candidate in GetCandidateRuntimeMethods(runtimeType, methodSymbol, bindingFlags))
-        {
-            if (!CanInferConstructedDeclaringType(candidate, methodSymbol))
-                continue;
-
-            var genericParameters = runtimeType.GetGenericArguments();
-            var inferredArguments = new Type?[genericParameters.Length];
-
-            var runtimeParameters = candidate.GetParameters();
-            for (var i = 0; i < runtimeParameters.Length; i++)
-                InferDeclaringTypeArguments(runtimeParameters[i].ParameterType, methodSymbol.Parameters[i].Type, inferredArguments, codeGen);
-
-            InferDeclaringTypeArguments(candidate.ReturnType, methodSymbol.ReturnType, inferredArguments, codeGen);
-
-            if (inferredArguments.Any(static argument => argument is null))
-                continue;
-
-            var constructedType = runtimeType.MakeGenericType(inferredArguments!);
-            foreach (var constructedCandidate in GetCandidateRuntimeMethods(constructedType, methodSymbol, bindingFlags))
-            {
-                if (constructedCandidate.MetadataToken == candidate.MetadataToken &&
-                    Equals(constructedCandidate.Module.ModuleVersionId, candidate.Module.ModuleVersionId))
-                {
-                    return constructedCandidate;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static bool CanInferConstructedDeclaringType(MethodInfo candidate, PEMethodSymbol methodSymbol)
-    {
-        if (!string.Equals(candidate.Name, methodSymbol.MetadataName, StringComparison.Ordinal))
-            return false;
-
-        if (candidate.IsStatic != methodSymbol.IsStatic)
-            return false;
-
-        if (candidate.IsGenericMethod != methodSymbol.IsGenericMethod)
-            return false;
-
-        if (candidate.IsGenericMethod && candidate.GetGenericArguments().Length != methodSymbol.TypeParameters.Length)
-            return false;
-
-        return candidate.GetParameters().Length == methodSymbol.Parameters.Length;
-    }
-
-    private static void InferDeclaringTypeArguments(
-        Type runtimeType,
-        TypeSymbol symbolType,
-        Type?[] inferredArguments,
-        CodeGenerator codeGen)
-    {
-        if (runtimeType.IsByRef)
-        {
-            InferDeclaringTypeArguments(runtimeType.GetElementType()!, symbolType.GetNonNullableType(), inferredArguments, codeGen);
-            return;
-        }
-
-        if (runtimeType.IsArray)
-        {
-            var symbolElementType = symbolType is ArrayTypeSymbol arrayType
-                ? arrayType.ElementType
-                : symbolType;
-            InferDeclaringTypeArguments(runtimeType.GetElementType()!, symbolElementType, inferredArguments, codeGen);
-            return;
-        }
-
-        if (runtimeType.IsGenericParameter)
-        {
-            if (runtimeType.DeclaringMethod is not null)
-                return;
-
-            var ordinal = runtimeType.GenericParameterPosition;
-            if ((uint)ordinal >= (uint)inferredArguments.Length)
-                return;
-
-            inferredArguments[ordinal] ??= TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbolType, codeGen);
-            return;
-        }
-
-        if (!runtimeType.IsGenericType)
-            return;
-
-        var runtimeArguments = runtimeType.GetGenericArguments();
-        if (symbolType is not NamedTypeSymbol symbolNamed ||
-            symbolNamed.TypeArguments.Length != runtimeArguments.Length)
-        {
-            return;
-        }
-
-        for (var i = 0; i < runtimeArguments.Length; i++)
-            InferDeclaringTypeArguments(runtimeArguments[i], symbolNamed.TypeArguments[i], inferredArguments, codeGen);
-    }
-
-    private static IEnumerable<MethodInfo> GetCandidateRuntimeMethods(Type runtimeType, PEMethodSymbol methodSymbol, BindingFlags bindingFlags)
-    {
-        var metadataName = methodSymbol.MetadataName;
-
-        var directMatches = runtimeType.GetMember(metadataName, MemberTypes.Method, bindingFlags)
-            .OfType<MethodInfo>()
-            .ToArray();
-
-        if (directMatches.Length > 0)
-            return directMatches;
-
-        return runtimeType.GetMethods(bindingFlags)
-            .Where(m => string.Equals(m.Name, metadataName, StringComparison.Ordinal));
-    }
-
-    private static ConstructorInfo ResolveRuntimeConstructorInfo(PEMethodSymbol constructorSymbol, CodeGenerator codeGen)
-    {
-        if (!constructorSymbol.IsConstructor && constructorSymbol.MethodKind != MethodKind.StaticConstructor)
-            throw new InvalidOperationException($"Symbol '{constructorSymbol}' is not a constructor.");
-
-        var runtimeType = GetContainingRuntimeType(constructorSymbol, codeGen);
-        var bindingFlags = GetBindingFlags(constructorSymbol);
-
-        foreach (var candidate in runtimeType.GetConstructors(bindingFlags))
-        {
-            if (!RuntimeMemberSignature.MatchesConstructor(candidate, constructorSymbol, codeGen))
-                continue;
-
-            return candidate;
-        }
-
-        throw new InvalidOperationException($"Unable to resolve runtime ConstructorInfo for '{constructorSymbol}' on '{runtimeType}'.");
-    }
-
-    private static Type GetContainingRuntimeType(PEMethodSymbol methodSymbol, CodeGenerator codeGen)
-    {
-        if (methodSymbol.ContainingType is null)
-            throw new InvalidOperationException($"Method symbol '{methodSymbol}' is missing a containing type.");
-
-        return TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(methodSymbol.ContainingType, codeGen);
-    }
-
-    private static BindingFlags GetBindingFlags(MethodSymbol methodSymbol)
-    {
-        var flags = BindingFlags.Public | BindingFlags.NonPublic;
-        flags |= methodSymbol.IsStatic ? BindingFlags.Static : BindingFlags.Instance;
-        flags |= BindingFlags.DeclaredOnly;
-        return flags;
     }
 
     internal static ConstructorInfo? TryResolveConstructorBySymbolSignatureForType(

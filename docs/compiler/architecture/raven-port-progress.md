@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port imported method and constructor lookup (2026-12-27)
+
+Extracted ImportedMemberResolver in C# and Raven. Both implementations
+preserve the closed declaring type when a reflected member is registered
+on an open definition. The previous compiler returned an open List<>
+constructor and failed to resolve Dictionary<string, int[]>.ContainsKey.
+Shared tests exercise parameterless members, a by-reference overload and
+type arguments absent from the signature in runtime and metadata contexts.
+
+The .NET 11 baseline passed 200 focused tests. The C# and Raven-backed
+hosts matched 203 focused and 7,593 shared passing cases by name. The
+shared suite includes the additional metadata-context case. The emitted
+Raven component passed IL verification. Native neoCLR was outside this
+.NET reflection change.
+
 ## Port .NET method and constructor signature matching (2026-12-27)
 
 Extracted RuntimeMemberSignature from MethodSymbolCodeGenResolver and

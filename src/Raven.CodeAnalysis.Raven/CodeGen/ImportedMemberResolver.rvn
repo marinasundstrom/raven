@@ -1,0 +1,187 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Resolve PE declarations in the reflection context selected for this emission.
+internal static class ImportedMemberResolver {
+    internal static func GetMethodInfo(symbol: PEMethodSymbol, codeGen: CodeGenerator) -> MethodInfo {
+        let owner = GetOwner(symbol, codeGen)
+        let flags = GetFlags(symbol)
+        let candidates = Candidates(owner, symbol.MetadataName, flags)
+        for member in candidates {
+            if member is MethodInfo method && RuntimeMemberSignature.MatchesMethod(method, symbol, codeGen) {
+                return method
+            }
+        }
+
+        if owner.IsGenericTypeDefinition {
+            if let constructed: MethodInfo = InferOwner(owner, symbol, candidates, flags, codeGen) {
+                return constructed
+            }
+        }
+
+        throw InvalidOperationException("Unable to resolve runtime MethodInfo for '${symbol}' on '${owner}'.")
+    }
+
+    internal static func GetConstructorInfo(symbol: PEMethodSymbol, codeGen: CodeGenerator) -> ConstructorInfo {
+        if !symbol.IsConstructor && symbol.MethodKind != MethodKind.StaticConstructor {
+            throw InvalidOperationException("Symbol '${symbol}' is not a constructor.")
+        }
+
+        let owner = GetOwner(symbol, codeGen)
+        for candidate in owner.GetConstructors(GetFlags(symbol)) {
+            if RuntimeMemberSignature.MatchesConstructor(candidate, symbol, codeGen) {
+                return candidate
+            }
+        }
+
+        throw InvalidOperationException("Unable to resolve runtime ConstructorInfo for '${symbol}' on '${owner}'.")
+    }
+
+    private static func GetOwner(symbol: PEMethodSymbol, codeGen: CodeGenerator) -> Type {
+        let containing = symbol.ContainingType ??
+            throw InvalidOperationException("Method symbol '${symbol}' is missing a containing type.")
+        let owner = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(containing, codeGen)
+
+        // A closed metadata declaration can be registered on the open symbol.
+        // Parameterless members and unused slots cannot recover the owner by inference.
+        if owner.IsGenericTypeDefinition &&
+            symbol.ReflectionMethodBase.DeclaringType is Type declared &&
+            declared.IsConstructedGenericType && !declared.ContainsGenericParameters &&
+            RuntimeMethodSignature.MatchesType(owner, declared.GetGenericTypeDefinition()) {
+            if let closed: TypeSymbol = codeGen.Compilation.GetType(declared) {
+                if closed.TypeKind != TypeKind.Error {
+                    let projected = TypeSymbolExtensionsForCodeGen.GetClrType(closed, codeGen)
+                    if projected.IsConstructedGenericType && projected.GetGenericTypeDefinition() == owner {
+                        return projected
+                    }
+                }
+            }
+        }
+
+        return owner
+    }
+
+    private static func GetFlags(symbol: MethodSymbol) -> BindingFlags {
+        let scope = if symbol.IsStatic {
+            BindingFlags.Static
+        } else {
+            BindingFlags.Instance
+        }
+        return BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | scope
+    }
+
+    private static func Candidates(owner: Type, name: string, flags: BindingFlags) -> MemberInfo[] {
+        let direct = owner.GetMember(name, MemberTypes.Method, flags)
+        // Some reflection providers only support enumeration. Both passes check the name.
+        return if direct.Length != 0 {
+            direct
+        } else {
+            owner.GetMethods(flags)
+        }
+    }
+
+    private static func InferOwner(owner: Type, symbol: PEMethodSymbol, candidates: MemberInfo[],
+        flags: BindingFlags, codeGen: CodeGenerator) -> MethodInfo? {
+        let arity = owner.GetGenericArguments().Length
+        let parameters = symbol.Parameters
+        for member in candidates {
+            let method: MethodInfo = member else {
+                continue
+            }
+            if method.Name != symbol.MetadataName || method.IsStatic != symbol.IsStatic ||
+                method.IsGenericMethod != symbol.IsGenericMethod ||
+                method.IsGenericMethod && method.GetGenericArguments().Length != symbol.TypeParameters.Length {
+                continue
+            }
+
+            let actual = method.GetParameters()
+            if actual.Length != parameters.Length {
+                continue
+            }
+
+            let slots = Type?[](arity)
+            for i in 0..actual.Length {
+                Infer(actual[i].ParameterType, parameters[i].Type, slots, codeGen)
+            }
+            Infer(method.ReturnType, symbol.ReturnType, slots, codeGen)
+            if Array.IndexOf(slots, null) >= 0 {
+                continue
+            }
+
+            let constructed: Type = TryConstruct(owner, slots) else {
+                continue
+            }
+            for projected in Candidates(constructed, symbol.MetadataName, flags) {
+                if projected is MethodInfo candidate && candidate.MetadataToken == method.MetadataToken &&
+                    candidate.Module.ModuleVersionId == method.Module.ModuleVersionId &&
+                    RuntimeMemberSignature.MatchesMethod(candidate, symbol, codeGen) {
+                    return candidate
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func TryConstruct(owner: Type, slots: Type?[]) -> Type? {
+        try {
+            return owner.MakeGenericType((Type[])slots)
+        } catch (ArgumentException) {
+            // Inference from a different overload can violate owner constraints.
+            return null
+        }
+    }
+
+    private static func Infer(runtime: Type, symbol: TypeSymbol, slots: Type?[], codeGen: CodeGenerator) {
+        if runtime.IsByRef {
+            let element = if let reference: RefTypeSymbol = symbol {
+                reference.ElementType
+            } else {
+                symbol.GetNonNullableType()
+            }
+            Infer(runtime.GetElementType()!, element, slots, codeGen)
+            return
+        }
+
+        if runtime.IsArray {
+            if symbol.GetNonNullableType() is ArrayTypeSymbol array &&
+                runtime.GetArrayRank() == array.Rank && runtime.IsSZArray == array.IsSZArray {
+                Infer(runtime.GetElementType()!, array.ElementType, slots, codeGen)
+            }
+            return
+        }
+
+        if runtime.IsGenericParameter {
+            if runtime.IsGenericMethodParameter {
+                return
+            }
+
+            let ordinal = runtime.GenericParameterPosition
+            if ordinal >= 0 && ordinal < slots.Length && slots[ordinal] is null {
+                slots[ordinal] = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbol, codeGen)
+            }
+            return
+        }
+
+        if !runtime.IsGenericType {
+            return
+        }
+        let named: NamedTypeSymbol = symbol else {
+            return
+        }
+
+        let arguments = runtime.GetGenericArguments()
+        let symbols = named.TypeArguments
+        if arguments.Length != symbols.Length {
+            return
+        }
+
+        for i in 0..arguments.Length {
+            Infer(arguments[i], symbols[i], slots, codeGen)
+        }
+    }
+}
