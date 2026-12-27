@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using Raven.CodeAnalysis;
@@ -132,7 +131,7 @@ internal class TypeGenerator
                 if (unionNamed.TypeKind == TypeKind.Struct)
                 {
                     typeAttributes &= ~TypeAttributes.LayoutMask;
-                    typeAttributes |= ShouldUseExplicitUnionLayout(unionSymbol)
+                    typeAttributes |= UnionLayout.UseExplicit(unionSymbol)
                         ? TypeAttributes.ExplicitLayout
                         : TypeAttributes.SequentialLayout;
                 }
@@ -459,10 +458,7 @@ internal class TypeGenerator
         if (TypeSymbol is not NamedTypeSymbol namedType)
             return;
 
-        var layoutKind = LayoutKind.Sequential;
-
-        if (TypeSymbol is SourceUnionSymbol unionSymbol && ShouldUseExplicitUnionLayout(unionSymbol))
-            layoutKind = LayoutKind.Explicit;
+        var layoutKind = TypeBuilder.IsExplicitLayout ? LayoutKind.Explicit : LayoutKind.Sequential;
         var layoutCtor = typeof(StructLayoutAttribute).GetConstructor(new[] { typeof(LayoutKind) });
         if (layoutCtor is null)
             return;
@@ -502,94 +498,6 @@ internal class TypeGenerator
         }
 
         _ravenUnionCaseAttributesApplied = true;
-    }
-
-    private bool ShouldUseExplicitUnionLayout(SourceUnionSymbol unionSymbol)
-    {
-        var named = (NamedTypeSymbol)unionSymbol;
-        if (named.IsGenericType)
-            return false;
-
-        return !UnionHasManagedReferences(unionSymbol);
-    }
-
-    private bool UnionHasManagedReferences(SourceUnionSymbol unionSymbol)
-    {
-        var visited = new HashSet<TypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var field in unionSymbol.GetMembers().OfType<FieldSymbol>())
-        {
-            if (field.IsStatic)
-                continue;
-
-            if (ContainsManagedReference(field.Type, visited))
-                return true;
-        }
-
-        foreach (var caseSymbol in unionSymbol.DeclaredCaseTypes)
-        {
-            foreach (var parameter in caseSymbol.ConstructorParameters)
-            {
-                if (parameter.RefKind != RefKind.None || parameter.Type is null)
-                    continue;
-
-                if (ContainsManagedReference(parameter.Type, visited))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private bool ContainsManagedReference(TypeSymbol typeSymbol, HashSet<TypeSymbol> visited)
-    {
-        if (typeSymbol is null)
-            return false;
-
-        var definition = typeSymbol.OriginalDefinition ?? typeSymbol;
-        if (!visited.Add(definition))
-            return false;
-
-        if (typeSymbol.IsReferenceType)
-            return true;
-
-        if (typeSymbol is TypeParameterSymbol)
-            return true;
-
-        switch (typeSymbol)
-        {
-            case ArrayTypeSymbol:
-                return true;
-            case RefTypeSymbol:
-                return true;
-            case AddressTypeSymbol:
-                return true;
-            case PointerTypeSymbol:
-                return true;
-            case NullableTypeSymbol nullableType:
-                return ContainsManagedReference(nullableType.UnderlyingType, visited);
-            case TupleTypeSymbol tupleType:
-                foreach (var element in tupleType.TupleElements)
-                {
-                    if (ContainsManagedReference(element.Type, visited))
-                        return true;
-                }
-
-                return false;
-            case NamedTypeSymbol named when named.IsValueType:
-                foreach (var field in named.GetMembers().OfType<FieldSymbol>())
-                {
-                    if (field.IsStatic)
-                        continue;
-
-                    if (ContainsManagedReference(field.Type, visited))
-                        return true;
-                }
-
-                return false;
-            default:
-                return false;
-        }
     }
 
     private void DefineTypeGenericParameters(NamedTypeSymbol namedType)
@@ -727,137 +635,25 @@ internal class TypeGenerator
         };
     }
 
-    private static FieldAttributes GetFieldAccessibilityAttributes(FieldSymbol fieldSymbol)
-    {
-        return fieldSymbol.DeclaredAccessibility switch
-        {
-            Accessibility.Public => FieldAttributes.Public,
-            Accessibility.Private => FieldAttributes.Private,
-            Accessibility.Internal => FieldAttributes.Assembly,
-            Accessibility.ProtectedAndProtected => FieldAttributes.Family,
-            Accessibility.ProtectedOrInternal => FieldAttributes.FamORAssem,
-            Accessibility.ProtectedAndInternal => FieldAttributes.FamANDAssem,
-            _ => FieldAttributes.Private
-        };
-    }
-
     internal FieldBuilder EnsureFieldBuilder(SourceFieldSymbol fieldSymbol)
     {
-        if (fieldSymbol is null)
-            throw new ArgumentNullException(nameof(fieldSymbol));
+        ArgumentNullException.ThrowIfNull(fieldSymbol);
+        return EnsureFieldBuilder(fieldSymbol, fieldSymbol);
+    }
 
-        if (_fieldBuilders.TryGetValue(fieldSymbol, out var existing))
+    private FieldBuilder EnsureFieldBuilder(FieldSymbol field, SourceSymbol source)
+    {
+        if (_fieldBuilders.TryGetValue(field, out var existing))
             return existing;
 
         if (TypeBuilder is null)
             DefineTypeBuilder();
 
-        if (TypeBuilder is null)
-            throw new InvalidOperationException("Type builder must be defined before creating field builders.");
-
-        var fieldType = ResolveFieldClrType(fieldSymbol);
-        var attributes = GetFieldAccessibilityAttributes(fieldSymbol);
-
-        if (fieldSymbol.IsConst)
-            attributes |= FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault;
-
-        if (fieldSymbol.IsReadOnly && !fieldSymbol.IsConst)
-            attributes |= FieldAttributes.InitOnly;
-
-        if (fieldSymbol.IsStatic)
-            attributes |= FieldAttributes.Static;
-
-        var fieldBuilder = TypeBuilder.DefineField(fieldSymbol.Name, fieldType, attributes);
-
-        if (TypeSymbol is SourceUnionSymbol unionSymbol)
-        {
-            if (ShouldUseExplicitUnionLayout(unionSymbol))
-            {
-                if (UnionFieldUtilities.IsTagFieldName(fieldSymbol.Name))
-                    fieldBuilder.SetOffset(UnionFieldUtilities.TagFieldOffset);
-                else if (UnionFieldUtilities.IsPayloadFieldName(fieldSymbol.Name))
-                    fieldBuilder.SetOffset(UnionFieldUtilities.PayloadFieldOffset);
-            }
-        }
-
-        if (fieldSymbol.IsConst)
-            fieldBuilder.SetConstant(fieldSymbol.GetConstantValue());
-
-        CodeGen.ApplyNullableAttribute(fieldSymbol.Type, fieldBuilder.SetCustomAttribute);
-
-        var tupleNamesAttr = CodeGen.CreateTupleElementNamesAttribute(fieldSymbol.Type);
-        if (tupleNamesAttr is not null)
-            fieldBuilder.SetCustomAttribute(tupleNamesAttr);
-
-        var fixedLengthArrayAttr = CodeGen.CreateFixedLengthArrayAttribute(fieldSymbol.Type);
-        if (fixedLengthArrayAttr is not null)
-            fieldBuilder.SetCustomAttribute(fixedLengthArrayAttr);
-
-        CodeGen.ApplyCustomAttributes(fieldSymbol.GetAttributes(), attribute => fieldBuilder.SetCustomAttribute(attribute));
-
-        _fieldBuilders[fieldSymbol] = fieldBuilder;
-        CodeGen.AddMemberBuilder(fieldSymbol, fieldBuilder);
-
-        return fieldBuilder;
-    }
-
-    private Type ResolveFieldClrType(FieldSymbol fieldSymbol)
-    {
-        if (fieldSymbol is null)
-            throw new ArgumentNullException(nameof(fieldSymbol));
-
-        var fieldTypeSymbol = fieldSymbol.Type;
-
-        if (fieldTypeSymbol.Equals(TypeSymbol, SymbolEqualityComparer.Default))
-        {
-            if (TypeBuilder is null)
-                throw new InvalidOperationException("Type builder must be created before resolving field types.");
-
-            return TypeBuilder;
-        }
-
-        var resolved = ResolveClrType(fieldTypeSymbol);
-
-        if (resolved is TypeBuilder)
-            return resolved;
-
-        if (fieldTypeSymbol is NamedTypeSymbol named &&
-            named.IsGenericType &&
-            !named.TypeArguments.IsDefaultOrEmpty)
-        {
-            var definition = named.ConstructedFrom;
-
-            try
-            {
-                var argumentTypes = named.TypeArguments
-                    .Select(ResolveClrType)
-                    .ToArray();
-
-                Type definitionType;
-
-                if (Compilation.Options.TargetCoreAssemblyName is null && definition.SpecialType == SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T)
-                {
-                    definitionType = typeof(AsyncTaskMethodBuilder<int>).GetGenericTypeDefinition();
-                }
-                else
-                {
-                    definitionType = ResolveClrType(definition);
-                }
-
-                if (definitionType.IsGenericTypeDefinition || definitionType.ContainsGenericParameters)
-                    return definitionType.MakeGenericType(argumentTypes);
-
-                if (resolved.IsGenericType && resolved.ContainsGenericParameters)
-                    return resolved.GetGenericTypeDefinition().MakeGenericType(argumentTypes);
-            }
-            catch
-            {
-                // Fall back to the initially resolved type when the runtime types for the
-                // generic arguments cannot be materialised (e.g. for unsupported type parameters).
-            }
-        }
-
-        return resolved;
+        var owner = TypeBuilder ?? throw new InvalidOperationException("Type builder must be defined before creating field builders.");
+        var builder = FieldMetadataEmission.Define(this, owner, field);
+        _fieldBuilders[field] = builder;
+        CodeGen.AddMemberBuilder(source, builder);
+        return builder;
     }
 
     public void DefineMemberBuilders()
@@ -883,42 +679,8 @@ internal class TypeGenerator
                 if (string.Equals(fieldSymbol.Name, "value__", StringComparison.Ordinal))
                     continue;
 
-                if (fieldSymbol is SourceFieldSymbol sourceField)
-                {
-                    _ = EnsureFieldBuilder(sourceField);
-                }
-                else if (fieldSymbol is SourceSymbol src)
-                {
-                    // Best-effort fallback for any non-SourceFieldSymbol fields that still
-                    // participate in codegen (should be rare for enums).
-                    var fieldType = ResolveFieldClrType(fieldSymbol);
-                    var attributes = GetFieldAccessibilityAttributes(fieldSymbol);
-
-                    if (fieldSymbol.IsConst)
-                        attributes |= FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault;
-
-                    if (fieldSymbol.IsReadOnly && !fieldSymbol.IsConst)
-                        attributes |= FieldAttributes.InitOnly;
-
-                    if (fieldSymbol.IsStatic)
-                        attributes |= FieldAttributes.Static;
-
-                    var builder = TypeBuilder.DefineField(fieldSymbol.Name, fieldType, attributes);
-
-                    if (fieldSymbol.IsConst)
-                        builder.SetConstant(fieldSymbol.GetConstantValue());
-
-                    CodeGen.ApplyNullableAttribute(fieldSymbol.Type, builder.SetCustomAttribute);
-
-                    var tupleNamesAttr = CodeGen.CreateTupleElementNamesAttribute(fieldSymbol.Type);
-                    if (tupleNamesAttr is not null)
-                        builder.SetCustomAttribute(tupleNamesAttr);
-
-                    CodeGen.ApplyCustomAttributes(fieldSymbol.GetAttributes(), attribute => builder.SetCustomAttribute(attribute));
-
-                    _fieldBuilders[fieldSymbol] = builder;
-                    CodeGen.AddMemberBuilder(src, builder);
-                }
+                if (fieldSymbol is SourceSymbol source)
+                    EnsureFieldBuilder(fieldSymbol, source);
             }
 
             return;

@@ -4090,6 +4090,15 @@ reloads any saved return value. The block and conditional statement emitters
 use the same check for terminating branches, including terminal runtime
 faults. Nested initializer blocks leave the final return to their caller.
 
+On .NET, `FieldMetadataEmission` defines ordinary fields, backing fields
+and enum constants. The type generator owns the field builder cache.
+`UnionLayout` chooses the layout once when defining a struct union.
+Generic unions and payloads containing managed references need sequential
+storage. The scan distinguishes constructed types such as `Box<int>` and
+`Box<string>`, even when they share a generic definition. Only an explicit
+layout permits the emitter to place alternative payload fields at the
+same offset. These CLR offsets do not specify native neoCLR storage.
+
 On .NET, `DelegateMetadataEmission` defines the runtime-managed delegate
 constructor and `Invoke`. It shares `ParameterMetadataEmission` with
 ordinary methods and constructors. Position zero describes the return

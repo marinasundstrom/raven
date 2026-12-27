@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET field metadata and struct union layout (2026-12-27)
+
+`FieldMetadataEmission` shares field definition, constants and attributes
+between ordinary storage and enum members. It fills generic arguments
+directly and retains the resolved field type when the symbol has no
+generic definition. The type generator owns registration and caching.
+
+`UnionLayout` visits concrete types when looking for managed references.
+The previous scan keyed its visited set by generic definition. A PE
+metadata regression reproduced unsafe explicit layout for a struct union
+whose first case stored `Box<int>` and whose second stored `Box<string>`.
+The reverse order worked. Both orders now require sequential layout,
+while the numeric control retains explicit layout. Field offsets and
+the layout attribute use the type builder's existing layout decision
+instead of traversing the entire payload graph again for every field.
+
+The .NET 11 C# host and both hybrid builds passed the same 708 distinct
+focused tests and 7,648 parity cases. Both Raven builds passed IL
+verification. Forwarding checks confirmed that type generation calls
+the Raven field and union layout helpers. This change concerns CLR
+storage. Native neoCLR execution was outside this slice.
+
 ## Port .NET delegate and parameter metadata (2026-12-27)
 
 `DelegateMetadataEmission` creates the runtime constructor and `Invoke`.

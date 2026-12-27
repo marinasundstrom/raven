@@ -1945,6 +1945,36 @@ union Optional {
         Assert.Equal(caseType, payload!.GetType());
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("int", "string", TypeAttributes.SequentialLayout)]
+    [InlineData("string", "int", TypeAttributes.SequentialLayout)]
+    [InlineData("int", "long", TypeAttributes.ExplicitLayout)]
+    public void DotNet_UnionLayoutChecksEachConstructedPayload(string first, string second, TypeAttributes expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            struct Box<T> {
+                public field Value: T
+                init(value: T) { Value = value }
+            }
+            union struct Choice {
+                case First(value: Box<{{first}}>)
+                case Second(value: Box<{{second}}>)
+            }
+            """);
+        var compilation = Compilation.Create("ConstructedPayloads", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        image.Position = 0;
+        using var reader = new PEReader(image);
+        var metadata = reader.GetMetadataReader();
+        var choice = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
+            .Single(type => metadata.GetString(type.Name) == "Choice");
+        Assert.Equal(expected, choice.Attributes & TypeAttributes.LayoutMask);
+    }
+
     [Fact]
     public void DiscriminatedUnion_UsesExplicitLayoutAndOffsets()
     {
