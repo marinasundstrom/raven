@@ -56,6 +56,13 @@ internal class CodeGenerator
     {
         if (!substitution.IsDefaultOrEmpty)
         {
+            // A method slot can resolve differently in a closure or state machine.
+            foreach (var argument in substitution)
+            {
+                if (RuntimeGenericScope.HasMethodParameter(argument))
+                    return;
+            }
+
             _constructedMappings[new MemberBuilderCacheKey(symbol, substitution)] = memberInfo;
             return;
         }

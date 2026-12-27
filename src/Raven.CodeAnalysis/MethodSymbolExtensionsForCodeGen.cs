@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Symbols;
@@ -15,20 +14,18 @@ internal static class MethodSymbolCodeGenResolver
 {
     internal static MethodInfo GetClrMethodInfo(MethodSymbol methodSymbol, CodeGenerator codeGen)
     {
-        if (methodSymbol is null)
-            throw new ArgumentNullException(nameof(methodSymbol));
-        if (codeGen is null)
-            throw new ArgumentNullException(nameof(codeGen));
+        ArgumentNullException.ThrowIfNull(methodSymbol);
+        ArgumentNullException.ThrowIfNull(codeGen);
 
-        var useStableCache = CanUseStableMethodCache(methodSymbol);
-        if (useStableCache && codeGen.TryGetRuntimeMethod(methodSymbol, out var cached))
+        var underlying = methodSymbol.UnderlyingSymbol as MethodSymbol;
+        if (methodSymbol is AliasSymbol && underlying is not null && !ReferenceEquals(underlying, methodSymbol))
+            return GetClrMethodInfo(underlying, codeGen);
+
+        var dependsOnMethod = RuntimeGenericScope.HasMethodParameter(methodSymbol.ContainingType);
+        var stable = !dependsOnMethod && methodSymbol is not (ConstructedMethodSymbol or SubstitutedMethodSymbol) &&
+            (underlying is null || ReferenceEquals(underlying, methodSymbol));
+        if (stable && codeGen.TryGetRuntimeMethod(methodSymbol, out var cached))
             return cached;
-
-        if (methodSymbol is AliasSymbol aliasSymbol &&
-            aliasSymbol.UnderlyingSymbol is MethodSymbol underlyingMethod)
-        {
-            return codeGen.CacheRuntimeMethod(methodSymbol, GetClrMethodInfo(underlyingMethod, codeGen));
-        }
 
         MethodInfo resolved = methodSymbol switch
         {
@@ -46,51 +43,19 @@ internal static class MethodSymbolCodeGenResolver
                 => ConstructedMethodCodeGenResolver.GetMethodInfo(constructedMethod, codeGen),
             PEMethodSymbol peMethod
                 => ImportedMemberResolver.GetMethodInfo(peMethod, codeGen),
-            _ when methodSymbol.UnderlyingSymbol is MethodSymbol underlying &&
-                   !ReferenceEquals(underlying, methodSymbol)
-                => ResolveWrappedMethodInfo(methodSymbol, underlying, codeGen),
+            _ when underlying is not null && !ReferenceEquals(underlying, methodSymbol)
+                => ResolveWrappedMethodInfo(methodSymbol, underlying, dependsOnMethod, codeGen),
             _ => throw new InvalidOperationException($"Unsupported method symbol type '{methodSymbol.GetType()}'.")
         };
 
-        var shouldSkipClosureFix =
-            methodSymbol.UnderlyingSymbol is MethodSymbol &&
-            methodSymbol.ContainingType is NamedTypeSymbol wrapperContainingType &&
-            ContainsMethodOwnedTypeParameters(wrapperContainingType);
-
-        // IMPORTANT: Reflection over TypeBuilderInstantiation can produce MethodInfo signatures
-        // that still reference open generic parameters (!0/!1) in nested out/byref types.
-        // That yields invalid IL when emitted (InvalidProgramException). Fix by mapping the
-        // method from the generic type definition onto the constructed runtime type.
-        if (!shouldSkipClosureFix)
+        // A wrapper can intentionally refer to the current method's slots.
+        if (!dependsOnMethod || underlying is null)
             resolved = EnsureClosedConstructedMethodInfo(methodSymbol, resolved, codeGen);
+
         if (CodeGenFlags.PrintDebug)
-        {
-            PrintDebug(
-                $"[CodeGen:Method] Resolved {methodSymbol} -> {resolved.DeclaringType?.FullName}::{resolved.Name} " +
-                $"(containsGenericParameters={resolved.ContainsGenericParameters})");
+            Trace("Method", methodSymbol, resolved);
 
-            if (resolved.DeclaringType is { IsGenericType: true } declaringType)
-            {
-                var genericOwnerInfo = string.Join(
-                    ", ",
-                    declaringType.GetGenericArguments().Select(argument =>
-                    {
-                        if (!argument.IsGenericParameter)
-                            return $"{argument} [owner=n/a]";
-
-                        var owner = argument.IsGenericMethodParameter ? "method" : "type";
-                        return $"{argument} [owner={owner}, pos={argument.GenericParameterPosition}]";
-                    }));
-
-                PrintDebug(
-                    $"[CodeGen:Method] DeclaringTypeArgs {resolved.DeclaringType.FullName}::{resolved.Name} => {genericOwnerInfo}");
-            }
-        }
-
-        if (useStableCache)
-            return codeGen.CacheRuntimeMethod(methodSymbol, resolved);
-
-        return resolved;
+        return stable ? codeGen.CacheRuntimeMethod(methodSymbol, resolved) : resolved;
     }
 
     private static MethodInfo ResolveSourceMethodInfo(MethodSymbol sourceMethod, CodeGenerator codeGen)
@@ -107,24 +72,10 @@ internal static class MethodSymbolCodeGenResolver
         return RuntimeMemberMapping.TryMapMethod(constructedDeclaringType, builder) ?? builder;
     }
 
-    private static bool CanUseStableMethodCache(MethodSymbol methodSymbol)
-    {
-        if (methodSymbol is ConstructedMethodSymbol or SubstitutedMethodSymbol)
-            return false;
-
-        if (methodSymbol.UnderlyingSymbol is MethodSymbol underlying &&
-            !ReferenceEquals(underlying, methodSymbol))
-        {
-            return false;
-        }
-
-        return methodSymbol.ContainingType is not NamedTypeSymbol containingType ||
-               !ContainsMethodOwnedTypeParameters(containingType);
-    }
-
     private static MethodInfo ResolveWrappedMethodInfo(
         MethodSymbol wrapper,
         MethodSymbol underlying,
+        bool dependsOnMethod,
         CodeGenerator codeGen)
     {
         var containingType = wrapper.ContainingType;
@@ -150,118 +101,73 @@ internal static class MethodSymbolCodeGenResolver
             PrintDebug($"[CodeGen:Method] Wrapper containing type {containingType} args=[{args}]");
         }
 
-        if (ContainsMethodOwnedTypeParameters(containingType))
-        {
-            try
-            {
-                var projectedDeclaringType = containingClrType;
-                if (resolvedUnderlying.DeclaringType is { IsGenericType: true } declaringType)
-                {
-                    var declaringTypeDefinition = declaringType.IsGenericTypeDefinition
-                        ? declaringType
-                        : declaringType.GetGenericTypeDefinition();
+        if (dependsOnMethod && ProjectOwner(containingType, containingClrType, resolvedUnderlying, codeGen) is { } projected)
+            return projected;
 
-                    var projectedArguments = containingType.TypeArguments
-                        .Select(argument =>
-                        {
-                            if (argument is TypeParameterSymbol typeParameter &&
-                                typeParameter.OwnerKind == TypeParameterOwnerKind.Method &&
-                                typeParameter.Ordinal >= 0)
-                            {
-                                if (codeGen.TryResolveRuntimeTypeParameter(typeParameter, RuntimeTypeUsage.MethodBody, out var resolvedType))
-                                    return resolvedType;
-
-                                return Type.MakeGenericMethodParameter(typeParameter.Ordinal);
-                            }
-
-                            return codeGen.RuntimeSymbolResolver.GetType(argument, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-                        })
-                        .ToArray();
-
-                    if (declaringTypeDefinition.GetGenericArguments().Length == projectedArguments.Length)
-                        projectedDeclaringType = declaringTypeDefinition.MakeGenericType(projectedArguments);
-                }
-
-                var projected = RuntimeMemberMapping.TryMapMethod(projectedDeclaringType, resolvedUnderlying);
-                if (projected is not null)
-                    return projected;
-            }
-            catch (NotSupportedException)
-            {
-            }
-            catch (ArgumentException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
-        }
-
-        var mapped = RuntimeMemberMapping.TryMapMethod(containingClrType, resolvedUnderlying)
-            ?? resolvedUnderlying;
-
-        if (wrapper.IsGenericMethod && wrapper.TypeArguments.Length > 0 && mapped.IsGenericMethodDefinition)
-        {
-            var methodArguments = wrapper.TypeArguments
-                .Select(arg =>
-                {
-                    if (arg is TypeParameterSymbol typeParameter &&
-                        codeGen.TryResolveRuntimeTypeParameter(typeParameter, RuntimeTypeUsage.MethodBody, out var resolvedType))
-                    {
-                        return resolvedType;
-                    }
-
-                    return codeGen.RuntimeSymbolResolver.GetType(arg, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
-                })
-                .ToArray();
-
-            mapped = mapped.MakeGenericMethod(methodArguments);
-        }
+        var mapped = RuntimeMemberMapping.TryMapMethod(containingClrType, resolvedUnderlying) ?? resolvedUnderlying;
+        if (wrapper.IsGenericMethod && !wrapper.TypeArguments.IsDefaultOrEmpty && mapped.IsGenericMethodDefinition)
+            return mapped.MakeGenericMethod(ResolveArguments(wrapper.TypeArguments, false, codeGen));
 
         return mapped;
     }
 
-    private static bool ContainsMethodOwnedTypeParameters(NamedTypeSymbol type)
-        => ContainsMethodOwnedTypeParameters(type, new HashSet<NamedTypeSymbol>(ReferenceEqualityComparer.Instance));
-
-    private static bool ContainsMethodOwnedTypeParameters(
-        NamedTypeSymbol type,
-        HashSet<NamedTypeSymbol> visiting)
+    private static MethodInfo? ProjectOwner(NamedTypeSymbol containing, Type owner, MethodInfo original, CodeGenerator codeGen)
     {
-        if (type is null)
-            return false;
-        if (!visiting.Add(type))
-            return false;
-
         try
         {
-            var typeArguments = TypeSubstitution.GetShallowTypeArguments(type);
-            if (typeArguments.IsDefaultOrEmpty)
-                return false;
-
-            foreach (var argument in typeArguments)
+            var projected = owner;
+            if (original.DeclaringType is { IsGenericType: true } declaring)
             {
-                if (argument is TypeParameterSymbol typeParameter &&
-                    typeParameter.OwnerKind == TypeParameterOwnerKind.Method)
+                var definition = declaring.IsGenericTypeDefinition ? declaring : declaring.GetGenericTypeDefinition();
+                var arguments = containing.TypeArguments;
+                if (definition.GetGenericArguments().Length == arguments.Length)
+                    projected = definition.MakeGenericType(ResolveArguments(arguments, true, codeGen));
+            }
+
+            return RuntimeMemberMapping.TryMapMethod(projected, original);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static Type[] ResolveArguments(ImmutableArray<TypeSymbol> arguments, bool projectOwner, CodeGenerator codeGen)
+    {
+        var types = new Type[arguments.Length];
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            var argument = arguments[i];
+            if (argument is TypeParameterSymbol parameter &&
+                (!projectOwner || parameter is { OwnerKind: TypeParameterOwnerKind.Method, Ordinal: >= 0 }))
+            {
+                if (codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var resolved))
                 {
-                    return true;
+                    types[i] = resolved;
+                    continue;
                 }
 
-                if (argument is NamedTypeSymbol namedArgument &&
-                    ContainsMethodOwnedTypeParameters(namedArgument, visiting))
+                if (projectOwner)
                 {
-                    return true;
+                    types[i] = Type.MakeGenericMethodParameter(parameter.Ordinal);
+                    continue;
                 }
             }
 
-            return false;
+            types[i] = codeGen.RuntimeSymbolResolver.GetType(argument, true, RuntimeTypeUsage.MethodBody);
         }
-        finally
-        {
-            visiting.Remove(type);
-        }
+
+        return types;
     }
-    // --- Helper for fixing up open generic params in MethodInfo signatures (see GetClrMethodInfo) ---
+
     private static MethodInfo EnsureClosedConstructedMethodInfo(MethodSymbol methodSymbol, MethodInfo resolved, CodeGenerator codeGen)
     {
         if (!RuntimeGenericScope.NeedsClosureFix(resolved))
@@ -300,22 +206,18 @@ internal static class MethodSymbolCodeGenResolver
 
     internal static ConstructorInfo GetClrConstructorInfo(MethodSymbol constructorSymbol, CodeGenerator codeGen)
     {
-        if (constructorSymbol is null)
-            throw new ArgumentNullException(nameof(constructorSymbol));
-        if (codeGen is null)
-            throw new ArgumentNullException(nameof(codeGen));
+        ArgumentNullException.ThrowIfNull(constructorSymbol);
+        ArgumentNullException.ThrowIfNull(codeGen);
 
         constructorSymbol = EnsureConstructedConstructor(constructorSymbol);
-
-        if (codeGen.TryGetRuntimeConstructor(constructorSymbol, out var cached))
+        var stable = !RuntimeGenericScope.HasMethodParameter(constructorSymbol.ContainingType);
+        if (stable && codeGen.TryGetRuntimeConstructor(constructorSymbol, out var cached))
             return cached;
 
         var resolved = constructorSymbol switch
         {
             MethodSymbol wrapper when wrapper.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, wrapper)
                 => ResolveWrappedConstructorInfo(wrapper, underlying, codeGen),
-            AliasSymbol aliasSymbol when aliasSymbol.UnderlyingSymbol is MethodSymbol underlying
-                => GetClrConstructorInfo(underlying, codeGen),
             SourceMethodSymbol sourceConstructor
                 => (ConstructorInfo)codeGen.GetMemberBuilder(sourceConstructor),
             SubstitutedMethodSymbol substitutedConstructor
@@ -328,29 +230,27 @@ internal static class MethodSymbolCodeGenResolver
 
         resolved = RuntimeMemberLookup.EnsureClosedConstructor(constructorSymbol, resolved, codeGen);
         if (CodeGenFlags.PrintDebug)
+            Trace("Ctor", constructorSymbol, resolved);
+
+        return stable ? codeGen.CacheRuntimeConstructor(constructorSymbol, resolved) : resolved;
+    }
+
+    private static void Trace(string kind, MethodSymbol symbol, MethodBase member)
+    {
+        var owner = member.DeclaringType;
+        PrintDebug($"[CodeGen:{kind}] Resolved {symbol} -> {owner?.FullName}::{member.Name} (containsGenericParameters={member.ContainsGenericParameters})");
+        if (owner is { IsGenericType: true })
         {
-            PrintDebug(
-                $"[CodeGen:Ctor] Resolved {constructorSymbol} -> {resolved.DeclaringType?.FullName}::.ctor " +
-                $"(containsGenericParameters={resolved.ContainsGenericParameters})");
-
-            if (resolved.DeclaringType is { IsGenericType: true } declaringType)
+            var details = string.Join(", ", owner.GetGenericArguments().Select(argument =>
             {
-                var genericOwnerInfo = string.Join(
-                    ", ",
-                    declaringType.GetGenericArguments().Select(argument =>
-                    {
-                        if (!argument.IsGenericParameter)
-                            return $"{argument} [owner=n/a]";
+                if (!argument.IsGenericParameter)
+                    return $"{argument} [owner=n/a]";
 
-                        var owner = argument.IsGenericMethodParameter ? "method" : "type";
-                        return $"{argument} [owner={owner}, pos={argument.GenericParameterPosition}]";
-                    }));
-
-                PrintDebug(
-                    $"[CodeGen:Ctor] DeclaringTypeArgs {resolved.DeclaringType.FullName}::.ctor => {genericOwnerInfo}");
-            }
+                var scope = argument.IsGenericMethodParameter ? "method" : "type";
+                return $"{argument} [owner={scope}, pos={argument.GenericParameterPosition}]";
+            }));
+            PrintDebug($"[CodeGen:{kind}] DeclaringTypeArgs {owner.FullName}::{member.Name} => {details}");
         }
-        return codeGen.CacheRuntimeConstructor(constructorSymbol, resolved);
     }
 
     private static ConstructorInfo ResolveWrappedConstructorInfo(
@@ -363,23 +263,9 @@ internal static class MethodSymbolCodeGenResolver
             var containingClrType = codeGen.RuntimeSymbolResolver.GetType(wrapper.ContainingType, treatUnitAsVoid: true, usage: RuntimeTypeUsage.MethodBody);
 
             if (wrapper.OriginalDefinition is SourceMethodSymbol sourceConstructor &&
-                codeGen.GetMemberBuilder(sourceConstructor) is ConstructorInfo definitionConstructor)
-            {
-                try
-                {
-                    var projected = TypeBuilder.GetConstructor(containingClrType, definitionConstructor);
-                    if (projected is not null)
-                    {
-                        if (CodeGenFlags.PrintDebug)
-                            PrintDebug($"[CodeGen:Ctor] Wrapper source projection {wrapper} -> {projected.DeclaringType?.FullName}::.ctor");
-                        return projected;
-                    }
-                }
-                catch
-                {
-                    // Fall through to other wrapper resolution strategies.
-                }
-            }
+                codeGen.GetMemberBuilder(sourceConstructor) is ConstructorInfo definitionConstructor &&
+                RuntimeMemberMapping.TryMapConstructor(containingClrType, definitionConstructor) is { } projected)
+                return projected;
 
             var directFromWrapper = RuntimeMemberLookup.TryResolveConstructor(wrapper, containingClrType, codeGen);
             if (directFromWrapper is not null)
@@ -395,9 +281,6 @@ internal static class MethodSymbolCodeGenResolver
 
     private static MethodSymbol EnsureConstructedConstructor(MethodSymbol constructorSymbol)
     {
-        if (constructorSymbol is null)
-            throw new ArgumentNullException(nameof(constructorSymbol));
-
         if (constructorSymbol is SubstitutedMethodSymbol || constructorSymbol is ConstructedMethodSymbol)
             return constructorSymbol;
 

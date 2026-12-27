@@ -1,0 +1,292 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.CodeGen.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodSymbolCodeGenResolver {
+    internal static func GetClrMethodInfo(methodSymbol: MethodSymbol, codeGen: CodeGenerator) -> MethodInfo {
+        ArgumentNullException.ThrowIfNull(methodSymbol, nameof(methodSymbol))
+        ArgumentNullException.ThrowIfNull(codeGen, nameof(codeGen))
+
+        let underlying = methodSymbol.UnderlyingSymbol as MethodSymbol
+        if methodSymbol is AliasSymbol && underlying is MethodSymbol target && !object.ReferenceEquals(target, methodSymbol) {
+            return GetClrMethodInfo(target, codeGen)
+        }
+
+        let dependsOnMethod = RuntimeGenericScope.HasMethodParameter(methodSymbol.ContainingType)
+        let stable = !dependsOnMethod && methodSymbol is not ConstructedMethodSymbol &&
+            methodSymbol is not SubstitutedMethodSymbol &&
+            (underlying is null || object.ReferenceEquals(underlying, methodSymbol))
+        if stable && codeGen.TryGetRuntimeMethod(methodSymbol, out let cached) && cached is MethodInfo hit {
+            return hit
+        }
+
+        let resolved: MethodInfo = match methodSymbol {
+            NativeSelfMethodSymbol nativeMethod => GetClrMethodInfo(nativeMethod.AdapterMethod, codeGen)
+            ProjectedMethodSymbol projected => GetClrMethodInfo(projected.AdapterMethod, codeGen)
+            SourceMethodSymbol source => ResolveSource(source, codeGen)
+            SourceLambdaSymbol lambda => ResolveSource(lambda, codeGen)
+            SubstitutedMethodSymbol substituted => SubstitutedMemberCodeGenResolver.GetMethodInfo(substituted, codeGen)
+            ConstructedMethodSymbol constructed => ConstructedMethodCodeGenResolver.GetMethodInfo(constructed, codeGen)
+            PEMethodSymbol imported => ImportedMemberResolver.GetMethodInfo(imported, codeGen)
+            _ => ResolveWrapper(methodSymbol, underlying, dependsOnMethod, codeGen)
+        }
+
+        // A wrapper can intentionally refer to the current method's slots.
+        let result = if dependsOnMethod && underlying is not null {
+            resolved
+        } else {
+            EnsureClosed(methodSymbol, resolved, codeGen)
+        }
+
+        if CodeGenFlags.PrintDebug {
+            Trace("Method", methodSymbol, result)
+        }
+
+        return if stable {
+            codeGen.CacheRuntimeMethod(methodSymbol, result)
+        } else {
+            result
+        }
+    }
+
+    private static func ResolveSource(symbol: MethodSymbol, codeGen: CodeGenerator) -> MethodInfo {
+        let builder = (MethodInfo)codeGen.GetMemberBuilder((SourceSymbol)symbol)
+        if symbol.ContainingType is NamedTypeSymbol containing && containing.IsGenericType {
+            let owner = codeGen.RuntimeSymbolResolver.GetType(containing, true, RuntimeTypeUsage.MethodBody)
+            return RuntimeMemberMapping.TryMapMethod(owner, builder) ?? builder
+        }
+
+        return builder
+    }
+
+    private static func ResolveWrapper(wrapper: MethodSymbol, underlying: MethodSymbol?, dependsOnMethod: bool,
+        codeGen: CodeGenerator) -> MethodInfo {
+        let target: MethodSymbol = underlying else {
+            throw InvalidOperationException("Unsupported method symbol type '${wrapper.GetType()}'.")
+        }
+
+        if object.ReferenceEquals(wrapper, target) {
+            throw InvalidOperationException("Unsupported method symbol type '${wrapper.GetType()}'.")
+        }
+
+        let original = GetClrMethodInfo(target, codeGen)
+        let containing: NamedTypeSymbol = wrapper.ContainingType else {
+            return original
+        }
+
+        let owner = codeGen.RuntimeSymbolResolver.GetType(containing, true, RuntimeTypeUsage.MethodBody)
+        if let direct: MethodInfo = RuntimeMemberLookup.TryResolveMethod(wrapper, owner, codeGen) {
+            return direct
+        }
+
+        if CodeGenFlags.PrintDebug && containing.IsGenericType {
+            TraceWrapper(containing)
+        }
+
+        if dependsOnMethod {
+            if let projected: MethodInfo = ProjectOwner(containing, owner, original, codeGen) {
+                return projected
+            }
+        }
+
+        let mapped = RuntimeMemberMapping.TryMapMethod(owner, original) ?? original
+        if wrapper.IsGenericMethod && !wrapper.TypeArguments.IsDefaultOrEmpty && mapped.IsGenericMethodDefinition {
+            return mapped.MakeGenericMethod(ResolveArguments(wrapper.TypeArguments, false, codeGen))
+        }
+
+        return mapped
+    }
+
+    private static func ProjectOwner(containing: NamedTypeSymbol, owner: Type, original: MethodInfo,
+        codeGen: CodeGenerator) -> MethodInfo? {
+        try {
+            var projected = owner
+            if original.DeclaringType is Type declaring && declaring.IsGenericType {
+                let definition = if declaring.IsGenericTypeDefinition {
+                    declaring
+                } else {
+                    declaring.GetGenericTypeDefinition()
+                }
+                let arguments = containing.TypeArguments
+                if definition.GetGenericArguments().Length == arguments.Length {
+                    projected = definition.MakeGenericType(ResolveArguments(arguments, true, codeGen))
+                }
+            }
+
+            return RuntimeMemberMapping.TryMapMethod(projected, original)
+        } catch (NotSupportedException) {
+            return null
+        } catch (ArgumentException) {
+            return null
+        } catch (InvalidOperationException) {
+            return null
+        }
+    }
+
+    private static func ResolveArguments(arguments: ImmutableArray<TypeSymbol>, projectOwner: bool,
+        codeGen: CodeGenerator) -> Type[] {
+        let types = Type[](arguments.Length)
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            if argument is TypeParameterSymbol parameter &&
+                (!projectOwner || (parameter.OwnerKind == TypeParameterOwnerKind.Method && parameter.Ordinal >= 0)) {
+                if codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out let resolved) &&
+                    resolved is Type active {
+                    types[i] = active
+                    continue
+                }
+
+                if projectOwner {
+                    types[i] = Type.MakeGenericMethodParameter(parameter.Ordinal)
+                    continue
+                }
+            }
+
+            types[i] = codeGen.RuntimeSymbolResolver.GetType(argument, true, RuntimeTypeUsage.MethodBody)
+        }
+
+        return types
+    }
+
+    private static func EnsureClosed(symbol: MethodSymbol, resolved: MethodInfo, codeGen: CodeGenerator) -> MethodInfo {
+        if !RuntimeGenericScope.NeedsClosureFix(resolved) {
+            return resolved
+        }
+
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:Method] Generic closure fix needed for ${symbol} from ${resolved.DeclaringType?.FullName}::${resolved.Name}")
+        }
+
+        if let containing: NamedTypeSymbol = symbol.ContainingType {
+            let owner = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(containing, codeGen)
+            if let mapped: MethodInfo = RuntimeMemberMapping.TryMapMethod(owner, resolved) {
+                if !RuntimeGenericScope.NeedsClosureFix(mapped) {
+                    if CodeGenFlags.PrintDebug {
+                        DebugUtils.PrintDebug("[CodeGen:Method] Generic closure fix mapped to ${mapped.DeclaringType?.FullName}::${mapped.Name} (containsGenericParameters=${mapped.ContainsGenericParameters})")
+                    }
+
+                    return mapped
+                }
+            }
+        }
+
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:Method] Generic closure fix failed for ${symbol}, using original MethodInfo")
+        }
+
+        return resolved
+    }
+
+    internal static func GetClrConstructorInfo(constructorSymbol: MethodSymbol, codeGen: CodeGenerator) -> ConstructorInfo {
+        ArgumentNullException.ThrowIfNull(constructorSymbol, nameof(constructorSymbol))
+        ArgumentNullException.ThrowIfNull(codeGen, nameof(codeGen))
+
+        let symbol = NormalizeConstructor(constructorSymbol)
+        let stable = !RuntimeGenericScope.HasMethodParameter(symbol.ContainingType)
+        if stable && codeGen.TryGetRuntimeConstructor(symbol, out let cached) && cached is ConstructorInfo hit {
+            return hit
+        }
+
+        let resolved = ResolveConstructor(symbol, codeGen)
+        let result = RuntimeMemberLookup.EnsureClosedConstructor(symbol, resolved, codeGen)
+        if CodeGenFlags.PrintDebug {
+            Trace("Ctor", symbol, result)
+        }
+
+        return if stable {
+            codeGen.CacheRuntimeConstructor(symbol, result)
+        } else {
+            result
+        }
+    }
+
+    private static func NormalizeConstructor(symbol: MethodSymbol) -> MethodSymbol {
+        if symbol is SubstitutedMethodSymbol or ConstructedMethodSymbol {
+            return symbol
+        }
+
+        return if let owner: ConstructedNamedTypeSymbol = symbol.ContainingType {
+            SubstitutedMethodSymbol(symbol, owner)
+        } else {
+            symbol
+        }
+    }
+
+    private static func ResolveConstructor(symbol: MethodSymbol, codeGen: CodeGenerator) -> ConstructorInfo {
+        if symbol.UnderlyingSymbol is MethodSymbol underlying && !object.ReferenceEquals(symbol, underlying) {
+            if let containing: NamedTypeSymbol = symbol.ContainingType {
+                let owner = codeGen.RuntimeSymbolResolver.GetType(containing, true, RuntimeTypeUsage.MethodBody)
+                if symbol.OriginalDefinition is SourceMethodSymbol source &&
+                    codeGen.GetMemberBuilder(source) is ConstructorInfo definition {
+                    if let mapped: ConstructorInfo = RuntimeMemberMapping.TryMapConstructor(owner, definition) {
+                        return mapped
+                    }
+                }
+
+                if let direct: ConstructorInfo = RuntimeMemberLookup.TryResolveConstructor(symbol, owner, codeGen) {
+                    if CodeGenFlags.PrintDebug {
+                        DebugUtils.PrintDebug("[CodeGen:Ctor] Wrapper signature match ${symbol} -> ${direct.DeclaringType?.FullName}::.ctor")
+                    }
+
+                    return direct
+                }
+            }
+
+            return GetClrConstructorInfo(underlying, codeGen)
+        }
+
+        return match symbol {
+            SourceMethodSymbol sourceMethod => (ConstructorInfo)codeGen.GetMemberBuilder(sourceMethod)
+            SubstitutedMethodSymbol substituted => SubstitutedMemberCodeGenResolver.GetConstructorInfo(substituted, codeGen)
+            ConstructedMethodSymbol constructed => RuntimeMemberLookup.GetConstructedConstructor(constructed, codeGen)
+            PEMethodSymbol imported => ImportedMemberResolver.GetConstructorInfo(imported, codeGen)
+            _ => throw InvalidOperationException("Unsupported constructor symbol type '${symbol.GetType()}'.")
+        }
+    }
+
+    private static func Trace(kind: string, symbol: MethodSymbol, member: MethodBase) {
+        let owner = member.DeclaringType
+        DebugUtils.PrintDebug("[CodeGen:${kind}] Resolved ${symbol} -> ${owner?.FullName}::${member.Name} (containsGenericParameters=${member.ContainsGenericParameters})")
+        if owner is Type declaring && declaring.IsGenericType {
+            let arguments = declaring.GetGenericArguments()
+            let names = string[](arguments.Length)
+            for i in 0..arguments.Length {
+                let argument = arguments[i]
+                if argument.IsGenericParameter {
+                    let scope = if argument.IsGenericMethodParameter {
+                        "method"
+                    } else {
+                        "type"
+                    }
+                    names[i] = "${argument} [owner=${scope}, pos=${argument.GenericParameterPosition}]"
+                } else {
+                    names[i] = "${argument} [owner=n/a]"
+                }
+            }
+
+            let details = string.Join(", ", names)
+            DebugUtils.PrintDebug("[CodeGen:${kind}] DeclaringTypeArgs ${declaring.FullName}::${member.Name} => ${details}")
+        }
+    }
+
+    private static func TraceWrapper(containing: NamedTypeSymbol) {
+        let arguments = containing.TypeArguments
+        let names = string[](arguments.Length)
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            names[i] = if let parameter: TypeParameterSymbol = argument {
+                "${parameter.Name}[owner=${parameter.OwnerKind}]"
+            } else {
+                argument.ToDisplayString()
+            }
+        }
+
+        let details = string.Join(", ", names)
+        DebugUtils.PrintDebug("[CodeGen:Method] Wrapper containing type ${containing} args=[${details}]")
+    }
+}

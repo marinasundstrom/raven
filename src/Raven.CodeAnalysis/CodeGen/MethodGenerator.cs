@@ -481,7 +481,7 @@ internal class MethodGenerator
                 if (builderCtor is not null)
                 {
                     var builderTypeSymbol = stateMachine.SubstituteStateMachineTypeParameters(stateMachine.BuilderField.Type);
-                    if (!ContainsMethodOwnedTypeParameters(builderTypeSymbol))
+                    if (!RuntimeGenericScope.HasMethodParameter(builderTypeSymbol))
                     {
                         var builderTypeName = GetAssemblyQualifiedMetadataName(builderTypeSymbol);
                         ApplyMethodCustomAttribute(builderCtor, builderTypeName);
@@ -584,50 +584,6 @@ internal class MethodGenerator
         => Enum.TryParse<MethodImplAttributes>("Async", ignoreCase: false, out var flag)
             ? flag
             : (MethodImplAttributes)RuntimeAsyncMethodImplBit;
-
-    private static bool ContainsMethodOwnedTypeParameters(TypeSymbol type)
-    {
-        return ContainsMethodOwnedTypeParameters(type, new HashSet<TypeSymbol>(SymbolEqualityComparer.Default));
-    }
-
-    private static bool ContainsMethodOwnedTypeParameters(TypeSymbol type, HashSet<TypeSymbol> visiting)
-    {
-        if (type is null)
-            return false;
-
-        if (!visiting.Add(type))
-            return false;
-
-        try
-        {
-            if (type is TypeParameterSymbol typeParameter)
-                return typeParameter.OwnerKind == TypeParameterOwnerKind.Method;
-
-            if (type is NamedTypeSymbol named && !named.TypeArguments.IsDefaultOrEmpty)
-            {
-                foreach (var argument in named.TypeArguments)
-                {
-                    if (ContainsMethodOwnedTypeParameters(argument, visiting))
-                        return true;
-                }
-            }
-
-            if (type is ArrayTypeSymbol array)
-                return ContainsMethodOwnedTypeParameters(array.ElementType, visiting);
-
-            if (type is PointerTypeSymbol pointer)
-                return ContainsMethodOwnedTypeParameters(pointer.PointedAtType, visiting);
-
-            if (type is AddressTypeSymbol address)
-                return ContainsMethodOwnedTypeParameters(address.ReferencedType, visiting);
-
-            return false;
-        }
-        finally
-        {
-            visiting.Remove(type);
-        }
-    }
 
     private void ApplyMethodCustomAttribute(ConstructorInfo constructor, string assemblyQualifiedTypeName)
     {

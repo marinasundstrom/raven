@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method and constructor dispatch and scope-aware caching (2026-12-27)
+
+Ported MethodSymbolCodeGenResolver with its source, imported, constructed
+and wrapper paths. RuntimeGenericScope now supplies the same symbol walk
+to the resolver, constructed builder cache and async method generator.
+The old cache returned a List<string> constructor after the active method
+slot changed to int. Both hosts now resolve the current owner for List<T>
+and List<T[]> within a single emission and retain closed builder entries.
+
+The .NET 11 baseline passed 340 focused tests. Both hosts matched 343
+focused and 7,614 shared passing tests by name. The final Raven resolver
+component passed IL verification. The surrounding host still uses C#
+components, including CodeGenerator. Native neoCLR was outside this slice.
+
 ## Port .NET member lookup and constructor closure (2026-12-27)
 
 RuntimeMemberLookup matches open declarations and projects the selected

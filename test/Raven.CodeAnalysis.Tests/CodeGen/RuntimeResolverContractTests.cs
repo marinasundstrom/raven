@@ -6,6 +6,59 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MemberResolutionTracksTheActiveMethodSlotWithinOneEmission(bool array)
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var slot = Assert.Single(Assert.Single(compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>()).TypeParameters);
+        TypeSymbol argument = array ? compilation.CreateArrayTypeSymbol(slot) : slot;
+        var owner = Assert.IsType<ConstructedNamedTypeSymbol>(list.Construct(argument));
+        var constructor = Assert.Single(owner.InstanceConstructors.Where(ctor => ctor.Parameters.IsEmpty));
+        var clear = Assert.Single(owner.GetMembers("Clear").OfType<MethodSymbol>()
+            .Where(method => method.DeclaredAccessibility == Accessibility.Public));
+
+        foreach (var active in new[] { typeof(string), typeof(int), typeof(string) })
+        {
+            generator.CacheRuntimeTypeParameter(slot, active);
+            var expected = typeof(List<>).MakeGenericType(array ? active.MakeArrayType() : active);
+            var create = generator.RuntimeSymbolResolver.GetConstructorInfo(constructor);
+            var reset = generator.RuntimeSymbolResolver.GetMethodInfo(clear);
+
+            Assert.Equal(expected, create.DeclaringType);
+            Assert.Equal(expected, reset.DeclaringType);
+            var instance = Assert.IsAssignableFrom<System.Collections.IList>(create.Invoke(null));
+            Assert.Equal(expected, instance.GetType());
+            reset.Invoke(instance, null);
+        }
+    }
+
+    [Fact]
+    public void BuilderCacheRetainsClosedArgumentsAndSkipsNestedMethodSlots()
+    {
+        var generator = CreateGenerator();
+        var compilation = generator.Compilation;
+        var owner = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var slot = Assert.Single(Assert.Single(compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>()).TypeParameters);
+        var source = new SourceMethodSymbol("Clear", compilation.GetSpecialType(SpecialType.System_Void),
+            [], owner, owner, owner.ContainingNamespace, [], [], isStatic: false);
+        var dependent = owner.Construct(compilation.CreateArrayTypeSymbol(slot));
+        var closed = owner.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
+        var method = typeof(List<int>).GetMethod("Clear")!;
+
+        generator.AddMemberBuilder(source, method, [dependent]);
+        generator.AddMemberBuilder(source, method, [closed]);
+
+        Assert.False(generator.TryGetMemberBuilder(source, [dependent], out _));
+        Assert.True(generator.TryGetMemberBuilder(source, [closed], out var cached));
+        Assert.Same(method, cached);
+    }
+
     [Fact]
     public void MemberLookupProjectsOpenAndSubstitutedSignaturesOntoClosedOwner()
     {

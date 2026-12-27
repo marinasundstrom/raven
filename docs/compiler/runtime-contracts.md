@@ -3920,6 +3920,17 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
+`MethodSymbolCodeGenResolver` dispatches .NET methods and constructors
+to the source, imported, substituted and constructed member resolvers.
+A method type parameter can have different runtime bindings during the
+same emission, including when a closure or state machine owns the slot.
+A constructor on `List<T[]>` must therefore follow the current binding
+of `T` each time. The resolver skips symbol-only caching for owners that
+depend on method slots. The constructed member builder cache likewise
+excludes substitutions containing those slots. Closed substitutions
+remain cacheable. The resolver and the async method builder check use
+the same cycle-safe traversal of type arguments and element types.
+
 `RuntimeMemberLookup` resolves .NET methods and constructors from symbols.
 For a constructed owner, it matches the original declaration before
 substitution can give two overloads the same parameter types. It then

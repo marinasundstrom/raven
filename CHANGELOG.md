@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET constructor and member builder caches reusing a previous
+  binding of a method type parameter, including inside array arguments.
+
 - Fixed .NET signature lookup missing substituted methods or returning
   constructors on open generic types. Constructor lookup now preserves
   by-reference passing when substituting a type parameter.
