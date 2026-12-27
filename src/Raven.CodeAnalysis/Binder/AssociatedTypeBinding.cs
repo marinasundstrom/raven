@@ -14,6 +14,22 @@ internal static class AssociatedTypeBinding
     internal static AssociatedTypeProjectionInfo Project(TypeSymbol receiver, NamedTypeSymbol view, string name)
         => new(receiver, new((NamedTypeSymbol)view.OriginalDefinition, name), view, view.TypeArguments[Slot(view, name)]);
 
+    internal static (int Output, int Residual)? PropagationSlots(NamedTypeSymbol protocol, NamedTypeSymbol carrier, bool configured)
+    {
+        if (configured && protocol.TypeArguments.Length == 2)
+        {
+            var output = Slot(protocol, "Output");
+            var residual = Slot(protocol, "Residual");
+            if (output >= 0 && residual >= 0)
+                return (output, residual);
+        }
+
+        // CLR and earlier bridge contracts explicitly include the carrier type.
+        return protocol.TypeArguments.Length == 3 && SymbolEqualityComparer.Default.Equals(protocol.TypeArguments[0], carrier)
+            ? (1, 2)
+            : null;
+    }
+
     internal static int Slot(NamedTypeSymbol view, string name) =>
         DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name);
 

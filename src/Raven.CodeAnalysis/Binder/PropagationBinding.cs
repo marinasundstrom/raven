@@ -34,33 +34,33 @@ internal static class PropagationBinding
     internal static PropagationInfo? Resolve(NamedTypeSymbol carrier, RuntimePropagationContract? contract)
     {
         NamedTypeSymbol? protocol = null;
+        (int Output, int Residual) slots = default;
         foreach (var candidate in carrier.AllInterfaces)
         {
             if (contract is null
                 ? candidate.MetadataName != "IPropagatable`3" || candidate.ContainingNamespace?.ToDisplayString() != "System"
-                : candidate.ContainingAssembly?.Name != contract.AssemblyName ||
-                  candidate.ContainingNamespace?.ToDisplayString() + "." + candidate.MetadataName != contract.InterfaceTypeName)
+                : !contract.Matches(candidate))
                 continue;
-            var arguments = candidate.TypeArguments;
-            if (arguments.Length != 3 || !SymbolEqualityComparer.Default.Equals(arguments[0], carrier))
+            if (AssociatedTypeBinding.PropagationSlots(candidate, carrier, contract is not null) is not { } found)
                 continue;
             if (protocol is not null)
                 return null;
             protocol = candidate;
+            slots = found;
             if (contract is null)
                 break;
         }
 
-        if (protocol is not null && ResolveProtocol(carrier, protocol, contract is not null) is { } info)
+        if (protocol is not null && ResolveProtocol(carrier, protocol, slots, contract is not null) is { } info)
             return info;
         return contract is null ? ResolveUnion(carrier) : null;
     }
 
-    private static PropagationInfo? ResolveProtocol(NamedTypeSymbol carrier, NamedTypeSymbol protocol, bool strict)
+    private static PropagationInfo? ResolveProtocol(NamedTypeSymbol carrier, NamedTypeSymbol protocol, (int Output, int Residual) slots, bool strict)
     {
         var arguments = protocol.TypeArguments;
-        var output = arguments[1];
-        var residual = arguments[2];
+        var output = arguments[slots.Output];
+        var residual = arguments[slots.Residual];
         if (strict && (Extraction(protocol, "TryGetOutput", output, true, true) is null ||
                        Extraction(protocol, "TryGetResidual", residual, true, true) is null))
             return null;

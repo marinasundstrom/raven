@@ -87,6 +87,46 @@ public class RuntimePropagationContractTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Theory]
+    [InlineData("Residual", true)]
+    [InlineData("Other", false)]
+    public void NativeContractResolvesPayloadsByAssociatedName(string residualName, bool accepted)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public interface Outcome {
+                type {{residualName}}
+                type Output
+                func TryGetOutput(out item: Self::Output) -> bool
+                func TryGetResidual(out reason: Self::{{residualName}}) -> bool
+            }
+            public struct Attempt : Outcome<string, int> {
+                func TryGetOutput(out item: int) -> bool { item = 42; return true }
+                func TryGetResidual(out reason: string) -> bool { reason = ""; return false }
+                static func FromResidual(reason: string) -> Attempt => Attempt()
+            }
+            func Forward(input: Attempt) -> Attempt {
+                let item: int = input?
+                return input
+            }
+            """);
+        var corePath = TestMetadataReferences.Default.OfType<PortableExecutableReference>()
+            .Single(reference => Path.GetFileName(reference.FilePath) == "System.Runtime.dll").FilePath!;
+        using var core = Mono.Cecil.AssemblyDefinition.ReadAssembly(corePath);
+        core.Name.Name = "NeoCLR.CoreProbe";
+        core.Name.PublicKey = [];
+        using var image = new MemoryStream();
+        core.Write(image);
+        var references = TestMetadataReferences.Default.Append(MetadataReference.CreateFromImage(image.ToArray())).ToArray();
+        var options = CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
+            .WithRuntimeTypeOfContract(null).WithRuntimeDisposalContract(null).WithRuntimeIterationContract(null)
+            .WithRuntimePropagationContract(new("NativeProtocol", "Outcome`2"));
+        var compilation = Compilation.Create("NativeProtocol", [tree], references, options);
+        var diagnostics = compilation.GetDiagnostics();
+        var node = Assert.Single(tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>());
+        var type = compilation.GetSemanticModel(tree).GetTypeInfo(node).Type;
+        Assert.True(accepted == (type?.SpecialType == SpecialType.System_Int32), string.Join("\n", diagnostics));
+    }
+
     [Fact]
     public void CopiesPreserveTheContractAndResetRestoresDefault()
     {

@@ -25682,3 +25682,7 @@ struct requirement with both an open and a closed interface argument.
 ## Associated members in native contracts
 
 Native images record each associated member on its declaring interface and identify its invariant type-parameter slot. A conformance supplies that slot through its constructed interface. The metadata reader recovers the member name and slot across assemblies. Generic code can use the projection in a return type and dispatch a static method through the constrained receiver. The neoCLR runtime contract enables this syntax. Under the .NET runtime contract use an explicit generic parameter. The native driver can compile the full System.Runtime containing both static Parse overloads.
+
+### Associated propagation payloads (2026-12-27)
+
+Native runtime contracts select the propagation interface by assembly and metadata name. Raven reads the associated requirements named `Output` and `Residual` from that interface, validates both extraction methods and resolves the carrier's static `FromResidual` factory. The .NET and existing CLI bridge contracts continue to use their three explicit parameters. Native generic method signatures may constrain a parameter to an associated interface declared in the same source file, including a two-member interface.
