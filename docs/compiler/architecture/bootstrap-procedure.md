@@ -928,6 +928,30 @@ the remaining semantic model is available in Raven.
 This checks the Raven contracts, generated visitor dispatch, rewriter,
 factory and nodes together. It still uses C# binding and semantic queries.
 
+### Testing the .NET method body generator
+
+Until `Generator` is ported, the C# base and Raven root form a cycle.
+The base property returns `MethodBodyGenerator`, and the Raven override
+must return the same assembly's type. Use the two-pass process above
+with the method body helpers, `MethodBodyGenerator` and
+`Generators/BaseGenerator` in the same Raven assembly.
+
+1. For the reference image only, give the root's override a temporary
+   distinct name and omit `override` in the in-memory source. The original
+   seed's virtual property still returns the C# type. Never run this image
+   or change the checked-in source for this step.
+2. Build the host without those C# implementations, referencing the first
+   image and forwarding the replaced types. The host now declares the base
+   property with the Raven return type.
+3. Compile the unmodified sources against that host and the first image.
+   Verify the final IL against the rebuilt host. Check that the root getter
+   overrides the existing virtual slot and both `MethodGenerator` calls
+   (`Emit` and `EmitLambda`) resolve to the Raven assembly.
+4. Exercise ordinary and lambda exits through `finally`, forward and
+   backward branches, scope cleanup, debugger mapping and runtime async
+   payloads on both hosts. Include `MethodBodyExitTests` and compare
+   individual test names as well as counts.
+
 ### Generated symbol partials
 
 Keep concrete symbol visitor dispatch generated in both implementations. For symbols

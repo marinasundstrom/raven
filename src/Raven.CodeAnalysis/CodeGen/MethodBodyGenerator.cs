@@ -11,18 +11,11 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal class MethodBodyGenerator
 {
-    private TypeBuilder _typeBuilder;
-    private MethodBase _methodBase;
-    private Compilation _compilation;
-    private MethodSymbol _methodSymbol;
-    // Shared closure for the outer method when it contains lambdas that capture locals.
-    // Both the outer method and its lambdas access captured locals through this shared
-    // instance, giving C#-style reference-based capture semantics.
-    private TypeGenerator.LambdaClosure? _outerMethodClosure;
-    private IILocal? _outerMethodClosureLocal;
+    private readonly Scope _scope;
     private HashSet<Symbol>? _hoistedSymbols;
-    private readonly Dictionary<LabelSymbol, ILLabel> _labels = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<LabelSymbol, Scope> _labelScopes = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<LabelSymbol, ILLabel>? _labels;
+    private Dictionary<LabelSymbol, Scope>? _labelScopes;
+    private TypeSymbol? _effectiveReturnType;
     private ILLabel? _returnLabel;
     private IILocal? _returnValueLocal;
     private SequencePointSource? _pointSource;
@@ -32,19 +25,18 @@ internal class MethodBodyGenerator
     public MethodBodyGenerator(MethodGenerator methodGenerator)
     {
         MethodGenerator = methodGenerator;
+        RootGenerator = new BaseGenerator(this);
+        _scope = new Scope(RootGenerator);
+        ILGenerator = methodGenerator.ILBuilderFactory.Create(methodGenerator);
     }
 
-    public Compilation Compilation => _compilation ??= MethodGenerator.Compilation;
+    public Compilation Compilation => MethodGenerator.Compilation;
     public MethodGenerator MethodGenerator { get; }
-    public MethodSymbol MethodSymbol => _methodSymbol ??= MethodGenerator.MethodSymbol;
-    public TypeBuilder TypeBuilder => _typeBuilder ??= MethodGenerator.TypeGenerator.TypeBuilder!;
-    public MethodBase MethodBase => _methodBase ??= MethodGenerator.MethodBase;
-
-    private BaseGenerator baseGenerator;
-    internal Generator RootGenerator => baseGenerator;
-    private Scope scope;
-
-    public IILBuilder ILGenerator { get; private set; }
+    public MethodSymbol MethodSymbol => MethodGenerator.MethodSymbol;
+    public TypeBuilder TypeBuilder => MethodGenerator.TypeGenerator.TypeBuilder!;
+    public MethodBase MethodBase => MethodGenerator.MethodBase;
+    internal Generator RootGenerator { get; }
+    public IILBuilder ILGenerator { get; }
 
     internal void EmitDebugNop()
     {
@@ -53,17 +45,18 @@ internal class MethodBodyGenerator
     }
 
     /// <summary>The shared closure used by the outer method for reference-based local hoisting (null when not applicable).</summary>
-    internal TypeGenerator.LambdaClosure? OuterMethodClosure => _outerMethodClosure;
+    internal TypeGenerator.LambdaClosure? OuterMethodClosure { get; private set; }
 
     internal TypeGenerator.LambdaClosure? LambdaClosure { get; set; }
 
     /// <summary>The IL local that holds the shared outer-method closure instance.</summary>
-    internal IILocal? OuterMethodClosureLocal => _outerMethodClosureLocal;
+    internal IILocal? OuterMethodClosureLocal { get; private set; }
 
     internal CapturedField? GetCapturedField(Symbol symbol) => ClosureStorage.Find(this, symbol);
 
     internal ILLabel GetOrCreateLabel(LabelSymbol labelSymbol)
     {
+        _labels ??= new(ReferenceEqualityComparer.Instance);
         if (!_labels.TryGetValue(labelSymbol, out var label))
         {
             label = ILGenerator.DefineLabel();
@@ -105,12 +98,13 @@ internal class MethodBodyGenerator
 
     internal void RegisterLabelScope(LabelSymbol labelSymbol, Scope scope)
     {
+        _labelScopes ??= new(ReferenceEqualityComparer.Instance);
         _labelScopes[labelSymbol] = scope;
     }
 
     internal Scope? GetLabelScope(LabelSymbol labelSymbol)
     {
-        return _labelScopes.TryGetValue(labelSymbol, out var scope)
+        return _labelScopes is not null && _labelScopes.TryGetValue(labelSymbol, out var scope)
             ? scope
             : null;
     }
@@ -139,21 +133,13 @@ internal class MethodBodyGenerator
 
     internal void EmitLoadClosure() => ClosureStorage.LoadReceiver(this);
 
-    private void InitializeEmission(TypeGenerator.LambdaClosure? closure)
-    {
-        baseGenerator = new BaseGenerator(this);
-        scope = new Scope(baseGenerator);
-        LambdaClosure = closure;
-        ILGenerator = MethodGenerator.ILBuilderFactory.Create(MethodGenerator);
-    }
-
     public void Emit()
     {
-        InitializeEmission(MethodGenerator.LambdaClosure);
+        LambdaClosure = MethodGenerator.LambdaClosure;
 
         try
         {
-            MethodBodyEmission.Emit(this, scope);
+            MethodBodyEmission.Emit(this, _scope);
         }
         finally
         {
@@ -164,7 +150,7 @@ internal class MethodBodyGenerator
 
     internal void EmitLoweredBody(BoundBlockStatement body)
     {
-        DeclareLocals(body);
+        MethodLocalEmission.Declare(this, _scope, body);
         EmitMethodBlock(body);
     }
 
@@ -173,43 +159,32 @@ internal class MethodBodyGenerator
         TypeGenerator.LambdaClosure? closure,
         BoundBlockStatement? rewrittenBody = null)
     {
-        InitializeEmission(closure);
+        LambdaClosure = closure;
         FunctionBodyEmission.EmitLambda(this, lambda, rewrittenBody);
     }
 
-    private void DeclareLocals(BoundBlockStatement block)
-    {
-        DeclareLocals(scope, block);
-    }
-
     internal void DeclareLocals(Scope targetScope, IEnumerable<BoundStatement> statements)
-    {
-        var block = new BoundBlockStatement(statements);
-        DeclareLocals(targetScope, block);
-    }
-
-    private void DeclareLocals(Scope targetScope, BoundBlockStatement block)
-        => MethodLocalEmission.Declare(this, targetScope, block);
+        => MethodLocalEmission.Declare(this, targetScope, new BoundBlockStatement(statements));
 
     internal bool IsHoisted(LocalSymbol local) => _hoistedSymbols?.Contains(local) == true;
 
     internal IILocal RegisterSharedClosure(TypeGenerator.LambdaClosure closure, Type runtimeType, HashSet<Symbol> captures)
     {
         _hoistedSymbols = captures;
-        _outerMethodClosure = closure;
-        _outerMethodClosureLocal = ILGenerator.DeclareLocal(runtimeType);
-        return _outerMethodClosureLocal;
+        OuterMethodClosure = closure;
+        OuterMethodClosureLocal = ILGenerator.DeclareLocal(runtimeType);
+        return OuterMethodClosureLocal;
     }
 
     internal void EmitMethodBlock(BoundBlockStatement block, bool includeImplicitReturn = true)
     {
         EmitMethodEntrySequencePointOnce();
-        MethodBlockEmission.Emit(this, scope, block, methodBody: true, includeImplicitReturn);
+        MethodBlockEmission.Emit(this, _scope, block, methodBody: true, includeImplicitReturn);
     }
 
     internal void EmitBoundBlock(BoundBlockStatement block)
     {
-        MethodBlockEmission.Emit(this, scope, block, methodBody: false, includeImplicitReturn: false);
+        MethodBlockEmission.Emit(this, _scope, block, methodBody: false, includeImplicitReturn: false);
     }
 
     internal void EmitMethodEntrySequencePointOnce()
@@ -223,7 +198,7 @@ internal class MethodBodyGenerator
         if (!Compilation.IsRuntimeAsyncEnabled || !MethodSymbol.IsAsync)
             return MethodSymbol.ReturnType;
 
-        return AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType)
+        return _effectiveReturnType ??= AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType)
             ?? MethodSymbol.ReturnType;
     }
 

@@ -1,0 +1,225 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class MethodBodyGenerator {
+    private readonly field _scope: Scope
+
+    private field _hoistedSymbols: HashSet<Symbol>?
+
+    private field _labels: Dictionary<LabelSymbol, ILLabel>?
+
+    private field _labelScopes: Dictionary<LabelSymbol, Scope>?
+
+    private field _effectiveReturnType: TypeSymbol?
+
+    private field _returnLabel: ILLabel?
+
+    private field _returnValueLocal: IILocal?
+
+    private field _pointSource: SequencePointSource?
+
+    private field _sequencePoints: SequencePointEmission?
+
+    private val SequencePoints: SequencePointEmission {
+        get {
+            let points = _sequencePoints ?? SequencePointEmission(self)
+            _sequencePoints = points
+            return points
+        }
+    }
+
+    init(methodGenerator: MethodGenerator) {
+        MethodGenerator = methodGenerator
+        RootGenerator = BaseGenerator(self)
+        _scope = Scope(RootGenerator)
+        ILGenerator = methodGenerator.ILBuilderFactory.Create(methodGenerator)
+    }
+
+    val Compilation: Compilation => MethodGenerator.Compilation
+
+    val MethodGenerator: MethodGenerator { get; }
+
+    val MethodSymbol: MethodSymbol => MethodGenerator.MethodSymbol
+
+    val TypeBuilder: TypeBuilder => MethodGenerator.TypeGenerator.TypeBuilder!
+
+    val MethodBase: MethodBase => MethodGenerator.MethodBase
+
+    internal val RootGenerator: Generator { get; }
+
+    val ILGenerator: IILBuilder { get; }
+
+    internal func EmitDebugNop() {
+        if Compilation.Options.OptimizationLevel == OptimizationLevel.Debug {
+            ILGenerator.Emit(OpCodes.Nop)
+        }
+    }
+
+    // The outer method and its lambdas share storage for captured locals.
+    internal val OuterMethodClosure: TypeGenerator.LambdaClosure? { get; private set; }
+
+    internal var LambdaClosure: TypeGenerator.LambdaClosure? { get; set; }
+
+    internal val OuterMethodClosureLocal: IILocal? { get; private set; }
+
+    internal func GetCapturedField(symbol: Symbol) -> CapturedField? => ClosureStorage.Find(self, symbol)
+
+    internal func GetOrCreateLabel(labelSymbol: LabelSymbol) -> ILLabel {
+        let labels = _labels ?? Dictionary<LabelSymbol, ILLabel>(ReferenceEqualityComparer.Instance)
+        _labels = labels
+        if labels.TryGetValue(labelSymbol, out let existing) {
+            return existing
+        }
+
+        let label = ILGenerator.DefineLabel()
+        labels.Add(labelSymbol, label)
+        return label
+    }
+
+    internal func GetOrCreateReturnLabel() -> ILLabel {
+        let label = _returnLabel ?? ILGenerator.DefineLabel()
+        _returnLabel = label
+        return label
+    }
+
+    // Runtime-async generic tasks store unit as a payload, unlike ordinary unit methods.
+    internal val RequiresUnitReturnValue: bool => Compilation.IsRuntimeAsyncEnabled &&
+        MethodSymbol.IsAsync &&
+        !AsyncReturnTypeUtilities.IsNonGenericTaskLike(MethodSymbol.ReturnType) &&
+        GetEffectiveReturnTypeForEmission().SpecialType == SpecialType.System_Unit
+
+    internal func EnsureReturnValueLocal() -> IILocal {
+        if let existing: IILocal = _returnValueLocal {
+            return existing
+        }
+
+        let returnType = GetEffectiveReturnTypeForEmission()
+        if returnType.SpecialType == SpecialType.System_Void ||
+            (returnType.SpecialType == SpecialType.System_Unit && !RequiresUnitReturnValue) {
+            throw InvalidOperationException("Void-like methods do not require a return value local.")
+        }
+
+        let clrType = TypeSymbolExtensionsForCodeGen.GetClrType(returnType, MethodGenerator.TypeGenerator.CodeGen)
+        let local = ILGenerator.DeclareLocal(clrType)
+        _returnValueLocal = local
+        return local
+    }
+
+    internal val ReturnLabel: ILLabel? => _returnLabel
+
+    internal val ReturnValueLocal: IILocal? => _returnValueLocal
+
+    internal func RegisterLabelScope(labelSymbol: LabelSymbol, scope: Scope) {
+        let scopes = _labelScopes ?? Dictionary<LabelSymbol, Scope>(ReferenceEqualityComparer.Instance)
+        _labelScopes = scopes
+        scopes[labelSymbol] = scope
+    }
+
+    internal func GetLabelScope(labelSymbol: LabelSymbol) -> Scope? {
+        if _labelScopes is Dictionary<LabelSymbol, Scope> scopes && scopes.TryGetValue(labelSymbol, out let scope) {
+            return scope
+        }
+        return null
+    }
+
+    internal func EmitSequencePoint(statement: BoundStatement) {
+        let source = _pointSource ?? SequencePointSource(self)
+        _pointSource = source
+        let syntax: SyntaxNode = source.Find(statement) else {
+            if Environment.GetEnvironmentVariable("RAVEN_SEQ_LOG") == "1" {
+                Console.Error.WriteLine("[SEQ-MISSING] method=${MethodSymbol.ContainingType?.Name}.${MethodSymbol.Name} statement=${statement.GetType().Name}")
+            }
+            return
+        }
+
+        EmitSequencePoint(syntax)
+    }
+
+    internal func EmitSequencePoint(syntax: SyntaxNode) => SequencePoints.Emit(syntax)
+
+    internal func TryEmitLoadClosure(target: TypeGenerator.LambdaClosure) -> bool => ClosureStorage.TryLoad(self, target)
+
+    internal func EmitLoadCaptureOwner(capture: CapturedField) => ClosureStorage.LoadOwner(self, capture.Owner)
+
+    internal func EmitLoadClosure() => ClosureStorage.LoadReceiver(self)
+
+    func Emit() {
+        LambdaClosure = MethodGenerator.LambdaClosure
+        try {
+            MethodBodyEmission.Emit(self, _scope)
+        } finally {
+            if let tracking: ILabelTrackingILBuilder = ILGenerator {
+                tracking.MarkAllLabels()
+            }
+        }
+    }
+
+    internal func EmitLoweredBody(body: BoundBlockStatement) {
+        MethodLocalEmission.Declare(self, _scope, body)
+        EmitMethodBlock(body)
+    }
+
+    func EmitLambda(lambda: BoundFunctionExpression, closure: TypeGenerator.LambdaClosure?, rewrittenBody: BoundBlockStatement? = null) {
+        LambdaClosure = closure
+        FunctionBodyEmission.EmitLambda(self, lambda, rewrittenBody)
+    }
+
+    internal func DeclareLocals(targetScope: Scope, statements: IEnumerable<BoundStatement>) =>
+        MethodLocalEmission.Declare(self, targetScope, BoundBlockStatement(statements))
+
+    internal func IsHoisted(local: LocalSymbol) -> bool => _hoistedSymbols?.Contains(local) == true
+
+    internal func RegisterSharedClosure(closure: TypeGenerator.LambdaClosure, runtimeType: Type, captures: HashSet<Symbol>) -> IILocal {
+        _hoistedSymbols = captures
+        OuterMethodClosure = closure
+        let local = ILGenerator.DeclareLocal(runtimeType)
+        OuterMethodClosureLocal = local
+        return local
+    }
+
+    internal func EmitMethodBlock(block: BoundBlockStatement, includeImplicitReturn: bool = true) {
+        EmitMethodEntrySequencePointOnce()
+        MethodBlockEmission.Emit(self, _scope, block, methodBody: true, includeImplicitReturn: includeImplicitReturn)
+    }
+
+    internal func EmitBoundBlock(block: BoundBlockStatement) {
+        MethodBlockEmission.Emit(self, _scope, block, methodBody: false, includeImplicitReturn: false)
+    }
+
+    internal func EmitMethodEntrySequencePointOnce() {
+        if Compilation.Options.OptimizationLevel != OptimizationLevel.Release {
+            SequencePoints.EmitEntry()
+        }
+    }
+
+    internal func GetEffectiveReturnTypeForEmission() -> TypeSymbol {
+        if !Compilation.IsRuntimeAsyncEnabled || !MethodSymbol.IsAsync {
+            return MethodSymbol.ReturnType
+        }
+
+        if let cached: TypeSymbol = _effectiveReturnType {
+            return cached
+        }
+
+        let result = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, MethodSymbol.ReturnType) ?? MethodSymbol.ReturnType
+        _effectiveReturnType = result
+        return result
+    }
+
+    func ResolveClrType(typeSymbol: TypeSymbol) -> Type {
+        let mapped = StateMachineEmission.MapBodyType(typeSymbol, MethodSymbol.ContainingType, Compilation)
+        return TypeSymbolExtensionsForCodeGen.GetClrType(mapped, MethodGenerator.TypeGenerator.CodeGen)
+    }
+
+    internal func GetParameterPosition(parameter: ParameterSymbol) -> int {
+        let position = MethodGenerator.GetParameterBuilder(parameter).Position
+        return if MethodSymbol.IsStatic then position - 1 else position
+    }
+}

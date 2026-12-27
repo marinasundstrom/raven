@@ -3958,6 +3958,13 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, each `MethodBodyGenerator` owns one root generator, scope and
+IL builder. Lambda lowering finishes before this state is created. Label
+and scope maps use symbol identity and are allocated on first use. Returns
+through exception regions within one body share an exit label and, when
+needed, a value local. A nested lambda has its own exit state. Runtime
+async payload resolution is cached only for the current method.
+
 On .NET, `MethodBodyEmission` dispatches entry-point bridges and state
 machines before consulting synthesized bodies and source declarations.
 It initializes a constructor's receiver before local declaration can

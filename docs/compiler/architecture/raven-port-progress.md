@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET method body host and generator root (2026-12-27)
+
+MethodBodyGenerator and BaseGenerator now run in Raven in the hybrid
+host. Both implementations create the root, scope and IL builder together,
+after any lambda rewriting. They allocate label maps on demand and share
+a cached async result type within each method. The method symbol and
+builders come directly from the owning generator.
+
+The original and updated C# hosts and the hybrid .NET 11 host passed the
+same 586 focused cases and two new Debug and Release cases for separate
+lambda and enclosing method exits through finally. Both updated hosts
+passed the same 7,642 parity cases. The final Raven image passed IL
+verification against the rebuilt C# host. Both MethodGenerator entry
+points referenced Raven and the root getter overrode the base slot.
+The .NET 10 C# build and rebuilt C# CLI ASP.NET PDB check also passed.
+Generator, Scope and MethodGenerator still came from C#. Native neoCLR
+was not exercised.
+
 ## Port .NET method body dispatch and top-level emission (2026-12-27)
 
 MethodBodyEmission selects entry points, state machines, synthesized

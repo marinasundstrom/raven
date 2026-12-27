@@ -574,8 +574,6 @@ internal class MethodGenerator
         if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
             TypeGenerator.CodeGen.RegisterGenericParameterAliases(closureAliasParameters, closureAliasTypes);
 
-        var bodyGenerator = new MethodBodyGenerator(this);
-
         BoundBlockStatement? rewrittenBody = null;
         TypeSymbol? closureSelfType = null;
 
@@ -628,7 +626,7 @@ internal class MethodGenerator
 
         try
         {
-            bodyGenerator.EmitLambda(lambda, closure, rewrittenBody);
+            new MethodBodyGenerator(this).EmitLambda(lambda, closure, rewrittenBody);
             _bodyEmitted = true;
         }
         finally
