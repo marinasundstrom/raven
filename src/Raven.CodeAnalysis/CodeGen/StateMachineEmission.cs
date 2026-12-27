@@ -7,6 +7,20 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class StateMachineEmission
 {
+    internal static TypeSymbol MapBodyType(TypeSymbol type, NamedTypeSymbol? owner, StateMachineServices services)
+    {
+        if (owner is null)
+            return type;
+
+        var definition = owner is ConstructedNamedTypeSymbol constructed ? constructed.ConstructedFrom : owner;
+        // Iterator aliases handle nested references during emission.
+        if (definition is SynthesizedAsyncStateMachineTypeSymbol ||
+            (definition is SynthesizedIteratorTypeSymbol && type is TypeParameterSymbol))
+            return StateMachineTypeSubstitution.ApplySlots(type, services, owner);
+
+        return type;
+    }
+
     internal static void EmitIterator(MethodBodyGenerator host, SynthesizedIteratorTypeSymbol machine)
     {
         var parameters = machine.TypeParameters;

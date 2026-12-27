@@ -7,6 +7,25 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class StateMachineEmission {
+    internal static func MapBodyType(type: TypeSymbol, owner: NamedTypeSymbol?, services: StateMachineServices) -> TypeSymbol {
+        let machine: NamedTypeSymbol = owner else {
+            return type
+        }
+
+        let definition = if let constructed: ConstructedNamedTypeSymbol = machine {
+            constructed.ConstructedFrom
+        } else {
+            machine
+        }
+        // Iterator aliases handle nested references during emission.
+        if definition is SynthesizedAsyncStateMachineTypeSymbol ||
+            (definition is SynthesizedIteratorTypeSymbol && type is TypeParameterSymbol) {
+            return StateMachineTypeSubstitution.ApplySlots(type, services, machine)
+        }
+
+        return type
+    }
+
     internal static func EmitIterator(host: MethodBodyGenerator, machine: SynthesizedIteratorTypeSymbol) {
         let parameters = machine.TypeParameters
         if parameters.IsDefaultOrEmpty {

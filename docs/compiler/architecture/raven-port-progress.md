@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic state machine body type mapping (2026-12-27)
+
+StateMachineEmission selects the async or iterator slot mapping. Both
+implementations share StateMachineTypeSubstitution with the async symbol
+maps and allocate an argument array only when an argument changes. The
+Raven owner comparison now uses named type owners for type parameters.
+
+The original C# compiler changed a rank-one non-vector array into a vector
+during substitution. Replacing just the element preserves array shape in
+both directions and in generic arguments on closed machines.
+
+The C# and hybrid .NET 11 hosts passed the same 159 focused and 7,642
+parity cases, including all 155 focused baseline cases and four new
+regressions. The hybrid ran the IL-verified Raven substitution helper and
+body mapper with the C# async symbol host. Native neoCLR was not exercised.
+
 ## Port .NET event accessor emission (2026-12-27)
 
 EventAccessorEmission handles static and instance backing fields in both

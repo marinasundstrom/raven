@@ -1029,6 +1029,65 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void DotNet_StateMachineSubstitutionKeepsUnrelatedOwnersDistinct()
+    {
+        var compilation = CreateGenerator().Compilation;
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var dictionary = compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")!;
+        var key = dictionary.TypeParameters[0];
+        var value = dictionary.TypeParameters[1];
+        var unrelated = Assert.Single(list.TypeParameters);
+        var map = System.Collections.Immutable.ImmutableDictionary<TypeParameterSymbol, TypeParameterSymbol>.Empty.Add(key, value);
+
+        Assert.Same(value, StateMachineTypeSubstitution.Apply(key, compilation, map));
+        Assert.Same(unrelated, StateMachineTypeSubstitution.Apply(unrelated, compilation, map));
+    }
+
+    [Theory]
+    [InlineData(false, 1, null)]
+    [InlineData(true, 1, 5)]
+    [InlineData(false, 2, null)]
+    public void DotNet_AsyncSubstitutionPreservesArrayShape(bool vector, int rank, int? length)
+    {
+        var compilation = CreateGenerator().Compilation;
+        var owner = compilation.GetTypeByMetadataName("System.Array")!;
+        var source = new SourceMethodSymbol("Source", compilation.GetSpecialType(SpecialType.System_Void),
+            [], owner, owner, owner.ContainingNamespace, [], [], isStatic: true, isAsync: true);
+        var parameter = new SourceTypeParameterSymbol("T", source, null, null, [], [], 0,
+            TypeParameterConstraintKind.None, [], VarianceKind.None);
+        source.SetTypeParameters([parameter]);
+        var machine = new SynthesizedAsyncStateMachineTypeSymbol(compilation, source, "State");
+        var array = new ArrayTypeSymbolImplementation(owner, parameter, null, null, owner.ContainingNamespace,
+            [], rank, length, vector);
+        var mapped = Assert.IsAssignableFrom<ArrayTypeSymbol>(machine.SubstituteAsyncMethodTypeParameters(array));
+        Assert.Same(Assert.Single(machine.TypeParameters), mapped.ElementType);
+        AssertShape(mapped);
+        var restored = Assert.IsAssignableFrom<ArrayTypeSymbol>(machine.SubstituteStateMachineTypeParameters(mapped));
+        Assert.Same(parameter, restored.ElementType);
+        AssertShape(restored);
+
+        var body = Assert.IsAssignableFrom<ArrayTypeSymbol>(StateMachineEmission.MapBodyType(array, machine, compilation));
+        Assert.Same(mapped.ElementType, body.ElementType);
+        AssertShape(body);
+        var argument = compilation.GetSpecialType(SpecialType.System_Int32);
+        var closed = Assert.IsAssignableFrom<NamedTypeSymbol>(machine.Construct(argument));
+        var list = compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var nested = list.Construct(array);
+        var projected = Assert.IsAssignableFrom<NamedTypeSymbol>(StateMachineEmission.MapBodyType(nested, closed, compilation));
+        var item = Assert.IsAssignableFrom<ArrayTypeSymbol>(Assert.Single(projected.TypeArguments));
+        AssertShape(item);
+        Assert.Same(argument, item.ElementType);
+        Assert.Same(projected, StateMachineEmission.MapBodyType(projected, closed, compilation));
+
+        void AssertShape(ArrayTypeSymbol result)
+        {
+            Assert.Equal(vector, result.IsSZArray);
+            Assert.Equal(rank, result.Rank);
+            Assert.Equal(length, result.FixedLength);
+        }
+    }
+
+    [Fact]
     public void StateMachineSubstitutionLeavesUnmappedSlotsIntact()
     {
         var pair = typeof(ValueTuple<,>);

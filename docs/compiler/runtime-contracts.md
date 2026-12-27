@@ -3980,6 +3980,14 @@ It restores the previous lambda closure when emission exits. Generic
 methods bind source type parameters to state-machine slots for the duration
 of emission. Methods without type parameters skip that scope.
 
+Async symbol substitution and .NET method-body emission share
+`StateMachineTypeSubstitution`. Symbol maps distinguish parameters by
+owner and ordinal in both directions. During emission, a constructed
+machine supplies its concrete arguments before the emitter falls back
+to open slots. Replacing an array element preserves the original rank,
+vector status and fixed length, including inside generic arguments.
+Unchanged generic types retain their identity.
+
 On .NET, `StateMachineMetadata` emits attributes for async methods,
 iterators and async iterators. An open generated state machine is named
 by its generic type definition. A source parameter such as `T` cannot

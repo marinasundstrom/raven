@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+
+internal static class StateMachineTypeSubstitution {
+    internal static func Apply(type: TypeSymbol, services: StateMachineServices,
+        map: ImmutableDictionary<TypeParameterSymbol, TypeParameterSymbol>) -> TypeSymbol =>
+        if map.Count == 0 then type else Rewrite(type, services, null, map)
+
+    internal static func ApplySlots(type: TypeSymbol, services: StateMachineServices, owner: NamedTypeSymbol) -> TypeSymbol =>
+        Rewrite(type, services, owner, null)
+
+    private static func Rewrite(type: TypeSymbol, services: StateMachineServices, owner: NamedTypeSymbol?,
+        map: ImmutableDictionary<TypeParameterSymbol, TypeParameterSymbol>?) -> TypeSymbol {
+        if let parameter: TypeParameterSymbol = type {
+            if let mapping: ImmutableDictionary<TypeParameterSymbol, TypeParameterSymbol> = map {
+                if TryMapTypeParameter(mapping, parameter, out let replacement) {
+                    return replacement
+                }
+                return parameter
+            }
+
+            let machine: NamedTypeSymbol = owner else {
+                return parameter
+            }
+            let index = parameter.Ordinal
+            if parameter.OwnerKind != TypeParameterOwnerKind.Method || index < 0 {
+                return parameter
+            }
+            if machine is ConstructedNamedTypeSymbol constructed && index < constructed.TypeArguments.Length {
+                return constructed.TypeArguments[index]
+            }
+
+            let slots = machine.TypeParameters
+            return if index < slots.Length then slots[index] else parameter
+        }
+
+        if let reference: RefTypeSymbol = type {
+            let element = Rewrite(reference.ElementType, services, owner, map)
+            return if SymbolEqualityComparer.Default.Equals(element, reference.ElementType) then type else RefTypeSymbol(element)
+        }
+
+        if let address: AddressTypeSymbol = type {
+            let element = Rewrite(address.ReferencedType, services, owner, map)
+            return if SymbolEqualityComparer.Default.Equals(element, address.ReferencedType) then type else AddressTypeSymbolImplementation(element)
+        }
+
+        if let array: ArrayTypeSymbol = type {
+            let element = Rewrite(array.ElementType, services, owner, map)
+            return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) then type else ArrayTypeSymbolImplementation.WithElement(array, element)
+        }
+
+        if let pointer: PointerTypeSymbol = type {
+            let element = Rewrite(pointer.PointedAtType, services, owner, map)
+            return if SymbolEqualityComparer.Default.Equals(element, pointer.PointedAtType) then type else services.CreatePointerTypeSymbol(element)
+        }
+
+        if type is not NamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } named {
+            return type
+        }
+
+        let arguments = named.TypeArguments
+        var updated: TypeSymbol[]? = null
+        for i in 0..arguments.Length {
+            let original = arguments[i]
+            let item = Rewrite(original, services, owner, map)
+            if SymbolEqualityComparer.Default.Equals(item, original) {
+                continue
+            }
+
+            let buffer = updated ?? arguments.ToArray()
+            buffer[i] = item
+            updated = buffer
+        }
+
+        let rewritten: TypeSymbol[] = updated else {
+            return type
+        }
+
+        let definition = named.ConstructedFrom as NamedTypeSymbol ?? named
+        return definition.Construct(rewritten)
+    }
+
+    private static func TryMapTypeParameter(map: ImmutableDictionary<TypeParameterSymbol, TypeParameterSymbol>, typeParameter: TypeParameterSymbol, out replacement: TypeParameterSymbol) -> bool {
+        func NormalizeMethodOwner(method: MethodSymbol?) -> MethodSymbol? =>
+            (method?.OriginalDefinition ?? method) as MethodSymbol
+
+        func NormalizeTypeOwner(type: NamedTypeSymbol?) -> NamedTypeSymbol? =>
+            (type?.OriginalDefinition ?? type) as NamedTypeSymbol
+
+        if map.TryGetValue(typeParameter, out replacement!) {
+            return true
+        }
+        let normalized = (TypeParameterSymbol)(typeParameter.OriginalDefinition ?? typeParameter)
+        if !ReferenceEquals(normalized, typeParameter) && map.TryGetValue(normalized, out replacement!) {
+            return true
+        }
+        for entry in map {
+            let key = entry.Key
+            let normalizedKey = (TypeParameterSymbol)(key.OriginalDefinition ?? key)
+            if normalized.OwnerKind != normalizedKey.OwnerKind {
+                continue
+            }
+            if normalized.Ordinal != normalizedKey.Ordinal {
+                continue
+            }
+            if normalized.OwnerKind == TypeParameterOwnerKind.Method {
+                let normalizedMethodOwner = NormalizeMethodOwner(normalized.DeclaringMethodParameterOwner)
+                let normalizedKeyMethodOwner = NormalizeMethodOwner(normalizedKey.DeclaringMethodParameterOwner)
+                if !SymbolEqualityComparer.Default.Equals(normalizedMethodOwner, normalizedKeyMethodOwner) {
+                    continue
+                }
+            } else {
+                let normalizedTypeOwner = NormalizeTypeOwner(normalized.DeclaringTypeParameterOwner)
+                let normalizedKeyTypeOwner = NormalizeTypeOwner(normalizedKey.DeclaringTypeParameterOwner)
+                if !SymbolEqualityComparer.Default.Equals(normalizedTypeOwner, normalizedKeyTypeOwner) {
+                    continue
+                }
+            }
+            replacement = entry.Value
+            return true
+        }
+        replacement = null!
+        return false
+    }
+}
