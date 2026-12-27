@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed match expressions treating `typeof`, `sizeof`, `nameof`, and `default`
+  after `=>` as the start of another arm.
+
 - Fixed .NET script submissions failing when an automatically discovered
   assembly disappeared after default options were initialized. Explicit
   references are still passed through unchanged.

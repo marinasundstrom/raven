@@ -22,6 +22,16 @@ keyword-first match expression form is used only when the parser is already
 expecting an expression, such as after `=`, `return`, an argument separator, or
 another expression-only position.
 
+An arm expression can begin with `typeof`, `sizeof`, `nameof`, or `default`.
+For example, the newline after `typeof(int)` separates two complete arms.
+
+```raven
+let storage = match wide {
+    false => typeof(int)
+    true => typeof(long)
+}
+```
+
 Both forms use the same pattern rules and diagnostics, including exhaustiveness
 checking and unreachable-arm detection.
 

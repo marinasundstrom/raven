@@ -38,6 +38,29 @@ public sealed class MatchArmPredefinedTypeContractTests
         Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
     }
 
+    [Theory]
+    [InlineData("typeof(int)", SyntaxKind.TypeOfExpression)]
+    [InlineData("sizeof(int)", SyntaxKind.SizeOfExpression)]
+    [InlineData("nameof(value)", SyntaxKind.NameOfExpression)]
+    [InlineData("default(int)", SyntaxKind.DefaultExpression)]
+    public void KeywordExpressionBeforeAnotherArmIsNotMissing(string expression, SyntaxKind expected)
+    {
+        foreach (var header in new[] { "match value", "value match" })
+        {
+            var source = $"{header} {{\n    0 => {expression}\n    _ => fallback\n}}";
+            using var reader = new StringReader(source);
+            var context = new BaseParseContext(new Lexer(reader), new ParseOptions());
+            var parser = new ExpressionParserContract(context);
+            var root = parser.ParseExpression().CreateRed();
+            var arms = root is MatchExpressionSyntax first ? first.Arms : Assert.IsType<PostfixMatchExpressionSyntax>(root).Arms;
+            Assert.Empty(parser.Diagnostics);
+            Assert.Equal(2, arms.Count);
+            Assert.Equal(expected, arms[0].Expression.Kind);
+            Assert.IsType<DiscardPatternSyntax>(arms[1].Pattern);
+            Assert.Equal(source, root.ToFullString());
+        }
+    }
+
     [Fact]
     public void MissingExpressionStillPreservesFollowingDiscardArm()
     {

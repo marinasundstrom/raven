@@ -3310,6 +3310,10 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             SyntaxKind.NUIntKeyword or
             SyntaxKind.ObjectKeyword or
             SyntaxKind.UnitKeyword or
+            SyntaxKind.DefaultKeyword or
+            SyntaxKind.TypeOfKeyword or
+            SyntaxKind.SizeOfKeyword or
+            SyntaxKind.NameOfKeyword or
             SyntaxKind.StringLiteralToken or
             SyntaxKind.CharacterLiteralToken or
             SyntaxKind.NumericLiteralToken or

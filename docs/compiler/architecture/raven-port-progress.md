@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve keyword expressions in match arms (2026-12-27)
+
+The numeric emitter port exposed recovery splitting a valid arm at
+`typeof(int)`. Both expression parsers now recognize typeof, sizeof,
+nameof and default before looking for a following arm. All four new
+cases failed before the fix. Each checks both keyword-first and postfix
+match expressions, including a following discard arm and source round-trip.
+
+All 110 focused C# cases passed. The isolated IL-verified Raven expression
+parser matched all 77 shared arm contracts on .NET 11 using the earlier
+Raven library for parser collaborators. This restores existing expression
+syntax without changing the grammar, highlighting or target policies.
+
 ## Recheck discovered .NET script references (2026-12-27)
 
 The conversion parity run exposed a deleted ArrayFixture reference in
