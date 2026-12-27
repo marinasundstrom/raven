@@ -142,7 +142,7 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             var offset = 0
             for i in 0..sequence.Elements.Length {
                 let element = sequence.Elements[i]
-                if sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single {
+                if element is not BoundDiscardPattern && sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single {
                     builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver)
                     LoadOffset(sequence, length, required, i, offset, syntax)
                     LoadSequenceElement(indexer, elementType, syntax)

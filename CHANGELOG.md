@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Sequence patterns check the length before indexing and skip discarded
+  positions. .NET matching and deconstruction now read indexable collections
+  directly and copy only selected segments. A failed match stops further reads.
+
 - Fixed a .NET declaration pattern overwriting a value captured by a
   closure when a later loop iteration failed the type test.
 

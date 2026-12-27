@@ -128,7 +128,7 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             for (var i = 0; i < sequence.Elements.Length; i++)
             {
                 var element = sequence.Elements[i];
-                if (sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single)
+                if (element is not BoundDiscardPattern && sequence.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single)
                 {
                     builder.Emit(LinearInstructionKind.LoadLocal, syntax, receiver);
                     LoadOffset(builder, syntax, sequence, length, required, i, offset);

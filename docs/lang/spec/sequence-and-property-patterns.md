@@ -43,6 +43,11 @@ about without unpacking the value step by step.
     match the total fixed width exactly.
   * If a sequence pattern contains an open rest segment, the input length must
     be at least the total fixed width of the non-rest elements.
+  * Matching checks the length before reading elements. It tests positions
+    from left to right and stops at the first mismatch. A discard (`_`), a
+    bare fixed segment (`..N`) and a bare rest (`...`) advance the pattern
+    without invoking the indexer for the skipped positions. A captured
+    segment reads its selected positions in order.
   * For arrays and indexable collections, single-element captures bind the element
     type. Segment captures preserve `List<T>`, `ImmutableList<T>`, and
     `ImmutableArray<T>` when the input has one of those types; other indexable

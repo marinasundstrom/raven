@@ -1,0 +1,240 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct SequencePatternEmission(private val host: ExpressionGenerator,
+    private val receiver: IILocal, private val length: IILocal, private val element: TypeSymbol,
+    private val indexer: MethodInfo?, private val byAddress: bool, private val text: bool) {
+    private static readonly field StringLength: MethodInfo = typeof(string).GetMethod("get_Length")
+        ?? throw InvalidOperationException("Missing string.Length.")
+
+    private static readonly field StringItem: MethodInfo = typeof(string).GetMethod("get_Chars")
+        ?? throw InvalidOperationException("Missing string indexer.")
+
+    private static readonly field Substring: MethodInfo = typeof(string).GetMethod("Substring", [typeof(int), typeof(int)])
+        ?? throw InvalidOperationException("Missing string.Substring.")
+
+    private static readonly field Copy: MethodInfo = typeof(Array).GetMethod("Copy",
+        [typeof(Array), typeof(int), typeof(Array), typeof(int), typeof(int)])
+        ?? throw InvalidOperationException("Missing Array.Copy.")
+
+    internal static func TryMatch(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol, scope: Generator) -> bool =>
+        TryEmit(host, pattern, input, scope, null)
+
+    internal static func TryAssign(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol, source: IILocal) -> bool =>
+        TryEmit(host, pattern, input.UnwrapLiteralType() ?? input, host, source)
+
+    private static func TryEmit(host: ExpressionGenerator, pattern: BoundPositionalPattern, input: TypeSymbol,
+        scope: Generator, source: IILocal?) -> bool {
+        let isString = input.SpecialType == SpecialType.System_String
+        var receiverType = input
+        var count: MethodInfo? = null
+        var itemGetter: MethodInfo? = null
+        let itemType: TypeSymbol = if isString {
+            count = StringLength
+            itemGetter = StringItem
+            host.Compilation.GetSpecialType(SpecialType.System_Char)
+        } else if let array: ArrayTypeSymbol = input {
+            array.ElementType
+        } else if let access: SequenceCollectionAccess = SequenceCollectionMembers.Resolve(input) {
+            receiverType = access.ReceiverType
+            count = host.GetMethodInfo(access.LengthGetter)
+            itemGetter = host.GetMethodInfo(access.IndexerGetter)
+            access.ElementType
+        } else {
+            return false
+        }
+
+        let il = host.ILGenerator
+        let original = source ?? il.DeclareLocal(host.ResolveClrType(input))
+        if source is null {
+            il.Emit(OpCodes.Stloc, original)
+        }
+
+        var collection = original
+        let address = receiverType.IsValueType
+        if input.IsValueType && !address {
+            // Box once for an interface indexer, retaining the original for whole captures.
+            collection = il.DeclareLocal(host.ResolveClrType(receiverType))
+            il.Emit(OpCodes.Ldloc, original)
+            il.Emit(OpCodes.Box, host.ResolveClrType(input))
+            il.Emit(OpCodes.Stloc, collection)
+        }
+
+        let failed: ILLabel? = if source is null then il.DefineLabel() else null
+        if failed is ILLabel missing && !address {
+            il.Emit(OpCodes.Ldloc, collection)
+            il.Emit(OpCodes.Brfalse, missing)
+        }
+
+        let size = il.DeclareLocal(typeof(int))
+        il.Emit(if address then OpCodes.Ldloca else OpCodes.Ldloc, collection)
+        if let getter: MethodInfo = count {
+            il.Emit(if address then OpCodes.Call else OpCodes.Callvirt, getter)
+        } else {
+            il.Emit(OpCodes.Ldlen)
+            il.Emit(OpCodes.Conv_I4)
+        }
+        il.Emit(OpCodes.Stloc, size)
+
+        let emission = SequencePatternEmission(host, collection, size, itemType, itemGetter, address, isString)
+        emission.Elements(pattern, scope, failed)
+        if let failure: ILLabel = failed {
+            let done = il.DefineLabel()
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, original, scope)
+            il.Emit(OpCodes.Ldc_I4_1)
+            il.Emit(OpCodes.Br, done)
+            il.MarkLabel(failure)
+            il.Emit(OpCodes.Ldc_I4_0)
+            il.MarkLabel(done)
+        }
+        return true
+    }
+
+    private func Elements(pattern: BoundPositionalPattern, scope: Generator, failed: ILLabel?) {
+        let il = host.ILGenerator
+        var required = 0
+        for width in pattern.ElementWidths {
+            if width > 0 {
+                required += width
+            }
+        }
+
+        if let failure: ILLabel = failed {
+            il.Emit(OpCodes.Ldloc, length)
+            il.Emit(OpCodes.Ldc_I4, required)
+            il.Emit(if pattern.RestIndex < 0 then OpCodes.Bne_Un else OpCodes.Blt, failure)
+        }
+
+        var offset = 0
+        var sliceType: TypeSymbol? = null
+        for i in 0..pattern.Elements.Length {
+            let part = pattern.Elements[i]
+            let width = pattern.ElementWidths[i]
+            let suffix = pattern.RestIndex >= 0 && i > pattern.RestIndex
+            let position = if suffix then required - offset else offset
+            if width > 0 {
+                offset += width
+            }
+            if part is null or BoundDiscardPattern {
+                continue
+            }
+
+            if pattern.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.Single {
+                LoadItem(position, suffix, null)
+                if let failure: ILLabel = failed {
+                    host.EmitPatternTestBranchFalse(part, element, scope, failure)
+                } else if !host.TryEmitDirectPatternStoreFromStack(part, element) {
+                    let item = il.DeclareLocal(host.ResolveClrType(element))
+                    il.Emit(OpCodes.Stloc, item)
+                    host.EmitPatternAssignment(part, item, element)
+                }
+                continue
+            }
+
+            let segmentType = sliceType ?? (if text {
+                host.Compilation.GetSpecialType(SpecialType.System_String)
+            } else {
+                host.Compilation.CreateArrayTypeSymbol(element)
+            })
+            sliceType = segmentType
+            let slice = Slice(segmentType, position, suffix, width, required)
+            let target = if text then segmentType else host.GetSequencePatternInputType(part, segmentType)
+            let value = if text then slice else host.MaterializeSequencePatternInput(slice, segmentType, target)
+            if let failure: ILLabel = failed {
+                il.Emit(OpCodes.Ldloc, value)
+                host.EmitPatternTestBranchFalse(part, target, scope, failure)
+            } else {
+                host.EmitPatternAssignment(part, value, target)
+            }
+        }
+    }
+
+    private func Position(position: int, suffix: bool) {
+        let il = host.ILGenerator
+        if suffix {
+            il.Emit(OpCodes.Ldloc, length)
+        }
+        il.Emit(OpCodes.Ldc_I4, position)
+        if suffix {
+            il.Emit(OpCodes.Sub)
+        }
+    }
+
+    private func LoadItem(position: int, suffix: bool, displacement: IILocal?) {
+        let il = host.ILGenerator
+        il.Emit(if byAddress then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
+        Position(position, suffix)
+        if let delta: IILocal = displacement {
+            il.Emit(OpCodes.Ldloc, delta)
+            il.Emit(OpCodes.Add)
+        }
+        if let getter: MethodInfo = indexer {
+            il.Emit(if byAddress then OpCodes.Call else OpCodes.Callvirt, getter)
+        } else {
+            ArrayAccessEmission.Load(host, element)
+        }
+    }
+
+    private func Slice(type: TypeSymbol, position: int, suffix: bool, width: int, required: int) -> IILocal {
+        let il = host.ILGenerator
+        let result = il.DeclareLocal(host.ResolveClrType(type))
+        if text {
+            il.Emit(OpCodes.Ldloc, receiver)
+            Position(position, suffix)
+        }
+        if width < 0 {
+            il.Emit(OpCodes.Ldloc, length)
+            il.Emit(OpCodes.Ldc_I4, required)
+            il.Emit(OpCodes.Sub)
+        } else {
+            il.Emit(OpCodes.Ldc_I4, width)
+        }
+
+        if text {
+            il.Emit(OpCodes.Callvirt, Substring)
+            il.Emit(OpCodes.Stloc, result)
+            return result
+        }
+
+        let size = il.DeclareLocal(typeof(int))
+        il.Emit(OpCodes.Dup)
+        il.Emit(OpCodes.Stloc, size)
+        il.Emit(OpCodes.Newarr, host.ResolveClrType(element))
+        il.Emit(OpCodes.Stloc, result)
+        if indexer is null {
+            il.Emit(OpCodes.Ldloc, receiver)
+            Position(position, suffix)
+            il.Emit(OpCodes.Ldloc, result)
+            il.Emit(OpCodes.Ldc_I4_0)
+            il.Emit(OpCodes.Ldloc, size)
+            il.Emit(OpCodes.Call, Copy)
+            return result
+        }
+
+        let cursor = il.DeclareLocal(typeof(int))
+        let start = il.DefineLabel()
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Stloc, cursor)
+        il.MarkLabel(start)
+        il.Emit(OpCodes.Ldloc, cursor)
+        il.Emit(OpCodes.Ldloc, size)
+        il.Emit(OpCodes.Bge, done)
+        il.Emit(OpCodes.Ldloc, result)
+        il.Emit(OpCodes.Ldloc, cursor)
+        LoadItem(position, suffix, cursor)
+        ArrayAccessEmission.Store(host, element)
+        il.Emit(OpCodes.Ldloc, cursor)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Add)
+        il.Emit(OpCodes.Stloc, cursor)
+        il.Emit(OpCodes.Br, start)
+        il.MarkLabel(done)
+        return result
+    }
+}

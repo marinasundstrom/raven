@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port sequence matching and deconstruction (2026-12-27)
+
+`SequencePatternEmission` shares length, offset and slice handling across
+.NET arrays, strings and indexable collections. The old indexable path
+read all five positions for `[0, ..., 4]`. Both implementations now read
+only the endpoints. Six C# cases verify the order of indexer calls,
+including failed length checks, short-circuiting and segment captures.
+The portable emitter also skips individual discards.
+
+On .NET 11 the C# host, hybrid and rebuilt hybrid matched 188 focused and
+95 adjacent cases (27 shared), and all 7,658 compiler parity cases. Both
+Raven components passed IL verification and included the sequence, array
+access, capture and portable pattern emitters. Metadata checks confirmed
+that matching and assignment called the Raven implementation.
+
+All three hosts compiled `test/fixtures/neoclr/sequence-pattern`. The
+native interpreter and JIT read indices 0, 2, 3 and 4 and returned 42
+from the nested pattern. The JIT warned about reflection analysis in
+dynamic dispatch (DAM2004). The fixture uses an explicit constructor.
+The native emitter rejected a primary constructor on the sequence class
+with NEOMETA001, an experimental backend gap to revisit.
+
 ## Port .NET declaration patterns and capture storage (2026-12-27)
 
 `DeclarationPatternEmission` handles exact and runtime type tests.

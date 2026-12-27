@@ -3236,7 +3236,7 @@ internal partial class ExpressionGenerator : Generator
         EmitPatternAssignment(pattern, valueLocal, valueType);
     }
 
-    private void EmitPatternAssignment(BoundPattern pattern, IILocal valueLocal, TypeSymbol valueType)
+    internal void EmitPatternAssignment(BoundPattern pattern, IILocal valueLocal, TypeSymbol valueType)
     {
         if (pattern is null)
             return;
@@ -3273,31 +3273,8 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitPositionalPatternAssignment(BoundPositionalPattern tuplePattern, IILocal valueLocal, TypeSymbol valueType)
     {
-        var isSequencePattern = tuplePattern.IsSequence;
-
-        if (isSequencePattern &&
-            GetPatternValueType(valueType)?.SpecialType == SpecialType.System_String &&
-            GetPatternValueType(tuplePattern.Type)?.SpecialType == SpecialType.System_String)
-        {
-            EmitStringPositionalPatternAssignment(tuplePattern, valueLocal);
+        if (tuplePattern.IsSequence && SequencePatternEmission.TryAssign(this, tuplePattern, valueType, valueLocal))
             return;
-        }
-
-        if (isSequencePattern &&
-            GetPatternValueType(valueType) is ArrayTypeSymbol arrayType &&
-            GetPatternValueType(tuplePattern.Type) is ArrayTypeSymbol)
-        {
-            EmitArrayPositionalPatternAssignment(tuplePattern, valueLocal, arrayType.ElementType);
-            return;
-        }
-
-        if (isSequencePattern &&
-            GetPatternValueType(valueType) is { } collectionType &&
-            SequenceCollectionMembers.Resolve(collectionType) is { } access)
-        {
-            EmitCollectionPositionalPatternAssignment(tuplePattern, valueLocal, collectionType, access);
-            return;
-        }
 
         // Imported ValueTuple types can expose elements without a tuple projection.
         if (GetPatternValueType(valueType) is not NamedTypeSymbol { TupleElements: { IsDefaultOrEmpty: false } tupleElements })
@@ -3337,192 +3314,6 @@ internal partial class ExpressionGenerator : Generator
 
             EmitPatternAssignment(elementPattern, elementLocal, elementValueType);
         }
-    }
-
-    private void EmitArrayPositionalPatternAssignment(BoundPositionalPattern pattern, IILocal arrayLocal, TypeSymbol elementType)
-    {
-        var lengthLocal = ILGenerator.DeclareLocal(typeof(int));
-        ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
-        ILGenerator.Emit(OpCodes.Ldlen);
-        ILGenerator.Emit(OpCodes.Conv_I4);
-        ILGenerator.Emit(OpCodes.Stloc, lengthLocal);
-
-        for (var i = 0; i < pattern.Elements.Length; i++)
-        {
-            var elementPattern = pattern.Elements[i];
-            if (elementPattern is null or BoundDiscardPattern)
-                continue;
-
-            if (pattern.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.RestSegment)
-            {
-                var restLengthLocal = ILGenerator.DeclareLocal(typeof(int));
-                ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
-                ILGenerator.Emit(OpCodes.Ldc_I4, GetSequenceFixedWidth(pattern));
-                ILGenerator.Emit(OpCodes.Sub);
-                ILGenerator.Emit(OpCodes.Stloc, restLengthLocal);
-
-                var restArrayType = Compilation.CreateArrayTypeSymbol(elementType);
-                var restArrayLocal = EmitArraySlice(arrayLocal, elementType, GetSequencePrefixWidth(pattern, i), restLengthLocal);
-                var targetType = GetSequencePatternInputType(elementPattern, restArrayType);
-                var inputLocal = MaterializeSequencePatternInput(restArrayLocal, restArrayType, targetType);
-                EmitPatternAssignment(elementPattern, inputLocal, targetType);
-                continue;
-            }
-
-            if (pattern.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.FixedSegment)
-            {
-                var segmentArrayType = Compilation.CreateArrayTypeSymbol(elementType);
-                var segmentArrayLocal = EmitArraySlice(
-                    arrayLocal,
-                    elementType,
-                    GetSequenceElementStartIndex(pattern, i, lengthLocal),
-                    pattern.ElementWidths[i]);
-                var targetType = GetSequencePatternInputType(elementPattern, segmentArrayType);
-                var inputLocal = MaterializeSequencePatternInput(segmentArrayLocal, segmentArrayType, targetType);
-                EmitPatternAssignment(elementPattern, inputLocal, targetType);
-                continue;
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
-            EmitLoadIndex(GetSequenceElementStartIndex(pattern, i, lengthLocal));
-            ArrayAccessEmission.Load(this, elementType);
-
-            var elementValueType = GetPatternValueType(elementType);
-            if (elementValueType is null || elementValueType.TypeKind == TypeKind.Error)
-            {
-                ILGenerator.Emit(OpCodes.Pop);
-                continue;
-            }
-
-            if (TryEmitDirectPatternStoreFromStack(elementPattern, elementValueType))
-                continue;
-
-            var elementLocal = ILGenerator.DeclareLocal(ResolveClrType(elementValueType));
-            ILGenerator.Emit(OpCodes.Stloc, elementLocal);
-            EmitPatternAssignment(elementPattern, elementLocal, elementValueType);
-        }
-    }
-
-    private void EmitStringPositionalPatternAssignment(BoundPositionalPattern pattern, IILocal stringLocal)
-    {
-        var lengthLocal = ILGenerator.DeclareLocal(typeof(int));
-        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-        var charType = Compilation.GetSpecialType(SpecialType.System_Char);
-
-        ILGenerator.Emit(OpCodes.Ldloc, stringLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, typeof(string).GetProperty(nameof(string.Length))!.GetMethod!);
-        ILGenerator.Emit(OpCodes.Stloc, lengthLocal);
-
-        for (var i = 0; i < pattern.Elements.Length; i++)
-        {
-            var elementPattern = pattern.Elements[i];
-            if (elementPattern is null or BoundDiscardPattern)
-                continue;
-
-            if (pattern.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.RestSegment)
-            {
-                var restLengthLocal = ILGenerator.DeclareLocal(typeof(int));
-                ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
-                ILGenerator.Emit(OpCodes.Ldc_I4, GetSequenceFixedWidth(pattern));
-                ILGenerator.Emit(OpCodes.Sub);
-                ILGenerator.Emit(OpCodes.Stloc, restLengthLocal);
-
-                var restLocal = EmitStringSlice(stringLocal, GetSequencePrefixWidth(pattern, i), restLengthLocal);
-                EmitPatternAssignment(elementPattern, restLocal, stringType);
-                continue;
-            }
-
-            if (pattern.ElementKinds[i] == BoundPositionalPattern.SequenceElementKind.FixedSegment)
-            {
-                var sliceLocal = EmitStringSlice(
-                    stringLocal,
-                    GetSequenceElementStartIndex(pattern, i, lengthLocal),
-                    pattern.ElementWidths[i]);
-                EmitPatternAssignment(elementPattern, sliceLocal, stringType);
-                continue;
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, stringLocal);
-            EmitLoadIndex(GetSequenceElementStartIndex(pattern, i, lengthLocal));
-            ILGenerator.Emit(OpCodes.Callvirt, typeof(string).GetProperty("Chars")!.GetMethod!);
-
-            if (TryEmitDirectPatternStoreFromStack(elementPattern, charType))
-                continue;
-
-            var elementLocal = ILGenerator.DeclareLocal(typeof(char));
-            ILGenerator.Emit(OpCodes.Stloc, elementLocal);
-            EmitPatternAssignment(elementPattern, elementLocal, charType);
-        }
-    }
-
-    private void EmitCollectionPositionalPatternAssignment(
-        BoundPositionalPattern pattern,
-        IILocal valueLocal,
-        TypeSymbol collectionType,
-        SequenceCollectionAccess access)
-    {
-        var elementType = access.ElementType;
-        IILocal collectionLocal;
-        var sameRuntimeCollectionType =
-            ResolveClrType(collectionType) == ResolveClrType(access.ReceiverType);
-        if (sameRuntimeCollectionType)
-        {
-            collectionLocal = valueLocal;
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
-            if (collectionType.IsValueType)
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(collectionType));
-            ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(access.ReceiverType));
-
-            collectionLocal = ILGenerator.DeclareLocal(ResolveClrType(access.ReceiverType));
-            ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
-        }
-
-        var lengthLocal = ILGenerator.DeclareLocal(typeof(int));
-        var indexLocal = ILGenerator.DeclareLocal(typeof(int));
-        var arrayType = (ArrayTypeSymbol)Compilation.CreateArrayTypeSymbol(elementType);
-        var arrayLocal = ILGenerator.DeclareLocal(ResolveClrType(arrayType));
-
-        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
-        ILGenerator.Emit(
-            access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
-            GetMethodInfo(access.LengthGetter));
-        ILGenerator.Emit(OpCodes.Stloc, lengthLocal);
-
-        ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
-        ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(elementType));
-        ILGenerator.Emit(OpCodes.Stloc, arrayLocal);
-
-        var loopStart = ILGenerator.DefineLabel();
-        var loopDone = ILGenerator.DefineLabel();
-
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Stloc, indexLocal);
-
-        ILGenerator.MarkLabel(loopStart);
-        ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
-        ILGenerator.Emit(OpCodes.Bge, loopDone);
-
-        ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(
-            access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
-            GetMethodInfo(access.IndexerGetter));
-        ArrayAccessEmission.Store(this, elementType);
-
-        ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(OpCodes.Ldc_I4_1);
-        ILGenerator.Emit(OpCodes.Add);
-        ILGenerator.Emit(OpCodes.Stloc, indexLocal);
-        ILGenerator.Emit(OpCodes.Br, loopStart);
-
-        ILGenerator.MarkLabel(loopDone);
-        EmitArrayPositionalPatternAssignment(pattern, arrayLocal, elementType);
     }
 
     private void EmitPropertyPatternAssignment(BoundPropertyPattern pattern, IILocal valueLocal, TypeSymbol valueType)
@@ -3679,7 +3470,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private bool TryEmitDirectPatternStoreFromStack(BoundPattern pattern, TypeSymbol sourceType)
+    internal bool TryEmitDirectPatternStoreFromStack(BoundPattern pattern, TypeSymbol sourceType)
     {
         var normalizedSource = GetPatternValueType(sourceType);
         if (normalizedSource is null || normalizedSource.TypeKind == TypeKind.Error)
@@ -3867,7 +3658,7 @@ internal partial class ExpressionGenerator : Generator
     private static TypeSymbol? GetPatternValueType(TypeSymbol? type)
         => type?.UnwrapLiteralType() ?? type;
 
-    private TypeSymbol GetSequencePatternInputType(BoundPattern pattern, TypeSymbol fallbackType)
+    internal TypeSymbol GetSequencePatternInputType(BoundPattern pattern, TypeSymbol fallbackType)
     {
         if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator single } &&
             GetPatternValueType(single.Local.Type) is { } localType &&
@@ -3885,7 +3676,7 @@ internal partial class ExpressionGenerator : Generator
         return fallbackType;
     }
 
-    private IILocal MaterializeSequencePatternInput(IILocal arrayLocal, TypeSymbol arrayType, TypeSymbol targetType)
+    internal IILocal MaterializeSequencePatternInput(IILocal arrayLocal, TypeSymbol arrayType, TypeSymbol targetType)
     {
         if (SymbolEqualityComparer.Default.Equals(GetPatternValueType(arrayType), GetPatternValueType(targetType)))
             return arrayLocal;

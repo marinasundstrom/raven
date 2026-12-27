@@ -8668,6 +8668,23 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Sequence pattern reads
+
+`SequencePatternEmission` shares .NET matching and deconstruction across
+arrays, strings and indexable collections. It reads the length once and
+keeps the original receiver for whole-pattern captures. A directly
+indexable struct is addressed in place. Access through a reference
+interface boxes a struct once. A failed length or element test skips
+all remaining reads.
+
+The emitter sums fixed widths once and advances a fixed offset even for
+discarded positions. After an open rest, the start is the runtime length
+minus the remaining fixed width. Array segments use `Array.Copy`, string
+segments use `Substring` and indexable segments read just the selected
+positions into an array before any required collection conversion. A
+plain element or discarded segment needs no temporary collection.
+The portable `LinearPatterns` emitter also skips discarded single items.
+
 ## .NET declaration patterns and captures
 
 `DeclarationPatternEmission` checks the tested value before assigning a

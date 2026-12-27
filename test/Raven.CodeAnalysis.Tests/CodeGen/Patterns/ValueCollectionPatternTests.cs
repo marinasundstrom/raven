@@ -6,6 +6,48 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ValueCollectionPatternTests
 {
     [Theory]
+    [InlineData("[0]", false, 0)]
+    [InlineData("[1, ..., 4]", false, 1)]
+    [InlineData("[0, ..., 4]", true, 15)]
+    [InlineData("[_, ..2, ..., 4]", true, 5)]
+    [InlineData("[..1, ...let middle, ..1]", true, 234)]
+    [InlineData("[..., ..2 let tail]", true, 45)]
+    public void IndexablePatternReadsOnlySelectedPositions(string pattern, bool matches, int reads)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public class Values {
+                var Reads: int = 0
+
+                val Count: int => 5
+
+                val self[index: int]: int {
+                    get {
+                        Reads = Reads * 10 + index + 1
+                        return index
+                    }
+                }
+            }
+
+            public class Probe {
+                static func Run() -> int {
+                    let values = Values()
+                    if values is {{pattern}} {
+                        return values.Reads
+                    }
+                    return -1 - values.Reads
+                }
+            }
+            """);
+        var compilation = Compilation.Create("SelectedPositions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(matches ? reads : -1 - reads, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Theory]
     [InlineData("class", "")]
     [InlineData("struct", "")]
     [InlineData("class", "val Count: int => 0")]
