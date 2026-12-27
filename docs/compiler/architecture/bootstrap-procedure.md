@@ -930,24 +930,30 @@ factory and nodes together. It still uses C# binding and semantic queries.
 
 ### Testing the .NET method body generator
 
-Until `Generator` is ported, the C# base and Raven root form a cycle.
-The base property returns `MethodBodyGenerator`, and the Raven override
-must return the same assembly's type. Use the two-pass process above
-with the method body helpers, `MethodBodyGenerator` and
-`Generators/BaseGenerator` in the same Raven assembly.
+Compile `Generators/Generator`, `Generators/BaseGenerator`,
+`Generators/ScopeGenerator`, `MethodBodyGenerator` and the method body and
+conversion helpers together. The base and override now share the same
+return type. Keep both declarations unchanged throughout the two passes.
 
-1. For the reference image only, give the root's override a temporary
-   distinct name and omit `override` in the in-memory source. The original
-   seed's virtual property still returns the C# type. Never run this image
-   or change the checked-in source for this step.
-2. Build the host without those C# implementations, referencing the first
-   image and forwarding the replaced types. The host now declares the base
-   property with the Raven return type.
-3. Compile the unmodified sources against that host and the first image.
-   Verify the final IL against the rebuilt host. Check that the root getter
-   overrides the existing virtual slot and both `MethodGenerator` calls
-   (`Emit` and `EmitLambda`) resolve to the Raven assembly.
-4. Exercise ordinary and lambda exits through `finally`, forward and
+1. Compile the Raven sources against the .NET seed to produce a reference
+   image. Keep it separate from the seed. The constructors of the seed's
+   expression and statement generators still expect its own `Generator`.
+   Verifying against the seed can report two identities for the base class.
+2. Build the host without the replaced C# sources, referencing the first
+   image and forwarding the replaced types. Verify the reference image
+   against this rebuilt host. Check that both `ExpressionGenerator` and
+   `StatementGenerator` inherit the Raven `Generator`.
+3. Run the second compilation **using the hybrid compiler**. Copy the
+   rebuilt host and verified first image beside the compilation driver,
+   register the Raven dependency in its `.deps.json` and start a fresh
+   process. Reference that same pair when compiling the unmodified Raven
+   sources into a separate directory. Keeping the C# seed loaded while
+   changing only the metadata references failed to resolve the
+   `StatementGenerator(Generator, …)` constructor in this configuration.
+4. Verify the second image against the rebuilt host. For both images,
+   check that the root getter overrides the existing virtual slot and
+   both `MethodGenerator` calls (`Emit` and `EmitLambda`) resolve to Raven.
+5. Exercise ordinary and lambda exits through `finally`, forward and
    backward branches, scope cleanup, debugger mapping and runtime async
    payloads on both hosts. Include `MethodBodyExitTests` and compare
    individual test names as well as counts.

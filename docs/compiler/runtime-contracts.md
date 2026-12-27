@@ -7198,6 +7198,21 @@ unresolved return-type diagnostics; native integration separately compiles the
 reduced example and the JSON roundtrip sample.
 
 
+## .NET generator dispatch
+
+The expression and statement generators share a `Generator` base. A scope
+delegates local and exception-region lookups to its parent. The root
+supplies the method body and its IL builder. Conversion dispatch normalizes
+imported nullable types before identity checks and handles enum numeric
+conversions before resolving runtime types. The latter keeps target-only
+enums usable without loading their assemblies into the compiler process.
+
+The .NET emitter caches only framework members for the unexpected return
+from a `never` method and decimal range addition. Signed 32-bit and 64-bit
+ranges check for overflow before incrementing, including a step equal to
+the minimum signed value. Portable neoCLR lowering retains its own range
+implementation.
+
 ## .NET union conversion emission
 
 Shared binding selects the factory or constructor. For conversions that

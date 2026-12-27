@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the shared .NET generator base (2026-12-27)
+
+`Generator` now lives alongside the Raven root, scope and method body.
+It dispatches conversions, emits defaults and range increments and
+resolves members in the current async state machine. Both implementations
+share the value-type and generic default path and cache the framework
+members for decimal addition and unexpected returns from `never`.
+
+The .NET 11 hybrid host forwards the base and both C# expression and
+statement generators inherit it. That hybrid recompiled the same Raven
+sources in a fresh process. Both images verified against the rebuilt
+host. The C# reference and both hybrid runs matched 451 focused and
+adjacent cases, seven event tests and 7,647 compiler parity cases by
+name. The [bootstrap procedure](bootstrap-procedure.md#testing-the-net-method-body-generator)
+records how to keep the runtime and metadata references aligned. This
+tests a component of the compiler. Native neoCLR execution remains untested.
+
 ## Port .NET union conversion emission (2026-12-27)
 
 UnionConversionEmission uses the selected constructor or factory and shares

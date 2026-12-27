@@ -1,0 +1,315 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract class Generator(parent: Generator? = null) {
+    val Parent: Generator? { get; } = parent
+
+    val Compilation: Compilation => MethodBodyGenerator.Compilation
+
+    val MethodGenerator: MethodGenerator => MethodBodyGenerator.MethodGenerator
+
+    virtual val MethodBodyGenerator: MethodBodyGenerator => Parent!.MethodBodyGenerator
+
+    val MethodSymbol: MethodSymbol => MethodBodyGenerator.MethodSymbol
+
+    val ILGenerator: IILBuilder => MethodBodyGenerator.ILGenerator
+
+    virtual func Emit() {
+    }
+
+    virtual func AddLocal(localSymbol: LocalSymbol, builder: IILocal) {
+        Parent?.AddLocal(localSymbol, builder)
+    }
+
+    virtual func GetLocal(localSymbol: LocalSymbol) -> IILocal? => Parent?.GetLocal(localSymbol)
+
+    val IsInsideExceptionHandler: bool => ExceptionExitLabel is not null
+
+    virtual val ExceptionExitLabel: ILLabel? => Parent?.ExceptionExitLabel
+
+    internal static func InstantiateType(type: Type) -> Type {
+        if (type is TypeBuilder && type.ContainsGenericParameters) || type.IsGenericTypeDefinition {
+            let parameters = type.GetGenericArguments()
+            return if parameters.Length == 0 { type } else { type.MakeGenericType(parameters) }
+        }
+        return type
+    }
+
+    func ResolveClrType(typeSymbol: TypeSymbol) -> Type => MethodBodyGenerator.ResolveClrType(typeSymbol)
+
+    func GetMemberBuilder(sourceSymbol: SourceSymbol) -> MemberInfo? => MethodGenerator.TypeGenerator.CodeGen.GetMemberBuilder(sourceSymbol)
+
+    protected func EmitUnexpectedNeverReturn() {
+        ILGenerator.Emit(OpCodes.Ldstr, "A computation declared to never return completed normally.")
+        ILGenerator.Emit(OpCodes.Newobj, RuntimeMembers.InvalidOperation)
+        ILGenerator.Emit(OpCodes.Throw)
+    }
+
+    internal func EmitConversion(source: TypeSymbol, target: TypeSymbol, conversion: Conversion, isChecked: bool = false) {
+        // Imported signatures can retain System.Nullable<T> rather than Raven's
+        // nullable wrapper. Use the same shape as conversion classification.
+        let from = NullableConversion.NormalizeExplicitGeneric(source)
+        let to = NullableConversion.NormalizeExplicitGeneric(target)
+
+        if conversion.IsIdentity && !ValueConversionEmission.RequiresNullableProjectionConversion(from, to) {
+            return
+        }
+
+        if from.IsNever() {
+            EmitUnexpectedNeverReturn()
+            return
+        }
+
+        if to is RefTypeSymbol && from is AddressTypeSymbol {
+            return
+        }
+
+        // A direct enum numeric conversion only depends on the enum's metadata
+        // underlying type. Resolve it before asking Reflection.Emit for runtime
+        // types so target-only enums can be converted without being loadable in
+        // the compiler host.
+        if conversion.IsNumeric &&
+            (from.TypeKind == TypeKind.Enum || to.TypeKind == TypeKind.Enum) {
+            NumericConversionEmission.Emit(self, from, to, isChecked)
+            return
+        }
+
+        let fromClrType = ResolveClrType(from)
+        let toClrType = ResolveClrType(to)
+
+        if fromClrType == toClrType {
+            return
+        }
+
+        if from.TypeKind == TypeKind.Null &&
+            to is NullableTypeSymbol nullableValueType &&
+            nullableValueType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            ILGenerator.Emit(OpCodes.Pop)
+            EmitDefaultValue(nullableValueType)
+            return
+        }
+
+        if from.TypeKind == TypeKind.Null && conversion.IsReference {
+            return
+        }
+
+        if conversion.IsUserDefined && !conversion.IsLifted && conversion.MethodSymbol is MethodSymbol userDefinedMethod {
+            let parameterType = userDefinedMethod.Parameters[0].Type
+            if !SymbolEqualityComparer.Default.Equals(from, parameterType) {
+                let parameterConversion = Compilation.ClassifyConversion(
+                    from,
+                    parameterType,
+                    includeUserDefined: IsReadOnlySpanCastUpMethod(userDefinedMethod))
+                if parameterConversion.Exists && parameterConversion.IsImplicit {
+                    EmitConversion(from, parameterType, parameterConversion)
+                }
+            }
+
+            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(userDefinedMethod))
+            return
+        }
+
+        if to is NullableTypeSymbol nullableReference &&
+            nullableReference.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            EmitConversion(from, nullableReference.UnderlyingType, conversion)
+            return
+        }
+
+        if to is NullableTypeSymbol nullableTo &&
+            nullableTo.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            ValueConversionEmission.EmitNullable(self, from, nullableTo, fromClrType, toClrType, conversion)
+            return
+        }
+
+        if from.SpecialType == SpecialType.System_Object && (conversion.IsUnboxing || conversion.IsReference) &&
+            to is NamedTypeSymbol carrier && carrier.TryGetUnion() is UnionSymbol carrierUnion &&
+            UnionConversionEmission.TryEmitObject(self, carrier, toClrType, carrierUnion) {
+            return
+        }
+
+        if conversion.IsUnion && UnionConversionEmission.TryEmit(self, from, to, fromClrType, toClrType, conversion) {
+            return
+        }
+
+        if conversion.IsNumeric {
+            NumericConversionEmission.Emit(self, from, to, isChecked)
+            return
+        }
+
+        if conversion.IsUnboxing {
+            // Equal runtime types and numeric conversions have already returned.
+            ILGenerator.Emit(OpCodes.Unbox_Any, toClrType)
+            return
+        }
+
+        if conversion.IsBoxing {
+            // Generic type parameters can require boxing even when reflection does not
+            // report IsValueType=true on the parameter type itself.
+            if !fromClrType.IsValueType && !fromClrType.IsGenericParameter {
+                return
+            }
+
+            ILGenerator.Emit(OpCodes.Box, fromClrType)
+            if !SymbolEqualityComparer.Default.Equals(from, to) &&
+                to.SpecialType != SpecialType.System_Object {
+                ILGenerator.Emit(OpCodes.Castclass, toClrType)
+            }
+            return
+        }
+
+        // A class constraint restricts instantiations, but the CLI stack still holds T.
+        // Boxing T exposes the reference without changing the object's identity.
+        if conversion.IsReference &&
+            (ValueConversionEmission.ShouldBoxForReferenceTarget(from, to) ||
+             (fromClrType.IsGenericParameter && !toClrType.IsGenericParameter && to.IsReferenceType)) {
+            ILGenerator.Emit(OpCodes.Box, fromClrType)
+            if !fromClrType.Equals(toClrType) &&
+                to.SpecialType != SpecialType.System_Object {
+                ILGenerator.Emit(OpCodes.Castclass, toClrType)
+            }
+            return
+        }
+
+        if conversion.IsReference {
+            if conversion.IsImplicit {
+                return
+            }
+
+            if toClrType.IsGenericParameter {
+                ILGenerator.Emit(OpCodes.Unbox_Any, toClrType)
+                return
+            }
+
+            ILGenerator.Emit(OpCodes.Castclass, toClrType)
+            return
+        }
+
+        if conversion.IsPointer {
+            if from is PointerTypeSymbol && to is not PointerTypeSymbol {
+                NumericConversionEmission.Emit(self, Compilation.GetSpecialType(SpecialType.System_UIntPtr), to, isChecked)
+            } else if from is not PointerTypeSymbol && to is PointerTypeSymbol && from.SpecialType != SpecialType.None {
+                NumericConversionEmission.Emit(self, from, Compilation.GetSpecialType(SpecialType.System_UIntPtr), isChecked)
+            } else {
+                ILGenerator.Emit(OpCodes.Conv_U)
+            }
+            return
+        }
+
+        throw NotSupportedException("Unsupported conversion")
+    }
+
+    private static func IsReadOnlySpanCastUpMethod(method: MethodSymbol) -> bool {
+        return method.Name == "CastUp" && method.IsStatic && method.Arity == 1 &&
+            method.ContainingType is { Name: "ReadOnlySpan", ContainingNamespace: { } containingNamespace } &&
+            containingNamespace.ToDisplayString() == "System"
+    }
+
+    internal func EmitDefaultValue(type: TypeSymbol) {
+        if type is PointerTypeSymbol {
+            ILGenerator.Emit(OpCodes.Ldc_I4_0)
+            ILGenerator.Emit(OpCodes.Conv_U)
+            return
+        }
+
+        if type.GetNonNullableType() is TypeParameterSymbol || type.IsValueType {
+            let il = ILGenerator
+            let clr = ResolveClrType(type)
+            let local = il.DeclareLocal(clr)
+            il.Emit(OpCodes.Ldloca, local)
+            il.Emit(OpCodes.Initobj, clr)
+            il.Emit(OpCodes.Ldloc, local)
+            return
+        }
+
+        ILGenerator.Emit(OpCodes.Ldnull)
+    }
+
+    func GetMethodInfo(methodSymbol: MethodSymbol) -> MethodInfo {
+        let method = SubstituteAsyncStateMachineMethodTypeParameters(methodSymbol)
+        return MethodGenerator.TypeGenerator.CodeGen.GetMethodInfoOrMetadataProxy(method)
+    }
+
+    func GetConstructorInfo(constructorSymbol: MethodSymbol) -> ConstructorInfo {
+        let constructor = SubstituteAsyncStateMachineMethodTypeParameters(constructorSymbol)
+        return MethodGenerator.TypeGenerator.CodeGen.GetConstructorInfoOrMetadataProxy(constructor)
+    }
+
+    private func SubstituteAsyncStateMachineMethodTypeParameters(methodSymbol: MethodSymbol) -> MethodSymbol {
+        return match MethodGenerator.MethodSymbol.ContainingType {
+            SynthesizedAsyncStateMachineTypeSymbol machine => machine.SubstituteAsyncMethodTypeParameters(methodSymbol)
+            ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol machine } =>
+                machine.SubstituteAsyncMethodTypeParameters(methodSymbol)
+            _ => methodSymbol
+        }
+    }
+
+    protected func EmitRangeLoopIncrement(elementType: TypeSymbol, currentLocal: IILocal, stepLocal: IILocal, endLabel: ILLabel) {
+        let il = ILGenerator
+        let specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType
+
+        if specialType is SpecialType.System_Int32 or SpecialType.System_Int64 {
+            let negative = il.DefineLabel()
+            let add = il.DefineLabel()
+            let wide = specialType == SpecialType.System_Int64
+
+            func Constant(value: long) {
+                if wide {
+                    il.Emit(OpCodes.Ldc_I8, value)
+                } else {
+                    il.Emit(OpCodes.Ldc_I4, (int)value)
+                }
+            }
+
+            // Test the domain before addition, including a step of MinValue.
+            il.Emit(OpCodes.Ldloc, stepLocal)
+            Constant(0)
+            il.Emit(OpCodes.Blt, negative)
+            il.Emit(OpCodes.Ldloc, currentLocal)
+            Constant(if wide { long.MaxValue } else { int.MaxValue })
+            il.Emit(OpCodes.Ldloc, stepLocal)
+            il.Emit(OpCodes.Sub)
+            il.Emit(OpCodes.Bgt, endLabel)
+            il.Emit(OpCodes.Br, add)
+            il.MarkLabel(negative)
+            il.Emit(OpCodes.Ldloc, currentLocal)
+            Constant(if wide { long.MinValue } else { int.MinValue })
+            il.Emit(OpCodes.Ldloc, stepLocal)
+            il.Emit(OpCodes.Sub)
+            il.Emit(OpCodes.Blt, endLabel)
+            il.MarkLabel(add)
+        }
+
+        il.Emit(OpCodes.Ldloc, currentLocal)
+        il.Emit(OpCodes.Ldloc, stepLocal)
+        if specialType == SpecialType.System_Decimal {
+            il.Emit(OpCodes.Call, RuntimeMembers.DecimalAdd)
+        } else {
+            il.Emit(OpCodes.Add)
+        }
+
+        match specialType {
+            SpecialType.System_Byte => il.Emit(OpCodes.Conv_U1)
+            SpecialType.System_SByte => il.Emit(OpCodes.Conv_I1)
+            SpecialType.System_Int16 => il.Emit(OpCodes.Conv_I2)
+            SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar => il.Emit(OpCodes.Conv_U4)
+            SpecialType.System_UInt16 or SpecialType.System_Char => il.Emit(OpCodes.Conv_U2)
+            SpecialType.System_UInt32 => il.Emit(OpCodes.Conv_U4)
+            SpecialType.System_Int64 => il.Emit(OpCodes.Conv_I8)
+            SpecialType.System_UInt64 => il.Emit(OpCodes.Conv_U8)
+            _ => {}
+        }
+
+        il.Emit(OpCodes.Stloc, currentLocal)
+    }
+
+    private static class RuntimeMembers {
+        internal static readonly field InvalidOperation: ConstructorInfo = typeof(InvalidOperationException).GetConstructor([typeof(string)])!
+
+        internal static readonly field DecimalAdd: MethodInfo = typeof(decimal).GetMethod("Add", [typeof(decimal), typeof(decimal)])!
+    }
+}

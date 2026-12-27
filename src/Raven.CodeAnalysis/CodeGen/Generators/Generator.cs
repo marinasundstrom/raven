@@ -43,13 +43,7 @@ internal abstract class Generator(Generator? parent = null)
 
     internal static Type InstantiateType(Type type)
     {
-        if (type is TypeBuilder typeBuilder && typeBuilder.ContainsGenericParameters)
-        {
-            var parameters = typeBuilder.GetGenericArguments();
-            return parameters.Length == 0 ? typeBuilder : typeBuilder.MakeGenericType(parameters);
-        }
-
-        if (type.IsGenericTypeDefinition)
+        if ((type is TypeBuilder && type.ContainsGenericParameters) || type.IsGenericTypeDefinition)
         {
             var parameters = type.GetGenericArguments();
             return parameters.Length == 0 ? type : type.MakeGenericType(parameters);
@@ -68,11 +62,11 @@ internal abstract class Generator(Generator? parent = null)
     protected void EmitUnexpectedNeverReturn()
     {
         ILGenerator.Emit(OpCodes.Ldstr, "A computation declared to never return completed normally.");
-        ILGenerator.Emit(OpCodes.Newobj, typeof(InvalidOperationException).GetConstructor([typeof(string)])!);
+        ILGenerator.Emit(OpCodes.Newobj, RuntimeMembers.InvalidOperation);
         ILGenerator.Emit(OpCodes.Throw);
     }
 
-    protected internal void EmitConversion(TypeSymbol from, TypeSymbol to, Conversion conversion, bool isChecked = false)
+    internal void EmitConversion(TypeSymbol from, TypeSymbol to, Conversion conversion, bool isChecked = false)
     {
         // Imported signatures can retain System.Nullable<T> rather than Raven's
         // nullable wrapper. Use the same shape as conversion classification.
@@ -248,28 +242,18 @@ internal abstract class Generator(Generator? parent = null)
             return;
         }
 
-        if (type.GetNonNullableType() is TypeParameterSymbol)
+        if (type.GetNonNullableType() is TypeParameterSymbol || type.IsValueType)
         {
-            EmitDefaultValueWithInitObj(type);
-            return;
-        }
-
-        if (type.IsValueType)
-        {
-            EmitDefaultValueWithInitObj(type);
+            var il = ILGenerator;
+            var clr = ResolveClrType(type);
+            var local = il.DeclareLocal(clr);
+            il.Emit(OpCodes.Ldloca, local);
+            il.Emit(OpCodes.Initobj, clr);
+            il.Emit(OpCodes.Ldloc, local);
             return;
         }
 
         ILGenerator.Emit(OpCodes.Ldnull);
-    }
-
-    protected void EmitDefaultValueWithInitObj(TypeSymbol type)
-    {
-        var clr = ResolveClrType(type);
-        var local = ILGenerator.DeclareLocal(clr);
-        ILGenerator.Emit(OpCodes.Ldloca, local);
-        ILGenerator.Emit(OpCodes.Initobj, clr);
-        ILGenerator.Emit(OpCodes.Ldloc, local);
     }
 
     public MethodInfo GetMethodInfo(MethodSymbol methodSymbol)
@@ -286,100 +270,97 @@ internal abstract class Generator(Generator? parent = null)
 
     private MethodSymbol SubstituteAsyncStateMachineMethodTypeParameters(MethodSymbol methodSymbol)
     {
-        if (MethodGenerator.MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine)
-            return asyncStateMachine.SubstituteAsyncMethodTypeParameters(methodSymbol);
-
-        if (MethodGenerator.MethodSymbol.ContainingType is ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol constructedAsyncStateMachine })
-            return constructedAsyncStateMachine.SubstituteAsyncMethodTypeParameters(methodSymbol);
-
-        return methodSymbol;
+        return MethodGenerator.MethodSymbol.ContainingType switch
+        {
+            SynthesizedAsyncStateMachineTypeSymbol machine => machine.SubstituteAsyncMethodTypeParameters(methodSymbol),
+            ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol machine } =>
+                machine.SubstituteAsyncMethodTypeParameters(methodSymbol),
+            _ => methodSymbol
+        };
     }
 
     protected void EmitRangeLoopIncrement(TypeSymbol elementType, IILocal currentLocal, IILocal stepLocal, ILLabel endLabel)
     {
+        var il = ILGenerator;
         var specialType = (elementType.UnwrapLiteralType() ?? elementType).SpecialType;
 
         if (specialType is SpecialType.System_Int32 or SpecialType.System_Int64)
         {
-            var negative = ILGenerator.DefineLabel();
-            var add = ILGenerator.DefineLabel();
+            var negative = il.DefineLabel();
+            var add = il.DefineLabel();
+            var wide = specialType == SpecialType.System_Int64;
+
             void Constant(long value)
             {
-                if (specialType == SpecialType.System_Int64) ILGenerator.Emit(OpCodes.Ldc_I8, value);
-                else ILGenerator.Emit(OpCodes.Ldc_I4, (int)value);
+                if (wide)
+                    il.Emit(OpCodes.Ldc_I8, value);
+                else
+                    il.Emit(OpCodes.Ldc_I4, (int)value);
             }
+
             // Test the domain before addition. Both limit-minus-step expressions
             // are representable in their respective sign branches, even for MinValue.
-            ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
+            il.Emit(OpCodes.Ldloc, stepLocal);
             Constant(0);
-            ILGenerator.Emit(OpCodes.Blt, negative);
-            ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-            Constant(specialType == SpecialType.System_Int64 ? long.MaxValue : int.MaxValue);
-            ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
-            ILGenerator.Emit(OpCodes.Sub);
-            ILGenerator.Emit(OpCodes.Bgt, endLabel);
-            ILGenerator.Emit(OpCodes.Br, add);
-            ILGenerator.MarkLabel(negative);
-            ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-            Constant(specialType == SpecialType.System_Int64 ? long.MinValue : int.MinValue);
-            ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
-            ILGenerator.Emit(OpCodes.Sub);
-            ILGenerator.Emit(OpCodes.Blt, endLabel);
-            ILGenerator.MarkLabel(add);
+            il.Emit(OpCodes.Blt, negative);
+            il.Emit(OpCodes.Ldloc, currentLocal);
+            Constant(wide ? long.MaxValue : int.MaxValue);
+            il.Emit(OpCodes.Ldloc, stepLocal);
+            il.Emit(OpCodes.Sub);
+            il.Emit(OpCodes.Bgt, endLabel);
+            il.Emit(OpCodes.Br, add);
+            il.MarkLabel(negative);
+            il.Emit(OpCodes.Ldloc, currentLocal);
+            Constant(wide ? long.MinValue : int.MinValue);
+            il.Emit(OpCodes.Ldloc, stepLocal);
+            il.Emit(OpCodes.Sub);
+            il.Emit(OpCodes.Blt, endLabel);
+            il.MarkLabel(add);
         }
 
+        il.Emit(OpCodes.Ldloc, currentLocal);
+        il.Emit(OpCodes.Ldloc, stepLocal);
         if (specialType == SpecialType.System_Decimal)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-            ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
-
-            var addMethod = typeof(decimal).GetMethod(
-                nameof(decimal.Add),
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                [typeof(decimal), typeof(decimal)],
-                modifiers: null)
-                ?? throw new InvalidOperationException("Failed to resolve decimal.Add(decimal, decimal).");
-
-            ILGenerator.Emit(OpCodes.Call, addMethod);
-            ILGenerator.Emit(OpCodes.Stloc, currentLocal);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Ldloc, currentLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
-        ILGenerator.Emit(OpCodes.Add);
+            il.Emit(OpCodes.Call, RuntimeMembers.DecimalAdd);
+        else
+            il.Emit(OpCodes.Add);
 
         switch (specialType)
         {
             case SpecialType.System_Byte:
-                ILGenerator.Emit(OpCodes.Conv_U1);
+                il.Emit(OpCodes.Conv_U1);
                 break;
             case SpecialType.System_SByte:
-                ILGenerator.Emit(OpCodes.Conv_I1);
+                il.Emit(OpCodes.Conv_I1);
                 break;
             case SpecialType.System_Int16:
-                ILGenerator.Emit(OpCodes.Conv_I2);
+                il.Emit(OpCodes.Conv_I2);
                 break;
             case SpecialType.System_Char when Compilation.Options.UseUnicodeScalarChar:
-                ILGenerator.Emit(OpCodes.Conv_U4);
+                il.Emit(OpCodes.Conv_U4);
                 break;
             case SpecialType.System_UInt16:
             case SpecialType.System_Char:
-                ILGenerator.Emit(OpCodes.Conv_U2);
+                il.Emit(OpCodes.Conv_U2);
                 break;
             case SpecialType.System_UInt32:
-                ILGenerator.Emit(OpCodes.Conv_U4);
+                il.Emit(OpCodes.Conv_U4);
                 break;
             case SpecialType.System_Int64:
-                ILGenerator.Emit(OpCodes.Conv_I8);
+                il.Emit(OpCodes.Conv_I8);
                 break;
             case SpecialType.System_UInt64:
-                ILGenerator.Emit(OpCodes.Conv_U8);
+                il.Emit(OpCodes.Conv_U8);
                 break;
         }
 
-        ILGenerator.Emit(OpCodes.Stloc, currentLocal);
+        il.Emit(OpCodes.Stloc, currentLocal);
     }
 
+    private static class RuntimeMembers
+    {
+        internal static readonly ConstructorInfo InvalidOperation = typeof(InvalidOperationException).GetConstructor([typeof(string)])!;
+
+        internal static readonly MethodInfo DecimalAdd = typeof(decimal).GetMethod(nameof(decimal.Add), [typeof(decimal), typeof(decimal)])!;
+    }
 }
