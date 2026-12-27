@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed nested .NET closures losing an enclosing generic parameter binding
+  when both closures use the same runtime type.
+
 - Fixed .NET member builder key comparison when one substitution is
   uninitialized and the other contains type arguments.
 

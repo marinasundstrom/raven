@@ -26,10 +26,7 @@ internal class CodeGenerator
 
     readonly Dictionary<TypeSymbol, TypeGenerator> _typeGenerators = new Dictionary<TypeSymbol, TypeGenerator>(SymbolEqualityComparer.Default);
     private readonly MemberBuilderCache _memberBuilders = new();
-    readonly Dictionary<RuntimeTypeParameterKey, Stack<Type>> _genericParameterMap = new();
-    private ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot> _genericSlotAliases =
-        ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty;
-    readonly HashSet<GenericTypeParameterBuilder> _genericParameterConstraintsApplied = new();
+    private readonly RuntimeGenericBindings _bindings = new();
     readonly HashSet<PETypeParameterIdentity> _resolvingMetadataTypeParameters = new();
     readonly Dictionary<MethodSymbol, MethodInfo> _runtimeMethodCache = new Dictionary<MethodSymbol, MethodInfo>(ReferenceEqualityComparer.Instance);
     readonly Dictionary<MethodSymbol, ConstructorInfo> _runtimeConstructorCache = new Dictionary<MethodSymbol, ConstructorInfo>(ReferenceEqualityComparer.Instance);
@@ -104,11 +101,7 @@ internal class CodeGenerator
 
     internal Type CacheRuntimeTypeParameter(TypeParameterSymbol symbol, Type type)
     {
-        var key = RuntimeTypeParameterKey.Create(symbol);
-        var stack = GetOrCreateGenericParameterStack(key);
-        stack.Clear();
-        stack.Push(type);
-        UpdateGenericSlot(key, type);
+        _bindings.Set(symbol, type);
         PrintDebug($"[CodeGen:TypeParam] Cache runtime type parameter {symbol.Name} (ordinal={symbol.Ordinal}) => {type}");
         return type;
     }
@@ -119,25 +112,19 @@ internal class CodeGenerator
             return;
 
         var count = Math.Min(parameters.Length, builders.Length);
-        var applyConstraints = new bool[count];
+        Span<bool> applyConstraints = count <= 64 ? stackalloc bool[count] : new bool[count];
 
         for (var i = 0; i < count; i++)
         {
             var parameter = parameters[i];
             var builder = builders[i];
-            var key = RuntimeTypeParameterKey.Create(parameter);
-            var stack = GetOrCreateGenericParameterStack(key);
-            if (stack.Count == 0 || !ReferenceEquals(stack.Peek(), builder))
+            applyConstraints[i] = _bindings.RegisterBuilder(parameter, builder);
+
+            if (CodeGenFlags.PrintDebug)
             {
-                stack.Push(builder);
-                UpdateGenericSlot(key, builder);
-                applyConstraints[i] = true;
+                var owner = builder.DeclaringMethod is null ? "type" : "method";
+                PrintDebug($"[CodeGen:TypeParam] Register generic parameter {parameter.Name} (ordinal={parameter.Ordinal}, symbolOwner={parameter.OwnerKind}) => {builder} (owner={owner}, isMethodParam={builder.IsGenericMethodParameter}, isTypeParam={builder.IsGenericTypeParameter})");
             }
-
-            applyConstraints[i] = _genericParameterConstraintsApplied.Add(builder);
-
-            var owner = builder.DeclaringMethod is null ? "type" : "method";
-            PrintDebug($"[CodeGen:TypeParam] Register generic parameter {parameter.Name} (ordinal={parameter.Ordinal}, symbolOwner={parameter.OwnerKind}) => {builder} (owner={owner}, isMethodParam={builder.IsGenericMethodParameter}, isTypeParam={builder.IsGenericTypeParameter})");
         }
 
         for (var i = 0; i < count; i++)
@@ -148,89 +135,14 @@ internal class CodeGenerator
     }
 
     internal void RegisterGenericParameterAliases(ImmutableArray<TypeParameterSymbol> parameters, Type[] runtimeTypes)
-    {
-        if (parameters.IsDefaultOrEmpty || runtimeTypes.Length == 0)
-            return;
-
-        var count = Math.Min(parameters.Length, runtimeTypes.Length);
-        for (var i = 0; i < count; i++)
-        {
-            var parameter = parameters[i];
-            var runtimeType = runtimeTypes[i];
-            var key = RuntimeTypeParameterKey.Create(parameter);
-            var stack = GetOrCreateGenericParameterStack(key);
-            if (stack.Count == 0 || !ReferenceEquals(stack.Peek(), runtimeType))
-            {
-                stack.Push(runtimeType);
-                UpdateGenericSlot(key, runtimeType);
-            }
-
-            if (CodeGenFlags.PrintDebug)
-            {
-                var owner = runtimeType.IsGenericParameter
-                    ? (runtimeType.DeclaringMethod is null ? "type" : "method")
-                    : "n/a";
-                PrintDebug(
-                    $"[CodeGen:TypeParam] Register alias {parameter.Name} (ordinal={parameter.Ordinal}, symbolOwner={parameter.OwnerKind}) => {runtimeType} (owner={owner}, isMethodParam={runtimeType.IsGenericMethodParameter}, isTypeParam={runtimeType.IsGenericTypeParameter})");
-            }
-        }
-    }
+        => _bindings.RegisterAliases(parameters, runtimeTypes);
 
     internal IDisposable PushGenericParameterAliases(
         ImmutableArray<TypeParameterSymbol> parameters, Type[] runtimeTypes)
-    {
-        if (parameters.Length != runtimeTypes.Length)
-            throw new ArgumentException("Each generic parameter must have a runtime alias.");
-
-        for (var i = 0; i < parameters.Length; i++)
-        {
-            var key = RuntimeTypeParameterKey.Create(parameters[i]);
-            GetOrCreateGenericParameterStack(key).Push(runtimeTypes[i]);
-            UpdateGenericSlot(key, runtimeTypes[i]);
-        }
-
-        return new GenericParameterAliasScope(this, parameters);
-    }
-
-    private sealed class GenericParameterAliasScope(
-        CodeGenerator owner, ImmutableArray<TypeParameterSymbol> parameters) : IDisposable
-    {
-        public void Dispose() => owner.UnregisterGenericParameters(parameters);
-    }
+        => _bindings.PushAliases(parameters, runtimeTypes);
 
     internal void UnregisterGenericParameters(ImmutableArray<TypeParameterSymbol> parameters)
-    {
-        if (parameters.IsDefaultOrEmpty)
-            return;
-
-        foreach (var parameter in parameters)
-        {
-            var key = RuntimeTypeParameterKey.Create(parameter);
-            if (_genericParameterMap.TryGetValue(key, out var stack) && stack.Count > 0)
-            {
-                PrintDebug($"[CodeGen:TypeParam] Unregister generic parameter {parameter.Name} (ordinal={parameter.Ordinal})");
-                stack.Pop();
-                UpdateGenericSlot(key, stack.TryPeek(out var next) ? next : null);
-            }
-        }
-    }
-
-    private Stack<Type> GetOrCreateGenericParameterStack(RuntimeTypeParameterKey key)
-    {
-        if (!_genericParameterMap.TryGetValue(key, out var stack))
-        {
-            stack = new Stack<Type>();
-            _genericParameterMap[key] = stack;
-        }
-
-        return stack;
-    }
-
-    private bool TryGetGenericParameterStack(TypeParameterSymbol parameter, out Stack<Type> stack)
-    {
-        var key = RuntimeTypeParameterKey.Create(parameter);
-        return _genericParameterMap.TryGetValue(key, out stack!);
-    }
+        => _bindings.Pop(parameters);
 
     private void ApplyGenericParameterConstraints(TypeParameterSymbol parameter, GenericTypeParameterBuilder builder)
     {
@@ -1819,7 +1731,7 @@ internal class CodeGenerator
         var proxy = type.DefineConstructor(MethodAttributes.Assembly, CallingConventions.Standard, parameters);
         proxy.GetILGenerator().Emit(OpCodes.Ret);
         _metadataConstructorProxyTypes.Add(type);
-        _metadataMethodProxies.Add(name, new(metadataConstructor, _genericSlotAliases));
+        _metadataMethodProxies.Add(name, new(metadataConstructor, _bindings.Aliases));
         return proxy;
     }
 
@@ -1880,20 +1792,6 @@ internal class CodeGenerator
         return type.TypeKind != TypeKind.Error;
     }
 
-    private void UpdateGenericSlot(RuntimeTypeParameterKey key, Type? type)
-    {
-        if (type is { IsGenericParameter: true } &&
-            (key.Ordinal != type.GenericParameterPosition ||
-             (key.OwnerKind == TypeParameterOwnerKind.Method) != type.IsGenericMethodParameter))
-        {
-            _genericSlotAliases = _genericSlotAliases.SetItem(key, new GenericSlot(type.IsGenericMethodParameter, type.GenericParameterPosition));
-        }
-        else if (!_genericSlotAliases.IsEmpty)
-        {
-            _genericSlotAliases = _genericSlotAliases.Remove(key);
-        }
-    }
-
     private MethodInfo CreateMetadataMethodProxy(MethodSymbol metadataMethod)
     {
         _metadataMethodProxyType ??= ModuleBuilder.DefineType(
@@ -1934,7 +1832,7 @@ internal class CodeGenerator
             il.Emit(OpCodes.Ret);
         }
 
-        _metadataMethodProxies.Add(proxyName, new(metadataMethod, _genericSlotAliases));
+        _metadataMethodProxies.Add(proxyName, new(metadataMethod, _bindings.Aliases));
         return proxy;
     }
 
@@ -3341,7 +3239,7 @@ internal class CodeGenerator
                 $"[CodeGen:TypeParam] Lookup {symbol.Name} (ordinal={symbol.Ordinal}, owner={symbol.OwnerKind}, ownerId={ownerIdentity ?? "<null>"})");
         }
 
-        if (TryGetGenericParameterStack(symbol, out var stack) && stack.Count > 0)
+        if (_bindings.GetStack(symbol) is { Count: > 0 } stack)
         {
             var top = stack.Peek();
             if (!(usage == RuntimeTypeUsage.MethodBody &&
@@ -3453,7 +3351,7 @@ internal class CodeGenerator
             return false;
 
         var currentTypeParameter = currentMethod.TypeParameters[ordinal];
-        if (!TryGetGenericParameterStack(currentTypeParameter, out var currentStack) || currentStack.Count == 0)
+        if (_bindings.GetStack(currentTypeParameter) is not { Count: > 0 } currentStack)
             return false;
 
         if (usage == RuntimeTypeUsage.MethodBody)

@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET generic runtime bindings (2026-12-27)
+
+Extracted `RuntimeGenericBindings` from `CodeGenerator` and ported
+its binding stacks, builder registration and metadata alias snapshots.
+Each closure alias now pushes its own entry even when the previous type
+is identical. Scope disposal restores the enclosing mapping exactly once.
+Shared C# regressions exercise repeated aliases, snapshot preservation,
+unbalanced input rejection and repeated disposal.
+
+The C# and Raven-backed .NET hosts passed identical sets of 369 focused
+tests and 7,626 parity tests. The Raven assembly passed IL verification.
+These runs did not exercise native neoCLR or standalone self-hosting.
+
 ## Port the .NET member builder cache (2026-12-27)
 
 Extracted `MemberBuilderCache` from `CodeGenerator` and ported it and

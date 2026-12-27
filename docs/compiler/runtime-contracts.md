@@ -3936,6 +3936,15 @@ and a miss never falls back to the definition.
 The resolver and the async method builder check use
 the same cycle-safe traversal of type arguments and element types.
 
+`RuntimeGenericBindings` tracks .NET generic parameter bindings during
+emission. A closure or state machine pushes one binding per alias, even
+when it repeats the enclosing type. Exiting that scope restores the
+previous binding. Disposing a scope twice has no further effect.
+Metadata proxies retain an immutable snapshot of remapped slots, so
+later changes to the active bindings cannot alter earlier signatures.
+Builder registration separately tracks which builders have already
+received their constraints.
+
 `RuntimeMemberLookup` resolves .NET methods and constructors from symbols.
 For a constructed owner, it matches the original declaration before
 substitution can give two overloads the same parameter types. It then

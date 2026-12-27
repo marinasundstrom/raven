@@ -305,7 +305,7 @@ internal class MethodGenerator
         }
         finally
         {
-            if (!closureAliasParameters.IsDefaultOrEmpty)
+            if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
         }
 
@@ -782,7 +782,7 @@ internal class MethodGenerator
         }
         finally
         {
-            if (!closureAliasParameters.IsDefaultOrEmpty)
+            if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
             if (!_liftedExtensionParameters.IsDefaultOrEmpty)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(_liftedExtensionParameters);
@@ -865,7 +865,7 @@ internal class MethodGenerator
         }
         finally
         {
-            if (!closureAliasParameters.IsDefaultOrEmpty)
+            if (!closureAliasParameters.IsDefaultOrEmpty && closureAliasTypes is not null)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(closureAliasParameters);
             if (!_liftedExtensionParameters.IsDefaultOrEmpty)
                 TypeGenerator.CodeGen.UnregisterGenericParameters(_liftedExtensionParameters);

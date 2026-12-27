@@ -6,6 +6,52 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Fact]
+    public void RepeatedClosureAliasRestoresTheEnclosingRuntimeBinding()
+    {
+        var generator = CreateGenerator();
+        var parameter = Assert.Single(generator.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!.TypeParameters);
+        generator.CacheRuntimeTypeParameter(parameter, typeof(int));
+        generator.RegisterGenericParameterAliases([parameter], [typeof(string)]);
+        generator.RegisterGenericParameterAliases([parameter], [typeof(string)]);
+        generator.UnregisterGenericParameters([parameter]);
+
+        Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var outer));
+        Assert.Equal(typeof(string), outer);
+        generator.UnregisterGenericParameters([parameter]);
+        Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var original));
+        Assert.Equal(typeof(int), original);
+    }
+
+    [Fact]
+    public void NestedAliasScopesPreserveMetadataSnapshotsAndDisposeOnce()
+    {
+        var compilation = CreateGenerator().Compilation;
+        var parameter = Assert.Single(Assert.Single(compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>()).TypeParameters);
+        var bindings = new RuntimeGenericBindings();
+        var key = RuntimeTypeParameterKey.Create(parameter);
+        var alias = typeof(Dictionary<,>).GetGenericArguments()[1];
+        bindings.Set(parameter, typeof(int));
+        var outer = bindings.PushAliases([parameter], [alias]);
+        var snapshot = bindings.Aliases;
+        using (bindings.PushAliases([parameter], [typeof(string)]))
+        {
+            Assert.Empty(bindings.Aliases);
+            Assert.Equal(typeof(string), bindings.GetStack(parameter)!.Peek());
+        }
+
+        Assert.Equal(new GenericSlot(false, 1), bindings.Aliases[key]);
+        Assert.Equal(alias, bindings.GetStack(parameter)!.Peek());
+        outer.Dispose();
+        outer.Dispose();
+        Assert.Empty(bindings.Aliases);
+        Assert.Equal(typeof(int), Assert.Single(bindings.GetStack(parameter)!));
+        Assert.Equal(new GenericSlot(false, 1), snapshot[key]);
+        Assert.Throws<ArgumentException>(() => bindings.PushAliases([parameter], []));
+        Assert.Equal(typeof(int), Assert.Single(bindings.GetStack(parameter)!));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class RuntimeGenericBindings {
+    private val _stacks = Dictionary<RuntimeTypeParameterKey, Stack<Type>>()
+
+    private val _registered = HashSet<GenericTypeParameterBuilder>()
+
+    val Aliases: ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot> { get; private set; } =
+        ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty
+
+    func GetStack(parameter: TypeParameterSymbol) -> Stack<Type>? {
+        if _stacks.TryGetValue(RuntimeTypeParameterKey.Create(parameter), out let stack) {
+            return stack
+        }
+
+        return null
+    }
+
+    func Set(parameter: TypeParameterSymbol, type: Type) {
+        let key = RuntimeTypeParameterKey.Create(parameter)
+        let stack = GetOrCreate(key)
+        stack.Clear()
+        stack.Push(type)
+        UpdateAlias(key, type)
+    }
+
+    func RegisterBuilder(parameter: TypeParameterSymbol, builder: GenericTypeParameterBuilder) -> bool {
+        let key = RuntimeTypeParameterKey.Create(parameter)
+        let stack = GetOrCreate(key)
+        if !stack.TryPeek(out let current) || !ReferenceEquals(current, builder) {
+            stack.Push(builder)
+            UpdateAlias(key, builder)
+        }
+
+        return _registered.Add(builder)
+    }
+
+    func RegisterAliases(parameters: ImmutableArray<TypeParameterSymbol>, types: Type[]) {
+        if parameters.Length != types.Length {
+            throw ArgumentException("Each generic parameter must have a runtime alias.")
+        }
+
+        // Each scope owns one entry even when it repeats the enclosing alias.
+        var i = 0
+        while i < parameters.Length {
+            let key = RuntimeTypeParameterKey.Create(parameters[i])
+            GetOrCreate(key).Push(types[i])
+            UpdateAlias(key, types[i])
+            i += 1
+        }
+    }
+
+    func PushAliases(parameters: ImmutableArray<TypeParameterSymbol>, types: Type[]) -> IDisposable {
+        RegisterAliases(parameters, types)
+        return AliasScope(self, parameters)
+    }
+
+    private class AliasScope(bindings: RuntimeGenericBindings, parameters: ImmutableArray<TypeParameterSymbol>) : IDisposable {
+        private field _disposed: bool = false
+
+        func Dispose() {
+            if _disposed {
+                return
+            }
+
+            _disposed = true
+            bindings.Pop(parameters)
+        }
+    }
+
+    func Pop(parameters: ImmutableArray<TypeParameterSymbol>) {
+        if parameters.IsDefaultOrEmpty {
+            return
+        }
+
+        for parameter in parameters {
+            let key = RuntimeTypeParameterKey.Create(parameter)
+            if _stacks.TryGetValue(key, out let stack) && stack.TryPop(out _) {
+                UpdateAlias(key, if stack.TryPeek(out let next) { next } else { null })
+            }
+        }
+    }
+
+    private func GetOrCreate(key: RuntimeTypeParameterKey) -> Stack<Type> {
+        if _stacks.TryGetValue(key, out let existing) {
+            return existing
+        }
+
+        let stack = Stack<Type>()
+        _stacks[key] = stack
+        return stack
+    }
+
+    private func UpdateAlias(key: RuntimeTypeParameterKey, type: Type?) {
+        if type is Type { IsGenericParameter: true } slot &&
+            (key.Ordinal != slot.GenericParameterPosition ||
+             (key.OwnerKind == TypeParameterOwnerKind.Method) != slot.IsGenericMethodParameter) {
+            Aliases = Aliases.SetItem(key, GenericSlot(slot.IsGenericMethodParameter, slot.GenericParameterPosition))
+        } else if !Aliases.IsEmpty {
+            Aliases = Aliases.Remove(key)
+        }
+    }
+}
