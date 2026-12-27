@@ -1,0 +1,87 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Reflection.Metadata.*
+import System.Reflection.Metadata.Ecma335.*
+import System.Reflection.PortableExecutable.*
+import Raven.CodeAnalysis.*
+
+internal static class PeImageEmission {
+    internal static func ResolveEntryPoint(symbol: MethodSymbol?, types: IEnumerable<TypeGenerator>) -> MethodBase? {
+        let entry: MethodSymbol = symbol else {
+            return null
+        }
+
+        for type in types {
+            if let generator: MethodGenerator = type.GetMethodGenerator(entry) {
+                return generator.MethodBase
+            }
+        }
+
+        throw InvalidOperationException("Failed to locate entry point method.")
+    }
+
+    internal static func Write(generator: CodeGenerator, options: EmitOptions?, proxies: MetadataProxyEmission,
+        entryPoint: MethodBase?, output: Stream, pdbOutput: Stream?) -> unit {
+        let compilation = generator.Compilation
+        let metadata = generator.AssemblyBuilder.GenerateMetadata(out let il, out _, out let symbols)
+        // Resource and PE serialization failures do not belong to the last emitted method.
+        generator.CurrentEmittingMethod = null
+        let resources = ManagedResourceEmission.Create(metadata, options)
+        DebugUtils.PrintDebug("Generated assembly metadata.")
+        let handle = if let method: MethodBase = entryPoint {
+            MetadataTokens.MethodDefinitionHandle(method.MetadataToken)
+        } else {
+            default(MethodDefinitionHandle)
+        }
+        let provisional: MemoryStream? = if pdbOutput is null {
+            null
+        } else {
+            MemoryStream()
+        }
+        var aligned: MemoryStream? = null
+        try {
+            let customName = if pdbOutput is FileStream file && !string.IsNullOrWhiteSpace(file.Name) {
+                Path.GetFileName(file.Name)
+            } else {
+                null
+            }
+            let fileName = customName ?? "${compilation.AssemblyName}.pdb"
+            let rows = metadata.GetRowCounts()
+            let directory = PortablePdbEmission.Serialize(symbols, rows, handle, provisional, fileName, out let id)
+
+            let characteristics = if compilation.Options.OutputKind == OutputKind.ConsoleApplication {
+                Characteristics.ExecutableImage
+            } else {
+                Characteristics.Dll
+            }
+            let header = PEHeaderBuilder(imageCharacteristics: characteristics, subsystem: Subsystem.WindowsCui)
+            let builder = ManagedPEBuilder(header, MetadataRootBuilder(metadata), il,
+                managedResources: resources, debugDirectoryBuilder: directory, entryPoint: handle)
+            let blob = BlobBuilder()
+            builder.Serialize(blob)
+
+            use raw = MemoryStream(blob.Count)
+            blob.WriteContentTo(raw)
+            raw.Position = 0
+            let pdb: MemoryStream = provisional else {
+                FinalPeEmission.Write(compilation, options, proxies.Methods, proxies.Fields,
+                    generator.HasNonVectorArrayAccessors, raw, output, null, null)
+                return
+            }
+
+            use reader = PEReader(raw, PEStreamOptions.LeaveOpen)
+            aligned = PortablePdbEmission.Align(reader.GetMetadataReader(), pdb, rows, handle, id)
+            raw.Position = 0
+            FinalPeEmission.Write(compilation, options, proxies.Methods, proxies.Fields,
+                generator.HasNonVectorArrayAccessors, raw, output, aligned ?? pdb, pdbOutput)
+        } finally {
+            aligned?.Dispose()
+            provisional?.Dispose()
+        }
+    }
+}

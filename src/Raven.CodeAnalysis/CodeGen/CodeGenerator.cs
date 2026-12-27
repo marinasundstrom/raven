@@ -7,9 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Reflection.Metadata;
-using System.Reflection.Metadata.Ecma335;
-using System.Reflection.PortableExecutable;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -156,8 +153,6 @@ internal class CodeGenerator
 
     public PersistedAssemblyBuilder AssemblyBuilder { get; private set; }
     public ModuleBuilder ModuleBuilder { get; private set; }
-
-    private MethodBase? EntryPoint { get; set; }
 
     public Type? ExtensionMarkerNameAttributeType => _runtimeAttributes.ExtensionMarkerNameAttributeType;
     public Type? FixedLengthArrayAttributeType => _runtimeAttributes.FixedLengthArrayAttributeType;
@@ -342,85 +337,12 @@ internal class CodeGenerator
                 }
             }
 
-            MethodGenerator? entryPointGenerator = null;
-
-            if (entryPointSymbol is not null)
-            {
-                foreach (var typeGenerator in _typeGenerators.Values)
-                {
-                    var generator = typeGenerator.GetMethodGenerator(entryPointSymbol);
-                    if (generator is not null)
-                    {
-                        entryPointGenerator = generator;
-                        break;
-                    }
-                }
-
-                if (entryPointGenerator is null)
-                {
-                    throw new InvalidOperationException("Failed to locate entry point method.");
-                }
-            }
-            EntryPoint = entryPointGenerator?.MethodBase;
-            if (EntryPoint is not null)
-                PrintDebug($"Selected entry point: {EntryPoint.Name}");
+            var entryPoint = PeImageEmission.ResolveEntryPoint(entryPointSymbol, _typeGenerators.Values);
+            if (entryPoint is not null)
+                PrintDebug($"Selected entry point: {entryPoint.Name}");
 
             PrintUncreatedModuleTypeBuilders();
-
-            MetadataBuilder metadataBuilder = AssemblyBuilder.GenerateMetadata(out BlobBuilder ilStream, out _, out MetadataBuilder pdbBuilder);
-            // Resource and PE serialization failures do not belong to the last emitted method.
-            CurrentEmittingMethod = null;
-            var managedResources = ManagedResourceEmission.Create(metadataBuilder, _emitOptions);
-            PrintDebug("Generated assembly metadata.");
-            MethodDefinitionHandle entryPointHandle = EntryPoint is not null
-                ? MetadataTokens.MethodDefinitionHandle(EntryPoint.MetadataToken)
-                : default;
-            using var provisionalPdbStream = pdbStream is null ? null : new MemoryStream();
-            var pdbFileName = pdbStream is FileStream fileStream && !string.IsNullOrWhiteSpace(fileStream.Name)
-                ? Path.GetFileName(fileStream.Name)
-                : $"{_compilation.AssemblyName}.pdb";
-            var rowCounts = metadataBuilder.GetRowCounts();
-            var debugDirectoryBuilder = PortablePdbEmission.Serialize(
-                pdbBuilder, rowCounts, entryPointHandle, provisionalPdbStream, pdbFileName, out var pdbContentId);
-
-            Characteristics imageCharacteristics = _compilation.Options.OutputKind switch
-            {
-                OutputKind.ConsoleApplication => Characteristics.ExecutableImage,
-                OutputKind.DynamicallyLinkedLibrary => Characteristics.Dll,
-                _ => Characteristics.Dll,
-            };
-
-            ManagedPEBuilder peBuilder = new ManagedPEBuilder(
-                            header: new PEHeaderBuilder(imageCharacteristics: imageCharacteristics, subsystem: Subsystem.WindowsCui),
-                            metadataRootBuilder: new MetadataRootBuilder(metadataBuilder),
-                            ilStream: ilStream,
-                            managedResources: managedResources,
-                            debugDirectoryBuilder: debugDirectoryBuilder,
-                            entryPoint: entryPointHandle);
-
-            BlobBuilder peBlob = new BlobBuilder();
-            peBuilder.Serialize(peBlob);
-
-            using var rawPeStream = new MemoryStream();
-            peBlob.WriteContentTo(rawPeStream);
-
-            // Reflection.Emit binds core types to System.Private.CoreLib runtime identities.
-            // Normalize to System.Runtime for consumer-facing assemblies while retaining
-            // System.Private.CoreLib where required for non-forwarded runtime types.
-            rawPeStream.Position = 0;
-            if (provisionalPdbStream is null)
-            {
-                WriteFinalPe(rawPeStream, peStream);
-            }
-            else
-            {
-                using var rawPeReader = new PEReader(rawPeStream, PEStreamOptions.LeaveOpen);
-                using var aligned = PortablePdbEmission.Align(
-                    rawPeReader.GetMetadataReader(), provisionalPdbStream, rowCounts, entryPointHandle, pdbContentId);
-
-                rawPeStream.Position = 0;
-                WriteFinalPe(rawPeStream, peStream, aligned ?? provisionalPdbStream, pdbStream);
-            }
+            PeImageEmission.Write(this, _emitOptions, _proxies, entryPoint, peStream, pdbStream);
         }
         catch (Exception ex)
         {
@@ -437,16 +359,6 @@ internal class CodeGenerator
     }
 
     internal bool HasNonVectorArrayAccessors { get; set; }
-
-    private void WriteFinalPe(
-        Stream rawPeStream,
-        Stream output,
-        Stream? provisionalPdbStream = null,
-        Stream? pdbOutputStream = null)
-    {
-        FinalPeEmission.Write(_compilation, _emitOptions, _proxies.Methods, _proxies.Fields,
-            HasNonVectorArrayAccessors, rawPeStream, output, provisionalPdbStream, pdbOutputStream);
-    }
 
     internal bool IsMetadataConstructorProxy(ConstructorInfo constructor)
         => _proxies.IsConstructorProxy(constructor);

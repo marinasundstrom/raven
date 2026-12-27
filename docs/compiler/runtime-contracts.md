@@ -8655,6 +8655,18 @@ tokens.
 
 ## .NET final PE emission
 
+`PeImageEmission` resolves the selected entry point after member creation.
+Entry point synthesis still precedes member definition so async bridges are
+available. Libraries without an entry point use a nil method handle.
+The image writer generates metadata, resets method attribution before
+resource serialization, and passes the same entry point handle to the
+portable PDB and PE builders. A file-backed PDB supplies its basename for
+CodeView. Other outputs use the assembly name with a `.pdb` suffix.
+
+The writer sizes its temporary stream from the serialized PE blob. It
+keeps caller-owned streams open and disposes any provisional and aligned
+PDB buffers after the final write.
+
 `FinalPeEmission` uses one `CompilationReferenceAssemblyResolver` per write.
 Each explicit PE reference supplies two lookups from one identity read.
 Cecil resolves definitions by full assembly identity, so multiple versions

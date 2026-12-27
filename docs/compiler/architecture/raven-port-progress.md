@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET PE image serialization (2026-12-27)
+
+PeImageEmission resolves the entry point after member creation, generates
+metadata and resources, builds the PE and aligns the optional portable PDB.
+Both sources size the temporary stream from the serialized blob to avoid
+growth copies. Optional PDB buffers use explicit cleanup in Raven because
+a nullable resource cannot be bound with `use`. The caller retains both
+output streams. CodeGenerator still coordinates type and member creation.
+
+The C# host, hybrid and rebuilt hybrid matched 259 focused and 7,648 parity
+cases by name and count on .NET 11. Both hybrids used IL-verified Raven
+image serialization, resource, PDB, proxy and normalization helpers together.
+The normalizer retained eight null assertion warnings. The .NET 10 reference
+test runs on .NET 11. Native neoCLR execution was outside this slice.
+
 ## Preserve the .NET PDB filename during assembly rewriting (2026-12-27)
 
 The previous test named the PDB after the assembly, masking Cecil’s fallback
