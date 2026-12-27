@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced temporary allocations during .NET generic type resolution and
+  wide tuple construction.
+
 - Fixed .NET constructor and member builder caches reusing a previous
   binding of a method type parameter, including inside array arguments.
 

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET runtime type resolution (2026-12-27)
+
+Ported `TypeSymbolExtensionsForCodeGen` to Raven alongside the C# source.
+Both implementations resolve generic arguments into a single preallocated
+array and build wide .NET tuples from the tail to avoid repeated suffix
+copies. Nine shared C# cases check tuple lengths up to 57, element order
+and preservation of the input array.
+
+The Raven assembly passed IL verification. The C# and Raven-backed .NET
+hosts passed identical sets of 366 focused tests and 7,623 shared parity
+tests. These runs did not exercise native neoCLR or a self-hosted compiler.
+
 ## Port method and constructor dispatch and scope-aware caching (2026-12-27)
 
 Ported MethodSymbolCodeGenResolver with its source, imported, constructed

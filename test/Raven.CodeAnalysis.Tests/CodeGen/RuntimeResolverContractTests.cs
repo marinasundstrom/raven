@@ -7,6 +7,37 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class RuntimeResolverContractTests
 {
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(14)]
+    [InlineData(15)]
+    [InlineData(21)]
+    [InlineData(22)]
+    [InlineData(57)]
+    public void RuntimeTuplePreservesElementOrderAcrossRestBoundaries(int count)
+    {
+        var compilation = CreateGenerator().Compilation;
+        Type[] choices = [typeof(int), typeof(string), typeof(bool), typeof(double), typeof(Guid)];
+        var elements = Enumerable.Range(0, count).Select(i => choices[i % choices.Length]).ToArray();
+        var original = elements.ToArray();
+
+        var tuple = TypeSymbolExtensionsForCodeGen.GetValueTupleClrType(elements, compilation);
+
+        Assert.Equal(original, elements);
+        var value = Assert.IsAssignableFrom<System.Runtime.CompilerServices.ITuple>(Activator.CreateInstance(tuple));
+        Assert.Equal(count, value.Length);
+        for (var i = 0; i < count; i++)
+        {
+            if (original[i] == typeof(string))
+                Assert.Null(value[i]);
+            else
+                Assert.Equal(original[i], value[i]!.GetType());
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void MemberResolutionTracksTheActiveMethodSlotWithinOneEmission(bool array)

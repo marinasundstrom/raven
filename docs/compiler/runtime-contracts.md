@@ -4036,6 +4036,20 @@ lookup prefers the exact metadata name. The fallback compares the entire
 name before the arity suffix and requires a compatible argument count.
 If the carrier cannot close the case, lookup preserves the original type.
 
+`TypeSymbolExtensionsForCodeGen` resolves type symbols in the reflection
+context selected for each use. Generic arguments prefer an explicit list
+of the required arity, then direct arguments, then the complete list
+including outer arguments. When an explicit method slot is unavailable,
+resolution can retry the normalized direct arguments. The resolver keeps
+the unit-to-void policy at the top level and uses a void pointer for
+`*()` regardless of the unit storage type.
+
+For the .NET tuple representation, the resolver constructs the final
+group of one to seven elements first. It then wraps each preceding group
+of seven around the current `Rest` type. This keeps element order and
+avoids recursively copying every remaining suffix of a wide tuple.
+The selected runtime contract supplies the tuple family name.
+
 `RuntimeTypeSubstitution` preserves array shape when substituting a generic
 element or projecting a PE array symbol. Method placeholders expose their
 slot kind even when `DeclaringMethod` throws. Owner arguments are applied
