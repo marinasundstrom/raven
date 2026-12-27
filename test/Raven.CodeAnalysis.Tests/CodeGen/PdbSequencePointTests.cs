@@ -17,6 +17,35 @@ public sealed class PdbSequencePointTests
 {
     [Fact]
     [Trait("Target", "DotNet")]
+    public void LambdaSequencePointsStayInsideTheArgumentOfAnOuterCall()
+    {
+        const string code = """
+            class Probe {
+                static func Apply(map: System.Func<int, int>) -> int => map(1)
+                static func Run() -> int {
+                    return Apply(
+                        func(value) => System.Math.Abs(value))
+                }
+            }
+            """;
+        var (peReader, metadata, pdb) = EmitWithPortablePdb(code);
+        using var image = peReader;
+        var lambda = FindMethod(metadata, static (_, name) => name.StartsWith("<Run>b__", StringComparison.Ordinal));
+        var points = pdb.GetMethodDebugInformation(lambda).GetSequencePoints().Where(p => !p.IsHidden).ToArray();
+        var line = code.Split('\n')[4];
+        var firstColumn = line.IndexOf("func", StringComparison.Ordinal) + 1;
+        Assert.NotEmpty(points);
+        Assert.All(points, point =>
+        {
+            Assert.Equal(5, point.StartLine);
+            Assert.Equal(5, point.EndLine);
+            Assert.InRange(point.StartColumn, firstColumn, line.Length - 1);
+            Assert.InRange(point.EndColumn, point.StartColumn + 1, line.Length);
+        });
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void MethodsInOneTreeShareTheSourceDocumentAndChecksum()
     {
         const string code = """

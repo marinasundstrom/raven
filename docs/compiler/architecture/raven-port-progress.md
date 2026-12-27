@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET statement-to-source mapping (2026-12-27)
+
+SequencePointSource resolves original and lowered syntax, match arms and
+guards, and fallback locations through a bound-tree walker. Both versions
+reuse the declaring semantic model and enclosing lambda, skip the declaring
+tree in the fallback search and locate enclosing statements and calls in
+one ancestor walk. A portable PDB test checks that lambda stepping stays
+inside the argument of an enclosing call.
+
+The original C# baseline and updated C# and hybrid .NET 11 hosts passed
+the same 107 focused cases, including the new lambda test. Both updated
+hosts passed the same 7,642 parity cases. Raven IL verification and the
+rebuilt C# CLI's ASP.NET PDB case passed. Native neoCLR was not exercised.
+
 ## Port .NET debugger sequence point emission (2026-12-27)
 
 SequencePointEmission emits visible points and hidden debug entries in

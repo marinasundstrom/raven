@@ -3958,6 +3958,14 @@ The .NET array length optimization checks for a receiver before inspecting
 its type. An unqualified static property read can omit the receiver, including
 when reading the previous value for a compound assignment.
 
+On .NET, `SequencePointSource` maps bound statements to executable syntax.
+It searches for original mappings in the declaring model and then other
+source models before trying propagated mappings from lowering. This keeps
+match guards and arm bodies associated with their authored spans. When a
+statement has no direct mapping, a bound-tree walk can recover a source
+location from its children. Highlighting may expand to an enclosing
+statement or call only within the current lambda's source span.
+
 On .NET, `SequencePointEmission` owns portable PDB document reuse, hidden
 debug entries and visible source ranges. A hidden entry needs only the
 declaring tree, including the original method's tree for synthesized

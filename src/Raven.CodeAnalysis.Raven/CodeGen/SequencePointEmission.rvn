@@ -83,7 +83,7 @@ internal class SequencePointEmission(private val host: MethodBodyGenerator) {
             return
         }
 
-        let syntax = MethodBodyGenerator.NormalizeSequencePointSyntaxForEmission(ResolveMacroSequencePointSyntax(node))
+        let syntax = SequencePointSource.ForEmission(ResolveMacroSequencePointSyntax(node))
         if syntax is BlockStatementSyntax or BlockSyntax {
             return
         }

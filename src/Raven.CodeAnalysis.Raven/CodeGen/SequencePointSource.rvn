@@ -1,0 +1,352 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class SequencePointSource {
+    private readonly field _compilation: Compilation
+
+    private readonly field _primary: SemanticModel? = null
+
+    private readonly field _lambda: FunctionExpressionSyntax? = null
+
+    private field _others: List<SemanticModel>? = null
+
+    internal init(host: MethodBodyGenerator) {
+        _compilation = host.Compilation
+        let method = host.MethodSymbol
+        let references = method.DeclaringSyntaxReferences
+        if let tree: SyntaxTree = references.FirstOrDefault()?.SyntaxTree {
+            _primary = _compilation.GetSemanticModel(tree)
+        }
+
+        if method.MethodKind == MethodKind.LambdaMethod {
+            for reference in references {
+                if let lambda: FunctionExpressionSyntax = reference.GetSyntax() {
+                    _lambda = lambda
+                    break
+                }
+            }
+        }
+    }
+
+    internal static func ForEmission(syntax: SyntaxNode) -> SyntaxNode {
+        return syntax match {
+            MethodDeclarationSyntax method => DeclarationEntry(method, method.Body, method.ExpressionBody)
+            FunctionStatementSyntax function => DeclarationEntry(function, function.Body, function.ExpressionBody)
+            CompilationUnitSyntax root => (SyntaxNode?)MethodBodyGenerator.GetTopLevelStatements(root).FirstOrDefault() ?? root
+            ArrowExpressionClauseSyntax arrow => arrow.Expression
+            FunctionExpressionSyntax lambda => (SyntaxNode?)lambda.Body ?? (SyntaxNode?)lambda.ExpressionBody?.Expression ?? lambda
+            BlockSyntax block when block.Statements.Count > 0 => block.Statements[0]
+            _ => syntax
+        }
+    }
+
+    private static func DeclarationEntry(declaration: SyntaxNode, body: BlockStatementSyntax?, arrow: ArrowExpressionClauseSyntax?) -> SyntaxNode {
+        if let block: BlockStatementSyntax = body {
+            if block.Statements.Count > 0 {
+                return block.Statements[0]
+            }
+        }
+        return (SyntaxNode?)arrow?.Expression ?? declaration
+    }
+
+    // Lowered control flow may carry a sibling arm's span. Prefer original
+    // mappings across all models before considering propagated syntax.
+    private func TryGetSyntax(node: BoundNode?) -> SyntaxNode? =>
+        TryGetOriginalSyntax(node) ?? Resolve(node, original: false)
+
+    private func TryGetOriginalSyntax(node: BoundNode?) -> SyntaxNode? => Resolve(node, original: true)
+
+    private func Resolve(node: BoundNode?, original: bool) -> SyntaxNode? {
+        if node is null {
+            return null
+        }
+
+        if let primary: SemanticModel = _primary {
+            let syntax = if original { primary.GetOriginalSyntax(node) } else { primary.GetSyntax(node) }
+            if syntax is not null {
+                return syntax
+            }
+        }
+
+        // Synthesized entry points can be bound in another tree.
+        let others = _others ?? OtherModels()
+        for model in others {
+            let syntax = if original { model.GetOriginalSyntax(node) } else { model.GetSyntax(node) }
+            if syntax is not null {
+                return syntax
+            }
+        }
+        return null
+    }
+
+    private func OtherModels() -> List<SemanticModel> {
+        let models: List<SemanticModel> = []
+        for tree in _compilation.SyntaxTrees {
+            if !Object.ReferenceEquals(tree, _primary?.SyntaxTree) {
+                models.Add(_compilation.GetSemanticModel(tree))
+            }
+        }
+        _others = models
+        return models
+    }
+
+    internal func Find(statement: BoundStatement) -> SyntaxNode? {
+        if let specific: SyntaxNode = TryGetMatchSequencePointSyntax(statement) {
+            return NormalizeMatchSequencePointSyntax(specific)
+        }
+
+        if let block: BoundBlockStatement = statement {
+            for child in block.Statements {
+                if let mapped: SyntaxNode = Find(child) {
+                    return mapped
+                }
+            }
+            return NormalizeSequencePointSyntax(TryGetSyntax(block))
+        }
+
+        let raw = TryGetSyntax(statement)
+        if let direct: SyntaxNode = NormalizeSequencePointSyntax(raw) {
+            return direct
+        }
+
+        let fallback: SyntaxNode? = statement match {
+            BoundExpressionStatement expression => raw ?? TryGetSyntax(expression.Expression)
+            BoundAssignmentStatement assignment => raw ?? TryGetSyntax(assignment.Expression)
+            BoundReturnStatement returned => TryGetSyntax(returned.Expression)
+            BoundThrowStatement thrown => TryGetSyntax(thrown.Expression)
+            BoundIfStatement branch => TryGetSyntax(branch.Condition) ?? Find(branch.ThenNode) ??
+                (if let alternative: BoundStatement = branch.ElseNode { Find(alternative) } else { null })
+            BoundLocalDeclarationStatement local => raw ?? FirstInitializer(local)
+            _ => null
+        }
+        return NormalizeSequencePointSyntax(fallback ?? TryFindSequencePointSyntax(statement))
+    }
+
+    private func FirstInitializer(local: BoundLocalDeclarationStatement) -> SyntaxNode? {
+        for declarator in local.Declarators {
+            if let syntax: SyntaxNode = TryGetSyntax(declarator.Initializer) {
+                return syntax
+            }
+        }
+        return null
+    }
+
+    private func NormalizeMatchSequencePointSyntax(syntax: SyntaxNode) -> SyntaxNode? {
+        return syntax match {
+            MatchArmSyntax arm => GetMatchArmEntrySyntax(arm)
+            WhenClauseSyntax clause => clause.Guard
+            MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax => syntax
+            _ when syntax.GetAncestor<MatchArmSyntax>() is not null => syntax
+            _ => NormalizeSequencePointSyntax(syntax)
+        }
+    }
+
+    private func TryGetMatchSequencePointSyntax(statement: BoundStatement) -> SyntaxNode? {
+        if let block: BoundBlockStatement = statement {
+            return TryGetEnclosingMatchSyntax(block)
+        }
+
+        if let branch: BoundIfStatement = statement {
+            let arm = TryGetMatchArmSyntax(branch.ThenNode)
+            if let clause: WhenClauseSyntax = arm?.WhenClause {
+                return clause.Guard
+            }
+
+            if branch.Condition is BoundIsPatternExpression condition && PatternArm(condition) is MatchArmSyntax patternArm {
+                return GetMatchSyntax(patternArm)
+            }
+            return GetMatchSyntax(arm)
+        }
+
+        if statement is BoundAssignmentStatement { Expression: BoundLocalAssignmentExpression assignment } &&
+            OriginalArm(assignment.Right) is MatchArmSyntax assignmentArm {
+            return GetMatchArmEntrySyntax(assignmentArm)
+        }
+
+        if statement is BoundLocalDeclarationStatement local && IsMatchScrutineeLocalDeclaration(local) {
+            for declarator in local.Declarators {
+                if let syntax: SyntaxNode = GetMatchSyntax(TryGetOriginalSyntax(declarator.Initializer)) {
+                    return syntax
+                }
+            }
+        }
+        return null
+    }
+
+    private static func IsMatchScrutineeLocalDeclaration(local: BoundLocalDeclarationStatement) -> bool {
+        for declarator in local.Declarators {
+            if declarator.Local.Name.StartsWith("<match_scrutinee>", StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GetMatchArmEntrySyntax(arm: MatchArmSyntax) -> SyntaxNode {
+        if arm.Expression is BlockSyntax block && block.Statements.Count > 0 {
+            return block.Statements[0]
+        }
+        return arm.Expression
+    }
+
+    private static func GetMatchSyntax(syntax: SyntaxNode?) -> SyntaxNode? =>
+        (SyntaxNode?)Raven.CodeAnalysis.SyntaxNodeExtensions.GetAncestor<MatchStatementSyntax>(syntax)
+            ?? (SyntaxNode?)Raven.CodeAnalysis.SyntaxNodeExtensions.GetAncestor<MatchExpressionSyntax>(syntax)
+            ?? Raven.CodeAnalysis.SyntaxNodeExtensions.GetAncestor<PostfixMatchExpressionSyntax>(syntax)
+
+    private func OriginalArm(node: BoundNode?) -> MatchArmSyntax? =>
+        Raven.CodeAnalysis.SyntaxNodeExtensions.GetAncestor<MatchArmSyntax>(TryGetOriginalSyntax(node))
+
+    private func PatternArm(condition: BoundIsPatternExpression) -> MatchArmSyntax? =>
+        OriginalArm(condition.Pattern) ?? OriginalArm(condition) ?? OriginalArm(condition.Expression)
+
+    private func TryGetMatchArmSyntax(statement: BoundStatement) -> MatchArmSyntax? {
+        if let block: BoundBlockStatement = statement {
+            for child in block.Statements {
+                if let nested: MatchArmSyntax = TryGetMatchArmSyntax(child) {
+                    return nested
+                }
+            }
+            return null
+        }
+
+        return statement match {
+            BoundAssignmentStatement { Expression: BoundLocalAssignmentExpression assignment } => OriginalArm(assignment.Right)
+            BoundExpressionStatement expression => OriginalArm(expression.Expression)
+            BoundReturnStatement returned => OriginalArm(returned.Expression)
+            BoundThrowStatement thrown => OriginalArm(thrown.Expression)
+            _ => null
+        }
+    }
+
+    private func TryGetEnclosingMatchSyntax(block: BoundBlockStatement) -> SyntaxNode? {
+        for child in block.Statements {
+            if child is BoundIfStatement { Condition: BoundIsPatternExpression condition } &&
+                GetMatchSyntax(PatternArm(condition)) is SyntaxNode mapped {
+                return mapped
+            }
+
+            if let enclosing: SyntaxNode = GetMatchSyntax(TryGetOriginalSyntax(child)) {
+                return enclosing
+            }
+        }
+        return null
+    }
+
+    private func TryFindSequencePointSyntax(statement: BoundStatement) -> SyntaxNode? {
+        let finder = SequencePointSyntaxFinder(self)
+        finder.VisitStatement(statement)
+        return finder.Result
+    }
+
+    private func NormalizeSequencePointSyntax(candidate: SyntaxNode?) -> SyntaxNode? {
+        let syntax: SyntaxNode = candidate else {
+            return null
+        }
+        var statement: StatementSyntax? = null
+        var invocation: InvocationExpressionSyntax? = null
+        var inMatch = false
+        var ancestor: SyntaxNode? = syntax
+        while let current: SyntaxNode = ancestor {
+            if invocation is null && current is InvocationExpressionSyntax call {
+                invocation = call
+            }
+            if current is MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax or MatchArmSyntax or WhenClauseSyntax {
+                inMatch = true
+            }
+            if statement is null && current is ExpressionStatementSyntax or LocalDeclarationStatementSyntax or
+                AssignmentStatementSyntax or ReturnStatementSyntax or ThrowStatementSyntax or YieldStatementSyntax or UseDeclarationStatementSyntax {
+                statement = (StatementSyntax)current
+            }
+            ancestor = current.Parent
+        }
+
+        if !inMatch && statement is StatementSyntax line && CanLift(line) {
+            return line
+        }
+
+        // Prefer a whole executable line, then a call rather than its receiver.
+        if let call: InvocationExpressionSyntax = invocation {
+            if call.Parent is ExpressionStatementSyntax parent && CanLift(parent) {
+                return parent
+            }
+            if !Object.ReferenceEquals(call, syntax) && CanLift(call) {
+                return call
+            }
+        }
+
+        return syntax match {
+            MethodDeclarationSyntax { Body: BlockStatementSyntax methodBody } => methodBody.Statements.FirstOrDefault()
+            FunctionStatementSyntax { Body: BlockStatementSyntax functionBody } => functionBody.Statements.FirstOrDefault()
+            MethodDeclarationSyntax or FunctionStatementSyntax or CompilationUnitSyntax => ForEmission(syntax)
+            FunctionExpressionSyntax { Body: BlockSyntax body } => ForEmission(body)
+            FunctionExpressionSyntax => ForEmission(syntax)
+            BlockStatementSyntax => null
+            _ => syntax
+        }
+    }
+
+    private func CanLift(syntax: SyntaxNode) -> bool {
+        if let lambda: FunctionExpressionSyntax = _lambda {
+            return lambda.Span.Contains(syntax.Span)
+        }
+        return true
+    }
+
+    private class SequencePointSyntaxFinder(owner: SequencePointSource) : BoundTreeWalker {
+        val Result: SyntaxNode? { get; private set; } = null
+
+        override func VisitStatement(node: BoundStatement) {
+            if !TryCapture(node) {
+                base.VisitStatement(node)
+            }
+        }
+
+        override func VisitExpression(node: BoundExpression) {
+            if !TryCapture(node) {
+                base.VisitExpression(node)
+            }
+        }
+
+        override func VisitPattern(node: BoundPattern) {
+            if !TryCapture(node) {
+                base.VisitPattern(node)
+            }
+        }
+
+        override func VisitVariableDeclarator(node: BoundVariableDeclarator) {
+            if !TryCapture(node) {
+                base.VisitVariableDeclarator(node)
+            }
+        }
+
+        override func VisitCatchClause(node: BoundCatchClause) {
+            if !TryCapture(node) {
+                base.VisitCatchClause(node)
+            }
+        }
+
+        private func TryCapture(node: BoundNode) -> bool {
+            if Result is not null {
+                return true
+            }
+
+            let syntax: SyntaxNode = owner.TryGetSyntax(node) else {
+                return false
+            }
+            if syntax.Span.Length == 0 || syntax.SyntaxTree is null || !syntax.GetLocation().IsInSource {
+                return false
+            }
+
+            Result = syntax
+            return true
+        }
+    }
+}

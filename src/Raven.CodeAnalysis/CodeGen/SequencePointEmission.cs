@@ -79,7 +79,7 @@ internal sealed class SequencePointEmission(MethodBodyGenerator host)
             return;
 
         syntax = ResolveMacroSequencePointSyntax(syntax);
-        syntax = MethodBodyGenerator.NormalizeSequencePointSyntaxForEmission(syntax);
+        syntax = SequencePointSource.ForEmission(syntax);
         if (syntax is BlockStatementSyntax or BlockSyntax)
             return;
         if (ShouldSuppressStateMachineContainerSequencePoint(syntax))
