@@ -454,6 +454,8 @@ internal readonly struct LinearPatterns(LinearBodyTypes types, LinearBodyMembers
             return emitter.RejectPattern("case payload arity mismatch", syntax);
         for (var i = 0; i < parameters.Length; i++)
         {
+            if (casePattern.Arguments[i] is BoundDiscardPattern)
+                continue;
             if (payload.LoadProperty(casePattern.CaseSymbol, parameters[i].Name, members, builder, syntax) is not { } propertyType)
                 return emitter.RejectPattern("unsupported case payload accessor", syntax);
             if (!Payload(ref emitter, propertyType, casePattern.Arguments[i], fail, syntax)) return false;

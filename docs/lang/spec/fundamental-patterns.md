@@ -108,6 +108,10 @@ The shared syntax does not add function variance or dynamic invocation semantics
   form asserts the value can be treated as `Type` while still discarding it.
   Because `_` is reserved for discards, writing `_` never creates a binding.
 
+  In a union case pattern, a bare discard skips the corresponding payload
+  getter. For example, `Pair(_, let right)` checks the case and reads only
+  the second element.
+
   Discards participate in exhaustiveness: an unguarded `_` arm is a catch-all and
   satisfies any remaining cases (even if earlier arms introduced bindings).
 

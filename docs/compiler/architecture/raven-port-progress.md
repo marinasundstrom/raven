@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port union case pattern emission (2026-12-28)
+
+UnionPatternEmission now uses the same receiver and extraction logic for
+.NET union cases and member patterns. A boxed struct gets a typed copy,
+leaving the original input available for later alternatives. A nested case
+can branch to its parent's failure label. Removed the unused parallel
+unboxed and branch emitters after checking callers.
+
+UnionPatternTargets resolves payload properties for both backends.
+Both skip bare discards. An imported-union test had relied on a discarded
+argument to force a generic getter reference. It now matches a specific
+string and tests the fallback as well, preserving the metadata assertion
+in both emission modes. New runtime cases exercise whole and nested
+captures with class and struct carriers.
+
+The .NET 11 C# host and both Raven hybrids matched 198 focused cases,
+145 adjacent cases and 7,664 parity cases by name. Both filters include
+the new capture tests. Both Raven builds passed IL verification. The
+neoCLR struct union fixture passed on the interpreter and JIT with all
+three compilers.
+
 ## Port runtime tuple matching and sequence recovery (2026-12-27)
 
 TuplePatternEmission now owns the .NET `ITuple` fallback in both sources.

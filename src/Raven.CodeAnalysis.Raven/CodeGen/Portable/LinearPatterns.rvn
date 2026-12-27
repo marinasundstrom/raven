@@ -493,6 +493,9 @@ internal readonly struct LinearPatterns(private val types: LinearBodyTypes, priv
             return emitter.RejectPattern("case payload arity mismatch", syntax)
         }
         for i in 0..parameters.Length {
+            if casePattern.Arguments[i] is BoundDiscardPattern {
+                continue
+            }
             let propertyType: TypeSymbol = payload.LoadProperty(casePattern.CaseSymbol, parameters[i].Name, members, builder, syntax) else {
                 return emitter.RejectPattern("unsupported case payload accessor", syntax)
             }

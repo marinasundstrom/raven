@@ -8667,6 +8667,21 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Union case patterns
+
+A case pattern calls the extractor selected by binding before it inspects
+the payload. Both targets resolve a required case parameter to one property
+by its projected name. Bare discards need no accessor. A typed discard
+still tests the element. A whole-case binding receives the extracted case
+only after all required elements match.
+
+The .NET emitter shares receiver preparation and extraction with union
+member tests. A typed struct uses its address. A boxed struct gets its own
+typed local after the runtime check, preserving the original object for
+later alternatives. Target metadata supplies storage types independently
+of method proxies. The portable emitter uses the same property lookup and
+its own target capability checks for the getter.
+
 ## Typed tuple patterns
 
 Both backends evaluate a typed tuple once and test elements in order with

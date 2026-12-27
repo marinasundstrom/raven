@@ -5,6 +5,20 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class UnionPatternTargets {
+    internal static func CaseProperty(variant: UnionCaseTypeSymbol, parameterName: string) -> PropertySymbol? {
+        var result: PropertySymbol? = null
+        for symbol in variant.GetMembers(UnionFacts.GetCasePropertyName(parameterName)) {
+            let property: PropertySymbol = symbol else {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = property
+        }
+        return result
+    }
+
     // Carrier identity is definition-based. Reachability still compares complete types.
     internal static func SameCarrier(left: TypeSymbol, right: TypeSymbol) -> bool {
         if object.ReferenceEquals(left, right) {

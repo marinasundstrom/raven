@@ -6,7 +6,7 @@ import System.Reflection.Emit.*
 import Raven.CodeAnalysis.*
 
 internal static class UnionPatternEmission {
-    internal static func ResolveCase(host: Generator, pattern: BoundCasePattern,
+    private static func ResolveCase(host: Generator, pattern: BoundCasePattern,
         out carrier: Type, out payload: Type) -> MethodInfo {
         let symbol = pattern.TryGetMethod
         let method = host.GetMethodInfo(symbol)
@@ -21,6 +21,40 @@ internal static class UnionPatternEmission {
         payload = RuntimeCarrierProjection.TryGetOutLocalElementType(method, carrier)
             ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol))
         return method
+    }
+
+    internal static func EmitCase(host: ExpressionGenerator, pattern: BoundCasePattern, input: TypeSymbol,
+        scope: Generator, existingLocal: IILocal?, failure: ILLabel?) {
+        let il = host.ILGenerator
+        let failed = failure ?? il.DefineLabel()
+        let method = ResolveCase(host, pattern, out let carrier, out let payload)
+        let value = ExtractResolved(host, carrier, payload, method, pattern.CaseSymbol.Union, input, existingLocal, failed)
+        let parameters = pattern.CaseSymbol.ConstructorParameters
+        let count = Math.Min(parameters.Length, pattern.Arguments.Length)
+        for i in 0..count {
+            let argument = pattern.Arguments[i]
+            if argument is BoundDiscardPattern {
+                continue
+            }
+
+            let property: PropertySymbol = UnionPatternTargets.CaseProperty(pattern.CaseSymbol, parameters[i].Name) else {
+                il.Emit(OpCodes.Br, failed)
+                break
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                il.Emit(OpCodes.Br, failed)
+                break
+            }
+
+            il.Emit(if payload.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, value)
+            il.Emit(OpCodes.Call, host.GetMethodInfo(getter))
+            host.EmitPatternTestBranchFalse(argument, property.Type, scope, failed)
+        }
+
+        PatternCaptureEmission.FromLocal(host, pattern.Designator, value, scope)
+        if failure is null {
+            Complete(il, failed)
+        }
     }
 
     internal static func EmitMember(host: ExpressionGenerator, pattern: BoundUnionMemberPattern,
@@ -98,7 +132,6 @@ internal static class UnionPatternEmission {
 
     private static func Extract(host: Generator, owner: TypeSymbol, memberType: TypeSymbol, extractor: MethodSymbol,
         inputType: TypeSymbol, existingLocal: IILocal?, failed: ILLabel) -> IILocal {
-        let il = host.ILGenerator
         let carrier = Generator.InstantiateType(host.ResolveClrType(owner))
         let method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(extractor))
         let projected: Type? = if host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata {
@@ -107,6 +140,12 @@ internal static class UnionPatternEmission {
             RuntimeCarrierProjection.TryGetOutLocalElementType(method)
         }
         let payload = projected ?? Generator.InstantiateType(host.ResolveClrType(memberType))
+        return ExtractResolved(host, carrier, payload, method, owner, inputType, existingLocal, failed)
+    }
+
+    private static func ExtractResolved(host: Generator, carrier: Type, payload: Type, method: MethodInfo,
+        owner: TypeSymbol, inputType: TypeSymbol, existingLocal: IILocal?, failed: ILLabel) -> IILocal {
+        let il = host.ILGenerator
         let isStruct = carrier.IsValueType
 
         if isStruct && inputType.TypeKind != TypeKind.Error &&

@@ -61,24 +61,10 @@ internal readonly record struct LinearUnionPattern(TypeSymbol PayloadType, int S
         return true;
     }
 
-    internal static PropertySymbol? CaseProperty(UnionCaseTypeSymbol variant, string parameterName)
-    {
-        PropertySymbol? result = null;
-        foreach (var symbol in variant.GetMembers(UnionFacts.GetCasePropertyName(parameterName)))
-        {
-            if (symbol is not PropertySymbol property)
-                continue;
-            if (result is not null)
-                return null;
-            result = property;
-        }
-        return result;
-    }
-
     internal TypeSymbol? LoadProperty(UnionCaseTypeSymbol variant, string parameterName, LinearBodyMembers members,
         LinearBodyBuilder builder, SyntaxNode syntax)
     {
-        var property = CaseProperty(variant, parameterName);
+        var property = UnionPatternTargets.CaseProperty(variant, parameterName);
         if (property?.GetMethod is not { } getter || !getter.Parameters.IsEmpty || !members.SupportsInstanceCall(getter))
             return null;
         builder.Emit(PayloadType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, Slot);

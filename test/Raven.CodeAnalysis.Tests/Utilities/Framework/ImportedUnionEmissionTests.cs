@@ -163,7 +163,7 @@ public class ImportedUnionEmissionTests
                 public class Factory {
                     public static func Create(value: int) -> Outcome<int, string> {
                         if value < 0 {
-                            return .Error("failed")
+                            return .Error(if value == -1 then "failed" else "other")
                         }
                         return .Ok(value)
                     }
@@ -199,7 +199,8 @@ public class ImportedUnionEmissionTests
                     public static func Pick(value: Outcome<int, string>) -> int {
                         return match value {
                             .Ok(let number) => number
-                            .Error(_) => -1
+                            .Error("failed") => -1
+                            .Error(_) => -2
                         }
                     }
                 }
@@ -224,6 +225,7 @@ public class ImportedUnionEmissionTests
             var run = loaded.Assembly.GetType("Consumer")!.GetMethod("Run")!;
             Assert.Equal(42, run.Invoke(null, [42]));
             Assert.Equal(-1, run.Invoke(null, [-1]));
+            Assert.Equal(-2, run.Invoke(null, [-3]));
             var isError = loaded.Assembly.GetType("Consumer")!.GetMethod("IsError")!;
             Assert.Equal(false, isError.Invoke(null, [42]));
             Assert.Equal(true, isError.Invoke(null, [-1]));

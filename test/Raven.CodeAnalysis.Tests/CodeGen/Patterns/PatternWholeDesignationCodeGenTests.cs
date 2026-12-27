@@ -10,6 +10,49 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class PatternWholeDesignationCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    public void DotNetUnionCasePatternCapturesWholeCaseAndNestedValue(string kind)
+    {
+        var output = CompileAndRun($$"""
+            import System.Console.*
+
+            union {{kind}} Choice {
+                case Pair(first: int, second: int)
+                case Empty
+            }
+
+            func Read(value: object) -> int {
+                if value is Choice.Pair(_, let second) whole {
+                    return whole.First + second
+                }
+                return -1
+            }
+
+            func Typed(value: Choice) -> int {
+                return match value {
+                    .Pair(1, let second) => second
+                    .Pair(_, _) => -2
+                    .Empty => -1
+                }
+            }
+
+            func Main() {
+                let pair: Choice = .Pair(1, 41)
+                let empty: Choice = .Empty
+                WriteLine(Read(pair))
+                WriteLine(Read(empty))
+                WriteLine(Read("other"))
+                WriteLine(Typed(pair))
+                WriteLine(Typed(.Pair(0, 42)))
+                WriteLine(Typed(empty))
+            }
+            """);
+        Assert.Equal(["42", "-1", "-1", "41", "-2", "-1"], output);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void BareGenericPatternNameMatchesOnlyNonNullValues()

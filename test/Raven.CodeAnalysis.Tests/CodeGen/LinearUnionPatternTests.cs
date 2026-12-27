@@ -59,11 +59,11 @@ public sealed class LinearUnionPatternTests
         var property = Make<PropertySymbol>(SymbolKind.Property, name);
         var other = Make<FieldSymbol>(SymbolKind.Field, name);
         Members(variant, name, other);
-        Assert.Null(LinearUnionPattern.CaseProperty(variant, parameter));
+        Assert.Null(UnionPatternTargets.CaseProperty(variant, parameter));
         Members(variant, name, other, property);
-        Assert.Same(property, LinearUnionPattern.CaseProperty(variant, parameter));
+        Assert.Same(property, UnionPatternTargets.CaseProperty(variant, parameter));
         Members(variant, name, property, Make<PropertySymbol>(SymbolKind.Property, name));
-        Assert.Null(LinearUnionPattern.CaseProperty(variant, parameter));
+        Assert.Null(UnionPatternTargets.CaseProperty(variant, parameter));
     }
 
     private static void Members(NamedTypeSymbol owner, string name, params Symbol[] candidates)

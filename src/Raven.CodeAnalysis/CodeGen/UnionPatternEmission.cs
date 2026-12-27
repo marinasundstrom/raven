@@ -6,7 +6,7 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class UnionPatternEmission
 {
-    internal static MethodInfo ResolveCase(Generator host, BoundCasePattern pattern, out Type carrier, out Type payload)
+    private static MethodInfo ResolveCase(Generator host, BoundCasePattern pattern, out Type carrier, out Type payload)
     {
         var symbol = pattern.TryGetMethod;
         var method = host.GetMethodInfo(symbol);
@@ -22,6 +22,38 @@ internal static class UnionPatternEmission
         payload = RuntimeCarrierProjection.TryGetOutLocalElementType(method, carrier)
             ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol));
         return method;
+    }
+
+    internal static void EmitCase(ExpressionGenerator host, BoundCasePattern pattern, TypeSymbol input,
+        Generator scope, IILocal? existingLocal, ILLabel? failure)
+    {
+        var il = host.ILGenerator;
+        var failed = failure ?? il.DefineLabel();
+        var method = ResolveCase(host, pattern, out var carrier, out var payload);
+        var value = ExtractResolved(host, carrier, payload, method, pattern.CaseSymbol.Union, input, existingLocal, failed);
+        var parameters = pattern.CaseSymbol.ConstructorParameters;
+        var count = Math.Min(parameters.Length, pattern.Arguments.Length);
+        for (var i = 0; i < count; i++)
+        {
+            var argument = pattern.Arguments[i];
+            if (argument is BoundDiscardPattern)
+                continue;
+
+            var property = UnionPatternTargets.CaseProperty(pattern.CaseSymbol, parameters[i].Name);
+            if (property?.GetMethod is not { } getter)
+            {
+                il.Emit(OpCodes.Br, failed);
+                break;
+            }
+
+            il.Emit(payload.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, value);
+            il.Emit(OpCodes.Call, host.GetMethodInfo(getter));
+            host.EmitPatternTestBranchFalse(argument, property.Type, scope, failed);
+        }
+
+        PatternCaptureEmission.FromLocal(host, pattern.Designator, value, scope);
+        if (failure is null)
+            Complete(il, failed);
     }
 
     internal static void EmitMember(ExpressionGenerator host, BoundUnionMemberPattern pattern,
@@ -101,13 +133,19 @@ internal static class UnionPatternEmission
     private static IILocal Extract(Generator host, TypeSymbol owner, TypeSymbol memberType, MethodSymbol extractor,
         TypeSymbol inputType, IILocal? existingLocal, ILLabel failed)
     {
-        var il = host.ILGenerator;
         var carrier = Generator.InstantiateType(host.ResolveClrType(owner));
         var method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(extractor));
         var projected = host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata
             ? null
             : RuntimeCarrierProjection.TryGetOutLocalElementType(method);
         var payload = projected ?? Generator.InstantiateType(host.ResolveClrType(memberType));
+        return ExtractResolved(host, carrier, payload, method, owner, inputType, existingLocal, failed);
+    }
+
+    private static IILocal ExtractResolved(Generator host, Type carrier, Type payload, MethodInfo method,
+        TypeSymbol owner, TypeSymbol inputType, IILocal? existingLocal, ILLabel failed)
+    {
+        var il = host.ILGenerator;
         var isStruct = carrier.IsValueType;
 
         if (isStruct && inputType.TypeKind != TypeKind.Error &&

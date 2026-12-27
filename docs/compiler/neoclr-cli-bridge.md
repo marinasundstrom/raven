@@ -1,3 +1,11 @@
+> **Union case payloads, 2026-12-28.** Portable pattern lowering checks
+> the case with its selected extractor, then reads only required payload
+> properties. Both emitters share the property lookup. This uses existing
+> method calls and local storage without a new CLI encoding or runtime API.
+> The [native fixture](../../test/fixtures/neoclr/union-case-pattern) covers
+> a struct union with a discarded parameter, a failed constant followed by
+> a capture, and an empty case on the interpreter and JIT.
+
 > **Structural tuple matching, 2026-12-27.** Portable pattern lowering
 > stores the input once and reads each required element by logical index.
 > It uses existing native tuple signatures, locals and tuple reads without

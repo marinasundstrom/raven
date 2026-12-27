@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Union case patterns now skip payload getters for bare discards on both
+  .NET and neoCLR. Typed discards still check the payload type.
+
 - On .NET, matching a boxed tuple through `ITuple` now skips indexer
   calls for bare discards, just as sequence patterns do.
 

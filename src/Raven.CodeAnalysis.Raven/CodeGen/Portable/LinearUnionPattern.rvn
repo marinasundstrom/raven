@@ -71,23 +71,9 @@ internal readonly record struct LinearUnionPattern(val PayloadType: TypeSymbol, 
         return true
     }
 
-    internal static func CaseProperty(variant: UnionCaseTypeSymbol, parameterName: string) -> PropertySymbol? {
-        var result: PropertySymbol? = null
-        for symbol in variant.GetMembers(UnionFacts.GetCasePropertyName(parameterName)) {
-            let property: PropertySymbol = symbol else {
-                continue
-            }
-            if result is not null {
-                return null
-            }
-            result = property
-        }
-        return result
-    }
-
     internal func LoadProperty(variant: UnionCaseTypeSymbol, parameterName: string, members: LinearBodyMembers,
         builder: LinearBodyBuilder, syntax: SyntaxNode) -> TypeSymbol? {
-        let property: PropertySymbol = CaseProperty(variant, parameterName) else {
+        let property: PropertySymbol = UnionPatternTargets.CaseProperty(variant, parameterName) else {
             return null
         }
         let getter: MethodSymbol = property.GetMethod else {

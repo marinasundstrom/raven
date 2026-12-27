@@ -7,6 +7,20 @@ namespace Raven.CodeAnalysis;
 
 internal static class UnionPatternTargets
 {
+    internal static PropertySymbol? CaseProperty(UnionCaseTypeSymbol variant, string parameterName)
+    {
+        PropertySymbol? result = null;
+        foreach (var symbol in variant.GetMembers(UnionFacts.GetCasePropertyName(parameterName)))
+        {
+            if (symbol is not PropertySymbol property)
+                continue;
+            if (result is not null)
+                return null;
+            result = property;
+        }
+        return result;
+    }
+
     // Carrier identity is definition-based. Reachability still compares complete types.
     internal static bool SameCarrier(TypeSymbol left, TypeSymbol right)
     {
