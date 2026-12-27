@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET portable PDB alignment for assemblies that declare methods but
+  contain no method bodies. Each declaration now gets an empty debug row.
+
 - Fixed compiler setup failing when an unrelated assembly loaded in the .NET
   host has unreadable identity metadata. Directly registered assemblies still
   require a readable identity.

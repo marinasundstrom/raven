@@ -8629,6 +8629,22 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## .NET portable PDB emission
+
+The .NET emitter serializes the portable PDB to obtain the CodeView content
+ID. It only buffers a provisional PDB stream when the caller requests symbols.
+When the method and debug row counts agree, the emitter rewinds that stream
+and passes it directly to the final PE writer.
+
+Some Reflection.Emit outputs have one debug row per method body. In that case
+PortablePdbEmission assigns each body its original debug row and inserts empty
+rows for methods without bodies. This also covers a module with methods but
+no bodies. A different number of rows is an error. Alignment preserves the
+content ID, local scope ownership and state-machine links. It does not reorder
+methods, so the emitter can copy the scopes in metadata order. An explicit
+method permutation instead maps the scopes, kickoff methods and method-owned
+custom debug information to their new owners.
+
 ## Loaded assembly discovery on the .NET host
 
 When searching assemblies already loaded in the host, DotNetHostRuntime

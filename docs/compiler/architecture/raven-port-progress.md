@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET portable PDB emission (2026-12-27)
+
+PortablePdbEmission serializes the debug directory and aligns portable
+symbols in both sources. A single pass copies sequence points and kickoff
+links. When method ownership is unchanged, it copies scopes in metadata
+order. It avoids identity dictionaries, a second reader and a full stream
+copy in the aligned case. Emissions without symbol output still produce
+a CodeView identity but skip the provisional stream.
+
+An all-abstract module previously produced an empty map, indistinguishable
+from the already aligned case. A new test checks both empty debug rows,
+the PDB identity and reuse of the aligned stream. Explicit permutation
+coverage checks local variable ownership, kickoff links and custom debug
+information as well as a missing trailing method row.
+
+The .NET 11 C# build, hybrid and rebuilt hybrid matched 471 focused cases
+and 7,648 parity cases by name and count. Both Raven assemblies emitted
+without diagnostics, passed IL verification and forwarded the PDB emitter
+and six core type and attribute types. The surrounding PE writer ran in
+C#. Native neoCLR symbols were outside this slice.
+
 ## Stabilize .NET host assembly discovery (2026-12-27)
 
 A record emission test failed intermittently while RegisterRuntimeAssembly

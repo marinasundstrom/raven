@@ -1,0 +1,194 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Reflection.Metadata.*
+import System.Reflection.Metadata.Ecma335.*
+import System.Reflection.PortableExecutable.*
+
+internal static class PortablePdbEmission {
+    internal static func Serialize(
+        metadata: MetadataBuilder,
+        rowCounts: ImmutableArray<int>,
+        entryPoint: MethodDefinitionHandle,
+        output: Stream?,
+        fileName: string,
+        out contentId: BlobContentId) -> DebugDirectoryBuilder {
+        let blob = BlobBuilder()
+        let builder = PortablePdbBuilder(metadata, rowCounts, entryPoint)
+        let id = builder.Serialize(blob)
+        contentId = id
+        if let stream: Stream = output {
+            blob.WriteContentTo(stream)
+        }
+
+        let directory = DebugDirectoryBuilder()
+        directory.AddCodeViewEntry(fileName, id, builder.FormatVersion)
+        return directory
+    }
+
+    // A null result keeps the original stream. Some Reflection.Emit versions
+    // write debug rows only for methods with bodies, including none at all.
+    internal static func Align(
+        metadata: MetadataReader,
+        pdbStream: Stream,
+        rowCounts: ImmutableArray<int>,
+        entryPoint: MethodDefinitionHandle,
+        contentId: BlobContentId) -> MemoryStream? {
+        pdbStream.Position = 0
+        use provider = MetadataReaderProvider.FromPortablePdbStream(pdbStream, MetadataStreamOptions.LeaveOpen)
+        let reader = provider.GetMetadataReader()
+        let methodCount = metadata.MethodDefinitions.Count
+        let debugCount = reader.MethodDebugInformation.Count
+        if debugCount == methodCount {
+            pdbStream.Position = 0
+            return null
+        }
+
+        let rows = int[](methodCount + 1)
+        var row = 0
+        var body = 0
+        for handle in metadata.MethodDefinitions {
+            row += 1
+            if metadata.GetMethodDefinition(handle).RelativeVirtualAddress != 0 {
+                body += 1
+                rows[row] = body
+            }
+        }
+
+        if body != debugCount {
+            throw InvalidOperationException("Portable PDB contains ${debugCount} method debug rows for ${body} emitted method bodies and ${methodCount} method definitions.")
+        }
+
+        let output = MemoryStream()
+        Rewrite(reader, rowCounts, entryPoint, contentId, output, rows, null)
+        output.Position = 0
+        return output
+    }
+
+    // Debug rows are indexed by source method. Method ownership changes only
+    // when an explicit target-to-source permutation is supplied.
+    internal static func Rewrite(
+        reader: MetadataReader,
+        rowCounts: ImmutableArray<int>,
+        entryPoint: MethodDefinitionHandle,
+        contentId: BlobContentId,
+        output: Stream,
+        debugRows: int[]?,
+        sourceMethods: IReadOnlyDictionary<int, int>?) {
+        let builder = MetadataBuilder()
+        for handle in reader.Documents {
+            let document = reader.GetDocument(handle)
+            builder.AddDocument(
+                builder.GetOrAddDocumentName(reader.GetString(document.Name)),
+                CopyGuid(reader, builder, document.HashAlgorithm),
+                CopyBlob(reader, builder, document.Hash),
+                CopyGuid(reader, builder, document.Language))
+        }
+
+        let methodCount = rowCounts[(int)TableIndex.MethodDef]
+        let debugCount = reader.MethodDebugInformation.Count
+        let targets: Dictionary<int, int>? = if let methods: IReadOnlyDictionary<int, int> = sourceMethods {
+            let reverse = Dictionary<int, int>(methods.Count)
+            for pair in methods {
+                reverse.Add(pair.Value, pair.Key)
+            }
+            reverse
+        } else {
+            null
+        }
+
+        for row in 1..(methodCount + 1) {
+            let source = sourceMethods?[row] ?? row
+            let debug = debugRows?[source] ?? source
+            if debug == 0 || debug > debugCount {
+                builder.AddMethodDebugInformation(default, default)
+                continue
+            }
+
+            let info = reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(debug))
+            builder.AddMethodDebugInformation(info.Document, CopyBlob(reader, builder, info.SequencePointsBlob))
+            let kickoff = info.GetStateMachineKickoffMethod()
+            if !kickoff.IsNil {
+                builder.AddStateMachineMethod(MetadataTokens.MethodDefinitionHandle(row), RemapMethod(kickoff, targets))
+            }
+        }
+
+        for handle in reader.ImportScopes {
+            let scope = reader.GetImportScope(handle)
+            builder.AddImportScope(scope.Parent, CopyBlob(reader, builder, scope.ImportsBlob))
+        }
+
+        if let permutation: IReadOnlyDictionary<int, int> = sourceMethods {
+            // Visit methods in target order and preserve scope nesting within each method.
+            for row in 1..(methodCount + 1) {
+                let source = MetadataTokens.MethodDefinitionHandle(permutation[row])
+                for handle in reader.GetLocalScopes(source) {
+                    CopyScope(reader, builder, reader.GetLocalScope(handle), MetadataTokens.MethodDefinitionHandle(row))
+                }
+            }
+        } else {
+            for handle in reader.LocalScopes {
+                let scope = reader.GetLocalScope(handle)
+                CopyScope(reader, builder, scope, scope.Method)
+            }
+        }
+
+        for handle in reader.CustomDebugInformation {
+            let customInfo = reader.GetCustomDebugInformation(handle)
+            builder.AddCustomDebugInformation(
+                RemapDebugParent(customInfo.Parent, targets),
+                CopyGuid(reader, builder, customInfo.Kind),
+                CopyBlob(reader, builder, customInfo.Value))
+        }
+
+        let correctedBlob = BlobBuilder()
+        let portablePdbBuilder = PortablePdbBuilder(builder, rowCounts, entryPoint, func(_) => contentId)
+        portablePdbBuilder.Serialize(correctedBlob)
+        correctedBlob.WriteContentTo(output)
+    }
+
+    private static func CopyScope(reader: MetadataReader, builder: MetadataBuilder, localScope: LocalScope, method: MethodDefinitionHandle) {
+        let variableList = MetadataTokens.LocalVariableHandle(builder.GetRowCount(TableIndex.LocalVariable) + 1)
+        for handle in localScope.GetLocalVariables() {
+            let local = reader.GetLocalVariable(handle)
+            builder.AddLocalVariable(local.Attributes, local.Index, CopyString(reader, builder, local.Name))
+        }
+
+        let constantList = MetadataTokens.LocalConstantHandle(builder.GetRowCount(TableIndex.LocalConstant) + 1)
+        for handle in localScope.GetLocalConstants() {
+            let constant = reader.GetLocalConstant(handle)
+            builder.AddLocalConstant(CopyString(reader, builder, constant.Name), CopyBlob(reader, builder, constant.Signature))
+        }
+
+        builder.AddLocalScope(method, localScope.ImportScope, variableList, constantList, localScope.StartOffset, localScope.Length)
+    }
+
+    private static func RemapDebugParent(parent: EntityHandle, ownerToTarget: IReadOnlyDictionary<int, int>?) -> EntityHandle {
+        if parent.Kind != HandleKind.MethodDefinition {
+            return parent
+        }
+
+        return RemapMethod((MethodDefinitionHandle)parent, ownerToTarget)
+    }
+
+    private static func RemapMethod(method: MethodDefinitionHandle, ownerToTarget: IReadOnlyDictionary<int, int>?) -> MethodDefinitionHandle {
+        if let map: IReadOnlyDictionary<int, int> = ownerToTarget {
+            if map.TryGetValue(MetadataTokens.GetRowNumber(method), out let row) {
+                return MetadataTokens.MethodDefinitionHandle(row)
+            }
+        }
+        return method
+    }
+
+    private static func CopyBlob(reader: MetadataReader, builder: MetadataBuilder, handle: BlobHandle) -> BlobHandle =>
+        if handle.IsNil then default else builder.GetOrAddBlob(reader.GetBlobBytes(handle))
+
+    private static func CopyGuid(reader: MetadataReader, builder: MetadataBuilder, handle: GuidHandle) -> GuidHandle =>
+        if handle.IsNil then default else builder.GetOrAddGuid(reader.GetGuid(handle))
+
+    private static func CopyString(reader: MetadataReader, builder: MetadataBuilder, handle: StringHandle) -> StringHandle =>
+        if handle.IsNil then default else builder.GetOrAddString(reader.GetString(handle))
+}

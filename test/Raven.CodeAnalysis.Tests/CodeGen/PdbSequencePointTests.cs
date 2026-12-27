@@ -4,10 +4,13 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
+using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
 
@@ -116,8 +119,44 @@ class C {
         peReader.Dispose();
     }
 
-    [Fact]
-    public void CorrectedPdb_PreservesMissingTrailingMethodDebugRows()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_InterfaceOnlyPdbGetsOneEmptyRowPerMethodAndKeepsItsId()
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Contracts"), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("Contracts");
+        var type = module.DefineType("IContract", TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        const MethodAttributes attributes = MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual;
+        type.DefineMethod("First", attributes, typeof(void), Type.EmptyTypes);
+        type.DefineMethod("Second", attributes, typeof(void), Type.EmptyTypes);
+        type.CreateType();
+
+        var metadata = assembly.GenerateMetadata(out _, out _);
+        var root = new BlobBuilder();
+        new MetadataRootBuilder(metadata).Serialize(root, 0, 0);
+        using var image = MetadataReaderProvider.FromMetadataImage(root.ToImmutableArray());
+        var counts = metadata.GetRowCounts();
+        using var original = new MemoryStream();
+        PortablePdbEmission.Serialize(new MetadataBuilder(), counts, default, original, "Contracts.pdb", out var id);
+
+        using var aligned = PortablePdbEmission.Align(image.GetMetadataReader(), original, counts, default, id);
+        Assert.NotNull(aligned);
+        using var provider = MetadataReaderProvider.FromPortablePdbStream(aligned, MetadataStreamOptions.LeaveOpen);
+        var reader = provider.GetMetadataReader();
+        Assert.Equal(id, new BlobContentId(reader.DebugMetadataHeader!.Id));
+        Assert.Equal(2, reader.MethodDebugInformation.Count);
+        foreach (var handle in reader.MethodDebugInformation)
+        {
+            var info = reader.GetMethodDebugInformation(handle);
+            Assert.True(info.Document.IsNil);
+            Assert.True(info.SequencePointsBlob.IsNil);
+        }
+
+        Assert.Null(PortablePdbEmission.Align(image.GetMetadataReader(), aligned, counts, default, id));
+        Assert.Equal(0, aligned.Position);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_CorrectedPdb_PreservesMissingTrailingMethodDebugRows()
     {
         var metadata = new MetadataBuilder();
         var document = metadata.AddDocument(
@@ -126,6 +165,12 @@ class C {
             default,
             default);
         metadata.AddMethodDebugInformation(document, default);
+        var first = MetadataTokens.MethodDefinitionHandle(1);
+        var second = MetadataTokens.MethodDefinitionHandle(2);
+        metadata.AddStateMachineMethod(first, second);
+        metadata.AddCustomDebugInformation(first, metadata.GetOrAddGuid(Guid.NewGuid()), default);
+        var variable = metadata.AddLocalVariable(default, 0, metadata.GetOrAddString("value"));
+        metadata.AddLocalScope(first, default, variable, MetadataTokens.LocalConstantHandle(1), 0, 1);
         var rowCounts = new int[64];
         rowCounts[(int)TableIndex.MethodDef] = 2;
         var portablePdb = new PortablePdbBuilder(metadata, rowCounts.ToImmutableArray(), default);
@@ -136,13 +181,9 @@ class C {
         original.Position = 0;
         using var corrected = new MemoryStream();
 
-        Raven.CodeAnalysis.CodeGen.CodeGenerator.EmitCorrectedPdb(
-            original,
-            rowCounts.ToImmutableArray(),
-            default,
-            new Dictionary<int, int> { [1] = 2, [2] = 1 },
-            contentId,
-            corrected);
+        using var source = MetadataReaderProvider.FromPortablePdbStream(original);
+        PortablePdbEmission.Rewrite(source.GetMetadataReader(), rowCounts.ToImmutableArray(),
+            default, contentId, corrected, null, new Dictionary<int, int> { [1] = 2, [2] = 1 });
 
         corrected.Position = 0;
         using var provider = MetadataReaderProvider.FromPortablePdbStream(corrected);
@@ -150,6 +191,11 @@ class C {
         Assert.Equal(2, reader.GetTableRowCount(TableIndex.MethodDebugInformation));
         Assert.True(reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(1)).Document.IsNil);
         Assert.False(reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(2)).Document.IsNil);
+        Assert.Equal(first, reader.GetMethodDebugInformation(second).GetStateMachineKickoffMethod());
+        Assert.Equal((EntityHandle)second, reader.GetCustomDebugInformation(Assert.Single(reader.CustomDebugInformation)).Parent);
+        var scope = reader.GetLocalScope(Assert.Single(reader.LocalScopes));
+        Assert.Equal(second, scope.Method);
+        Assert.Equal("value", reader.GetString(reader.GetLocalVariable(Assert.Single(scope.GetLocalVariables())).Name));
     }
 
     [Fact]
