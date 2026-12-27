@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed compiler setup failing when an unrelated assembly loaded in the .NET
+  host has unreadable identity metadata. Directly registered assemblies still
+  require a readable identity.
+
 - Fixed .NET P/Invoke emission when `DllImport` omits `EntryPoint`. Imports now
   use the method name and preserve .NET signature and character set defaults.
   Unrelated attributes named `DllImportAttribute` remain ordinary attributes.

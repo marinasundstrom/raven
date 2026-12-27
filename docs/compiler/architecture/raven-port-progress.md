@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Stabilize .NET host assembly discovery (2026-12-27)
+
+A record emission test failed intermittently while RegisterRuntimeAssembly
+was reading the identities of unrelated assemblies in the process. Both
+hosts now scan without a captured predicate and ignore BadImageFormatException
+only for those candidates. A regression supplies an unreadable candidate
+before a readable match, checks the no-match case and confirms that explicitly
+registering the unreadable assembly still fails.
+
+The .NET 11 C# host, hybrid with the Raven DotNetHostRuntime and six
+emission types, and rebuilt hybrid matched 434 focused cases and 7,648
+parity cases by name and count. Both Raven assemblies passed IL verification
+and forwarding checks. Six existing shadowing and six null assertion warnings
+remain in the Raven host. Native neoCLR execution was outside this check.
+
+The portable PDB sample test now discovers the repository from the test
+output and runs its local rvnc with that build's dependency manifest. The
+previous fixed directory depth failed in isolated outputs and could select
+a different compiler. The C# and two Raven core-type builds each passed the
+same 57 PDB and assembly normalization cases.
+
 ## Port .NET embedded core types (2026-12-27)
 
 EmbeddedCoreTypes resolves or defines System.Unit and the target's union

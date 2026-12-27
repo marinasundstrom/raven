@@ -5,7 +5,6 @@ import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.IO.*
-import System.Linq.*
 import System.Reflection.*
 import System.Runtime.Loader.*
 import System.Threading.*
@@ -63,8 +62,23 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         }
     }
 
+    internal static func FindLoadedAssembly(assemblies: Assembly[], name: string) -> Assembly? {
+        for assembly in assemblies {
+            try {
+                if string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) {
+                    return assembly
+                }
+            } catch (BadImageFormatException) {
+                // An unrelated loaded assembly can have unreadable identity metadata.
+                continue
+            }
+        }
+
+        return null
+    }
+
     internal func ResolveEmitCoreAssembly() -> Assembly? {
-        let loadedSystemRuntime = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(func(assembly) => string.Equals(assembly.GetName().Name, "System.Runtime", StringComparison.OrdinalIgnoreCase))
+        let loadedSystemRuntime = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), "System.Runtime")
         if loadedSystemRuntime is not null {
             return loadedSystemRuntime
         }
@@ -134,7 +148,7 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         var runtimeAssembly: Assembly? = null
         var resolvedPath: string? = null
         if let presentIdentityName: string = identityName {
-            let alreadyLoaded = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(func(a) => string.Equals(a.GetName().Name, presentIdentityName, StringComparison.OrdinalIgnoreCase))
+            let alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), presentIdentityName)
             if let presentAlreadyLoaded: Assembly = alreadyLoaded {
                 runtimeAssembly = presentAlreadyLoaded
                 if !string.IsNullOrEmpty(presentAlreadyLoaded.Location) {
@@ -237,7 +251,7 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
                     if s_globalRuntimeAssemblyCache.ContainsKey(candidateName) {
                         continue
                     }
-                    let alreadyLoaded = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(func(a) => string.Equals(a.GetName().Name, candidateName, StringComparison.OrdinalIgnoreCase))
+                    let alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), candidateName)
                     if let presentAlreadyLoaded: Assembly = alreadyLoaded {
                         s_globalRuntimeAssemblyCache.TryAdd(candidateName, presentAlreadyLoaded)
                     }

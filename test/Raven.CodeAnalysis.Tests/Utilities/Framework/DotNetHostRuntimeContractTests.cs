@@ -8,6 +8,22 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class DotNetHostRuntimeContractTests
 {
+    private sealed class UnreadableAssembly : Assembly
+    {
+        public override AssemblyName GetName() => throw new BadImageFormatException();
+    }
+
+    [Fact]
+    public void DotNet_LoadedAssemblyLookupSkipsUnreadableIdentities()
+    {
+        var unreadable = new UnreadableAssembly();
+        var expected = typeof(DotNetHostRuntimeContractTests).Assembly;
+        var name = expected.GetName().Name!.ToUpperInvariant();
+        Assert.Same(expected, DotNetHostRuntime.FindLoadedAssembly([unreadable, expected], name));
+        Assert.Null(DotNetHostRuntime.FindLoadedAssembly([unreadable], name));
+        Assert.Throws<BadImageFormatException>(() => new DotNetHostRuntime().RegisterRuntimeAssembly(unreadable));
+    }
+
     [Fact]
     public void LocalRegisteredPathsRemainIndependentOfLaterSharedRegistration()
     {

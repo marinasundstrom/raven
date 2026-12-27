@@ -8629,6 +8629,16 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Loaded assembly discovery on the .NET host
+
+When searching assemblies already loaded in the host, DotNetHostRuntime
+skips a candidate if reading its identity throws BadImageFormatException.
+The first readable name matching the requested name, ignoring case, still
+wins that search. This applies to emission core discovery, runtime assembly
+registration and trusted platform assembly discovery. The metadata assembly
+explicitly passed for registration must still have a readable identity.
+This host behavior also applies to the CLI-backed neoCLR path.
+
 ## .NET embedded core types
 
 The .NET emitter resolves the configured union interface on first use and

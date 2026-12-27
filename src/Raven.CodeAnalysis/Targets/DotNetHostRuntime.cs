@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading;
@@ -57,12 +56,28 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             s_globalAssemblyPathMap[name] = path;
     }
 
+    internal static Assembly? FindLoadedAssembly(Assembly[] assemblies, string name)
+    {
+        foreach (var assembly in assemblies)
+        {
+            try
+            {
+                if (string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
+                    return assembly;
+            }
+            catch (BadImageFormatException)
+            {
+                // An unrelated loaded assembly can have unreadable identity metadata.
+                continue;
+            }
+        }
+
+        return null;
+    }
+
     internal Assembly? ResolveEmitCoreAssembly()
     {
-        var loadedSystemRuntime = AppDomain.CurrentDomain
-            .GetAssemblies()
-            .FirstOrDefault(static assembly =>
-                string.Equals(assembly.GetName().Name, "System.Runtime", StringComparison.OrdinalIgnoreCase));
+        var loadedSystemRuntime = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), "System.Runtime");
         if (loadedSystemRuntime is not null)
             return loadedSystemRuntime;
 
@@ -152,9 +167,7 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
 
         if (identityName is not null)
         {
-            var alreadyLoaded = AppDomain.CurrentDomain
-                .GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, identityName, StringComparison.OrdinalIgnoreCase));
+            var alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), identityName);
 
             if (alreadyLoaded is not null)
             {
@@ -285,9 +298,7 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
                     if (s_globalRuntimeAssemblyCache.ContainsKey(candidateName))
                         continue;
 
-                    var alreadyLoaded = AppDomain.CurrentDomain
-                        .GetAssemblies()
-                        .FirstOrDefault(a => string.Equals(a.GetName().Name, candidateName, StringComparison.OrdinalIgnoreCase));
+                    var alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), candidateName);
 
                     if (alreadyLoaded is not null)
                         s_globalRuntimeAssemblyCache.TryAdd(candidateName, alreadyLoaded);
