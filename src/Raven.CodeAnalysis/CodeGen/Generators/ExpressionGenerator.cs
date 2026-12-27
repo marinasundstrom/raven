@@ -6595,7 +6595,7 @@ internal partial class ExpressionGenerator : Generator
 
                 var accessorConstraint = EmitPropertyReceiver(receiver, propertySymbol, receiverAlreadyLoaded);
 
-                if (receiver.Type is ArrayTypeSymbol { IsSZArray: true } &&
+                if (receiver?.Type is ArrayTypeSymbol { IsSZArray: true } &&
                     propertySymbol.ContainingType?.SpecialType == SpecialType.System_Array &&
                     propertySymbol.Name == "Length")
                 {

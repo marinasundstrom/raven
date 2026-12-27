@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET compiler crash on unqualified static property reads in
+  compound assignments.
+
 - Fixed the getter name for the embedded .NET `FixedLengthArrayAttribute.Length`
   property. Reflection now reports `get_Length` instead of `get_Size`.
 

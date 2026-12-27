@@ -3954,6 +3954,10 @@ to inspect parameters on a newly completed type. Read-only property getters
 use the property name, including `get_Length` for fixed-length arrays on
 parameters and return values.
 
+The .NET array length optimization checks for a receiver before inspecting
+its type. An unqualified static property read can omit the receiver, including
+when reading the previous value for a compound assignment.
+
 On .NET, `StateMachineMetadata` emits attributes for async methods,
 iterators and async iterators. An open generated state machine is named
 by its generic type definition. A source parameter such as `T` cannot

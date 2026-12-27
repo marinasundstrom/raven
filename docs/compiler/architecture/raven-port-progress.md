@@ -16,6 +16,13 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve receiverless static property reads (2026-12-27)
+
+The existing CheckedConversionTests.OperandIsEvaluatedOnce case exposed a
+null receiver in the .NET array length optimization. Guarded the receiver
+in the C# emitter, which has no Raven counterpart yet. All 57 checked
+conversion, static property and non-vector array cases passed on .NET 11.
+
 ## Port .NET embedded attribute definitions (2026-12-27)
 
 Moved fallback attribute definitions into matching C# and Raven helpers.
