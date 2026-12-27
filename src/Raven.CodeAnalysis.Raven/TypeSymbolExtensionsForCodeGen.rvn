@@ -95,6 +95,11 @@ public static class TypeSymbolExtensionsForCodeGen {
                 SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine
     }
 
+    // Keep the definition open until the caller applies the explicit arguments.
+    // Only the arguments should see the active method's generic slots.
+    private static func DefinitionUsage(usage: RuntimeTypeUsage) -> RuntimeTypeUsage =>
+        if usage == RuntimeTypeUsage.MethodBody then RuntimeTypeUsage.Signature else usage
+
     private static func GetClrTypeInternal(typeSymbol: TypeSymbol, codeGen: CodeGenerator, treatUnitAsVoid: bool,
         usage: RuntimeTypeUsage, isTopLevel: bool, visiting: HashSet<TypeSymbol>) -> Type {
         ArgumentNullException.ThrowIfNull(typeSymbol, nameof(typeSymbol))
@@ -216,7 +221,7 @@ public static class TypeSymbolExtensionsForCodeGen {
 
             if typeSymbol is NamedTypeSymbol named && named.IsGenericType && !named.IsUnboundGenericType &&
                 named.ConstructedFrom is NamedTypeSymbol definition && !object.ReferenceEquals(named, definition) {
-                let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, false, visiting)
+                let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), false, visiting)
                 if !generic.IsGenericTypeDefinition && !generic.ContainsGenericParameters {
                     return generic
                 }
@@ -261,7 +266,7 @@ public static class TypeSymbolExtensionsForCodeGen {
             throw InvalidOperationException("Constructed type is missing its original definition.")
         }
 
-        let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, false, visiting)
+        let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), false, visiting)
         let explicitArguments = symbol.GetExplicitTypeArgumentsForInference()
         let direct = symbol.TypeArguments
         let all = symbol.GetAllTypeArguments()

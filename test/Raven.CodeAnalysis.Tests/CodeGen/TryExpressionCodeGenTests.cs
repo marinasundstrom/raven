@@ -108,6 +108,7 @@ class Runner {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void GenericArrayTryExpression_ReturnsEmptyArrayPayload()
     {
         const string code = """
@@ -125,6 +126,18 @@ import System.*
 class Runner {
     static func Wrap<T>() -> Result<T[], Exception> {
         try Array.Empty<T>()
+    }
+    static func Fail<T>() -> T[] {
+        throw InvalidOperationException()
+    }
+    static func WrapFailure<T>() -> Result<T[], Exception> {
+        try Fail<T>()
+    }
+    static func RunFailure() -> bool {
+        return match WrapFailure<string>() {
+            .Ok(let values) => false
+            .Error(let error) => error is InvalidOperationException
+        }
     }
     static func Run() -> int {
         return match Wrap<int>() {
@@ -146,8 +159,9 @@ class Runner {
         var emitted = compilation.Emit(stream);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
-        var run = loaded.Assembly.GetType("Example.Runner")!.GetMethod("Run")!;
-        Assert.Equal(0, run.Invoke(null, null));
+        var runner = loaded.Assembly.GetType("Example.Runner", throwOnError: true)!;
+        Assert.Equal(0, runner.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(true, runner.GetMethod("RunFailure")!.Invoke(null, null));
     }
 
     [Theory]

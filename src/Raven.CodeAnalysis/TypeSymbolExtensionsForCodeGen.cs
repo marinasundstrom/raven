@@ -75,6 +75,11 @@ public static class TypeSymbolExtensionsForCodeGen
         return null;
     }
 
+    // Keep the definition open until the caller applies the explicit arguments.
+    // Only the arguments should see the active method's generic slots.
+    private static RuntimeTypeUsage DefinitionUsage(RuntimeTypeUsage usage)
+        => usage == RuntimeTypeUsage.MethodBody ? RuntimeTypeUsage.Signature : usage;
+
     private static Type GetClrTypeInternal(
         TypeSymbol typeSymbol,
         CodeGenerator codeGen,
@@ -111,7 +116,7 @@ public static class TypeSymbolExtensionsForCodeGen
                 if (constructedType.ConstructedFrom is not NamedTypeSymbol definition)
                     throw new InvalidOperationException("Constructed type is missing its original definition.");
 
-                var genericDefinition = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
+                var genericDefinition = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), isTopLevel: false, visiting);
                 var explicitArguments = constructedType.GetExplicitTypeArgumentsForInference();
                 var directArguments = constructedType.TypeArguments;
                 var allArguments = constructedType.GetAllTypeArguments();
@@ -286,7 +291,7 @@ public static class TypeSymbolExtensionsForCodeGen
                 if (named.ConstructedFrom is NamedTypeSymbol definition &&
                     !ReferenceEquals(named, definition))
                 {
-                    var genericDef = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
+                    var genericDef = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), isTopLevel: false, visiting);
                     if (!genericDef.IsGenericTypeDefinition && !genericDef.ContainsGenericParameters)
                     {
                         return genericDef;

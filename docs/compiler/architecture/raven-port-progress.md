@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve explicit .NET generic constructor arguments (2026-12-27)
+
+The scope baseline exposed an existing BadImageFormatException for
+`try Array.Empty<T>()`. Binding retained the array, but method-body
+resolution constructed the union and case definitions with their own
+slots before applying explicit arguments. Both type resolvers now keep
+definitions open while resolving the supplied arguments in context.
+This affects .NET reflection emission. No native neoCLR policy changed.
+
+The reduced assembly now runs and verifies. The C# and hybrid .NET 11
+hosts passed all 162 focused and 7,642 parity cases by name, including
+the expanded success and failure regression. The hybrid used the
+IL-verified Raven TypeSymbolExtensionsForCodeGen.
+
 ## Port the .NET method body host and generator root (2026-12-27)
 
 MethodBodyGenerator and BaseGenerator now run in Raven in the hybrid

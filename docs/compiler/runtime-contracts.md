@@ -4252,6 +4252,14 @@ needed by custom-attribute construction instead of the target-only metadata fast
 path. Attribute emission and specialized method-body callers use this entry point;
 the separate attribute/method-body helper methods have been removed.
 
+When a constructed type supplies explicit arguments, the .NET resolver
+looks up its open definition in signature mode before resolving the
+arguments in the active method context. Closing the definition with its
+own slots too early can leave a source union constructor referring to
+unbound type parameters. The generic array `try` regression exercises
+both success and exception constructors of `Result<T[], Exception>`.
+Custom attribute resolution keeps its host reflection policy.
+
 Usage does not implicitly choose Unit erasure. With treatUnitAsVoid enabled, only
 top-level Unit resolves to void; Unit nested inside arrays or generic types remains
 a value type. With it disabled, method-body Unit resolution preserves the emitted

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET constructor references in generic method bodies.
+  A `try` expression returning `Result<T[], Exception>` could throw
+  `BadImageFormatException` when invoked.
+
 - Fixed generic async state machines changing rank-one non-vector arrays
   (`T[*]`) into vectors (`T[]`) when substituting type parameters.
 
