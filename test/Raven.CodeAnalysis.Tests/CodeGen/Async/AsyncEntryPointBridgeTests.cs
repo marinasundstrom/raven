@@ -12,6 +12,35 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class AsyncEntryPointBridgeTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
+    public void DotNet_TopLevelAwaitCallsFactoryWithCapturedLocalFunction(OptimizationLevel optimization)
+    {
+        const string source = """
+            import System.*
+            import System.Threading.Tasks.*
+
+            func Create(seed: int) -> Func<int> {
+                func Add(delta: int) -> int => seed + delta
+                return () => Add(2)
+            }
+
+            await Task.Yield()
+            let read = Create(40)
+            return read()
+            """;
+        var compilation = Compilation.Create("TopLevelFactory", [SyntaxTree.ParseText(source)],
+            TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(42, loaded.Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
+    }
+
     [Fact]
     public void TopLevelAwait_PreparesFunctionsAndPropagatesExitCode()
     {

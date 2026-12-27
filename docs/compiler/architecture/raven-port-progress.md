@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type member registration and body emission (2026-12-27)
+
+`TypeMemberEmission` registers fields, methods, properties and events and
+delegates specialized metadata to the existing emitters. The type generator
+keeps the registration guard and owns the builders. The synthesized program
+deduplicates members and discovers top-level functions before async state
+machine emission, reusing one semantic model per compilation unit. Method
+bodies run in batches so newly registered methods can join the next pass.
+The emitter reuses the pending list and formats debug output only on demand.
+
+A shared C# test invokes an async top-level entry point whose factory returns
+a lambda that calls a capturing local function. Debug and Release both
+returned 42 on the original seed. The updated .NET 11 seed and both hybrid
+runs matched on 447 focused and 284 adjacent cases (729 distinct), plus
+7,648 parity cases each. Both Raven assemblies passed IL verification and
+forwarding checks for registration and body emission, including the assembly
+rebuilt by the hybrid host. Native neoCLR was not run.
+
 ## Port .NET inherited interface slot selection (2026-12-27)
 
 `InterfaceSlotEmission` finds the nearest matching public base method for

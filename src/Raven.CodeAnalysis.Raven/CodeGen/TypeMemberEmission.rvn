@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TypeMemberEmission {
+    internal static func Define(host: TypeGenerator, extensionGroup: ExtensionGroupEmission?) {
+        let type = host.TypeSymbol
+        if type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType {
+            DelegateMetadataEmission.Define(host, delegateType)
+            return
+        }
+
+        if type.BaseType is NamedTypeSymbol { ContainingNamespace: { Name: "System" }, Name: "Enum" } {
+            // The type builder already defines the runtime backing field.
+            for member in type.GetMembers() {
+                if member is FieldSymbol symbol && symbol.Name != "value__" && member is SourceSymbol source {
+                    host.EnsureFieldBuilder(symbol, source)
+                }
+            }
+            return
+        }
+
+        extensionGroup?.DefineMembers(host)
+        let seen: HashSet<Symbol>? = if type is SynthesizedProgramClassSymbol {
+            HashSet<Symbol>(SymbolEqualityComparer.Default)
+        } else {
+            null
+        }
+        for member in type.GetMembers() {
+            if seen is null || seen!.Add(member) {
+                DefineMember(host, member)
+            }
+        }
+
+        if let registered: HashSet<Symbol> = seen {
+            DefineProgramFunctions(host, registered)
+        }
+    }
+
+    private static func DefineProgramFunctions(host: TypeGenerator, seen: HashSet<Symbol>) {
+        // Async MoveNext can run through code generation before the top-level body.
+        // Register each function up front, including those absent from GetMembers().
+        for reference in host.TypeSymbol.DeclaringSyntaxReferences {
+            let root: CompilationUnitSyntax = reference.GetSyntax() else {
+                continue
+            }
+            var model: SemanticModel? = null
+            for node in root.DescendantNodes() {
+                let function: FunctionStatementSyntax = node else {
+                    continue
+                }
+                let current = model ?? host.Compilation.GetSemanticModel(function.SyntaxTree!)
+                model = current
+                let method: MethodSymbol = current.GetDeclaredSymbol(function) else {
+                    continue
+                }
+                if SymbolEqualityComparer.Default.Equals(method.ContainingType, host.TypeSymbol) && seen.Add(method) {
+                    DefineMethod(host, method)
+                }
+            }
+        }
+    }
+
+    private static func DefineMember(host: TypeGenerator, member: Symbol) {
+        // A union also exposes members belonging to its nested cases.
+        if member.ContainingType is NamedTypeSymbol owner && !SymbolEqualityComparer.Default.Equals(owner, host.TypeSymbol) {
+            return
+        }
+
+        member match {
+            MethodSymbol method => DefineMethod(host, method)
+            SourceFieldSymbol symbol => {
+                _ = host.EnsureFieldBuilder(symbol)
+            }
+            PropertySymbol property => PropertyMetadataEmission.Define(host, property)
+            EventSymbol eventSymbol => EventMetadataEmission.Define(host, eventSymbol)
+            _ => {}
+        }
+    }
+
+    private static func DefineMethod(host: TypeGenerator, method: MethodSymbol) {
+        let kind = method.MethodKind
+        if kind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or
+            MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.LambdaMethod ||
+            method is SynthesizedDefaultValueTypeConstructorSymbol or SourceMethodSymbol { IsSignatureSkeleton: true } or
+                SynthesizedMainMethodSymbol { ContainsExecutableCode: false } ||
+            (kind == MethodKind.Constructor && host.TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol { IsValueType: true }) ||
+            host.HasMethodGenerator(method) {
+            return
+        }
+
+        let generator = MethodGenerator(host, method, host.CodeGen.ILBuilderFactory)
+        // Local functions share the frame assigned later during local declaration.
+        if kind != MethodKind.Function {
+            AssignClosure(host, method, generator)
+        }
+
+        host.Add(method, generator)
+        generator.DefineMethodBuilder()
+        host.CodeGen.AddMemberBuilder((SourceSymbol)method, generator.MethodBase)
+    }
+
+    private static func AssignClosure(host: TypeGenerator, method: MethodSymbol, generator: MethodGenerator) {
+        let source: SourceMethodSymbol = (method as SourceMethodSymbol) ?? (method.UnderlyingSymbol as SourceMethodSymbol) else {
+            return
+        }
+        if source.IsImplicitlyDeclared {
+            return
+        }
+
+        let captures = ClosureRegistry.Captures(host.Compilation, source)
+        if !captures.IsDefaultOrEmpty && !host.Compilation.IsEntryPointCandidate(source) {
+            generator.SetLambdaClosure(host.EnsureMethodClosure(source, captures))
+        }
+    }
+
+    internal static func EmitBodies(host: TypeGenerator) {
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("Emitting IL bodies for type: ${host.TypeSymbol.ToDisplayString()}")
+        }
+
+        // Emitting a body can register more methods. Finish the current batch first.
+        var pending: List<MethodGenerator>? = null
+        loop {
+            for generator in host.MethodGenerators {
+                if !generator.HasEmittedBody {
+                    let batch = pending ?? List<MethodGenerator>()
+                    batch.Add(generator)
+                    pending = batch
+                }
+            }
+
+            let methods: List<MethodGenerator> = pending else {
+                return
+            }
+            if methods.Count == 0 {
+                return
+            }
+
+            for generator in methods {
+                host.CodeGen.CurrentEmittingMethod = generator.MethodSymbol
+                try {
+                    if CodeGenFlags.PrintDebug {
+                        DebugUtils.PrintDebug("Emitting IL body for method: ${generator.MethodSymbol.ToDisplayString()}")
+                    }
+
+                    generator.EmitBody()
+                } catch (Exception ex) {
+                    throw InvalidOperationException("Failed to emit method '${generator.MethodSymbol.ToDisplayString()}'", ex)
+                }
+            }
+
+            methods.Clear()
+        }
+    }
+}

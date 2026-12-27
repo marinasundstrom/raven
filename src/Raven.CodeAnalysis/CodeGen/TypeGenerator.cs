@@ -491,7 +491,7 @@ internal class TypeGenerator
         return EnsureFieldBuilder(fieldSymbol, fieldSymbol);
     }
 
-    private FieldBuilder EnsureFieldBuilder(FieldSymbol field, SourceSymbol source)
+    internal FieldBuilder EnsureFieldBuilder(FieldSymbol field, SourceSymbol source)
     {
         if (_fieldBuilders.TryGetValue(field, out var existing))
             return existing;
@@ -512,159 +512,10 @@ internal class TypeGenerator
             return;
 
         _memberBuildersDefined = true;
-
-        if (TypeSymbol is NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType)
-        {
-            DelegateMetadataEmission.Define(this, delegateType);
-            return;
-        }
-
-        if (TypeSymbol.BaseType is { ContainingNamespace.Name: "System", Name: "Enum" })
-        {
-            // Enum types only emit fields (value__ is created in DefineTypeBuilder).
-            // Use the normal field path so const values, accessibility, and attributes are consistent.
-            foreach (var fieldSymbol in TypeSymbol.GetMembers().OfType<FieldSymbol>())
-            {
-                // The runtime backing field is injected directly when defining the enum type.
-                if (string.Equals(fieldSymbol.Name, "value__", StringComparison.Ordinal))
-                    continue;
-
-                if (fieldSymbol is SourceSymbol source)
-                    EnsureFieldBuilder(fieldSymbol, source);
-            }
-
-            return;
-        }
-
-        _extensionGroup?.DefineMembers(this);
-
-        // Top-level async MoveNext may be emitted before the compilation-unit
-        // implementation. Declare its functions with other members, not during IL
-        // emission, so source calls do not depend on type/body emission order.
-        IEnumerable<Symbol> members = TypeSymbol.GetMembers();
-        if (TypeSymbol is SynthesizedProgramClassSymbol)
-        {
-            var functions = TypeSymbol.DeclaringSyntaxReferences
-                .Select(reference => reference.GetSyntax())
-                .OfType<CompilationUnitSyntax>()
-                .SelectMany(unit => unit.DescendantNodes().OfType<FunctionStatementSyntax>())
-                .Select(function => Compilation.GetSemanticModel(function.SyntaxTree).GetDeclaredSymbol(function))
-                .OfType<MethodSymbol>()
-                .Where(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, TypeSymbol));
-            members = members.Concat(functions).Distinct(SymbolEqualityComparer.Default);
-        }
-
-        foreach (var memberSymbol in members)
-        {
-            if (memberSymbol.ContainingType is { } containingType &&
-                !SymbolEqualityComparer.Default.Equals(containingType, TypeSymbol))
-            {
-                // Skip members that belong to nested types (e.g., discriminated union cases)
-                // but are surfaced on the containing union symbol for semantic analysis.
-                continue;
-            }
-
-            switch (memberSymbol)
-            {
-                case MethodSymbol methodSymbol when methodSymbol.MethodKind is not (MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.EventAdd or MethodKind.EventRemove):
-                    {
-                        if (methodSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
-                            break;
-
-                        if (methodSymbol is SourceMethodSymbol { IsSignatureSkeleton: true })
-                            break;
-
-                        if (methodSymbol is SynthesizedMainMethodSymbol { ContainsExecutableCode: false })
-                            break;
-
-                        if (methodSymbol.MethodKind == MethodKind.LambdaMethod)
-                            break;
-
-                        if (TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol && TypeSymbol.IsValueType &&
-                            methodSymbol.MethodKind == MethodKind.Constructor)
-                            break;
-
-                        if (_methodGenerators.ContainsKey(methodSymbol))
-                            break;
-
-                        var methodGenerator = new MethodGenerator(this, methodSymbol, CodeGen.ILBuilderFactory);
-
-                        if (methodSymbol is SourceLambdaSymbol sourceLambda && sourceLambda.HasCaptures)
-                        {
-                            var closure = EnsureLambdaClosure(sourceLambda);
-                            methodGenerator.SetLambdaClosure(closure);
-                        }
-                        else if ((methodSymbol as SourceMethodSymbol ?? methodSymbol.UnderlyingSymbol as SourceMethodSymbol) is { } sourceMethod &&
-                                 methodSymbol.MethodKind != MethodKind.Function)
-                        {
-                            // Local functions (MethodKind.Function) defer their closure assignment:
-                            // DeclareLocals will create a single shared DisplayClass for the entire
-                            // containing method scope and register it via EnsureSharedMethodClosure.
-                            var capturedVariables = ClosureRegistry.Captures(Compilation, sourceMethod);
-                            if (!capturedVariables.IsDefaultOrEmpty &&
-                                !Compilation.IsEntryPointCandidate(sourceMethod) &&
-                                !sourceMethod.IsImplicitlyDeclared)
-                            {
-                                var closure = EnsureMethodClosure(sourceMethod, capturedVariables);
-                                methodGenerator.SetLambdaClosure(closure);
-                            }
-                        }
-
-                        _methodGenerators[methodSymbol] = methodGenerator;
-                        methodGenerator.DefineMethodBuilder();
-
-                        CodeGen.AddMemberBuilder((SourceSymbol)methodSymbol, methodGenerator.MethodBase);
-                        break;
-                    }
-                case FieldSymbol fieldSymbol:
-                    {
-                        if (fieldSymbol is SourceFieldSymbol sourceField)
-                        {
-                            _ = EnsureFieldBuilder(sourceField);
-                        }
-
-                        break;
-                    }
-                case PropertySymbol propertySymbol:
-                    PropertyMetadataEmission.Define(this, propertySymbol);
-                    break;
-                case EventSymbol eventSymbol:
-                    EventMetadataEmission.Define(this, eventSymbol);
-                    break;
-            }
-        }
-
+        TypeMemberEmission.Define(this, _extensionGroup);
     }
 
-    public void EmitMemberILBodies()
-    {
-        DebugUtils.PrintDebug($"Emitting IL bodies for type: {TypeSymbol.ToDisplayString()}");
-
-        while (true)
-        {
-            var pending = _methodGenerators.Values
-                .Where(static generator => !generator.HasEmittedBody)
-                .ToList();
-
-            if (pending.Count == 0)
-                break;
-
-            foreach (var methodGenerator in pending)
-            {
-                CodeGen.CurrentEmittingMethod = methodGenerator.MethodSymbol;
-                try
-                {
-                    DebugUtils.PrintDebug($"Emitting IL body for method: {methodGenerator.MethodSymbol.ToDisplayString()}");
-
-                    methodGenerator.EmitBody();
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException($"Failed to emit method '{methodGenerator.MethodSymbol.ToDisplayString()}'", ex);
-                }
-            }
-        }
-    }
+    public void EmitMemberILBodies() => TypeMemberEmission.EmitBodies(this);
 
     public Type CreateType()
     {
