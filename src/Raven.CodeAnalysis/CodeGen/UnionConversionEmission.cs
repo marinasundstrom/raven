@@ -207,8 +207,7 @@ internal static class UnionConversionEmission
     {
         var next = il.DefineLabel();
         il.Emit(OpCodes.Ldloc, actual);
-        il.Emit(OpCodes.Ldtoken, expected);
-        il.Emit(OpCodes.Call, RuntimeMethods.FromHandle);
+        TypeQueryEmission.EmitSystemType(il, expected);
         il.Emit(OpCodes.Call, RuntimeMethods.Equality);
         il.Emit(OpCodes.Brfalse, next);
         il.Emit(OpCodes.Ldloc, boxed);
@@ -226,7 +225,6 @@ internal static class UnionConversionEmission
     {
         internal static readonly ConstructorInfo InvalidCast = typeof(InvalidCastException).GetConstructor(Type.EmptyTypes)!;
         internal static readonly MethodInfo ObjectType = typeof(object).GetMethod(nameof(object.GetType), Type.EmptyTypes)!;
-        internal static readonly MethodInfo FromHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle), [typeof(RuntimeTypeHandle)])!;
         internal static readonly MethodInfo Equality = typeof(Type).GetMethod("op_Equality", [typeof(Type), typeof(Type)])!;
     }
 }

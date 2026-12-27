@@ -29,10 +29,6 @@ internal partial class ExpressionGenerator : Generator
     private readonly Dictionary<DelegateConstructorCacheKey, ConstructorInfo> _delegateConstructorCache = new(s_delegateConstructorComparer);
     private Type[]? _delegateConstructorSignature;
 
-    private static readonly MethodInfo GetTypeFromHandleMethod = typeof(Type)
-        .GetMethod(nameof(Type.GetTypeFromHandle), BindingFlags.Public | BindingFlags.Static, binder: null, new[] { typeof(RuntimeTypeHandle) }, modifiers: null)
-        ?? throw new InvalidOperationException("Failed to resolve Type.GetTypeFromHandle(RuntimeTypeHandle).");
-
     private static readonly MethodInfo ConsoleWriteLineString = typeof(Console)
         .GetMethod(nameof(Console.WriteLine), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string) })
         ?? throw new InvalidOperationException("Failed to resolve Console.WriteLine(string).");
@@ -296,11 +292,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundTypeOfExpression typeOfExpression:
-                EmitTypeOfExpression(typeOfExpression);
+                TypeQueryEmission.EmitType(this, typeOfExpression);
                 break;
 
             case BoundNameOfExpression nameOfExpression:
-                EmitNameOfExpression(nameOfExpression);
+                TypeQueryEmission.EmitName(ILGenerator, nameOfExpression);
                 break;
 
             case BoundTypeExpression typeExpression:
@@ -617,47 +613,6 @@ internal partial class ExpressionGenerator : Generator
             return;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);
-    }
-
-    private void EmitTypeOfExpression(BoundTypeOfExpression typeOfExpression)
-    {
-        if (typeOfExpression.SystemType.SpecialType == SpecialType.System_Int32)
-        {
-            ILGenerator.Emit(OpCodes.Sizeof, ResolveClrType(typeOfExpression.OperandType));
-            return;
-        }
-
-        var operandClrType = ResolveClrType(typeOfExpression.OperandType);
-        if (!IsOpenGenericTypeOfOperand(typeOfExpression.OperandType, operandClrType))
-            operandClrType = Generator.InstantiateType(operandClrType);
-
-        if (Compilation.Options.RuntimeTypeOfContract is not null
-            && typeOfExpression.SystemType.SpecialType != SpecialType.System_Type)
-        {
-            var contract = Compilation.ResolveRuntimeTypeOfContract()!;
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(contract.CurrentGetter));
-            ILGenerator.Emit(OpCodes.Ldtoken, operandClrType);
-            ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(contract.Resolver));
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ldtoken, operandClrType);
-            ILGenerator.Emit(OpCodes.Call, GetTypeFromHandleMethod);
-        }
-    }
-
-    private static bool IsOpenGenericTypeOfOperand(TypeSymbol operandType, Type operandClrType)
-    {
-        if (operandType is not NamedTypeSymbol namedType)
-            return false;
-
-        return namedType.IsUnboundGenericType ||
-               operandClrType.IsGenericTypeDefinition;
-    }
-
-    private void EmitNameOfExpression(BoundNameOfExpression nameOfExpression)
-    {
-        ILGenerator.Emit(OpCodes.Ldstr, nameOfExpression.ToString());
     }
 
     private void EmitDelegateCreationExpression(BoundDelegateCreationExpression delegateCreation)

@@ -2589,6 +2589,14 @@ static factory. Compiler-synthesized System.Type expressions and sizeof retain
 their existing behavior. Optional copies preserve the contract, and changes to it
 prevent reuse of incompatible incremental semantic state.
 
+The CLI code generator caches the validated provider symbols for one emission.
+Each language query still reads the current context at runtime. For a generic
+parameter T, `nameof(T)` returns the declared name, `sizeof(T)` uses the size of
+the actual type argument and `typeof(T)` passes its handle to the configured
+provider. The default .NET path shares the cached `Type.GetTypeFromHandle`
+lookup with exact union payload checks. Those checks always use CLR type
+identity, including when a custom provider is configured.
+
 No syntax, grammar or TextMate change is required; editor semantic requests see the
 same bound result type. This slice covers executable typeof expressions, not
 custom-attribute or expression-tree representation with alternative descriptors.

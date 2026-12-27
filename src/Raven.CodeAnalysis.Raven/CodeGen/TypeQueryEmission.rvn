@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class TypeQueryEmission {
+    private static readonly field FromHandle: MethodInfo = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle), [typeof(RuntimeTypeHandle)])
+        ?? throw InvalidOperationException("Failed to resolve Type.GetTypeFromHandle(RuntimeTypeHandle).")
+
+    internal static func EmitName(il: IILBuilder, expression: BoundNameOfExpression) {
+        il.Emit(OpCodes.Ldstr, expression.Name)
+    }
+
+    internal static func EmitType(host: Generator, expression: BoundTypeOfExpression) {
+        let il = host.ILGenerator
+        let result = expression.SystemType.SpecialType
+        var operand = host.ResolveClrType(expression.OperandType)
+        if result == SpecialType.System_Int32 {
+            il.Emit(OpCodes.Sizeof, operand)
+            return
+        }
+
+        // Preserve the definition token for an explicitly open generic operand.
+        if expression.OperandType is not NamedTypeSymbol named ||
+            !(named.IsUnboundGenericType || operand.IsGenericTypeDefinition) {
+            operand = Generator.InstantiateType(operand)
+        }
+
+        if result == SpecialType.System_Type || host.Compilation.Options.RuntimeTypeOfContract is null {
+            EmitSystemType(il, operand)
+            return
+        }
+
+        let contract = host.MethodGenerator.TypeGenerator.CodeGen.TypeOfBinding
+        il.Emit(OpCodes.Call, host.GetMethodInfo(contract.CurrentGetter))
+        il.Emit(OpCodes.Ldtoken, operand)
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(contract.Resolver))
+    }
+
+    // Exact union payload checks always compare CLR types, even with a custom provider.
+    internal static func EmitSystemType(il: IILBuilder, operand: Type) {
+        il.Emit(OpCodes.Ldtoken, operand)
+        il.Emit(OpCodes.Call, FromHandle)
+    }
+}

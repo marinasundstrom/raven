@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET type and name queries (2026-12-27)
+
+`TypeQueryEmission` emits `typeof`, `sizeof` and `nameof`. Both implementations
+use the bound symbol name directly and share the CLR type-handle lookup
+with exact union payload checks. The C# code generator caches the provider
+symbols for one emission. A shared runtime test closes a generic method
+over `int` and `Guid` and checks the declared parameter name, the provider's
+reported type and the size of each argument.
+
+The .NET 11 reference, hybrid and hybrid recompilation matched 183 focused
+and adjacent tests and 7,647 compiler parity cases by name. Both Raven
+images passed IL verification. Metadata checks confirmed that expression
+dispatch and union conversion call the Raven query helper. The portable
+type-test cases ran on the host. Native neoCLR was not exercised.
+
 ## Port .NET variable and indirect access (2026-12-27)
 
 `VariableAccessEmission` handles local reads and addresses, parameter

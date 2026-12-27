@@ -147,6 +147,12 @@ internal class CodeGenerator
 
     public Compilation Compilation => _compilation;
 
+    // Cache validated symbols for this emission. The runtime context is read at each use.
+    private Targets.RuntimeTypeOfBinding? _typeOfBinding;
+    internal Targets.RuntimeTypeOfBinding TypeOfBinding =>
+        _typeOfBinding ??= Compilation.ResolveRuntimeTypeOfContract()
+            ?? throw new InvalidOperationException("Missing validated typeof contract.");
+
     public PersistedAssemblyBuilder AssemblyBuilder { get; private set; }
     public ModuleBuilder ModuleBuilder { get; private set; }
 

@@ -48,6 +48,29 @@ public class Sample {
             .AddSyntaxTrees(tree).AddReferences(TestMetadataReferences.Default);
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_GenericQueriesKeepTheirDistinctResults()
+    {
+        var compilation = Create("int", Contract).AddSyntaxTrees(SyntaxTree.ParseText("""
+            namespace Contracts
+
+            class Queries {
+                static func Describe<T>() -> string where T: struct {
+                    let info = typeof(T)
+                    return "${nameof(T)}:${info.Name}:${sizeof(T)}"
+                }
+            }
+            """));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var describe = loaded.Assembly.GetType("Contracts.Queries")!.GetMethod("Describe")!;
+        Assert.Equal("T:Int32:4", describe.MakeGenericMethod(typeof(int)).Invoke(null, null));
+        Assert.Equal("T:Guid:16", describe.MakeGenericMethod(typeof(Guid)).Invoke(null, null));
+    }
+
     [Theory]
     [InlineData("int", true)]
     [InlineData("string[]", true)]
