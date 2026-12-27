@@ -6,6 +6,41 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class RuntimeResolverContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GenericScopeChecksNestedOwnerEvenForParameterlessMembers(bool methodOwned)
+    {
+        var slot = methodOwned
+            ? typeof(Left).GetMethod(nameof(Left.Identity))!.GetGenericArguments()[0]
+            : typeof(List<>).GetGenericArguments()[0];
+        var nested = typeof(Dictionary<,>).MakeGenericType(typeof(string), slot.MakeArrayType());
+        var owner = typeof(List<>).MakeGenericType(nested);
+
+        Assert.Equal(methodOwned, RuntimeGenericScope.NeedsClosureFix(owner.GetConstructor(Type.EmptyTypes)!));
+        Assert.Equal(methodOwned, RuntimeGenericScope.NeedsClosureFix(owner.GetMethod(nameof(List<int>.Clear))!));
+    }
+
+    [Fact]
+    public void GenericScopeRecognizesWrappedSignaturePlaceholdersWithoutDeclaringMethod()
+    {
+        var slot = Type.MakeGenericMethodParameter(0);
+
+        Assert.True(RuntimeGenericScope.ContainsMethodSlot(slot));
+        Assert.True(RuntimeGenericScope.ContainsMethodSlot(slot.MakeArrayType(2).MakeByRefType()));
+        Assert.True(RuntimeGenericScope.ContainsMethodSlot(slot.MakePointerType()));
+        Assert.False(RuntimeGenericScope.ContainsMethodSlot(typeof(List<int[]>).MakeByRefType()));
+    }
+
+    [Fact]
+    public void GenericScopeAllowsMethodSlotsInGenericSignatures()
+    {
+        var identity = typeof(Left).GetMethod(nameof(Left.Identity))!;
+
+        Assert.False(RuntimeGenericScope.NeedsClosureFix(identity));
+        Assert.False(RuntimeGenericScope.NeedsClosureFix(identity.MakeGenericMethod(typeof(int))));
+    }
+
     [Fact]
     public void ImportedParameterlessMembersKeepClosedMetadataOwner()
     {

@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port generic scope checks for .NET members (2026-12-27)
+
+RuntimeGenericScope now checks nested declaring-type arguments for both
+methods and constructors. The previous checks missed method slots inside
+an array nested in a dictionary and threw on signature placeholders.
+The port avoids rechecking by-reference elements. Generic iterator tests
+exposed an attempt to enumerate constructors on unfinished types during
+remapping. Keep an existing projection on the requested owner and use
+the registered source constructor when projecting from an unfinished type.
+
+The previous .NET 11 focused build passed 203 cases. Rebuilding included
+both metadata contexts from the imported member slice and four new
+scope cases. Both hosts matched 208 focused and 7,597 shared passing tests
+by name. The Raven component passed IL verification. Native neoCLR was
+outside this .NET reflection change.
+
+Follow up on the duplicate CloseTypeFromMethodContext routines in
+MethodBodyGenerator and ExpressionGenerator. Both still read DeclaringMethod
+and could share RuntimeTypeSubstitution for closed owner arguments.
+
 ## Port imported method and constructor lookup (2026-12-27)
 
 Extracted ImportedMemberResolver in C# and Raven. Both implementations

@@ -3920,6 +3920,19 @@ the same runtime type comparison. Shared .NET tests invoke the capacity
 constructor and public `Add(string)` on a closed `List<string>` and read a
 field from a closed tuple.
 
+When projecting .NET methods and constructors, `RuntimeGenericScope`
+checks for method slots anywhere in the declaring type, including nested
+generic arguments and array elements. A parameterless member can still
+need remapping. Generic methods may use method slots in their own
+signatures. Non-generic members also check parameter and return types.
+The check uses `IsGenericMethodParameter` because signature placeholders
+can throw when asked for their declaring method.
+An already projected constructor stays on its target type. When a
+different projection is required before a generated type is complete,
+the resolver uses its registered source constructor instead of calling
+`GetConstructors` on an unfinished `TypeBuilder`. If no builder is
+available, it retains the resolved constructor.
+
 `ImportedMemberResolver` resolves .NET methods and constructors against
 the declaring type for the current emission. A PE symbol can own a member
 on an open generic definition even when the reflected declaration is closed.

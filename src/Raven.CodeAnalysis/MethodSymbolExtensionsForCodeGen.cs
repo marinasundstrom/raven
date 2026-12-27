@@ -286,7 +286,7 @@ internal static class MethodSymbolCodeGenResolver
     // --- Helper for fixing up open generic params in MethodInfo signatures (see GetClrMethodInfo) ---
     private static MethodInfo EnsureClosedConstructedMethodInfo(MethodSymbol methodSymbol, MethodInfo resolved, CodeGenerator codeGen)
     {
-        if (!NeedsGenericClosureFix(resolved))
+        if (!RuntimeGenericScope.NeedsClosureFix(resolved))
             return resolved;
 
         if (CodeGenFlags.PrintDebug)
@@ -304,7 +304,7 @@ internal static class MethodSymbolCodeGenResolver
         var mapped = TryMapToConstructedDeclaringType(constructedDeclaringType, resolved)
             ?? TryMapByGenericDefinitionSearch(constructedDeclaringType, resolved);
 
-        if (mapped is not null && !NeedsGenericClosureFix(mapped))
+        if (mapped is not null && !RuntimeGenericScope.NeedsClosureFix(mapped))
         {
             if (CodeGenFlags.PrintDebug)
             {
@@ -319,80 +319,6 @@ internal static class MethodSymbolCodeGenResolver
             PrintDebug($"[CodeGen:Method] Generic closure fix failed for {methodSymbol}, using original MethodInfo");
 
         return resolved;
-    }
-
-    private static bool NeedsGenericClosureFix(MethodInfo mi)
-    {
-        if (HasMethodScopedGenericLeak(mi))
-            return true;
-
-        foreach (var p in mi.GetParameters())
-        {
-            var pt = p.ParameterType;
-            if (HasInvalidGenericScopeInType(pt, allowMethodGeneric: mi.IsGenericMethod))
-                return true;
-
-            if (pt.IsByRef)
-            {
-                var et = pt.GetElementType();
-                if (et is not null && HasInvalidGenericScopeInType(et, allowMethodGeneric: mi.IsGenericMethod))
-                    return true;
-            }
-        }
-
-        var rt = mi.ReturnType;
-        if (HasInvalidGenericScopeInType(rt, allowMethodGeneric: mi.IsGenericMethod))
-            return true;
-
-        if (rt.IsByRef)
-        {
-            var et = rt.GetElementType();
-            if (et is not null && HasInvalidGenericScopeInType(et, allowMethodGeneric: mi.IsGenericMethod))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool HasMethodScopedGenericLeak(MethodInfo mi)
-    {
-        var declaringType = mi.DeclaringType;
-        if (declaringType is null)
-            return false;
-
-        if (!declaringType.IsGenericType)
-            return false;
-
-        foreach (var argument in declaringType.GetGenericArguments())
-        {
-            if (argument.IsGenericParameter && argument.DeclaringMethod is not null)
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool HasInvalidGenericScopeInType(Type type, bool allowMethodGeneric)
-    {
-        if (type.IsByRef || type.IsPointer || type.IsArray)
-        {
-            var elementType = type.GetElementType();
-            return elementType is not null && HasInvalidGenericScopeInType(elementType, allowMethodGeneric);
-        }
-
-        if (type.IsGenericParameter)
-            return !allowMethodGeneric && type.DeclaringMethod is not null;
-
-        if (!type.IsGenericType)
-            return false;
-
-        foreach (var argument in type.GetGenericArguments())
-        {
-            if (HasInvalidGenericScopeInType(argument, allowMethodGeneric))
-                return true;
-        }
-
-        return false;
     }
 
     private static MethodInfo? TryMapToConstructedDeclaringType(Type? constructedDeclaringType, MethodInfo resolved)
@@ -853,7 +779,7 @@ internal static class MethodSymbolCodeGenResolver
         ConstructorInfo resolved,
         CodeGenerator codeGen)
     {
-        if (!NeedsGenericClosureFix(resolved))
+        if (!RuntimeGenericScope.NeedsClosureFix(resolved))
             return resolved;
 
         if (constructorSymbol.ContainingType is null)
@@ -869,17 +795,31 @@ internal static class MethodSymbolCodeGenResolver
             return resolved;
         }
 
-        if (resolved.DeclaringType == targetDeclaringType && !NeedsGenericClosureFix(resolved))
+        if (resolved.DeclaringType == targetDeclaringType)
             return resolved;
 
         var definitionConstructor = resolved;
-        if (definitionConstructor.DeclaringType is { IsGenericType: true, IsGenericTypeDefinition: false } resolvedDeclaringType)
+        if (resolved.DeclaringType is { IsGenericType: true, IsGenericTypeDefinition: false } resolvedDeclaringType)
         {
             var definitionType = resolvedDeclaringType.GetGenericTypeDefinition();
-            definitionConstructor = definitionType
-                .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-                .FirstOrDefault(candidate => ConstructorShapeEquals(candidate, resolved))
-                ?? definitionConstructor;
+            if (definitionType is TypeBuilder builder && !builder.IsCreated())
+            {
+                // Iterator and async carriers can still be under construction.
+                // Their source builder is available before reflection can enumerate members.
+                if (constructorSymbol.OriginalDefinition is not SourceMethodSymbol source ||
+                    !codeGen.TryGetMemberBuilder(source, out var member) ||
+                    member is not ConstructorInfo sourceConstructor)
+                    return resolved;
+
+                definitionConstructor = sourceConstructor;
+            }
+            else
+            {
+                definitionConstructor = definitionType
+                    .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
+                    .FirstOrDefault(candidate => ConstructorShapeEquals(candidate, resolved))
+                    ?? definitionConstructor;
+            }
         }
 
         try
@@ -943,26 +883,6 @@ internal static class MethodSymbolCodeGenResolver
         }
 
         return resolved;
-    }
-
-    private static bool NeedsGenericClosureFix(ConstructorInfo constructor)
-    {
-        if (constructor.DeclaringType is { IsGenericType: true } declaringType)
-        {
-            foreach (var argument in declaringType.GetGenericArguments())
-            {
-                if (argument.IsGenericParameter && argument.DeclaringMethod is not null)
-                    return true;
-            }
-        }
-
-        foreach (var parameter in constructor.GetParameters())
-        {
-            if (HasInvalidGenericScopeInType(parameter.ParameterType, allowMethodGeneric: false))
-                return true;
-        }
-
-        return false;
     }
 
     private static bool ConstructorShapeEquals(ConstructorInfo candidate, ConstructorInfo reference)

@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+
+internal static class RuntimeGenericScope {
+    internal static func NeedsClosureFix(member: MethodBase) -> bool {
+        // A method slot can appear in its signature, but not in the owner
+        // we are projecting onto the current runtime type.
+        if member.DeclaringType is Type owner && owner.IsGenericType && ContainsMethodSlot(owner) {
+            return true
+        }
+
+        if member.IsGenericMethod {
+            return false
+        }
+
+        for parameter in member.GetParameters() {
+            if ContainsMethodSlot(parameter.ParameterType) {
+                return true
+            }
+        }
+
+        return member is MethodInfo method && ContainsMethodSlot(method.ReturnType)
+    }
+
+    internal static func ContainsMethodSlot(type: Type) -> bool {
+        if type.IsGenericParameter {
+            return type.IsGenericMethodParameter
+        }
+
+        if type.IsByRef || type.IsPointer || type.IsArray {
+            return type.GetElementType() is Type element && ContainsMethodSlot(element)
+        }
+
+        if type.IsGenericType {
+            for argument in type.GetGenericArguments() {
+                if ContainsMethodSlot(argument) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

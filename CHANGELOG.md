@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET member remapping missing nested method type parameters
+  and throwing when inspecting signature placeholders.
+
 - Fixed .NET lookup of imported methods and constructors losing generic
   arguments that appear only on the declaring type.
 
