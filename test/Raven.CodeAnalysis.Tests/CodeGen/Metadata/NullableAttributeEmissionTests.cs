@@ -588,6 +588,7 @@ class C {
     [InlineData("struct", TypeParameterConstraintKind.ValueType)]
     [InlineData("new()", TypeParameterConstraintKind.Constructor)]
     [InlineData("notnull", TypeParameterConstraintKind.NotNull)]
+    [Trait("Target", "DotNet")]
     public void GenericParameterConstraintKinds_RoundTripThroughMetadata(
         string constraint,
         TypeParameterConstraintKind expectedConstraintKind)
@@ -624,13 +625,19 @@ class C {
         var metadataBox = Assert.IsAssignableFrom<NamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
         var metadataMethod = Assert.Single(metadataBox.GetMembers("Echo").OfType<MethodSymbol>());
 
-        // Source flags describe the written constraint. CLI struct metadata also
-        // carries the implied default-constructor flag, which the importer preserves.
-        var expectedMetadataKind = expectedConstraintKind.HasFlag(TypeParameterConstraintKind.ValueType)
-            ? expectedConstraintKind | TypeParameterConstraintKind.Constructor
+        // A CLI struct constraint includes the implied constructor and System.ValueType bound.
+        var valueType = expectedConstraintKind.HasFlag(TypeParameterConstraintKind.ValueType);
+        var expectedMetadataKind = valueType
+            ? expectedConstraintKind | TypeParameterConstraintKind.Constructor | TypeParameterConstraintKind.TypeConstraint
             : expectedConstraintKind;
-        Assert.Equal(expectedMetadataKind, Assert.Single(metadataBox.TypeParameters).ConstraintKind);
-        Assert.Equal(expectedMetadataKind, Assert.Single(metadataMethod.TypeParameters).ConstraintKind);
+        foreach (var parameter in new[] { Assert.Single(metadataBox.TypeParameters), Assert.Single(metadataMethod.TypeParameters) })
+        {
+            Assert.Equal(expectedMetadataKind, parameter.ConstraintKind);
+            if (valueType)
+                Assert.Equal(SpecialType.System_ValueType, Assert.Single(parameter.ConstraintTypes).SpecialType);
+            else
+                Assert.Empty(parameter.ConstraintTypes);
+        }
     }
 
     [Theory]
