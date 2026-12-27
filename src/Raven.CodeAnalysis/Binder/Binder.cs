@@ -569,7 +569,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         var builder = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length);
         foreach (var reference in references)
         {
-            builder.Add(reference.GetSyntax() is TypeSyntax syntax
+            builder.Add(source.AssociatedBounds.TryGetValue(reference, out var view) ? view : reference.GetSyntax() is TypeSyntax syntax
                 ? BindTypeSyntaxAndReport(syntax, options)
                 : ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol);
         }

@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.Collections.Immutable.*
+import System.Linq.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class Binder {
@@ -8,6 +9,17 @@ internal abstract partial class Binder {
         let issue = SelectPrimaryResolutionIssue(result.Issues)
         let syntax = issue?.Syntax ?? rootSyntax
         let location = syntax?.GetLocation() ?? Location.None
+
+        if let projection: AssociatedTypeSyntax = syntax {
+            if issue?.Kind == TypeResolutionFailureKind.AssociatedTypeNotSupported {
+                return Diagnostic.Create(CompilerDiagnostics.AssociatedTypeNotSupported, location, projection.ToString())
+            }
+            if result.IsAmbiguous {
+                let owners = result.AmbiguousCandidates.Select(owner => ((NamedTypeSymbol)owner.OriginalDefinition).ToFullyQualifiedMetadataName().Split('`')[0])
+                return Diagnostic.Create(CompilerDiagnostics.AmbiguousAssociatedType, location, projection.ToString(), string.Join(", ", owners))
+            }
+            return Diagnostic.Create(CompilerDiagnostics.UnboundAssociatedType, location, projection.ToString())
+        }
 
         if result.IsAmbiguous || issue?.Kind == TypeResolutionFailureKind.Ambiguous {
             let candidates = if result.IsAmbiguous {

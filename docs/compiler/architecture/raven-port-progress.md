@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile neoCLR associated types (2026-12-27)
+
+Integrated the port adaptation `875e71109` of main `91ca41e67`. The two
+parsers, constraint witnesses, projection binding, semantic queries, inference
+and portable signatures now have matching Raven sources. The default .NET
+target rejects these declarations and projections. Tests cover that rejection
+and both forms of neoCLR bindings in reverse declaration order.
+
+All 20 changed Raven sources parsed. On .NET 11 the C# seed, a hybrid with
+seven Raven components (associated binding, inference, type parameter
+initialization and symbols, interface binding, runtime Self and callable
+signatures), its re-emission, and a separate hybrid with both Raven parsers
+each passed the same 124 focused and 7,648 parity cases. All three Raven
+assemblies passed IL verification and forwarding checks. The remaining
+partial implementations have syntax coverage only. Native execution and
+a complete self-hosted build remain separate checks.
+
 ## Port .NET type attribute emission (2026-12-27)
 
 `TypeAttributeEmission` applies declared attributes, nullable metadata,

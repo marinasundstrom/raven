@@ -38,7 +38,7 @@ notes. It does not promise that every library API or execution mode is available
 on both targets: examples require the libraries they reference, and experimental
 implementation gaps are stated separately from permanent target restrictions.
 
-Native `Self` contracts, intersection types and structural function category
+Native `Self` contracts, associated types, intersection types and structural function category
 constraints are grouped under [neoCLR-only language features](../lang/spec/neoclr-features.md).
 
 Structural unions are shared language features with target-specific runtime

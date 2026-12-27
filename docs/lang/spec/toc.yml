@@ -178,6 +178,8 @@
       href: neoclr-features.md
     - name: "Native Self contracts"
       href: neoclr-features.md#native-self-contracts
+    - name: "Associated types"
+      href: neoclr-features.md#associated-types
     - name: "Intersection types"
       href: neoclr-features.md#intersection-types
     - name: "Structural function category constraints"

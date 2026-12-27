@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.Collections.Immutable.*
+import System.Linq.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -45,6 +46,7 @@ internal static partial class MemberSignatureDeclarationPass {
     private readonly struct SkeletonTypeResolver(private val model: SemanticModel, private val fallback: TypeSymbol,
         private val containingType: NamedTypeSymbol?, private val methodTypeParameters: ImmutableArray<TypeParameterSymbol>) {
         internal func Resolve(syntax: TypeSyntax) -> TypeSymbol => syntax match {
+            AssociatedTypeSyntax projection => ResolveProjection(projection)
             UnitTypeSyntax => model.Compilation.GetSpecialType(SpecialType.System_Unit)
             PredefinedTypeSyntax predefined => Predefined(predefined)
             ParenthesizedTypeSyntax parenthesized => Resolve(parenthesized.Type)
@@ -63,6 +65,24 @@ internal static partial class MemberSignatureDeclarationPass {
                 generic.TypeArgumentList.Arguments.Count), generic)
             QualifiedNameSyntax qualified => Qualified(qualified)
             _ => fallback
+        }
+
+        private func ResolveProjection(syntax: AssociatedTypeSyntax) -> TypeSymbol {
+            let name = AssociatedTypeBinding.ReceiverName(syntax)
+            if name == "Self" && containingType is NamedTypeSymbol { TypeKind: TypeKind.Interface } owner {
+                let slot = AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText)
+                if slot >= 0 {
+                    return owner.TypeParameters[slot]
+                }
+            }
+            if model.Compilation.HasNativeSelfContract && !methodTypeParameters.IsDefaultOrEmpty {
+                let parameter = methodTypeParameters.FirstOrDefault(p => p.Name == name)
+                let owners = AssociatedTypeBinding.FindOwners(syntax, parameter)
+                if owners.Length == 1 {
+                    return owners[0].TypeArguments[AssociatedTypeBinding.Slot(owners[0], syntax.Member.ValueText)]
+                }
+            }
+            return fallback
         }
 
         private func Predefined(syntax: PredefinedTypeSyntax) -> TypeSymbol {

@@ -52,6 +52,28 @@ internal abstract partial class Binder
 
         public ResolveTypeResult Resolve(TypeSyntax syntax) => BindTypeCore(syntax, this);
 
+        public ResolveTypeResult ResolveProjection(AssociatedTypeSyntax syntax)
+        {
+            if (!runtime.HasNativeSelfContract)
+                return Fail(((TypeSyntaxLookupServices)runtime).ErrorTypeSymbol, syntax, TypeResolutionFailureKind.AssociatedTypeNotSupported);
+            string? name = AssociatedTypeBinding.ReceiverName(syntax);
+            if (name == "Self" && FindSelfOwner() is { } owner && AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText) >= 0)
+                return new ResolveTypeResult
+                {
+                    ResolvedType = owner.TypeParameters[AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText)],
+                    Projection = AssociatedTypeBinding.Project(owner, owner, syntax.Member.ValueText)
+                };
+            var receiver = name is null ? null : LookupSubstitution(name);
+            var matches = AssociatedTypeBinding.FindOwners(syntax, receiver);
+            if (matches.Length == 1)
+            {
+                var info = AssociatedTypeBinding.Project(receiver!, matches[0], syntax.Member.ValueText);
+                return new ResolveTypeResult { ResolvedType = info.BoundType, Projection = info };
+            }
+            return matches.IsEmpty ? Fail(((TypeSyntaxLookupServices)runtime).ErrorTypeSymbol, syntax, TypeResolutionFailureKind.TypeNotFound)
+                : new ResolveTypeResult { ResolvedType = ((TypeSyntaxLookupServices)runtime).ErrorTypeSymbol, IsAmbiguous = true, AmbiguousCandidates = matches };
+        }
+
         public ResolveTypeResult ResolveIdentifier(IdentifierNameSyntax syntax)
             => BindIdentifier(syntax, this);
 

@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
@@ -252,25 +253,29 @@ internal static class MethodTypeInference {
                 if !substitutions.TryGetValue(parameter, out let actual) {
                     continue
                 }
-                let named: NamedTypeSymbol = actual else {
-                    continue
-                }
                 for bound in parameter.ConstraintTypes.OfType<NamedTypeSymbol>() {
-                    if bound.TypeKind != TypeKind.Interface || bound.TypeArguments.Length != 1 ||
-                        bound.TypeParameters[0].Variance != VarianceKind.None {
+                    if bound.TypeKind != TypeKind.Interface || bound.TypeArguments.IsEmpty {
                         continue
                     }
-                    let missing: TypeParameterSymbol = bound.TypeArguments[0] else {
-                        continue
+
+                    // Open receivers expose interface views through their own constraints.
+                    var interfaces: IEnumerable<NamedTypeSymbol> = actual!.AllInterfaces
+                    if actual is NamedTypeSymbol { TypeKind: TypeKind.Interface } named {
+                        interfaces = interfaces.Prepend(named)
                     }
-                    if !method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) || substitutions.ContainsKey(missing) {
-                        continue
-                    }
-                    let views = named.AllInterfaces.Prepend(named)
+                    let views = interfaces
                         .Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, bound.OriginalDefinition))
                         .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray()
-                    if views.Length == 1 {
-                        substitutions.AddBound(compilation, missing, views[0].TypeArguments[0], TypeInferenceBounds.BoundKind.Exact)
+                    if views.Length != 1 {
+                        continue
+                    }
+                    let view = views[0]
+                    for slot in 0..bound.TypeArguments.Length {
+                        if bound.TypeParameters[slot].Variance == VarianceKind.None &&
+                            bound.TypeArguments[slot] is TypeParameterSymbol missing &&
+                            method.TypeParameters.Contains(missing, SymbolEqualityComparer.Default) && !substitutions.ContainsKey(missing) {
+                            substitutions.AddBound(compilation, missing, view.TypeArguments[slot], TypeInferenceBounds.BoundKind.Exact)
+                        }
                     }
                 }
             }

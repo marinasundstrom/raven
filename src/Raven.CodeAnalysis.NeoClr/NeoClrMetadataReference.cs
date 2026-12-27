@@ -16,6 +16,7 @@ public sealed class NeoClrMetadataReference : MetadataReference, ISemanticMetada
         Definition = definition;
         Bootstrap = bootstrap;
         var signatures = StructuralSignatures(definition).ToArray();
+        HasAssociatedRequirements = definition.MainModule.Types.Any(type => type.AssociatedTypes.Count != 0);
         HasStructuralCompositions = signatures.Any(ContainsComposition);
         HasStructuralTuples = signatures.Any(ContainsTuple);
         var identity = definition.Identity;
@@ -27,6 +28,7 @@ public sealed class NeoClrMetadataReference : MetadataReference, ISemanticMetada
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)), bootstrap,
             Raven.CodeAnalysis.Symbols.ExternalDocumentationSet.TryLoad(assemblyPath));
 
+    private bool HasAssociatedRequirements { get; }
     internal bool HasStructuralCompositions { get; }
     internal bool HasStructuralTuples { get; }
     internal NeoClrPrimitiveBootstrap? Bootstrap { get; }
@@ -101,6 +103,16 @@ public sealed class NeoClrMetadataReference : MetadataReference, ISemanticMetada
             foreach (var reference in Definition.MainModule.TypeReferences) _ = metadata.Resolve(reference);
             _ = new NativeUnionContracts(Definition.MainModule.Types.Select(type => metadata.Resolve(type.ToReference())));
             NativeAttributeValidation.Validate(metadata, Definition.Identity);
+            if (supplied.Any(r => r.HasAssociatedRequirements))
+            {
+                foreach (var type in metadata.Resolve(Definition.Identity).GetTypes())
+                {
+                    if (type.GetInterfaces().OfType<NeoCLR.Metadata.Experimental.Introspection.ConstructedTypeInfo>()
+                        .Where(view => view.Definition.AssociatedTypes.Count != 0)
+                        .GroupBy(view => view.Definition).FirstOrDefault(group => group.Skip(1).Any()) is { } conflict)
+                        throw new InvalidDataException($"Conflicting bindings for {conflict.Key.FullName} on {type.FullName}.");
+                }
+            }
         }
         catch (Exception error) when (error is InvalidDataException or NotSupportedException) { return "invalid native metadata contract: " + error.Message; }
         catch (NotSupportedException error) { return "unsupported native metadata contract: " + error.Message; }

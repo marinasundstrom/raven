@@ -17,6 +17,7 @@ internal abstract partial class Binder
 
         UnsupportedTypeSyntax,
         IntersectionTypeNotSupported,
+        AssociatedTypeNotSupported,
         TypeNotFound,
         GenericTypeNotFound,
         QualifiedTypeNotFound,
@@ -71,6 +72,8 @@ internal abstract partial class Binder
         public required TypeSymbol ResolvedType { get; init; }
         public NamedTypeSymbol? ResolvedNamedDefinition { get; init; }
         public ImmutableArray<TypeSymbol> ResolvedTypeArguments { get; init; } = ImmutableArray<TypeSymbol>.Empty;
+
+        internal AssociatedTypeProjectionInfo? Projection { get; init; }
 
         public bool IsAmbiguous { get; init; }
         public ImmutableArray<NamedTypeSymbol> AmbiguousCandidates { get; init; } = ImmutableArray<NamedTypeSymbol>.Empty;

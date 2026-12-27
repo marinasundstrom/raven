@@ -19,6 +19,8 @@ internal interface TypeDispatchServices : SignatureTypeServices, CompositionType
 
     func ResolveGeneric(syntax: GenericNameSyntax) -> Binder.ResolveTypeResult
 
+    func ResolveProjection(syntax: AssociatedTypeSyntax) -> Binder.ResolveTypeResult
+
     func ResolveQualified(syntax: QualifiedNameSyntax) -> Binder.ResolveTypeResult
 }
 
@@ -33,6 +35,7 @@ internal abstract partial class Binder {
         let result = current match {
             IdentifierNameSyntax id => context.ResolveIdentifier(id)
             GenericNameSyntax generic => context.ResolveGeneric(generic)
+            AssociatedTypeSyntax projection => context.ResolveProjection(projection)
             QualifiedNameSyntax qualified => context.ResolveQualified(qualified)
             PredefinedTypeSyntax predefined => BindPredefined(services, predefined)
             UnitTypeSyntax => BindUnit(services)

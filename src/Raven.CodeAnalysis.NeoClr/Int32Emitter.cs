@@ -282,7 +282,7 @@ internal static class Int32Emitter
                     foreach (var typeMember in type.Members)
                     {
                         diagnosticSyntax = typeMember;
-                        if (typeMember is ClassDeclarationSyntax or StructDeclarationSyntax) continue;
+                        if (typeMember is ClassDeclarationSyntax or StructDeclarationSyntax or AssociatedTypeMemberSyntax) continue;
                         if (typeMember is ConstDeclarationSyntax classConstant)
                         {
                             if (classConstant.AttributeLists.Count != 0 || classConstant.Modifiers.Any(m => m.Kind is not (SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.PrivateKeyword)))
@@ -845,6 +845,17 @@ internal static class Int32Emitter
             nativeInterfaces.Add(symbol, symbol.IsSealedHierarchy ? assembly.AddClosedInterface(contract.Namespace, contract.Name, visibility)
                 : symbol.Arity == 0 ? assembly.AddInterface(contract.Namespace, contract.Name, visibility)
                 : assembly.AddGenericInterface(contract.Namespace, symbol.Name, symbol.TypeParameters.Select(p => p.Name), visibility));
+            foreach (var requirement in AssociatedTypeBinding.DirectRequirements(symbol))
+                nativeInterfaces[symbol].DefineAssociatedType(requirement.Identifier.ValueText);
+            // Older experimental producers may still use the witness annotation.
+            foreach (var attribute in symbol.GetAttributes())
+            {
+                if (AssociatedTypeBinding.SourceDeclarationName(attribute) is not { } member)
+                    continue;
+                nativeInterfaces[symbol].DefineAssociatedType(member);
+                if (attribute.ApplicationSyntaxReference?.GetSyntax() is AttributeSyntax syntax)
+                    emittedAttributes.Add((syntax.SyntaxTree, syntax.Span));
+            }
             for (int i = 0; i < symbol.TypeParameters.Length; i++)
                 nativeInterfaces[symbol].SetVariance(i, symbol.TypeParameters[i].Variance switch
                 {

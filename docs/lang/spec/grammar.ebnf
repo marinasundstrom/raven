@@ -236,7 +236,12 @@ ClassBody                ::= '{' {ClassMember} '}' ;
 
 TypeTerminator           ::= end-of-line-trivia | ';' ;
 
-ClassMember              ::= FieldDeclaration
+(* neoCLR only. An interface declares a requirement. Implementations supply a type. *)
+AssociatedTypeMember     ::= 'type' (Identifier | QualifiedName '::' Identifier) ['=' Type] TypeTerminator? ;
+AssociatedType           ::= (QualifiedName | '<' Identifier 'as' QualifiedName '>') '::' Identifier ;
+
+ClassMember              ::= AssociatedTypeMember
+                           | FieldDeclaration
                            | ConstDeclaration
                            | ParameterlessConstructorDeclaration
                            | FinallyDeclaration
@@ -891,7 +896,8 @@ FunctionTypeParameterList
 
 NullableType             ::= PrimaryType ['?'] ;
 
-PrimaryType              ::= TupleType
+PrimaryType              ::= AssociatedType  (* neoCLR only *)
+                           | TupleType
                            | GenericType
                            | SimpleType
                            | ParenthesizedType ;

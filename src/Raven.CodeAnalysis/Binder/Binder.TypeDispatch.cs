@@ -12,6 +12,7 @@ internal interface TypeDispatchServices : SignatureTypeServices, CompositionType
 {
     TypeBindingServices Services { get; }
     bool IsUnsafeEnabled { get; }
+    Binder.ResolveTypeResult ResolveProjection(AssociatedTypeSyntax syntax);
     Binder.ResolveTypeResult ResolveIdentifier(IdentifierNameSyntax syntax);
     Binder.ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax);
     Binder.ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax);
@@ -27,6 +28,7 @@ internal abstract partial class Binder
         var services = context.Services;
         var result = syntax switch
         {
+            AssociatedTypeSyntax projection => context.ResolveProjection(projection),
             IdentifierNameSyntax id => context.ResolveIdentifier(id),
             GenericNameSyntax generic => context.ResolveGeneric(generic),
             QualifiedNameSyntax qualified => context.ResolveQualified(qualified),

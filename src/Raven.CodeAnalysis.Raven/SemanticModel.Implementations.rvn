@@ -109,6 +109,10 @@ public open partial class SemanticModel {
         declaration: BaseTypeDeclarationSyntax,
         diagnostics: DiagnosticBag
     ) {
+        if Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR {
+            AssociatedTypeBinding.ValidateConformances(typeSymbol.AllInterfaces, declaration, diagnostics)
+        }
+
         if Compilation.HasNativeSelfContract && typeSymbol.TypeKind == TypeKind.Class {
             for contract in typeSymbol.Interfaces {
                 if RuntimeSelfTypes.RequiresStructReceiver(contract) {

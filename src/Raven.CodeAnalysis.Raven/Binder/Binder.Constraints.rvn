@@ -106,7 +106,9 @@ internal abstract partial class Binder : ExtensionScopeLookupServices, Extension
         let options = TypeResolutionOptions() { TypeParameterSubstitutions = TypeParameterScope.Collect(source.ContainingSymbol) }
         let builder = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length)
         for reference in references {
-            let bound = if let syntax: TypeSyntax = reference.GetSyntax() {
+            let bound: TypeSymbol = if source.AssociatedBounds.TryGetValue(reference, out let view) {
+                view
+            } else if let syntax: TypeSyntax = reference.GetSyntax() {
                 BindTypeSyntaxAndReport(syntax, options)
             } else {
                 ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol

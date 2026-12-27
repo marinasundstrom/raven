@@ -186,7 +186,7 @@ public partial class Compilation
             ClassDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
             RecordDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
             StructDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            InterfaceDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
+            InterfaceDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? declaration.Members.OfType<AssociatedTypeMemberSyntax>().Count(),
             ExtensionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
             UnionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
             DelegateDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,

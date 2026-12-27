@@ -10,6 +10,21 @@ import Raven.CodeAnalysis.Syntax.*
 internal static class TypeParameterInitializer {
     internal static func InitializeTypeParameters(typeSymbol: SourceNamedTypeSymbol, typeParameterList: TypeParameterListSyntax?,
         constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>) -> () {
+        if typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
+            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR } {
+            let requirements = AssociatedTypeBinding.DirectRequirements(typeSymbol)
+            if !requirements.IsEmpty {
+                let parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(requirements.Length)
+                for requirement in requirements {
+                    parameters.Add(SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
+                        typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
+                        parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None))
+                }
+                typeSymbol.SetTypeParameters(parameters.MoveToImmutable())
+                return
+            }
+        }
+
         if typeParameterList is { Parameters: { Count: > 0 } } {
             typeSymbol.SetTypeParameters(Create(typeSymbol, typeSymbol, typeParameterList, constraintClauses, null))
         }
@@ -105,7 +120,51 @@ internal static class TypeParameterInitializer {
                 [location], [parameter.GetReference()], builder.Count, kind, references, variance))
         }
 
+        if owner is SourceMethodSymbol && list?.Parent is FunctionStatementSyntax &&
+            owner.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract {
+            let count = builder.Count
+            for i in 0..count {
+                if let receiver: SourceTypeParameterSymbol = builder[i] {
+                    AddAssociatedBounds(receiver, builder, assembly.Compilation)
+                }
+            }
+        }
         return builder.DrainToImmutable()
+    }
+
+    private static func AddAssociatedBounds(receiver: SourceTypeParameterSymbol,
+        parameters: ImmutableArray<TypeParameterSymbol>.Builder, compilation: Compilation) {
+        for reference in receiver.ConstraintTypeReferences {
+            let name: NameSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }) {
+                continue
+            }
+            let metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText))
+            let owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly)
+                .SelectMany(a => [a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2")])
+                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface &&
+                    !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray()
+            if owners.Length != 1 {
+                continue
+            }
+            let owner = owners[0]
+            let witnesses = List<TypeSymbol>()
+            for member in AssociatedTypeBinding.DeclarationNames(owner) {
+                var witnessName = "__${receiver.Name}_${parameters.Count}_${member}"
+                while parameters.Any(p => p.Name == witnessName) {
+                    witnessName += "_"
+                }
+                let witness = SourceTypeParameterSymbol(witnessName,
+                    receiver.ContainingSymbol!, receiver.ContainingType, receiver.ContainingNamespace,
+                    [name.GetLocation()], [], parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None)
+                parameters.Add(witness)
+                witnesses.Add(witness)
+            }
+            let view = owner.Construct(witnesses.ToArray())
+            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (NamedTypeSymbol)view)
+        }
     }
 
     internal static func ReportUnknownConstraintClauseTypeParameters(typeParameterList: TypeParameterListSyntax?,

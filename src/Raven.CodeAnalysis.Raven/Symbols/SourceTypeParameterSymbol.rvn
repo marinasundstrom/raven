@@ -44,6 +44,9 @@ internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
 
     val ConstraintKind: TypeParameterConstraintKind { get; private set; }
 
+    internal var AssociatedBounds: ImmutableDictionary<SyntaxReference, NamedTypeSymbol> { get; set; } =
+        ImmutableDictionary<SyntaxReference, NamedTypeSymbol>.Empty
+
     internal val ConstraintTypeReferences: ImmutableArray<SyntaxReference> { get; }
 
     internal val HasResolvedConstraintTypes: bool => !_constraintTypes.IsDefault

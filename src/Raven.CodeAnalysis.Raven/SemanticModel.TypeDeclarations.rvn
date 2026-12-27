@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// A type-valued requirement identified by its declaring interface and member name.
+public record class AssociatedTypeRequirement(val DeclaringInterface: NamedTypeSymbol, val Name: string)
+
+/// The selected interface conformance and its type argument, which may still be open.
+public record class AssociatedTypeProjectionInfo(val Receiver: TypeSymbol, val Requirement: AssociatedTypeRequirement,
+    val Conformance: NamedTypeSymbol, val BoundType: TypeSymbol)
+
+public open partial class SemanticModel {
+    /// Returns the unique association selected by a native projection, including its open witness.
+    func GetAssociatedTypeInfo(syntax: AssociatedTypeSyntax) -> AssociatedTypeProjectionInfo? {
+        ValidateSyntaxNode(syntax, nameof(syntax))
+        use access = EnterSemanticAccess(CancellationToken.None)
+        use query = EnterSemanticQueryBinding()
+        EnsureBindingReadyForSemanticQuery()
+        return BindDeclaredTypeUse(syntax).Projection
+    }
+
+    private func BindDeclaredTypeUse(syntax: TypeSyntax) -> Binder.ResolveTypeResult {
+        let function = syntax.Ancestors().OfType<FunctionStatementSyntax>().FirstOrDefault()
+        var options: Binder.TypeResolutionOptions? = null
+        if function is FunctionStatementSyntax declaration && GetDeclaredSymbol(declaration) is MethodSymbol method {
+            options = Binder.TypeResolutionOptions() {
+                TypeParameterSubstitutions = method.TypeParameters.ToDictionary(p => p.Name, p => (TypeSymbol)p)
+            }
+        }
+        return GetBinder(syntax).BindTypeSyntax(syntax, options)
+    }
+}
+
+public open partial class Compilation {
+    /// Finds native associated bindings by member name, retaining every matching interface owner.
+    func GetAssociatedTypeBindings(receiver: TypeSymbol, name: string) -> ImmutableArray<AssociatedTypeProjectionInfo> {
+        if Options.TargetPlatform != TargetPlatform.NeoCLR {
+            return ImmutableArray<AssociatedTypeProjectionInfo>.Empty
+        }
+        var views: IEnumerable<NamedTypeSymbol> = receiver.AllInterfaces
+        if receiver is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            views = views.Prepend(contract)
+        }
+        if let parameter: TypeParameterSymbol = receiver {
+            views = views.Concat(parameter.ConstraintTypes.OfType<IntersectionTypeSymbol>()
+                .SelectMany(i => i.ConstituentTypes.OfType<NamedTypeSymbol>()))
+        }
+        return views.Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .Where(view => view.TypeKind == TypeKind.Interface && AssociatedTypeBinding.Slot(view, name) >= 0)
+            .Select(view => AssociatedTypeBinding.Project(receiver, view, name)).ToImmutableArray()
+    }
+}

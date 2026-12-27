@@ -290,6 +290,25 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
     private readonly Lazy<ImmutableArray<AttributeData>> returnAttributes;
     public override ImmutableArray<AttributeData> GetAttributes() => attributes.Value;
 
+    // Native metadata encodes multiple simultaneous bounds as an intersection.
+    // Present the individual bounds to inference just as source method symbols do.
+    private static IEnumerable<NeoCLR.Metadata.Experimental.Introspection.TypeInfo> MethodBounds(
+        NeoCLR.Metadata.Experimental.Introspection.MethodGenericParameterTypeInfo parameter)
+    {
+        foreach (var bound in parameter.GetTypeConstraints())
+        {
+            if (bound is ReferenceCompositionTypeInfo { Kind: ReferenceCompositionKind.Intersection } intersection)
+            {
+                foreach (var constituent in intersection.Constituents)
+                    yield return constituent;
+            }
+            else
+            {
+                yield return bound;
+            }
+        }
+    }
+
     internal NativeMethodSymbol(Compilation compilation, NeoCLR.Metadata.Experimental.Introspection.MethodInfo methodView, Symbol owner)
         : base(SymbolKind.Method, methodView.Name, owner, owner as NamedTypeSymbol, owner as NamespaceSymbol ?? owner.ContainingNamespace, [], [],
             NativeMetadataAccess.Map(methodView.Accessibility))
@@ -301,8 +320,7 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
         IsVirtual = view.IsVirtual;
         var module = (NativeModuleSymbol)ContainingModule;
         TypeParameters = [.. view.GenericParameterNames.Select((name, i) => (TypeParameterSymbol)new NativeTypeParameterSymbol(compilation, name, i, this,
-            () => [.. ((NeoCLR.Metadata.Experimental.Introspection.MethodGenericParameterTypeInfo)view.GetGenericArguments()[i])
-                .GetTypeConstraints().Select(module.MapView)],
+            () => [.. MethodBounds((MethodGenericParameterTypeInfo)view.GetGenericArguments()[i]).Select(module.MapView)],
             specialConstraints: NativeConstraintMapping.ToSymbol(((MethodGenericParameterTypeInfo)view.GetGenericArguments()[i]).SpecialConstraints),
             getAttributes: () => module.MapAttributes(((MethodGenericParameterTypeInfo)view.GetGenericArguments()[i]).GetCustomAttributes())))];
         TypeArguments = [.. TypeParameters];

@@ -58,6 +58,55 @@ public class NativeSelfContractTests
             MetadataReference.CreateFromImage(image.ToArray())];
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AssociatedTypeMembersAndProjectionsReportTargetDiagnostics()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Source { type Item }
+            class Reader {
+                func Read<T>(item: T::Item) -> unit { }
+            }
+            """);
+        var compilation = Compilation.Create("AssociatedTypeTarget", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Contains(errors, error => error.Id == "RAV0479");
+        Assert.Contains(errors, error => error.Id == "RAV0478");
+        var projection = Assert.Single(tree.GetRoot().DescendantNodes().OfType<AssociatedTypeSyntax>());
+        Assert.Null(compilation.GetSemanticModel(tree).GetAssociatedTypeInfo(projection));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoClr_AssociatedTypeBindingsKeepRequirementIdentity(bool qualified)
+    {
+        var name = qualified ? "Source::Item" : "Item";
+        var tree = SyntaxTree.ParseText($$"""
+            public interface Source {
+                type Item
+                type Error
+            }
+            public struct Text : Source {
+                type Error = int
+                type {{name}} = string
+            }
+            """);
+        var compilation = Compilation.Create("AssociatedTypeBindings", [tree], References(), SelfOptions());
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(errors);
+        var receiver = compilation.GetTypeByMetadataName("Text")!;
+        var item = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Item"));
+        var error = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Error"));
+        Assert.Equal("Source", item.Requirement.DeclaringInterface.Name);
+        Assert.Equal(item.Requirement.DeclaringInterface, error.Requirement.DeclaringInterface);
+        Assert.Equal(SpecialType.System_String, item.BoundType.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, error.BoundType.SpecialType);
+        Assert.Empty(compilation.GetAssociatedTypeBindings(receiver, "Unknown"));
+    }
+
     [Theory]
     [Trait("Target", "NeoCLR")]
     [InlineData("ValueContract")]

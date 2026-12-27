@@ -40,6 +40,10 @@ internal record SourceInterfacePlan(
 
         func AllowsStaticBody(modifiers: SyntaxTokenList) -> bool => type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody) && modifiers.Any(func(m) => m.Kind == SyntaxKind.StaticKeyword) && modifiers.All(func(m) => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword)
         for member in syntax.Members {
+            if member is AssociatedTypeMemberSyntax { Target: null, Name: IdentifierNameSyntax } &&
+                !AssociatedTypeBinding.DirectRequirements(type).IsEmpty {
+                continue
+            }
             if member is MethodDeclarationSyntax helper && (helper.Body is not null || helper.ExpressionBody is not null) && AllowsStaticBody(helper.Modifiers) && helper.ExplicitInterfaceSpecifier is null && (capabilities.AllowsCustomAttributes || helper.AttributeLists.Count == 0) {
                 continue
             }

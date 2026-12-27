@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
@@ -29,6 +30,17 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
     internal func BindNominalTypeShape(declaration: TypeDeclarationSyntax, defaultBaseType: NamedTypeSymbol?,
         defaultInterfaces: ImmutableArray<NamedTypeSymbol>) -> NominalTypeShape {
         EnsureTypeParameterConstraintTypesResolved(ContainingSymbol.TypeParameters)
+        let native = Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR
+        let associatedBindings: AssociatedTypeMemberSyntax[] = if native {
+            declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray()
+        } else {
+            Array.Empty<AssociatedTypeMemberSyntax>()
+        }
+        let usedBindings: HashSet<AssociatedTypeMemberSyntax>? = if associatedBindings.Length > 0 {
+            HashSet<AssociatedTypeMemberSyntax>()
+        } else {
+            null
+        }
         let typeName = ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
             ContainingSymbol.TypeParameters, ContainingSymbol.DeclaredAccessibility,
@@ -42,8 +54,7 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
             let resolvedInterfaces = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
             for index in 0..baseTypes.Count {
                 let baseTypeSyntax = baseTypes[index]
-                if !TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out let candidate, reportDiagnostics: true) ||
-                    candidate is not NamedTypeSymbol resolved {
+                let resolved: NamedTypeSymbol = ResolveBase(baseTypeSyntax.Type, native, associatedBindings, usedBindings) else {
                     continue
                 }
 
@@ -82,7 +93,76 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
             ReportInvalidInheritedBaseType(declaration, baseTypes[0], baseType)
         }
 
+        if let used: HashSet<AssociatedTypeMemberSyntax> = usedBindings {
+            for binding in associatedBindings {
+                if !used.Contains(binding) {
+                    Diagnostics.ReportInvalidAssociatedMember("No matching interface requirement for binding '${binding.Name}'.", binding.Name.GetLocation())
+                }
+            }
+        }
         return NominalTypeShape(baseType, interfaces)
+    }
+
+    private func ResolveBase(syntax: TypeSyntax, native: bool, bindings: AssociatedTypeMemberSyntax[],
+        used: HashSet<AssociatedTypeMemberSyntax>?) -> NamedTypeSymbol? {
+        if native && OpenAssociatedInterface(syntax) is NamedTypeSymbol owner {
+            return BindAssociatedInterface(owner, syntax, bindings, used)
+        }
+        if TryBindNamedTypeFromTypeSyntax(syntax, out let resolved, reportDiagnostics: true) {
+            return resolved
+        }
+        return null
+    }
+
+    private func OpenAssociatedInterface(syntax: TypeSyntax) -> NamedTypeSymbol? {
+        if syntax is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }) {
+            return null
+        }
+        let parts = syntax.DescendantTokens().Select(t => t.ValueText).Where(t => t != ".").ToArray()
+        let scopes = GetImportedScopesForTypeResolution()
+        if LookupNamedTypeByParts(parts, scopes, 0).Definition is not null {
+            return null
+        }
+        for arity in 1..3 {
+            if LookupNamedTypeByParts(parts, scopes, arity).Definition is NamedTypeSymbol { TypeKind: TypeKind.Interface } owner &&
+                !AssociatedTypeBinding.DeclarationNames(owner).IsEmpty {
+                return owner
+            }
+        }
+        return null
+    }
+
+    private func BindAssociatedInterface(owner: NamedTypeSymbol, baseSyntax: TypeSyntax,
+        bindings: AssociatedTypeMemberSyntax[], used: HashSet<AssociatedTypeMemberSyntax>?) -> NamedTypeSymbol? {
+        let targets = List<TypeSymbol>()
+        for member in AssociatedTypeBinding.DeclarationNames(owner) {
+            let matches = bindings.Where(b => b.Name match {
+                IdentifierNameSyntax id => id.Identifier.ValueText == member
+                AssociatedTypeSyntax qualified => qualified.Member.ValueText == member &&
+                    SymbolEqualityComparer.Default.Equals(OpenAssociatedInterface(qualified.Receiver), owner)
+                _ => false
+            }).ToArray()
+            if matches.Length != 1 || matches[0].Target is null {
+                for binding in matches {
+                    used!.Add(binding)
+                }
+                let reason = if matches.Length > 1 then "Multiple bindings" else "Missing binding"
+                Diagnostics.ReportInvalidAssociatedMember("${reason} for ${owner.Name}::${member}.", baseSyntax.GetLocation())
+                return null
+            }
+            let binding = matches[0]
+            if !used!.Add(binding) {
+                Diagnostics.ReportInvalidAssociatedMember("Ambiguous binding '${member}'. Qualify the declaring interface.", binding.Name.GetLocation())
+                return null
+            }
+            let target = BindTypeSyntax(binding.Target!)
+            if !target.Success {
+                ReportResolveTypeResultDiagnostics(target, binding.Target!)
+                return null
+            }
+            targets.Add(target.ResolvedType)
+        }
+        return (NamedTypeSymbol)owner.Construct(targets.ToArray())
     }
 
     private static func GetRightmostTypeArgumentList(syntax: TypeSyntax) -> SeparatedSyntaxList<TypeArgumentSyntax> {

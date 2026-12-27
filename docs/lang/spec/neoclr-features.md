@@ -75,6 +75,37 @@ positive generic signature checks do not establish that dispatch capability.
 These are implementation gaps, not language restrictions. See the
 [validation ledger](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/target-reconciliation-2026-10.md).
 
+## Associated types
+
+An interface can name a type that each implementation chooses. A caller
+can then refer to that choice through the constrained receiver. For example,
+`Text` supplies both types required by `Source`. The order of the bindings
+does not matter.
+
+```raven
+public interface Source {
+    type Item
+    type Error
+}
+
+public struct Text : Source {
+    type Error = int
+    type Source::Item = string
+}
+```
+
+Inside the interface, `Self::Item` names its requirement. For a type parameter
+`T` constrained to a compiled interface, `T::Item` selects that interface's
+binding. If multiple bounds declare `Item`, qualify the owner with
+`<T as Contracts.Source>::Item`. In a conformance, use `type Item = string`
+when the name is unambiguous or qualify it as above. Missing, duplicate
+and conflicting bindings are errors.
+
+The current native implementation supports one or two distinct requirements
+on a non-generic interface. The declarations have no modifiers, attributes
+or default types. These are implementation limits. On .NET, express the
+relationship with explicit generic type parameters.
+
 ## Intersection types
 
 An intersection type `A & B` describes a value satisfying both constituent types.

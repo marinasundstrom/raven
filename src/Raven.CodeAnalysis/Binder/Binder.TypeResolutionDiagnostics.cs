@@ -10,6 +10,18 @@ internal abstract partial class Binder
         var syntax = issue?.Syntax ?? rootSyntax;
         var location = syntax?.GetLocation() ?? Location.None;
 
+        if (syntax is AssociatedTypeSyntax projection)
+        {
+            if (issue?.Kind == TypeResolutionFailureKind.AssociatedTypeNotSupported)
+                return Diagnostic.Create(CompilerDiagnostics.AssociatedTypeNotSupported, location, projection.ToString());
+            if (result.IsAmbiguous)
+            {
+                var owners = result.AmbiguousCandidates.Select(owner => owner.OriginalDefinition.ToFullyQualifiedMetadataName().Split('`')[0]);
+                return Diagnostic.Create(CompilerDiagnostics.AmbiguousAssociatedType, location, projection.ToString(), string.Join(", ", owners));
+            }
+            return Diagnostic.Create(CompilerDiagnostics.UnboundAssociatedType, location, projection.ToString());
+        }
+
         if (result.IsAmbiguous || issue?.Kind == TypeResolutionFailureKind.Ambiguous)
         {
             var candidates = result.IsAmbiguous ? result.AmbiguousCandidates : issue?.Candidates ?? ImmutableArray<NamedTypeSymbol>.Empty;

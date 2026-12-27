@@ -396,6 +396,16 @@ internal open class TypeDeclarationParser : SyntaxParser {
 
         let keywordOrIdentifier = PeekToken()
 
+        if keywordOrIdentifier.Kind == SyntaxKind.IdentifierToken && keywordOrIdentifier.GetValueText() == "type" &&
+            CanTokenBeIdentifier(PeekToken(1)) {
+            let keyword = ReadToken()
+            let name = NameSyntaxParser(self).ParseTypeName()
+            let hasBinding = ConsumeTokenOrNone(SyntaxKind.EqualsToken, out let equals)
+            let target: TypeSyntax? = if hasBinding then NameSyntaxParser(self).ParseTypeName() else null
+            TryConsumeTerminator(out let terminator)
+            return AssociatedTypeMember(attributeLists, modifiers, keyword, name, equals, target, terminator)
+        }
+
         let memberMacroParser = MacroInvocationSyntaxParser(self)
         if (memberMacroParser.IsDeclarationInvocationStart()) {
             return memberMacroParser.ParseDeclaration(attributeLists, modifiers)

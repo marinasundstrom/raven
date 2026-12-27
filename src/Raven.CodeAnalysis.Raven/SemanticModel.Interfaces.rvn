@@ -126,6 +126,10 @@ public open partial class SemanticModel {
             builder.Add(resolved)
         }
 
+        if Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR {
+            AssociatedTypeBinding.ValidateConformances(builder.SelectMany(view => view.AllInterfaces.Prepend(view)),
+                declaration, binder.Diagnostics)
+        }
         return builder.DrainToImmutable()
     }
 }

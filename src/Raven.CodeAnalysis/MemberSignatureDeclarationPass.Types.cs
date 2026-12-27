@@ -78,6 +78,12 @@ internal static partial class MemberSignatureDeclarationPass
     {
         internal TypeSymbol Resolve(TypeSyntax syntax) => syntax switch
         {
+            AssociatedTypeSyntax { Receiver: IdentifierNameSyntax self } projection when self.Identifier.ValueText == "Self" &&
+                containingType?.TypeKind == TypeKind.Interface && AssociatedTypeBinding.Slot(containingType, projection.Member.ValueText) >= 0
+                => containingType.TypeParameters[AssociatedTypeBinding.Slot(containingType, projection.Member.ValueText)],
+            AssociatedTypeSyntax projection when model.Compilation.HasNativeSelfContract && !methodTypeParameters.IsDefaultOrEmpty &&
+                AssociatedTypeBinding.FindOwners(projection, methodTypeParameters.FirstOrDefault(parameter =>
+                    parameter.Name == AssociatedTypeBinding.ReceiverName(projection))) is [var owner] => owner.TypeArguments[AssociatedTypeBinding.Slot(owner, projection.Member.ValueText)],
             UnitTypeSyntax => model.Compilation.GetSpecialType(SpecialType.System_Unit),
             PredefinedTypeSyntax predefined => Predefined(predefined),
             ParenthesizedTypeSyntax parenthesized => Resolve(parenthesized.Type),

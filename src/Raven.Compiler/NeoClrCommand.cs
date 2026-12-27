@@ -60,6 +60,8 @@ internal static class NeoClrCommand
             var config = provider.GetConfiguration(projectPath);
             var compilation = workspace.GetCompilation(id);
             config.Validate(compilation);
+            // Bind complete method bodies before analyzers inspect individual operations.
+            var diagnostics = compilation.GetDiagnostics();
             var unusedResults = new UnusedExpressionResultAnalyzer();
             if (compilation.Options.RunAnalyzers &&
                 !AnalyzerOptionUtilities.IsAnalyzerDisabled(unusedResults.GetType(), compilation.Options.DisabledAnalyzers))
@@ -76,7 +78,7 @@ internal static class NeoClrCommand
                     return 1;
             }
             using var image = new MemoryStream();
-            var result = compilation.Emit(image, null, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
+            var result = compilation.Emit(image, null, diagnostics, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
                 .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
             foreach (var diagnostic in result.Diagnostics)
                 ReportDiagnostic(diagnostic);

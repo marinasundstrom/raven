@@ -93,9 +93,22 @@ internal open class NameSyntaxParser : SyntaxParser {
             else {
                 ParseTupleType()
             }
-        }
-        else {
+        } else if PeekToken().Kind == SyntaxKind.LessThanToken && PeekToken(2).Kind == SyntaxKind.AsKeyword {
+            let open = ReadToken()
+            ConsumeTokenOrMissing(SyntaxKind.IdentifierToken, out let receiver)
+            let asKeyword = ReadToken()
+            let owner = ParseName()
+            ConsumeTokenOrMissing(SyntaxKind.GreaterThanToken, out let close)
+            QualifiedProjectionReceiver(open, IdentifierName(receiver), asKeyword, owner, close)
+        } else {
             ParseNameCore()
+        }
+
+        if PeekToken().Kind == SyntaxKind.ColonToken && PeekToken(1).Kind == SyntaxKind.ColonToken {
+            let first = ReadToken()
+            let second = ReadToken()
+            ConsumeTokenOrMissing(SyntaxKind.IdentifierToken, out let member)
+            name = AssociatedType(name, first, second, member)
         }
 
         while (true) {
@@ -260,6 +273,12 @@ internal open class NameSyntaxParser : SyntaxParser {
             if (name.Kind != SyntaxKind.IdentifierToken) {
                 name = ToIdentifierToken(name)
                 UpdateLastToken(name)
+            }
+
+            // Box<<T as Contract>::Item> opens two different type constructs.
+            if PeekToken().Kind == SyntaxKind.LessThanLessThanToken && PeekToken(2).Kind == SyntaxKind.AsKeyword {
+                TrySplitLeadingLookaheadToken(SyntaxKind.LessThanLessThanToken, SyntaxKind.LessThanToken, "<",
+                    SyntaxKind.LessThanToken, "<")
             }
 
             if (
@@ -466,7 +485,7 @@ internal open class NameSyntaxParser : SyntaxParser {
 
             var nameColon: NameColonSyntax? = null
 
-            if (PeekToken(1).IsKind(SyntaxKind.ColonToken) && CanTokenBeIdentifier(PeekToken())) {
+            if (PeekToken(1).IsKind(SyntaxKind.ColonToken) && !PeekToken(2).IsKind(SyntaxKind.ColonToken) && CanTokenBeIdentifier(PeekToken())) {
                 hasNamedElement = true
                 var name = ReadToken()
                 if (name.Kind != SyntaxKind.IdentifierToken) {

@@ -63,6 +63,33 @@ internal abstract partial class Binder {
 
         func Resolve(syntax: TypeSyntax) -> ResolveTypeResult => Binder.BindTypeCore(syntax, self)
 
+        func ResolveProjection(syntax: AssociatedTypeSyntax) -> ResolveTypeResult {
+            if !runtime.HasNativeSelfContract {
+                return Binder.Fail(ErrorTypeSymbol, syntax, TypeResolutionFailureKind.AssociatedTypeNotSupported)
+            }
+            let name = AssociatedTypeBinding.ReceiverName(syntax)
+            if name == "Self" && FindSelfOwner() is NamedTypeSymbol owner {
+                let slot = AssociatedTypeBinding.Slot(owner, syntax.Member.ValueText)
+                if slot >= 0 {
+                    return ResolveTypeResult() {
+                        ResolvedType = owner.TypeParameters[slot],
+                        Projection = AssociatedTypeBinding.Project(owner, owner, syntax.Member.ValueText)
+                    }
+                }
+            }
+
+            let receiver: TypeSymbol? = if let id: string = name then LookupSubstitution(id) else null
+            let matches = AssociatedTypeBinding.FindOwners(syntax, receiver)
+            if matches.Length == 1 {
+                let info = AssociatedTypeBinding.Project(receiver!, matches[0], syntax.Member.ValueText)
+                return ResolveTypeResult() { ResolvedType = info.BoundType, Projection = info }
+            }
+            if matches.IsEmpty {
+                return Binder.Fail(ErrorTypeSymbol, syntax, TypeResolutionFailureKind.TypeNotFound)
+            }
+            return ResolveTypeResult() { ResolvedType = ErrorTypeSymbol, IsAmbiguous = true, AmbiguousCandidates = matches }
+        }
+
         func ResolveIdentifier(syntax: IdentifierNameSyntax) -> ResolveTypeResult =>
             Binder.BindIdentifier(syntax, self)
 

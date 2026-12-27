@@ -16,6 +16,7 @@ internal abstract partial class Binder {
         None = 0,
         UnsupportedTypeSyntax,
         IntersectionTypeNotSupported,
+        AssociatedTypeNotSupported,
         TypeNotFound,
         GenericTypeNotFound,
         QualifiedTypeNotFound,
@@ -59,6 +60,8 @@ internal abstract partial class Binder {
         val ResolvedNamedDefinition: NamedTypeSymbol? { get; init; }
 
         val ResolvedTypeArguments: ImmutableArray<TypeSymbol> { get; init; } = ImmutableArray<TypeSymbol>.Empty
+
+        internal val Projection: AssociatedTypeProjectionInfo? { get; init; }
 
         val IsAmbiguous: bool { get; init; }
 
