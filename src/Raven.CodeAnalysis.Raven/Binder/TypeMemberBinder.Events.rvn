@@ -19,7 +19,6 @@ internal open partial class TypeMemberBinder {
         var isSealed = false
         var isPartial = false
         var hasNewModifier = false
-        var hasInternalModifier = false
         for modifier in modifiers {
             modifier.Kind match {
                 SyntaxKind.StaticKeyword => isStatic = true
@@ -29,12 +28,10 @@ internal open partial class TypeMemberBinder {
                 SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => isSealed = true
                 SyntaxKind.PartialKeyword => isPartial = true
                 SyntaxKind.NewKeyword => hasNewModifier = true
-                SyntaxKind.InternalKeyword => hasInternalModifier = true
                 _ => {}
             }
         }
 
-        var eventAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
         let explicitInterfaceSpecifier = eventDecl.ExplicitInterfaceSpecifier
         let identifierToken = ResolveExplicitInterfaceIdentifier(eventDecl.Identifier, explicitInterfaceSpecifier)
         let eventName = identifierToken.ValueText
@@ -46,6 +43,11 @@ internal open partial class TypeMemberBinder {
         var explicitInterfaceEvent: EventSymbol? = null
 
         let isExtensionContainer = IsExtensionContainer
+        var eventAccessibility = if isExtensionContainer {
+            ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension event", eventName)
+        } else {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        }
         let isExtensionMember = isExtensionContainer && !isStatic
         if isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true } {
             DiagnosticBagExtensions.ReportPartialEventRequiresPartialType(_diagnostics, eventName, location)
@@ -56,7 +58,6 @@ internal open partial class TypeMemberBinder {
             isVirtual = false
             isOverride = false
             isSealed = false
-            eventAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
         }
 
         if isPartial {

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Enforce extension member visibility (2026-12-28)
+
+An access probe compiled a private extension property as public.
+`ExtensionMemberAccess.Resolve` now validates visibility while selecting
+the declared access for methods, properties and events in C# and Raven.
+The indexer binder already checks its narrower modifier list. The new
+helper preserves the public default and explicit internal access. An
+invalid access token receives RAV0332 at its own location.
+
+Six rejection cases failed on the previous host. Three legal visibility
+cases passed. The .NET reference, Raven helper and its rebuild passed the
+same 161 focused tests and 7,698 parity tests. IL verification passed for
+both helper assemblies and a separate compilation of the translated
+`TypeMemberBinder` partials. The execution harness retained the C# caller.
+Native neoCLR was not run.
+
 ## Bind member receivers (2026-12-28)
 
 `MemberReceiverBinding` first tries the complete access as a nested type

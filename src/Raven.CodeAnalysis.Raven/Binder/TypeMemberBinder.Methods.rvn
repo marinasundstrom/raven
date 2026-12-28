@@ -62,7 +62,6 @@ internal open partial class TypeMemberBinder {
         var isExtern = false
         var isPartial = false
         var hasNewModifier = false
-        var hasInternalModifier = false
         for modifier in modifiers {
             modifier.Kind match {
                 SyntaxKind.StaticKeyword => hasStaticModifier = true
@@ -74,14 +73,17 @@ internal open partial class TypeMemberBinder {
                 SyntaxKind.ExternKeyword => isExtern = true
                 SyntaxKind.PartialKeyword => isPartial = true
                 SyntaxKind.NewKeyword => hasNewModifier = true
-                SyntaxKind.InternalKeyword => hasInternalModifier = true
                 _ => {}
             }
         }
 
         var isStatic = hasStaticModifier
         var isOverride = hasOverrideModifier
-        var methodAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        var methodAccessibility = if isExtensionContainer {
+            ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension method", name)
+        } else {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        }
         if isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true } {
             DiagnosticBagExtensions.ReportPartialMethodRequiresPartialType(_diagnostics, name, location)
         }
@@ -92,7 +94,6 @@ internal open partial class TypeMemberBinder {
             isOverride = false
             isSealed = false
             isAbstract = false
-            methodAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
         }
 
         if explicitInterfaceType is not null {

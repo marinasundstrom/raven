@@ -80,8 +80,6 @@ internal partial class TypeMemberBinder : Binder
         var hasNewModifier = modifiers.Any(m => m.Kind == SyntaxKind.NewKeyword);
         var isRequired = modifiers.Any(m => m.Kind == SyntaxKind.RequiredKeyword);
         var isPartial = modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        var defaultAccessibility = GetDefaultMemberAccessibility();
-        var propertyAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
         var explicitInterfaceSpecifier = propertyDecl.ExplicitInterfaceSpecifier;
         var identifierToken = ResolveExplicitInterfaceIdentifier(propertyDecl.Identifier, explicitInterfaceSpecifier);
         var propertyName = identifierToken.ValueText;
@@ -93,6 +91,9 @@ internal partial class TypeMemberBinder : Binder
         PropertySymbol? explicitInterfaceProperty = null;
 
         var isExtensionContainer = IsExtensionContainer;
+        var propertyAccessibility = isExtensionContainer
+            ? ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension property", propertyName)
+            : AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility());
         var isExtensionMember = isExtensionContainer && !hasStaticModifier;
         var isPartialDefinitionSyntax = isPartial && !hasBody && propertyDecl.Initializer is null &&
             propertyDecl.AccessorList is { Accessors.Count: > 0 };
@@ -117,9 +118,6 @@ internal partial class TypeMemberBinder : Binder
             isVirtual = false;
             isOverride = false;
             isSealed = false;
-            propertyAccessibility = modifiers.Any(m => m.Kind == SyntaxKind.InternalKeyword)
-                ? Accessibility.Internal
-                : Accessibility.Public;
 
             if (isExtensionMember)
                 isStatic = false;

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Extension methods, properties and events now report RAV0332 on
+  `private`, `protected` or `fileprivate` instead of silently publishing
+  the member as public.
+
 - On .NET, getters for `unit` properties now return the property value.
   Matching a union case with a unit payload no longer throws
   `InvalidProgramException`. Ordinary unit methods still return `void`.

@@ -22,7 +22,6 @@ internal partial class TypeMemberBinder
         var isSealed = false;
         var isPartial = false;
         var hasNewModifier = false;
-        var hasInternalModifier = false;
         foreach (var modifier in modifiers)
         {
             switch (modifier.Kind)
@@ -34,12 +33,9 @@ internal partial class TypeMemberBinder
                 case SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword: isSealed = true; break;
                 case SyntaxKind.PartialKeyword: isPartial = true; break;
                 case SyntaxKind.NewKeyword: hasNewModifier = true; break;
-                case SyntaxKind.InternalKeyword: hasInternalModifier = true; break;
             }
         }
 
-        var defaultAccessibility = GetDefaultMemberAccessibility();
-        var eventAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
         var explicitInterfaceSpecifier = eventDecl.ExplicitInterfaceSpecifier;
         var identifierToken = ResolveExplicitInterfaceIdentifier(eventDecl.Identifier, explicitInterfaceSpecifier);
         var eventName = identifierToken.ValueText;
@@ -51,6 +47,9 @@ internal partial class TypeMemberBinder
         EventSymbol? explicitInterfaceEvent = null;
 
         var isExtensionContainer = IsExtensionContainer;
+        var eventAccessibility = isExtensionContainer
+            ? ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension event", eventName)
+            : AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility());
         var isExtensionMember = isExtensionContainer && !isStatic;
 
         if (isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true })
@@ -66,9 +65,6 @@ internal partial class TypeMemberBinder
             isVirtual = false;
             isOverride = false;
             isSealed = false;
-            eventAccessibility = hasInternalModifier
-                ? Accessibility.Internal
-                : Accessibility.Public;
         }
 
         if (isPartial)

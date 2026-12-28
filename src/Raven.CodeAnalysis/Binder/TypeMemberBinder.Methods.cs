@@ -78,7 +78,6 @@ internal partial class TypeMemberBinder
         var isExtern = false;
         var isPartial = false;
         var hasNewModifier = false;
-        var hasInternalModifier = false;
         foreach (var modifier in modifiers)
         {
             switch (modifier.Kind)
@@ -92,14 +91,14 @@ internal partial class TypeMemberBinder
                 case SyntaxKind.ExternKeyword: isExtern = true; break;
                 case SyntaxKind.PartialKeyword: isPartial = true; break;
                 case SyntaxKind.NewKeyword: hasNewModifier = true; break;
-                case SyntaxKind.InternalKeyword: hasInternalModifier = true; break;
             }
         }
 
         var isStatic = hasStaticModifier;
         var isOverride = hasOverrideModifier;
-        var defaultAccessibility = GetDefaultMemberAccessibility();
-        var methodAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
+        var methodAccessibility = isExtensionContainer
+            ? ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension method", name)
+            : AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility());
 
         if (isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true })
         {
@@ -115,9 +114,6 @@ internal partial class TypeMemberBinder
             isOverride = false;
             isSealed = false;
             isAbstract = false;
-            methodAccessibility = hasInternalModifier
-                ? Accessibility.Internal
-                : Accessibility.Public;
         }
 
         if (explicitInterfaceType is not null)

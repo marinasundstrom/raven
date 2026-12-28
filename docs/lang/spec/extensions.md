@@ -90,9 +90,10 @@ synthesizes a `self` parameter whose type matches the receiver and passes it as
 the first argument whenever the member is invoked. The `self` parameter behaves
 like a `val` binding: it cannot be reassigned but may be used to access members
 or forwarded to other calls. Extension members default to `public`
-accessibility and may be marked `internal` to restrict their visibility; other
-modifiers are rejected. As a result, extensions cannot declare `protected` or
-`private` members.
+accessibility and may be marked `internal` to restrict their visibility.
+The compiler reports `RAV0332` for `private`, `protected` or `fileprivate`
+on an extension member. To limit an extension to one file, put `fileprivate`
+on the extension declaration.
 
 ### Extension methods
 

@@ -20,7 +20,6 @@ internal open partial class TypeMemberBinder {
         var isOverride = false
         var isSealed = false
         var hasNewModifier = false
-        var hasInternalModifier = false
         for modifier in modifiers {
             modifier.Kind match {
                 SyntaxKind.StaticKeyword => isStatic = true
@@ -29,7 +28,6 @@ internal open partial class TypeMemberBinder {
                 SyntaxKind.OverrideKeyword => isOverride = true
                 SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => isSealed = true
                 SyntaxKind.NewKeyword => hasNewModifier = true
-                SyntaxKind.InternalKeyword => hasInternalModifier = true
                 SyntaxKind.RequiredKeyword => isRequired = true
                 SyntaxKind.PartialKeyword => isPartial = true
                 _ => {}
@@ -77,13 +75,17 @@ internal open partial class TypeMemberBinder {
         }
 
         isAbstract = isAbstract || (_containingType.TypeKind == TypeKind.Interface && !hasBody && propertyDecl.AccessorList is not null)
-        var propertyAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
         let explicitInterfaceSpecifier = propertyDecl.ExplicitInterfaceSpecifier
         let identifier = ResolveExplicitInterfaceIdentifier(propertyDecl.Identifier, explicitInterfaceSpecifier)
         let location = identifier.GetLocation()
         let propertyName = identifier.ValueText
         ReportMemberNameMatchesContainingTypeIfNeeded(propertyName, location)
         let isExtensionContainer = IsExtensionContainer
+        var propertyAccessibility = if isExtensionContainer {
+            ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension property", propertyName)
+        } else {
+            AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        }
         let isExtensionMember = isExtensionContainer && !isStatic
         let isDefinition = isPartial && !hasBody && propertyDecl.Initializer is null && accessors.Count > 0
         let isImplementation = isPartial && hasBody
@@ -98,7 +100,6 @@ internal open partial class TypeMemberBinder {
             isVirtual = false
             isOverride = false
             isSealed = false
-            propertyAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
         }
 
         if isPartial {

@@ -5,6 +5,12 @@ null and for lookalikes in other assemblies. Use it to check the identity
 of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
+> **Extension member accessibility.** Declaration binding accepts public
+> and internal visibility for extension methods, properties and events on
+> both targets. Unsupported access modifiers produce RAV0332 at the token.
+> File scope belongs to the extension declaration. Ordinary static classes
+> with attributed extension methods retain their usual member visibility.
+
 > **Explicit generic calls.** The binder tracks constraint rejection for
 > each attempt to construct method candidates. Fully specified overload
 > groups check constraints silently and report violations at the explicit
