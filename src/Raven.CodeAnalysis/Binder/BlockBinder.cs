@@ -36,27 +36,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         DiagnosticSeverity.Error,
         true);
 
-    private sealed class ExpressionSyntaxStructuralComparer : IEqualityComparer<ExpressionSyntax>
-    {
-        public bool Equals(ExpressionSyntax? x, ExpressionSyntax? y)
-        {
-            if (ReferenceEquals(x, y))
-                return true;
-            if (x is null || y is null)
-                return false;
-
-            return ReferenceEquals(x.SyntaxTree, y.SyntaxTree) &&
-                   x.Kind == y.Kind &&
-                   x.Span == y.Span;
-        }
-
-        public int GetHashCode(ExpressionSyntax obj)
-        {
-            return HashCode.Combine(obj.SyntaxTree, (int)obj.Kind, obj.Span.Start, obj.Span.Length);
-        }
-    }
-
-    private readonly Dictionary<ExpressionSyntax, ImmutableArray<NamedTypeSymbol>> _lambdaDelegateTargets = new(new ExpressionSyntaxStructuralComparer());
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private MethodGroupBinding? _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
@@ -2684,7 +2663,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         Location location) => BindMethodGroup(receiver, methods, location);
 
     void PipelineServices.Remember(FunctionExpressionSyntax lambda, NamedTypeSymbol type) =>
-        _lambdaDelegateTargets[lambda] = ImmutableArray.Create(type);
+        DelegateTargets.Set(lambda, [type]);
 
     ImmutableArray<MethodSymbol> PipelineServices.FilterExtensions(ImmutableArray<MethodSymbol> methods,
         SeparatedSyntaxList<ArgumentSyntax> arguments, BoundExpression receiver) =>

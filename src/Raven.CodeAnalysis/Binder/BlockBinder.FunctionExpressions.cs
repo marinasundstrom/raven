@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, InitialLambdaServices
+partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, InitialLambdaServices, LambdaTargetServices
 {
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
@@ -24,10 +24,25 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     FunctionExpressionServices InitialLambdaServices.Conversions => Compilation;
     AttributeValidationServices InitialLambdaServices.Attributes => Compilation;
 
-    ImmutableArray<NamedTypeSymbol> InitialLambdaServices.Candidates(FunctionExpressionSyntax syntax)
+    private LambdaTargets? _lambdaTargets;
+    private LambdaTargets DelegateTargets => _lambdaTargets ??= new(this);
+
+    ImmutableArray<NamedTypeSymbol> InitialLambdaServices.Candidates(FunctionExpressionSyntax syntax) =>
+        DelegateTargets.Candidates(syntax);
+
+    BoundExpression LambdaTargetServices.ProbeMember(ExpressionSyntax expression)
     {
-        var existing = GetLambdaDelegateTargets(syntax);
-        return existing.IsDefaultOrEmpty ? ComputeLambdaDelegateTargets(syntax) : existing;
+        // Speculative member lookup must not publish diagnostics before overload replay.
+        using var scope = _diagnostics.CreateNonReportingScope();
+        return expression is MemberAccessExpressionSyntax access
+            ? BindMemberAccessExpression(access)
+            : BindMemberBindingExpression((MemberBindingExpressionSyntax)expression);
+    }
+
+    ImmutableArray<MethodSymbol> LambdaTargetServices.LookupAccessible(IdentifierNameSyntax identifier)
+    {
+        var candidates = new SymbolQuery(identifier.Identifier.ValueText).LookupMethods(this).ToImmutableArray();
+        return GetAccessibleMethods(candidates, identifier.Identifier.GetLocation(), reportIfInaccessible: false);
     }
 
     bool InitialLambdaServices.HasBodyErrors(BoundExpression body) => HasExpressionErrors(body);
@@ -54,96 +69,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     void LambdaReturnServices.ReportConversion(BoundExpression expression, TypeSymbol targetType, Location location) =>
         ReportCannotConvertExpressionToType(expression, targetType, location);
 
-    private ImmutableArray<NamedTypeSymbol> GetLambdaDelegateTargets(FunctionExpressionSyntax syntax)
-    {
-        if (_lambdaDelegateTargets.TryGetValue(syntax, out var targets))
-            return targets;
-
-        return ImmutableArray<NamedTypeSymbol>.Empty;
-    }
-
-    private ImmutableArray<NamedTypeSymbol> ComputeLambdaDelegateTargets(FunctionExpressionSyntax syntax)
-    {
-        if (syntax.Parent is not ArgumentSyntax argument ||
-            argument.Parent is not ArgumentListSyntax argumentList)
-        {
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-        }
-
-        var invocation = argumentList.Parent as InvocationExpressionSyntax;
-        if (invocation is null)
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-
-        var argumentExpression = argument.Expression;
-        var parameterIndex = 0;
-        foreach (var candidate in argumentList.Arguments)
-        {
-            if (candidate == argument)
-                break;
-            parameterIndex++;
-        }
-
-        ImmutableArray<MethodSymbol> methods = default;
-        var extensionReceiverImplicit = false;
-        TypeSymbol? extensionReceiverType = null;
-        var callSiteArgumentCount = argumentList.Arguments.Count;
-
-        switch (invocation.Expression)
-        {
-            case MemberAccessExpressionSyntax or MemberBindingExpressionSyntax:
-                {
-                    // Suppress diagnostics: this is a speculative re-bind to discover
-                    // candidate delegate types. Any lookup failures here are spurious.
-                    using (_diagnostics.CreateNonReportingScope())
-                    {
-                        var boundMember = invocation.Expression is MemberAccessExpressionSyntax access
-                            ? BindMemberAccessExpression(access)
-                            : BindMemberBindingExpression((MemberBindingExpressionSyntax)invocation.Expression);
-                        if (boundMember is BoundMethodGroupExpression methodGroup)
-                        {
-                            extensionReceiverImplicit = methodGroup.Receiver is not null &&
-                                methodGroup.Methods.All(static method => method.IsExtensionMethod);
-                            if (extensionReceiverImplicit)
-                                extensionReceiverType = methodGroup.Receiver?.Type;
-                            methods = LambdaCandidates.Filter(this, methodGroup.Methods, parameterIndex, argumentExpression, extensionReceiverImplicit, callSiteArgumentCount);
-                        }
-                        else if (boundMember is BoundMemberAccessExpression { Receiver: var receiver, Member: MethodSymbol method })
-                        {
-                            extensionReceiverImplicit = receiver is not null && IsExtensionReceiver(receiver);
-                            if (extensionReceiverImplicit)
-                                extensionReceiverType = receiver?.Type;
-                            methods = ImmutableArray.Create(method);
-                        }
-                    }
-
-                    break;
-                }
-
-            case IdentifierNameSyntax identifier:
-                {
-                    var candidates = new SymbolQuery(identifier.Identifier.ValueText)
-                        .LookupMethods(this)
-                        .ToImmutableArray();
-
-                    var accessible = GetAccessibleMethods(candidates, identifier.Identifier.GetLocation(), reportIfInaccessible: false);
-                    if (!accessible.IsDefaultOrEmpty)
-                    {
-                        methods = LambdaCandidates.Filter(this, accessible, parameterIndex, argumentExpression, implicitExtension: false, callSiteArgumentCount);
-                    }
-
-                    break;
-                }
-        }
-
-        if (methods.IsDefaultOrEmpty)
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-
-        var delegates = LambdaCandidates.Collect(this, methods, parameterIndex, extensionReceiverImplicit,
-            extensionReceiverType, false, null, []);
-        SetLambdaTargets(syntax, delegates);
-        return delegates;
-    }
-
     private void RecordLambdaTargets(
         ExpressionSyntax argumentExpression,
         ImmutableArray<MethodSymbol> methods,
@@ -155,17 +80,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     {
         if (argumentExpression is not FunctionExpressionSyntax lambda)
             return;
-        var targets = LambdaCandidates.Collect(this, methods, parameterIndex, extensionReceiverImplicit,
-            receiverType, pipeReceiverImplicit, preInferredSubstitutions, GetLambdaDelegateTargets(lambda));
-        SetLambdaTargets(lambda, targets);
-    }
-
-    private void SetLambdaTargets(FunctionExpressionSyntax lambda, ImmutableArray<NamedTypeSymbol> targets)
-    {
-        if (targets.IsDefaultOrEmpty)
-            _lambdaDelegateTargets.Remove(lambda);
-        else
-            _lambdaDelegateTargets[lambda] = targets;
+        DelegateTargets.Record(lambda, methods, parameterIndex, extensionReceiverImplicit, receiverType, pipeReceiverImplicit, preInferredSubstitutions);
     }
 
     NamedTypeSymbol? LambdaCandidateServices.NominalTarget(NamedTypeSymbol type) => Compilation.GetNominalCallableTarget(type);
@@ -210,7 +125,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
 
     void LambdaBodyServices.Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result)
     {
-        _lambdaDelegateTargets[syntax] = result.CandidateDelegates;
+        DelegateTargets.Set(syntax, result.CandidateDelegates);
         CacheBoundNode(syntax, result);
     }
 

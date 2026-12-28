@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda target discovery (2026-12-28)
+
+`LambdaTargets` discovers candidate delegates for identifier and member
+calls, combines them with invocation and pipeline hints, and remembers
+the selected targets during replay. `BlockBinder` provides accessible
+methods and speculative member binding through `LambdaTargetServices`.
+It still suppresses speculative diagnostics.
+
+The binder creates the cache on first use. Both implementations use a
+record struct keyed by syntax tree, kind and span instead of retaining
+red nodes and allocating a comparer per block. Discovery indexes the
+argument list directly and stops at the lambda. It keeps the implicit
+extension receiver separate from the source argument position.
+
+The original 550 focused cases and two new cache tests passed on .NET
+11 against C# and both Raven hybrid generations. They include overload replay,
+extension calls, pipelines and neoCLR semantic binding with host references.
+The same builds passed 7,698 parity cases each. Both hybrid generations
+passed IL verification. Call checks confirmed the host calls Raven's
+`Candidates` and `Record`, which use Raven's `LambdaCandidates`.
+No native neoCLR execution is claimed for this binder slice.
+
 ## Emit static local functions on neoCLR (2026-12-28)
 
 The function body port exposed NEOMETA001 for a static local declaration.
