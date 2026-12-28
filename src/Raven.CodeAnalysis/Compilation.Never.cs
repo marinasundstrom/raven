@@ -15,9 +15,10 @@ public partial class Compilation
     }
 }
 
-internal static class NeverTypeFacts
+public static class NeverTypeFacts
 {
-    internal static bool IsNever(this ITypeSymbol? type) =>
+    /// <summary>Identifies the canonical bottom type on either target.</summary>
+    public static bool IsNever(this ITypeSymbol? type) =>
         type is INamedTypeSymbol { Name: "Never", Arity: 0, ContainingType: null } &&
         (type.ContainingAssembly?.Name, type.ContainingNamespace?.ToMetadataName()) is
             ("System.Runtime", "System") or ("Raven.Core", "Raven");
