@@ -20,18 +20,23 @@ the XML literal is not added as text content.
 
 ```raven
 let payload = json! {
+    "$schema": "urn:people:v1",
     "name": "$name",
     "age": $age,
     "nextAge": ${age + 1}
 }
 
 let element = xml! {
-    <person age="$age">
+    <person xmlns="urn:people" xmlns:m="urn:metadata" m:age="$age">
         <name>$name</name>
         $status
     </person>
 }
 ```
+
+The JSON key `$schema` stays literal. The XML root and its authored children
+use `urn:people`, and the age attribute belongs to `urn:metadata`. The spliced
+`status` element retains its original expanded name.
 
 The macro bodies are also projected to JSON and XML editor services. Raven
 expression splices remain Raven-owned fragments, so hover, completion, and

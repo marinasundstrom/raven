@@ -136,19 +136,26 @@ class JsonDslParser {
         FlushLiteral(_source.Length)
         AppendLiteral("}")
         let jsonText = _expression.ToString()
-        let expressionText =
+        let prefix =
             "(() => { " +
             "let jsonNode: System.Text.Json.Nodes.JsonNode = " +
-            "System.Text.Json.Nodes.JsonNode.Parse(" + jsonText + ") else { " +
+            "System.Text.Json.Nodes.JsonNode.Parse("
+        let expressionText = prefix + jsonText + ") else { " +
             "throw System.Text.Json.JsonException(\"The JSON macro produced no value.\") }; " +
             "return jsonNode.AsObject() })()"
+        var maps: ImmutableArray<MacroExpansionSourceMap> = []
+        for map in _sourceMaps {
+            maps = maps.Add(MacroExpansionSourceMap(
+                TextSpan(prefix.Length + map.ExpandedSpan.Start, map.ExpandedSpan.Length),
+                map.BodyRelativeSpan))
+        }
         JsonDslExpansion(
             expressionText,
             _error,
             _fragments,
             _diagnostics,
             _projection.ToString(),
-            _sourceMaps)
+            maps)
     }
 
     private func ParseMembers() {
@@ -534,6 +541,7 @@ class JsonDslParser {
         value
             .Replace("\\", "\\\\")
             .Replace("\"", "\\\"")
+            .Replace("$", "\\$")
             .Replace("\r", "\\r")
             .Replace("\n", "\\n")
     }

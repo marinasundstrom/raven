@@ -41,6 +41,62 @@ public sealed class XmlMacroCodeGenTests
     }
 
     [Fact]
+    public void XmlMacro_ResolvesScopedNamesAndPreservesDeclarations()
+    {
+        var root = Assert.IsType<XElement>(InvokeRun("""
+            import Raven.Macros.*
+
+            class Harness {
+                public static func Run() -> System.Xml.Linq.XElement {
+                    let id = 42
+                    return xml! {
+                        <café p:id=$id id="plain" xmlns:p='urn:one' xmlns="urn:default" xmlns:q="urn:unused">
+                            <p:item xmlns:p="urn:two" xml:lang="fr"/>
+                            <p:item><plain xmlns=""/></p:item>
+                        </café>
+                    }
+                }
+            }
+            """));
+
+        Assert.Equal(XName.Get("café", "urn:default"), root.Name);
+        Assert.Equal("42", root.Attribute(XName.Get("id", "urn:one"))!.Value);
+        Assert.Equal("plain", root.Attribute("id")!.Value);
+        Assert.Equal("urn:unused", root.GetNamespaceOfPrefix("q")!.NamespaceName);
+        Assert.Equal("fr", root.Element(XName.Get("item", "urn:two"))!.Attribute(XNamespace.Xml + "lang")!.Value);
+        Assert.NotNull(root.Element(XName.Get("item", "urn:one"))!.Element("plain"));
+    }
+
+    [Theory]
+    [InlineData("<p:item/>")]
+    [InlineData("<item xmlns:xml='urn:other'/>")]
+    [InlineData("<item xmlns:p='urn:x' xmlns:q='urn:x' p:id='1' q:id='2'/>")]
+    [InlineData("<item xmlns:p='$uri'/>")]
+    public void XmlMacro_RejectsInvalidNamespaceUse(string literal)
+    {
+        var tree = SyntaxTree.ParseText("import Raven.Macros.*\nlet value = xml! { " + literal + " }");
+        var error = Assert.Single(CreateCompilation(tree).GetDiagnostics(), d => d.GetMessage().Contains("XML001"));
+        Assert.Same(tree, error.Location.SourceTree);
+    }
+
+    [Fact]
+    public void XmlMacro_PreservesDecodedLiteralDollarsAlongsideSplices()
+    {
+        var root = Assert.IsType<XElement>(InvokeRun("""
+            import Raven.Macros.*
+
+            class Harness {
+                public static func Run() -> System.Xml.Linq.XElement {
+                    let name = "Ada"
+                    return xml! { <p id="&#36;name-$name">&#36;name</p> }
+                }
+            }
+            """));
+        Assert.Equal("$name-Ada", root.Attribute("id")!.Value);
+        Assert.Equal("$name", root.Value);
+    }
+
+    [Fact]
     public void XmlMacro_ReportsMismatchedClosingElement()
     {
         var syntaxTree = SyntaxTree.ParseText("""

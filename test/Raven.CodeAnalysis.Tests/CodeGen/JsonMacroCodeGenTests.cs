@@ -20,7 +20,7 @@ public sealed class JsonMacroCodeGenTests
                     let name = "Ada"
                     let age = 42
                     return json! {
-                        "name": "$name",
+                        "$name": "$name",
                         "age": $age,
                         "nested": { "active": true },
                         "values": [1, ${age + 1}]
@@ -30,10 +30,25 @@ public sealed class JsonMacroCodeGenTests
             """);
 
         var value = Assert.IsType<JsonObject>(result);
-        Assert.Equal("Ada", value["name"]!.GetValue<string>());
+        Assert.Equal("Ada", value["$name"]!.GetValue<string>());
         Assert.Equal(42, value["age"]!.GetValue<int>());
         Assert.True(value["nested"]!["active"]!.GetValue<bool>());
         Assert.Equal(43, value["values"]![1]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("$missing")]
+    [InlineData("${known + missing}")]
+    [InlineData("\"value: $missing\"")]
+    public void JsonMacro_ReportsUnboundIdentifierAtAuthoredSplice(string splice)
+    {
+        var source = "import Raven.Macros.*\nlet known = 1\nlet node = json! { \"a\": $known, \"b\": " + splice + " }";
+        var tree = SyntaxTree.ParseText(source, path: "Splices.rvn");
+        var errors = CreateCompilation(tree).GetDiagnostics();
+        var error = Assert.Single(errors, d => d.GetMessage().Contains("'missing' is not in scope"));
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Equal(source.IndexOf("missing", StringComparison.Ordinal), error.Location.SourceSpan.Start);
+        Assert.Equal("missing".Length, error.Location.SourceSpan.Length);
     }
 
     [Fact]
