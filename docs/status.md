@@ -46,6 +46,24 @@ Raven 0.1.12 removed `try?`. Use `(try expression)?`, which composes exception
 capture with ordinary propagation. Each postfix `?` propagates one carrier
 layer. The older spelling remains accepted by the 0.1.11 compiler.
 
+## Integer range refinements
+
+**Experiment · neoCLR target**
+
+```raven
+public type Percentage = int is 0..=100
+```
+
+A method can accept and return `Percentage` across an assembly boundary. In the example below, Raven infers `Percentage` for `inferred`. The cast extracts the underlying integer.
+
+```raven
+let percentage: Percentage = 42
+let inferred = Progress.Named(percentage)
+let value = (int)inferred
+```
+
+Find the experiment branch and other ongoing work in the [repository README](https://github.com/marinasundstrom/raven/blob/main/README.md#experiments).
+
 ## Areas to evaluate separately
 
 - **Component macros:** Blazor component and markup macros remain experimental.
