@@ -11,7 +11,12 @@ internal partial class LinearMethodBody(
     instructions: ImmutableArray<LinearInstruction>,
     private val localTypes: ImmutableArray<EmissionType>,
     private val labelCount: int,
-    internal val Functions: ImmutableArray<(Expression: BoundFunctionExpression, Syntax: SyntaxNode)>) {
+    internal val Functions: ImmutableArray<(Expression: BoundFunctionExpression, Syntax: SyntaxNode)>,
+    internal val LocalFunctions: ImmutableArray<MethodSymbol>) {
+    internal init(instructions: ImmutableArray<LinearInstruction>, localTypes: ImmutableArray<EmissionType>,
+        labelCount: int, functions: ImmutableArray<(Expression: BoundFunctionExpression, Syntax: SyntaxNode)>)
+        : self(instructions, localTypes, labelCount, functions, ImmutableArray<MethodSymbol>.Empty) {}
+
     private val _instructions: ImmutableArray<LinearInstruction> = ReachableInstructions(instructions)
 
     internal func Emit(builder: ILinearMethodBuilder) -> unit {

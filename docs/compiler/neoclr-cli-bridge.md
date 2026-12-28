@@ -1,3 +1,9 @@
+> **Static local functions (native only), 2026-12-28.** The neoCLR
+> emitter assigns static locals distinct internal names and resolves calls
+> by method symbol. This uses existing native assembly functions and
+> requires no CLI bridge encoding. The [native fixture](../../test/fixtures/neoclr/static-local-function)
+> covers forward, nested and same-named declarations.
+
 > **Native integer constant patterns, 2026-12-28.** LinearConstantPattern
 > converts an accepted Int32 literal to the native signed or unsigned type
 > of the subject before testing equality. The native backend already

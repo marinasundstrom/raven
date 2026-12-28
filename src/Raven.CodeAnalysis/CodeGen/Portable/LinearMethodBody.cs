@@ -12,8 +12,15 @@ internal sealed class LinearMethodBody(
     ImmutableArray<LinearInstruction> instructions,
     ImmutableArray<EmissionType> localTypes,
     int labelCount,
-    ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> functions)
+    ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> functions,
+    ImmutableArray<MethodSymbol> localFunctions)
 {
+    internal LinearMethodBody(ImmutableArray<LinearInstruction> instructions, ImmutableArray<EmissionType> localTypes,
+        int labelCount, ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> functions)
+        : this(instructions, localTypes, labelCount, functions, []) { }
+
+    internal ImmutableArray<MethodSymbol> LocalFunctions { get; } = localFunctions;
+
     private readonly ImmutableArray<LinearInstruction> _instructions = ReachableInstructions(instructions);
 
     internal ImmutableArray<(BoundFunctionExpression Expression, SyntaxNode Syntax)> Functions { get; } = functions;

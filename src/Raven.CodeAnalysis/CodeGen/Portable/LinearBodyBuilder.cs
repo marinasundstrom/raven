@@ -10,6 +10,7 @@ internal sealed class LinearBodyBuilder(EmissionCapabilities? capabilities)
 {
     private readonly ImmutableArray<LinearInstruction>.Builder _instructions = ImmutableArray.CreateBuilder<LinearInstruction>();
     private ImmutableArray<(BoundFunctionExpression, SyntaxNode)>.Builder? _functions;
+    private ImmutableArray<MethodSymbol>.Builder? _localFunctions;
     private Dictionary<LabelSymbol, int>? _labels;
     private int _labelCount;
 
@@ -40,6 +41,9 @@ internal sealed class LinearBodyBuilder(EmissionCapabilities? capabilities)
             Add(new(kind, syntax, integer, method, text));
     }
 
+    internal void DeclareLocalFunction(MethodSymbol method)
+        => (_localFunctions ??= ImmutableArray.CreateBuilder<MethodSymbol>()).Add(method);
+
     internal void BindFunction(BoundFunctionExpression function, MethodSymbol method, SyntaxNode syntax)
     {
         var functions = _functions ??= ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>();
@@ -64,7 +68,8 @@ internal sealed class LinearBodyBuilder(EmissionCapabilities? capabilities)
             }
         }
 
-        body = new(_instructions.ToImmutable(), locals.ToImmutable(), _labelCount, _functions?.ToImmutable() ?? []);
+        body = new(_instructions.ToImmutable(), locals.ToImmutable(), _labelCount, _functions?.ToImmutable() ?? [],
+            _localFunctions?.ToImmutable() ?? []);
         failure = null;
         return true;
     }

@@ -18,6 +18,12 @@ internal readonly struct LinearStatementLowering(private val source: MethodSymbo
 
     private func LowerOne<T>(ref emitter: T, statement: BoundStatement, boundary: bool) -> bool where T: LinearStatementEmitter {
         match statement {
+            BoundFunctionStatement { Method: SourceMethodSymbol { IsStatic: true, IsAsync: false, IsExtern: false } method }
+                when types.Capabilities?.Allows(EmissionDeclarationKind.StaticLocalFunction) == true &&
+                    BlockLookup.IsStaticLocal(method) && !method.HasCaptures => {
+                builder.DeclareLocalFunction(method)
+                return true
+            }
             BoundForStatement iteration when types.Capabilities?.AllowsReferenceEnumeration == true => {
                 if Lowerer.TryLowerPortableEnumeration(source, iteration, out let enumerated) && enumerated is {} lowered {
                     return Lower<T>(ref emitter, lowered, boundary)

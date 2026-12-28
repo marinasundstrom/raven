@@ -1036,6 +1036,45 @@ public class SharedLinearBodyTests
         Assert.Equal(42, callback.DynamicInvoke());
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void StaticLocalFunctionRequiresTargetSupportAndNoCapture(bool enabled, bool isStatic)
+    {
+        var declaration = isStatic
+            ? "static func AddTwo(n: int) -> int => n + 2"
+            : "func AddTwo(n: int) -> int => n + value";
+        var compilation = Create($$"""
+            public static class Example {
+                public static func Run(value: int) -> int {
+                    {{declaration}}
+                    return AddTwo(value)
+                }
+            }
+            """, OptimizationLevel.Release);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var tree = compilation.SyntaxTrees[0];
+        var model = compilation.GetSemanticModel(tree);
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var local = method.DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(),
+            Enum.GetValues<LinearInstructionKind>(), enabled ? [EmissionDeclarationKind.StaticLocalFunction] : []);
+        var success = LinearMethodBody.TryLower((MethodSymbol)model.GetDeclaredSymbol(method)!, model, method.Body!,
+            _ => false, out var body, out var failure, capabilities);
+        if (!enabled || !isStatic)
+        {
+            Assert.False(success);
+            Assert.NotNull(failure);
+            return;
+        }
+
+        Assert.True(success, failure?.Detail);
+        Assert.Same(model.GetDeclaredSymbol(local), Assert.Single(body!.LocalFunctions));
+        Assert.Empty(body.Functions);
+    }
+
     [Fact]
     public void ImmutableParameterCaptureCanBeReadByNestedFunctionBody()
     {

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The experimental neoCLR backend now emits explicitly static local
+  functions with supported synchronous bodies and no captures.
+
 - Fixed spurious RAV1501 and non-exhaustive match diagnostics when a
   qualified union case such as `Choice.Some` tests the active variant
   without unpacking its payload. Constructing the value still requires

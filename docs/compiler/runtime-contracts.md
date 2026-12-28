@@ -522,6 +522,18 @@ because the bottom type converts to every type.
 
 # Runtime Contracts
 
+## Static local functions (neoCLR native emission)
+
+The portable statement lowerer records a local declaration only when the
+target enables `StaticLocalFunction`. The function must be explicitly
+static, synchronous, non-extern and capture-free. Its signature and body
+must also satisfy the target's ordinary callable contract.
+
+The native emitter plans each local as an internal assembly function and
+resolves calls after collecting nested declarations. Declaring a function
+does not construct a delegate. Capturing local declarations remain a
+native implementation gap. The default .NET emitter is unchanged.
+
 ## Mixed-error Result member chains (neoCLR only)
 
 The binder checks the carrier definition and arity before comparing error

@@ -17,6 +17,11 @@ internal readonly struct LinearStatementLowering(MethodSymbol source, LinearBody
     {
         switch (statement)
         {
+            case BoundFunctionStatement { Method: SourceMethodSymbol { IsStatic: true, IsAsync: false, IsExtern: false } method }
+                when types.Capabilities?.Allows(EmissionDeclarationKind.StaticLocalFunction) == true &&
+                    BlockLookup.IsStaticLocal(method) && !method.HasCaptures:
+                builder.DeclareLocalFunction(method);
+                return true;
             case BoundForStatement iteration when types.Capabilities?.AllowsReferenceEnumeration == true:
                 if (Lowerer.TryLowerPortableEnumeration(source, iteration, out var enumerated) && enumerated is not null)
                     return Lower(ref emitter, enumerated, boundary);

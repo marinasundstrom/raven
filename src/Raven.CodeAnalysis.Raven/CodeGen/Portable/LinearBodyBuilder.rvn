@@ -12,6 +12,8 @@ internal class LinearBodyBuilder(private val capabilities: EmissionCapabilities?
 
     private field _functions: ImmutableArray<(BoundFunctionExpression, SyntaxNode)>.Builder?
 
+    private field _localFunctions: ImmutableArray<MethodSymbol>.Builder?
+
     private field _labels: Dictionary<LabelSymbol, int>?
 
     private field _labelCount: int = 0
@@ -54,6 +56,12 @@ internal class LinearBodyBuilder(private val capabilities: EmissionCapabilities?
         }
     }
 
+    internal func DeclareLocalFunction(method: MethodSymbol) {
+        let locals = _localFunctions ?? ImmutableArray.CreateBuilder<MethodSymbol>()
+        _localFunctions = locals
+        locals.Add(method)
+    }
+
     internal func BindFunction(function: BoundFunctionExpression, method: MethodSymbol, syntax: SyntaxNode) -> unit {
         let functions = _functions ?? ImmutableArray.CreateBuilder<(BoundFunctionExpression, SyntaxNode)>()
         _functions = functions
@@ -75,7 +83,8 @@ internal class LinearBodyBuilder(private val capabilities: EmissionCapabilities?
         }
 
         let functions = _functions?.ToImmutable() ?? ImmutableArray<(BoundFunctionExpression, SyntaxNode)>.Empty
-        body = LinearMethodBody(_instructions.ToImmutable(), locals.ToImmutable(), _labelCount, functions)
+        let localFunctions = _localFunctions?.ToImmutable() ?? ImmutableArray<MethodSymbol>.Empty
+        body = LinearMethodBody(_instructions.ToImmutable(), locals.ToImmutable(), _labelCount, functions, localFunctions)
         failure = null
         return true
     }

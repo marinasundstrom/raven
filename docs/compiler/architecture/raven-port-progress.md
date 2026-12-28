@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Emit static local functions on neoCLR (2026-12-28)
+
+The function body port exposed NEOMETA001 for a static local declaration.
+The C# and Raven statement lowerers now record explicitly static,
+synchronous local functions without captures when the target opts in.
+The builder allocates a separate declaration list on first use. The
+neoCLR emitter collects local bodies before resolving calls, so siblings
+can refer forward and different scopes can reuse names. Capturing local
+declarations remain unsupported in native emission.
+
+All 247 baseline cases and three new capability and capture cases passed
+on .NET 11 with the C# reference and both Raven hybrid generations. IL
+verification and call checks confirmed that the hybrids use Raven's
+`LinearMethodBody`, `LinearStatementLowering` and `LinearBodyBuilder`.
+The native emitter remains C#. All three builds passed the same 7,698
+parity cases. The [static local function fixture](../../../test/fixtures/neoclr/static-local-function)
+printed 8 and 6 on the neoCLR interpreter and JIT. The same function bodies
+on .NET 11 produced identical output and passed IL verification.
+
 ## Port function body binding (2026-12-28)
 
 `FunctionBodyBinding` binds block and expression bodies, analyzes captured
@@ -37,13 +56,10 @@ All four builds produced 8 and 6 for a .NET local function capturing an
 integer parameter and widening its return to long. A neoCLR module-level
 expression function produced the same results on the interpreter and JIT.
 
-The pre-change neoCLR backend rejects a nested static local function with
-NEOMETA001 for `BoundFunctionStatement`. A minimal reproducer is a function
+The neoCLR backend originally rejected a nested static local function
+with NEOMETA001 for `BoundFunctionStatement`. A minimal reproducer is a function
 `Compute(x: int) -> int` with `static func AddTwo(value: int) -> int => value + 2`
-followed by `return AddTwo(x)`. The emitter collects module functions before
-emitting bodies. Native local functions need separate callable plans and
-call resolution before lowering can skip their declaration statements.
-This is a backend gap, independent of shared binding.
+followed by `return AddTwo(x)`. The native fix is recorded above.
 
 ## Port named block lookup (2026-12-28)
 

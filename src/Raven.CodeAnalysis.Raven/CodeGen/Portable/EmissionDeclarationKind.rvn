@@ -42,4 +42,5 @@ internal enum EmissionDeclarationKind {
     ValueInterfaceImplementation
     ValueObjectOverride
     ReferenceObjectOverride
+    StaticLocalFunction
 }

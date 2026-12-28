@@ -504,8 +504,34 @@ internal static class Int32Emitter
         var closureCaptures = new Dictionary<MethodSymbol, TypeSymbol[]>(SymbolEqualityComparer.Default);
         var closureParameters = new Dictionary<MethodSymbol, TypeParameterSymbol[]>(SymbolEqualityComparer.Default);
         var lambdaSymbols = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
+        HashSet<MethodSymbol>? localFunctions = null;
+        // Nested bodies can declare further functions. Finish planning them before resolving any calls.
         for (var index = 0; index < prepared.Count; index++)
-            foreach (var (function, syntax) in prepared[index].Body?.Functions ?? [])
+        {
+            if (prepared[index].Body is not { } enclosingBody)
+                continue;
+            foreach (var local in enclosingBody.LocalFunctions)
+            {
+                localFunctions ??= new(ReferenceEqualityComparer.Instance);
+                if (!localFunctions.Add(local))
+                    continue;
+
+                diagnosticSyntax = local.DeclaringSyntaxReferences.Single().GetSyntax();
+                if (diagnosticSyntax is not FunctionStatementSyntax declaration ||
+                    ((SyntaxNode?)declaration.Body ?? declaration.ExpressionBody) is not { } source ||
+                    !CallableSignature.TryCreate(local, out var localSignature, bodyCapabilities))
+                    throw Unsupported("static local function signature or body");
+
+                var localPlan = new SourceCallablePlan(local, declaration, source, null,
+                    "$local$" + localFunctions.Count + "$" + local.Name, localSignature, IsSynthesizedStatic: true);
+                if (!localPlan.IsSupportedBy(bodyCapabilities))
+                    throw Unsupported("static local function contract");
+                if (!localPlan.TryLowerBody(compilation, IsConsoleCall, out var localBody, out var localFailure, bodyCapabilities))
+                    throw new UnsupportedInputException(localFailure!.Detail, localFailure.Syntax.GetLocation());
+                prepared.Add((localPlan, localBody));
+            }
+
+            foreach (var (function, syntax) in enclosingBody.Functions)
             {
                 var symbol = (MethodSymbol)function.Symbol!;
                 if (!lambdaSymbols.Add(symbol)) continue;
@@ -528,6 +554,7 @@ internal static class Int32Emitter
                 var plan = new SourceCallablePlan(symbol, syntax, syntax, null, "$function$" + lambdaSymbols.Count, signature, IsSynthesizedStatic: true);
                 prepared.Add((plan, body!));
             }
+        }
         // Materialize definitions only after all source declarations and body capabilities pass.
         // Every definition exists before reference resolution or method-body emission.
         var assembly = new AssemblyBuilder(options.Identity, options.CoreLibrary);
