@@ -2,8 +2,28 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.Semantics.Diagnostics;
 
+[Trait("Target", "DotNet")]
 public class ImportedPropertySetterTests
 {
+    [Theory]
+    [InlineData("=", false)]
+    [InlineData("+=", true)]
+    public void DotNetWriteOnlyInitializerRequiresGetterOnlyForCompoundAssignment(string op, bool requiresGetter)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Tests.Semantics.Diagnostics.*
+            let item = ImportedPropertyFixture { WriteOnly {{op}} 1 }
+            """);
+        var compilation = Compilation.Create("InitializerConsumer", [tree],
+            s_references.Value,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.ConsoleApplication));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (requiresGetter)
+            Assert.Equal("RAV0154", Assert.Single(errors).Id);
+        else
+            Assert.Empty(errors);
+    }
+
     [Theory]
     [InlineData("value[0] = 1", true)]
     [InlineData("value[0] += 1", true)]
@@ -24,7 +44,7 @@ public class ImportedPropertySetterTests
             func Update(value: ImportedPropertyFixture) -> int {
             """ + "\n" + statement + "\nreturn value.Restricted\n}");
         var compilation = Compilation.Create("SetterConsumer", [tree],
-            TestMetadataReferences.Default.Concat([MetadataReference.CreateFromFile(typeof(ImportedPropertyFixture).Assembly.Location)]).ToArray(),
+            s_references.Value,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
         if (rejects && statement.Contains('['))
@@ -34,12 +54,28 @@ public class ImportedPropertySetterTests
         else
             Assert.Empty(errors);
     }
-}
 
-public class ImportedPropertyFixture
-{
-    public int this[int index] { get => 0; private set { } }
-    public int this[string index] { get => 0; set { } }
-    public int Restricted { get; private set; }
-    public int Writable { get; set; }
+    // Import only the fixture. The test assembly also depends on the compiler and test runner.
+    private static readonly Lazy<MetadataReference[]> s_references = new(() =>
+    {
+        var library = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("PropertyLibrary",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+                namespace Raven.CodeAnalysis.Tests.Semantics.Diagnostics;
+                public class ImportedPropertyFixture
+                {
+                    public int this[int index] { get => 0; private set { } }
+                    public int this[string index] { get => 0; set { } }
+                    public int Restricted { get; private set; }
+                    public int WriteOnly { set { } }
+                    public int Writable { get; set; }
+                }
+                """)],
+            TestMetadataReferences.Default.OfType<PortableExecutableReference>()
+                .Select(reference => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(reference.FilePath!)),
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = library.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(image.ToArray())];
+    });
 }

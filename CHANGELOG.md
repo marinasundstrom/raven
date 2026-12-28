@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Object initializers now reject static members, inaccessible setters
+  and events, and writes to unrelated init-only properties inside value
+  expressions. Compound entries require an accessible getter and report
+  `RAV0154` when the property has none.
+
 - Fixed missing `RAV0905` diagnostics for required members on constructed
   generic types, their derived types and imported .NET types. Assignments
   inside a child initializer no longer satisfy a parent's requirements.

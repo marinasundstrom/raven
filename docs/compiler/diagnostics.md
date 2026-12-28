@@ -73,6 +73,7 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV0134` | Error | Discard is not a value | '_' cannot be used as a value. | — |
 | `RAV0135` | Error | Assignment is statement-only | Assignments can only appear as statements. | — |
 | `RAV0149` | Error | Method name expected | Method name expected | — |
+| `RAV0154` | Error | Property has no getter | Property '{name}' cannot be read because it has no getter. | — |
 | `RAV0162` | Warning | Unreachable code | Unreachable code | — |
 | `RAV0166` | Error | Missing initializer | '{name}' must be initialized. | — |
 | `RAV0167` | Error | Variable already defined | '{name}' is already defined in this scope. | — |

@@ -63,16 +63,14 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
     private int _tempCounter;
-    private int _objectInitializerDepth;
     private int _withInitializerDepth;
     private int _semanticQueryScopeDepth;
 
-    private bool IsInObjectInitializer => _objectInitializerDepth > 0;
     private bool IsInWithInitializer => _withInitializerDepth > 0;
 
     private bool IsInInitOnlyAssignmentContext(PropertySymbol property, BoundExpression? receiver)
     {
-        if (IsInObjectInitializer || IsInWithInitializer)
+        if (IsInWithInitializer)
             return true;
 
         if (property.IsStatic ||
@@ -9393,247 +9391,27 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         };
     }
 
-    private BoundObjectInitializer BindObjectInitializer(
-     TypeSymbol instanceType,
-     ObjectInitializerExpressionSyntax initializer)
-    {
-        _objectInitializerDepth++;
-        try
-        {
-            instanceType = UnwrapAlias(instanceType);
+    private BoundObjectInitializer BindObjectInitializer(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax) =>
+        ObjectInitializerBinding.Bind(this, _diagnostics, type, syntax);
 
-            var entries = ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>(initializer.Entries.Count);
-            PropertySymbol? contentProperty = null;
+    BoundNodeFactory ObjectInitializerServices.Factory => BoundFactory;
 
-            if (instanceType is NamedTypeSymbol namedInstance && namedInstance.TypeKind != TypeKind.Error)
-            {
-                foreach (var member in GetNearestTypeMembers(namedInstance, "Content"))
-                {
-                    if (member is PropertySymbol { IsStatic: false, IsMutable: true } property)
-                    {
-                        contentProperty = property;
-                        break;
-                    }
-                }
-            }
+    ImmutableArray<Symbol> ObjectInitializerServices.Members(NamedTypeSymbol type, string name) =>
+        GetNearestTypeMembers(type, name);
 
-            var hasContentConvention = contentProperty is not null && contentProperty.Type.TypeKind != TypeKind.Error;
-            var seenContentEntry = false;
+    void ObjectInitializerServices.Reference(IdentifierNameSyntax name, Symbol member) =>
+        CacheBoundNode(name, new BoundMemberAccessExpression(null, member));
 
-            foreach (var entry in initializer.Entries)
-            {
-                switch (entry)
-                {
-                    case ObjectInitializerAssignmentEntrySyntax assignment:
-                        {
-                            var boundEntry = BindObjectInitializerAssignmentEntry(instanceType, assignment);
-                            if (boundEntry is not null)
-                                entries.Add(boundEntry);
-                            break;
-                        }
+    bool ObjectInitializerServices.Accessible(Symbol member, Location location, string kind) =>
+        EnsureMemberAccessible(member, location, kind);
 
-                    case ObjectInitializerExpressionEntrySyntax expressionEntry:
-                        {
-                            if (!hasContentConvention)
-                            {
-                                var expression = BindExpression(expressionEntry.Expression, allowReturn: false);
-                                entries.Add(new BoundObjectInitializerExpressionEntry(expression));
-                                break;
-                            }
+    bool ObjectInitializerServices.CanAccess(MethodSymbol accessor) => IsSymbolAccessible(accessor);
 
-                            if (seenContentEntry)
-                            {
-                                _ = BindExpressionWithTargetType(expressionEntry.Expression, contentProperty!.Type, allowReturn: false);
-                                _diagnostics.ReportMultipleContentEntriesNotAllowed(
-                                    instanceType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                                    expressionEntry.Expression.GetLocation());
-                                break;
-                            }
+    BoundExpression ObjectInitializerServices.Right(ExpressionSyntax expression, TypeSymbol? target) =>
+        target is null ? BindExpression(expression, allowReturn: false) : BindExpressionWithTargetType(expression, target, allowReturn: false);
 
-                            seenContentEntry = true;
-
-                            if (!EnsureMemberAccessible(contentProperty!, expressionEntry.GetLocation(), "property"))
-                            {
-                                _ = BindExpressionWithTargetType(expressionEntry.Expression, contentProperty.Type, allowReturn: false);
-                                break;
-                            }
-
-                            var value = BindExpressionWithTargetType(expressionEntry.Expression, contentProperty.Type, allowReturn: false);
-                            value = PrepareRightForAssignment(value, contentProperty.Type, expressionEntry.Expression);
-
-                            if (value is not BoundErrorExpression)
-                                entries.Add(new BoundObjectInitializerAssignmentEntry(contentProperty, value));
-                            break;
-                        }
-                }
-            }
-
-            return new BoundObjectInitializer(entries.ToImmutable());
-        }
-        finally
-        {
-            _objectInitializerDepth--;
-        }
-    }
-
-    private BoundObjectInitializerAssignmentEntry? BindObjectInitializerAssignmentEntry(
-     TypeSymbol receiverType,
-     ObjectInitializerAssignmentEntrySyntax assignment)
-        => BindObjectInitializerAssignmentEntry(
-            receiverType,
-            assignment.Name,
-            assignment.EqualsToken,
-            assignment.Expression);
-
-    private BoundObjectInitializerAssignmentEntry? BindObjectInitializerAssignmentEntry(
-     TypeSymbol receiverType,
-     IdentifierNameSyntax assignmentName,
-     SyntaxToken operatorToken,
-     ExpressionSyntax assignmentExpression)
-    {
-        receiverType = UnwrapAlias(receiverType);
-
-        if (receiverType.TypeKind == TypeKind.Error)
-        {
-            _ = BindExpression(assignmentExpression, allowReturn: false);
-            return null;
-        }
-
-        if (receiverType is not NamedTypeSymbol named)
-        {
-            _ = BindExpression(assignmentExpression, allowReturn: false);
-            return null;
-        }
-
-        var name = assignmentName.Identifier.ValueText;
-        var members = GetNearestTypeMembers(named, name);
-
-        PropertySymbol? property = null;
-        FieldSymbol? field = null;
-        EventSymbol? @event = null;
-
-        foreach (var member in members)
-        {
-            if (member is PropertySymbol p)
-            {
-                property = p;
-                break;
-            }
-        }
-
-        if (property is null)
-        {
-            foreach (var member in members)
-            {
-                if (member is FieldSymbol f)
-                {
-                    field = f;
-                    break;
-                }
-            }
-        }
-
-        if (property is null && field is null)
-        {
-            foreach (var member in members)
-            {
-                if (member is EventSymbol e)
-                {
-                    @event = e;
-                    break;
-                }
-            }
-        }
-
-        var resolvedMember = (Symbol?)property ?? (Symbol?)field ?? @event;
-        if (resolvedMember is null)
-        {
-            // Unknown member. RHS already bound for diagnostics.
-            var memberName = assignmentName.Identifier.ValueText;
-            _diagnostics.ReportMemberDoesNotContainDefinition(
-                receiverType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                memberName,
-                assignmentName.GetLocation());
-            _ = BindExpression(assignmentExpression, allowReturn: false);
-            return null;
-        }
-
-        // The initializer name is semantically a member reference even though it has no
-        // explicit receiver in source. Preserve that relationship for public semantic
-        // queries used by hover, definition, and other language-service features.
-        CacheBoundNode(assignmentName, new BoundMemberAccessExpression(receiver: null, resolvedMember));
-
-        var operatorTokenKind = operatorToken.Kind;
-
-        if (operatorTokenKind == SyntaxKind.EqualsToken && @event is not null)
-        {
-            _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(@event.Name, assignmentName.GetLocation());
-            _ = BindExpression(assignmentExpression, allowReturn: false);
-            return null;
-        }
-
-        if (property is not null)
-        {
-            if (!EnsureMemberAccessible(property, assignmentName.GetLocation(), "property"))
-                return null;
-
-            var setMethod = property.SetMethod;
-
-            if (setMethod is null)
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(
-                    property.Name,
-                    assignmentName.GetLocation());
-                return null;
-            }
-            else if (setMethod.MethodKind == MethodKind.InitOnly)
-            {
-                // OK here (object initializer context)
-            }
-            else
-            {
-                // OK (normal setter)
-            }
-
-            return BindInitializerMember(receiverType, property, property.Type, operatorToken, assignmentExpression);
-        }
-
-        if (field is not null)
-        {
-            if (!EnsureMemberAccessible(field, assignmentName.GetLocation(), "field"))
-                return null;
-
-            if (field.IsConst || field.IsReadOnly)
-            {
-                _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(assignmentName.GetLocation());
-                return null;
-            }
-
-            return BindInitializerMember(receiverType, field, field.Type, operatorToken, assignmentExpression);
-        }
-
-        if (@event is not null)
-        {
-            if (operatorTokenKind is not (SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken))
-            {
-                _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(@event.Name, assignmentName.GetLocation());
-                _ = BindExpression(assignmentExpression, allowReturn: false);
-                return null;
-            }
-
-            var right = BindExpressionWithTargetType(assignmentExpression, @event.Type, allowReturn: false);
-            if (right is BoundErrorExpression)
-                return null;
-
-            var converted = ConvertValueForAssignment(right, @event.Type, assignmentExpression);
-            if (converted is BoundErrorExpression)
-                return null;
-
-            return new BoundObjectInitializerAssignmentEntry(@event, operatorTokenKind, converted);
-        }
-
-        return null;
-    }
+    BoundExpression ObjectInitializerServices.Guard(BoundExpression store, SyntaxNode syntax) =>
+        GuardNullCoalescingAssignment(store, syntax);
 
     private ImmutableArray<Symbol> GetNearestTypeMembers(NamedTypeSymbol type, string name)
     {

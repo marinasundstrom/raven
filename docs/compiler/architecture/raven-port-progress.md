@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port object initializer binding (2026-12-28)
+
+`ObjectInitializerBinding` selects instance properties, fields and events
+in one pass over the nearest member group. It looks up `Content` only
+when it encounters a standalone expression. The block binder supplies
+lookup, access checks, binding of value expressions and semantic-model
+references for initializer labels. Compound entries call the same
+`CompoundOperatorBinding` as ordinary assignments.
+
+Seven regression cases exposed missing checks for static members,
+inaccessible setters and events, and writes to another object's init-only
+property inside a value expression. Direct entries now check the setter
+without granting init-only access throughout the expression. Compound
+writes check getter accessibility and report `RAV0154` for a missing
+getter. Raven synthesizes a getter for a stored `val` with `init`. The
+.NET tests use an isolated C# library to exercise a genuinely write-only
+property without loading the test runner's dependencies.
+
+The .NET 11 C# reference, hybrid and rebuilt hybrid matched by name on
+2,255 focused tests and 7,679 parity cases. Both Raven images passed IL
+verification. Both hosts called Raven initializer binding, which in turn
+called Raven compound operator binding. Native neoCLR was not run.
+
 ## Port constructor invocation binding (2026-12-28)
 
 `ConstructorBinding` binds arguments, checks type eligibility, closes

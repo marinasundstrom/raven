@@ -98,9 +98,15 @@ let settings = Settings {
 }
 ```
 
-`=` assigns a field or property. Compound assignments such as `+=` use ordinary
-member-assignment behavior on the new instance. Events can be subscribed or
-unsubscribed with `+=` and `-=`:
+Each entry targets an accessible instance member. A direct assignment
+requires a writable field or an accessible `set` or `init` accessor. The
+value expression follows ordinary assignment rules. For example, it cannot
+use the new object's initialization phase to write another object's
+init-only property.
+
+A compound assignment such as `+=` reads the current value before storing
+the result, so a property must also have an accessible getter. For events,
+`+=` subscribes and `-=` unsubscribes.
 
 ```raven
 let button = Button {
@@ -114,7 +120,8 @@ inside the ordinary argument list when the constructor expects one.
 ### Content entries
 
 A standalone expression inside an initializer is a content entry. If the type
-has a mutable `Content` property, the first content entry initializes it.
+has a mutable instance `Content` property, the first content entry initializes
+it under the same accessibility rules as an explicit `Content = value` entry.
 Otherwise Raven looks for a compatible instance `Add(T)` method and adds each
 entry in order.
 

@@ -143,6 +143,14 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Object initializers.** Both binders resolve direct entries against
+> instance members of the constructed type. The label retains the member
+> symbol for semantic queries. Property writes check the setter, including
+> implicit writes to `Content`. Compound writes also check the getter
+> before building the read and store. A missing getter reports `RAV0154`
+> before lowering. Event entries check event accessibility. Binding a
+> value expression does not grant init-only access to another object.
+
 > **Constructor inference.** Close the declaring type before selecting
 > a constructor. Use the original constructor signatures for inference,
 > including delegate inputs and results. Match argument labels through
