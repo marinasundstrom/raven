@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `with` expressions that allowed writes to readonly fields or
+  properties without an accessible setter on record clones. A replacement
+  expression can no longer write an unrelated object's init-only property.
 - Object initializers now reject static members, inaccessible setters
   and events, and writes to unrelated init-only properties inside value
   expressions. Compound entries require an accessible getter and report

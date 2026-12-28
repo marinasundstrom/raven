@@ -87,7 +87,7 @@ internal static class ObjectInitializerBinding {
         return false
     }
 
-    private static func Select(members: ImmutableArray<Symbol>) -> Symbol? {
+    internal static func Select(members: ImmutableArray<Symbol>) -> Symbol? {
         // Preserve property, field, event priority without rescanning the group.
         var storage: FieldSymbol? = null
         var handler: EventSymbol? = null

@@ -1,0 +1,93 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct WithUpdate(BoundNode: BoundWithAssignment, Syntax: WithAssignmentSyntax)
+
+internal static class WithAssignmentBinding {
+    internal static func Bind(host: ObjectInitializerServices, diagnostics: DiagnosticBag,
+        receiver: TypeSymbol, entries: SyntaxList<WithEntrySyntax>) -> ImmutableArray<WithUpdate> {
+        if entries.Count == 0 {
+            return ImmutableArray<WithUpdate>.Empty
+        }
+
+        let updates = ImmutableArray.CreateBuilder<WithUpdate>(entries.Count)
+        let seen: HashSet<string>? = if entries.Count > 1 then HashSet<string>(StringComparer.Ordinal) else null
+        for entry in entries {
+            if let expression: WithExpressionEntrySyntax = entry {
+                DiagnosticBagExtensions.ReportTypeDoesNotSupportWithExpression(diagnostics,
+                    receiver.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), expression.Expression.GetLocation())
+                host.Right(expression.Expression, null)
+                continue
+            }
+
+            let assignment: WithAssignmentSyntax = entry else {
+                continue
+            }
+            let name = assignment.Name.Identifier.ValueText
+            if string.IsNullOrEmpty(name) {
+                host.Right(assignment.Expression, null)
+                continue
+            }
+            if seen is HashSet<string> names && !names.Add(name) {
+                DiagnosticBagExtensions.ReportWithExpressionMemberAssignedMultipleTimes(diagnostics, name, assignment.Name.GetLocation())
+                host.Right(assignment.Expression, null)
+                continue
+            }
+            let owner: NamedTypeSymbol = receiver else {
+                host.Right(assignment.Expression, null)
+                continue
+            }
+
+            let member = ObjectInitializerBinding.Select(host.Members(owner, name))
+            let location = assignment.Name.GetLocation()
+            let target: TypeSymbol = match member {
+                PropertySymbol property => {
+                    if !host.Accessible(property, location, "property") {
+                        continue
+                    }
+                    property.Type
+                }
+                FieldSymbol storage => {
+                    if !host.Accessible(storage, location, "field") {
+                        continue
+                    }
+                    storage.Type
+                }
+                _ => {
+                    DiagnosticBagExtensions.ReportMemberDoesNotContainDefinition(diagnostics,
+                        receiver.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), name, location)
+                    host.Right(assignment.Expression, null)
+                    continue
+                }
+            }
+            let value = host.Prepare(host.Right(assignment.Expression, target), target, assignment.Expression)
+            if value is not BoundErrorExpression {
+                updates.Add(WithUpdate(BoundWithAssignment(member!, value), assignment))
+            }
+        }
+        return updates.DrainToImmutable()
+    }
+
+    // Only copy strategies write to members. Convention methods receive replacement arguments.
+    internal static func CheckCopy(host: ObjectInitializerServices, diagnostics: DiagnosticBag, updates: ImmutableArray<WithUpdate>) -> () {
+        for update in updates {
+            match update.BoundNode.Member {
+                PropertySymbol property => {
+                    if property.SetMethod is MethodSymbol setter && host.CanAccess(setter) {
+                        continue
+                    }
+                    DiagnosticBagExtensions.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(diagnostics,
+                        property.Name, update.Syntax.Name.GetLocation())
+                }
+                FieldSymbol { IsReadOnly: true } or FieldSymbol { IsConst: true } =>
+                    DiagnosticBagExtensions.ReportReadOnlyFieldCannotBeAssignedTo(diagnostics, update.Syntax.Name.GetLocation())
+                _ => {}
+            }
+        }
+    }
+}

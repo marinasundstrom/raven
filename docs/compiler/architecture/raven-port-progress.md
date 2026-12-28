@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port `with` assignment binding (2026-12-28)
+
+`WithAssignmentBinding` shares instance member selection and expression
+binding services with object initializers. A single pass produces
+`WithUpdate` pairs of bound assignments and their source entries. Empty
+updates return immediately and only multiple entries need a set of names.
+The host still chooses the copy or method convention.
+
+Four reference cases exposed writes to readonly fields, getter-only
+properties and private setters on record clones, and an unrelated init-only
+write in a replacement expression. Both implementations check writability
+when the selected strategy writes to a copy. A method such as `WithNumber`
+can still accept a replacement for a getter-only property. Direct updates
+no longer grant init-only permission while binding the replacement value.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by test name
+on 2,290 focused tests and 7,679 parity cases. Both Raven images passed
+IL verification and both hosts called Raven for binding and copy checks.
+Three neoCLR tests exercised binding with host references. Native execution
+was outside this check.
+
 ## Port object initializer binding (2026-12-28)
 
 `ObjectInitializerBinding` selects instance properties, fields and events

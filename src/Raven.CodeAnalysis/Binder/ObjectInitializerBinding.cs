@@ -84,7 +84,7 @@ internal static class ObjectInitializerBinding
         return false;
     }
 
-    private static Symbol? Select(ImmutableArray<Symbol> members)
+    internal static Symbol? Select(ImmutableArray<Symbol> members)
     {
         // Preserve property, field, event priority without rescanning the group.
         FieldSymbol? field = null;

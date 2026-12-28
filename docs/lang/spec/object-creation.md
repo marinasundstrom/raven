@@ -191,9 +191,16 @@ let moved = origin with {
 The receiver is evaluated once. Assignment values are evaluated from left to
 right. Listing the same member more than once produces `RAV0241`.
 
-Assignments must target writable instance fields or properties. An `init`
-accessor is allowed because a `with` body is an initialization context. Required
-members may likewise be assigned there.
+Each entry names an instance field or property. When Raven writes to a
+copy, the field must be writable or the property must have an accessible
+`set` or `init` accessor. This applies to record clones as well as struct
+copies. Required members can be updated. The expression supplying the new
+value cannot use this permission to write an init-only property on another
+object.
+
+A convention method can accept a replacement for a getter-only property.
+For example, `item with { Number = 2 }` can call `item.WithNumber(2)` even
+if `Number` has no setter.
 
 For structs, including record structs imported from Raven or C#, Raven makes an
 ordinary value copy and applies the assignments to that copy. The receiver is

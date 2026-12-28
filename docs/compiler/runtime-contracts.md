@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Copy updates.** `with` entries bind replacement values against the
+> selected instance member types. Only strategies that write to a copy
+> require writable fields or accessible setters. This includes record
+> clones. Convention methods can accept replacements for getter-only
+> properties. The right-hand side has the caller's ordinary access rights.
+
 > **Object initializers.** Both binders resolve direct entries against
 > instance members of the constructed type. The label retains the member
 > symbol for semantic queries. Property writes check the setter, including

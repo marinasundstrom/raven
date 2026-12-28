@@ -4,6 +4,60 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class ValueWithDiagnosticsTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("val Number: int => 1", "RAV0200")]
+    [InlineData("var Number: int { get; private set; }", "RAV0200")]
+    [InlineData("readonly field Number: int", "RAV0191")]
+    public void RecordCloneRequiresWritableInstanceMembers(string member, string expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            record class Item(Id: int) {
+                {{member}}
+            }
+            func Change(item: Item) -> Item => item with { Number = 2 }
+            """);
+        var compilation = Compilation.Create("RecordClone", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(expected, error.Id);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void WithValueCannotAssignAnUnrelatedInitOnlyProperty()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Other {
+                val Value: int { get; init; }
+            }
+            record class Item(Number: int)
+            func Consume(value: unit) -> int => 1
+            func Change(item: Item, other: Other) -> Item =>
+                item with { Number = Consume(other.Value = 2) }
+            """);
+        var compilation = Compilation.Create("WithValue", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0200");
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("record class Item(Number: int)")]
+    [InlineData("struct Item(var Number: int)")]
+    [InlineData("class Item { val Number: int => 1\n func WithNumber(value: int) -> Item => self }")]
+    public void WithLabelResolvesToUpdatedMember(string declaration)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            {{declaration}}
+            func Change(item: Item) -> Item => item with { Number = 2 }
+            """);
+        var compilation = Compilation.Create("WithLabel", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var label = Assert.Single(tree.GetRoot().DescendantNodes().OfType<WithAssignmentSyntax>()).Name;
+        var member = compilation.GetSemanticModel(tree).GetSymbolInfo(label).Symbol;
+        Assert.Equal("Number", member?.Name);
+        Assert.Equal("Item", member?.ContainingType?.Name);
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData("val Number: int => 1", "RAV0200")]

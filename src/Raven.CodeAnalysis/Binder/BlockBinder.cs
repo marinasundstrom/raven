@@ -63,16 +63,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
     private int _tempCounter;
-    private int _withInitializerDepth;
     private int _semanticQueryScopeDepth;
-
-    private bool IsInWithInitializer => _withInitializerDepth > 0;
 
     private bool IsInInitOnlyAssignmentContext(PropertySymbol property, BoundExpression? receiver)
     {
-        if (IsInWithInitializer)
-            return true;
-
         if (property.IsStatic ||
             _containingSymbol is not MethodSymbol { IsStatic: false } method ||
             method.MethodKind is not (MethodKind.Constructor or MethodKind.InitOnly) ||
@@ -8781,7 +8775,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         var receiver = BindExpression(syntax.Expression);
 
         var receiverType = UnwrapAlias(receiver.Type ?? Compilation.ErrorTypeSymbol);
-        var assignments = BindWithAssignments(receiverType, syntax.Entries);
+        var assignments = WithAssignmentBinding.Bind(this, _diagnostics, receiverType, syntax.Entries);
 
         BoundExpression ReturnWithError(BoundExpressionReason reason)
         {
@@ -8809,52 +8803,33 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return ReturnWithError(BoundExpressionReason.UnsupportedOperation);
         }
 
-        // Value types use an ordinary value copy, including imported record structs.
-        // Their copy does not require or invoke a user-defined copy constructor.
-        if (namedReceiver.IsValueType)
+        BoundWithExpression Copy(BoundWithStrategyKind strategy, MethodSymbol? clone = null, MethodSymbol? constructor = null)
         {
+            WithAssignmentBinding.CheckCopy(this, _diagnostics, assignments);
             return new BoundWithExpression(
                 receiver,
                 [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.Clone,
+                strategy,
                 method: null,
-                memberMethods: ImmutableArray<MethodSymbol>.Empty,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: null,
-                copyConstructor: null,
-                type: receiverType);
+                memberMethods: [],
+                parameterMembers: [],
+                cloneMethod: clone,
+                copyConstructor: constructor,
+                type: strategy == BoundWithStrategyKind.RecordClone ? receiverType : clone?.ReturnType ?? receiverType);
         }
 
-        if (!namedReceiver.IsValueType &&
-            namedReceiver.GetMembers(Compilation.RuntimeRecordCloneMethodName).OfType<MethodSymbol>()
-                .FirstOrDefault(method => !method.IsStatic && method.Parameters.IsEmpty &&
-                    method.DeclaredAccessibility == Accessibility.Public) is { } recordClone)
+        // A value copy never invokes a user-defined copy constructor.
+        if (namedReceiver.IsValueType)
+            return Copy(BoundWithStrategyKind.Clone);
+
+        foreach (var member in namedReceiver.GetMembers(Compilation.RuntimeRecordCloneMethodName))
         {
-            return new BoundWithExpression(
-                receiver,
-                [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.RecordClone,
-                method: null,
-                memberMethods: ImmutableArray<MethodSymbol>.Empty,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: recordClone,
-                copyConstructor: null,
-                type: receiverType);
+            if (member is MethodSymbol { IsStatic: false, Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public } recordClone)
+                return Copy(BoundWithStrategyKind.RecordClone, recordClone);
         }
 
         if (IsRecordType(receiverType) && TryGetCopyConstructor(namedReceiver, out var recordCopyConstructor))
-        {
-            return new BoundWithExpression(
-                receiver,
-                 [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.RecordClone,
-                method: null,
-                memberMethods: ImmutableArray<MethodSymbol>.Empty,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: null,
-                copyConstructor: recordCopyConstructor,
-                type: receiverType);
-        }
+            return Copy(BoundWithStrategyKind.RecordClone, constructor: recordCopyConstructor);
 
         if (TryBindWithConventionMethod(receiver, namedReceiver, assignments, syntax, "Update", BoundWithStrategyKind.UpdateMethod, out var updateBound))
             return updateBound;
@@ -8881,27 +8856,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         MethodSymbol? copyConstructor = null;
         if (TryGetCloneMethod(namedReceiver, syntax.WithKeyword.GetLocation(), out var cloneMethod) ||
             TryGetCopyConstructor(namedReceiver, out copyConstructor))
-        {
-            foreach (var (assignment, entry) in assignments)
-            {
-                if (assignment.Member is PropertySymbol property &&
-                    (property.SetMethod is not { } setter || !IsSymbolAccessible(setter)))
-                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, entry.Name.GetLocation());
-                else if (assignment.Member is FieldSymbol { IsReadOnly: true })
-                    _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(entry.Name.GetLocation());
-            }
-
-            return new BoundWithExpression(
-                receiver,
-                [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.Clone,
-                method: null,
-                memberMethods: ImmutableArray<MethodSymbol>.Empty,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: cloneMethod,
-                copyConstructor: copyConstructor,
-                type: cloneMethod?.ReturnType ?? receiverType);
-        }
+            return Copy(BoundWithStrategyKind.Clone, cloneMethod, copyConstructor);
 
         if (memberFailure is not null)
             _diagnostics.Report(memberFailure);
@@ -8912,76 +8867,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return ReturnWithError(BoundExpressionReason.UnsupportedOperation);
     }
 
-    private ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax SyntaxNode)> BindWithAssignments(
-        TypeSymbol receiverType,
-        SyntaxList<WithEntrySyntax> entries)
-    {
-        foreach (var expressionEntry in entries.OfType<WithExpressionEntrySyntax>())
-        {
-            _diagnostics.ReportTypeDoesNotSupportWithExpression(
-                receiverType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                expressionEntry.Expression.GetLocation());
-            _ = BindExpression(expressionEntry.Expression, allowReturn: false);
-        }
-
-        var assignmentEntries = entries.OfType<WithAssignmentSyntax>().ToImmutableArray();
-        if (assignmentEntries.Length == 0)
-            return ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax SyntaxNode)>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<(BoundWithAssignment BoundNode, WithAssignmentSyntax SyntaxNode)>(assignmentEntries.Length);
-        var seenMembers = new HashSet<string>(StringComparer.Ordinal);
-
-        _withInitializerDepth++;
-        try
-        {
-            foreach (var assignment in assignmentEntries)
-            {
-                var nameSyntax = assignment.Name;
-                var nameToken = nameSyntax.Identifier;
-                var memberName = nameToken.ValueText;
-
-                if (string.IsNullOrEmpty(memberName))
-                {
-                    _ = BindExpression(assignment.Expression, allowReturn: false);
-                    continue;
-                }
-
-                if (!seenMembers.Add(memberName))
-                {
-                    _diagnostics.ReportWithExpressionMemberAssignedMultipleTimes(memberName, nameSyntax.GetLocation());
-                    _ = BindExpression(assignment.Expression, allowReturn: false);
-                    continue;
-                }
-
-                if (receiverType is not NamedTypeSymbol namedReceiver)
-                {
-                    _ = BindExpression(assignment.Expression, allowReturn: false);
-                    continue;
-                }
-
-                if (!TryGetAssignableMember(namedReceiver, assignment, out var member, out var memberType))
-                    continue;
-
-                var value = BindExpressionWithTargetType(assignment.Expression, memberType, allowReturn: false);
-                value = PrepareRightForAssignment(value, memberType, assignment.Expression);
-                if (value is BoundErrorExpression)
-                    continue;
-
-                builder.Add((new BoundWithAssignment(member, value), assignment));
-            }
-        }
-        finally
-        {
-            _withInitializerDepth--;
-        }
-
-        return builder.ToImmutable();
-    }
-
     private bool TryBindWithConventionMethod(
         BoundExpression receiver,
         NamedTypeSymbol receiverType,
-        ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax Syntax)> assignments,
+        ImmutableArray<WithUpdate> assignments,
         WithExpressionSyntax syntax,
         string methodName,
         BoundWithStrategyKind strategy,
@@ -9014,10 +8903,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         // use parameter names like `middleName` while members are `MiddleName`.
         // This prevents false negatives when comparing assignment keys to method parameter names.
         var assignmentMap = new Dictionary<string, BoundWithAssignment>(StringComparer.Ordinal);
-        foreach (var (a, snode) in assignments)
+        foreach (var update in assignments)
         {
-            var key = NormalizeWithConventionKey(a.Member.Name);
-            assignmentMap[key] = a;
+            var key = NormalizeWithConventionKey(update.BoundNode.Member.Name);
+            assignmentMap[key] = update.BoundNode;
         }
         var applicable = new List<(MethodSymbol Method, ImmutableArray<Symbol> ParameterMembers)>();
 
@@ -9119,7 +9008,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private bool TryBindWithMemberMethods(
         BoundExpression receiver,
         NamedTypeSymbol receiverType,
-        ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax Syntax)> assignments,
+        ImmutableArray<WithUpdate> assignments,
         WithExpressionSyntax syntax,
         out ImmutableArray<MethodSymbol> memberMethods,
         out TypeSymbol returnType,
@@ -9135,8 +9024,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         var methods = ImmutableArray.CreateBuilder<MethodSymbol>(assignments.Length);
         TypeSymbol lastReturnType = receiverType;
 
-        foreach (var (assignment, syntaxNode) in assignments)
+        foreach (var update in assignments)
         {
+            var assignment = update.BoundNode;
+            var syntaxNode = update.Syntax;
             var assignmentLocation = syntaxNode.Name.GetLocation()
                 ?? syntax.WithKeyword.GetLocation()
                 ?? syntax.GetLocation()
@@ -9193,90 +9084,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         memberMethods = methods.MoveToImmutable();
         returnType = lastReturnType;
         return true;
-    }
-
-    private bool TryGetAssignableMember(
-        NamedTypeSymbol receiverType,
-        WithAssignmentSyntax assignment,
-        out Symbol member,
-        out TypeSymbol memberType)
-    {
-        member = null!;
-        memberType = Compilation.ErrorTypeSymbol;
-
-        var memberName = assignment.Name.Identifier.ValueText;
-        var members = GetNearestTypeMembers(receiverType, memberName);
-
-        var property = members.OfType<PropertySymbol>().FirstOrDefault(static candidate => !candidate.IsStatic);
-        if (property is not null)
-        {
-            if (!EnsureMemberAccessible(property, assignment.Name.GetLocation(), "property"))
-                return false;
-
-            // In a `with` initializer, assignments are *conceptual* updates that may be applied via
-            // Update/With conventions or cloning strategies. A property can therefore be assignable
-            // even if it has no setter.
-            var inWithInitializer = _withInitializerDepth > 0;
-
-            // Reference-type conventions require a readable member; value copies only require a setter.
-            // (and so convention methods can map parameter names back to members).
-            if (property.GetMethod is null && !receiverType.IsValueType)
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, assignment.Name.GetLocation());
-                _ = BindExpression(assignment.Expression, allowReturn: false);
-                return false;
-            }
-
-            if (receiverType.IsValueType &&
-                (property.SetMethod is not { } setter || !IsSymbolAccessible(setter)))
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, assignment.Name.GetLocation());
-                _ = BindExpression(assignment.Expression, allowReturn: false);
-                return false;
-            }
-
-            if (!inWithInitializer)
-            {
-                // Outside of `with`, require a real setter.
-                if (!property.IsMutable)
-                {
-                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, assignment.Name.GetLocation());
-                    _ = BindExpression(assignment.Expression, allowReturn: false);
-                    return false;
-                }
-            }
-
-            member = property;
-            memberType = property.Type;
-            return true;
-        }
-
-        var field = members.OfType<FieldSymbol>().FirstOrDefault(static candidate => !candidate.IsStatic);
-        if (field is not null)
-        {
-            if (!EnsureMemberAccessible(field, assignment.Name.GetLocation(), "field"))
-                return false;
-
-            var inWithInitializer = _withInitializerDepth > 0;
-
-            if (field.IsConst || ((!inWithInitializer || receiverType.IsValueType) && field.IsReadOnly))
-            {
-                _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(assignment.Name.GetLocation());
-                _ = BindExpression(assignment.Expression, allowReturn: false);
-                return false;
-            }
-
-            member = field;
-            memberType = field.Type;
-            return true;
-        }
-
-        _diagnostics.ReportMemberDoesNotContainDefinition(
-            receiverType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            memberName,
-            assignment.Name.GetLocation());
-        _ = BindExpression(assignment.Expression, allowReturn: false);
-        return false;
     }
 
     private bool TryGetReadableMember(
