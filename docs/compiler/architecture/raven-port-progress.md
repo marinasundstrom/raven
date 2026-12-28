@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind .NET interpolation handlers (2026-12-28)
+
+`InterpolationHandlerBinding` selects the constructor and append methods,
+forwards earlier arguments and receivers through temporaries, and builds
+the constructor and Boolean append guards. Receiver information stays in
+a weak table keyed by the argument block. `PrepareReceiver` consumes that
+information when assembling an instance or extension invocation. The host
+supplies scope, temporary locals, conversions and expression binding.
+The runtime contract still selects handlers. The separate neoCLR
+interpolation guard remains in the host.
+
+Both sources count literal length and holes together, search only earlier
+parameters for forwarded names and reuse each overload argument array for
+conversion. Boolean appends build the short-circuit chain directly. The
+new runtime cases use a receiver with a side effect and a literal that
+stops evaluation between two holes. With the constructor disabled only
+the receiver runs. With it enabled the first hole also runs exactly once.
+
+The .NET C# reference and both generations of the hybrid passed the same
+223 focused tests and 7,698 parity tests. Both Raven generations passed IL
+verification. Call checks confirmed dispatch to Raven for handler arguments
+and receiver preparation. The driver compiled and ran a chained
+`StringBuilder.Append` example with alignment and numeric formatting.
+Native neoCLR was not run. Existing RAV0403 warnings remain in
+`AddressBinding` and `InvocationDispatch`.
+
 ## Bind captured interpolations (2026-12-28)
 
 `InterpolationCaptureBinding` handles .NET deferred formatting and neoCLR

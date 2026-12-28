@@ -17,7 +17,7 @@ partial class BlockBinder : ArgumentConversionServices
         var type = parameter.Type;
         handler = Compilation.IsInterpolationHandler(type);
         if (handler)
-            return BindHandlerArgument((NamedTypeSymbol)parameter.GetByRefElementType(), syntax, parameter, parameters, converted, index);
+            return InterpolationHandlerBinding.Bind(this, (NamedTypeSymbol)parameter.GetByRefElementType(), syntax, parameters, converted, index);
 
         if (Compilation.IsFormattableInterpolationTarget(type) && !Compilation.IsFormattableInterpolationTarget(value.Type))
             value = InterpolationCaptureBinding.Formattable(this, syntax);

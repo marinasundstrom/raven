@@ -1,0 +1,245 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InterpolationHandlerServices : StringInterpolationServices {
+    val Scope: Binder { get; }
+
+    func Temp(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+}
+
+internal static class InterpolationHandlerBinding {
+    // Forwarding is needed only while assembling the call. Let speculative
+    // arguments fall out of scope with their keys.
+    private static readonly field HandlerReceivers: ConditionalWeakTable<BoundBlockExpression, LocalSymbol> =
+        ConditionalWeakTable<BoundBlockExpression, LocalSymbol>()
+
+    internal static func PrepareReceiver(expression: BoundExpression) -> BoundExpression {
+        let call: BoundInvocationExpression = expression else {
+            return expression
+        }
+        if call.Method.IsStatic && call.ExtensionReceiver == null {
+            return call
+        }
+
+        var receiver = call.ExtensionReceiver ?? call.Receiver
+        var statements: List<BoundStatement>? = null
+        for argument in call.Arguments {
+            let block: BoundBlockExpression = argument else {
+                continue
+            }
+            if HandlerReceivers.TryGetValue(block, out let local) {
+                let pending = statements ?? List<BoundStatement>()
+                pending.Add(Declare(local, receiver ?? BoundSelfExpression(call.Method.ContainingType ?? local.Type)))
+                statements = pending
+                receiver = BoundLocalAccess(local)
+            }
+        }
+        let body: List<BoundStatement> = statements else {
+            return call
+        }
+        let invocation = if call.ExtensionReceiver == null {
+            BoundInvocationExpression(call.Method, call.Arguments, receiver, requiresReceiverAddress: call.RequiresReceiverAddress)
+        } else {
+            BoundInvocationExpression(call.Method, call.Arguments, call.Receiver, receiver, call.RequiresReceiverAddress)
+        }
+        body.Add(BoundExpressionStatement(invocation))
+        return BoundBlockExpression(body, call.Type ?? call.Method.ReturnType)
+    }
+
+    private static func Declare(local: LocalSymbol, initializer: BoundExpression?) -> BoundStatement =>
+        BoundLocalDeclarationStatement([BoundVariableDeclarator(local, initializer)])
+
+    internal static func Bind(host: InterpolationHandlerServices, type: NamedTypeSymbol, syntax: InterpolatedStringExpressionSyntax,
+        parameters: ImmutableArray<ParameterSymbol>, converted: BoundExpression[], index: int) -> BoundExpression {
+        let parameter = parameters[index]
+        let scope = host.Scope
+        let integer = host.Compilation.GetSpecialType(SpecialType.System_Int32)
+        let boolean = host.Compilation.GetSpecialType(SpecialType.System_Boolean)
+        let text = host.Compilation.GetSpecialType(SpecialType.System_String)
+
+        func Number(value: int) -> BoundExpression => BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, integer)
+
+        func Text(value: string) -> BoundExpression => BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, value, text)
+
+        let parts = InterpolationParts.Read(syntax).ToArray()
+        var length = 0
+        var holes = 0
+        for part in parts {
+            length += part.Text?.Length ?? 0
+            if part.Content is InterpolationSyntax {
+                holes++
+            }
+        }
+        let arguments: List<BoundArgument> = [
+            BoundArgument(Number(length), RefKind.None, null),
+            BoundArgument(Number(holes), RefKind.None, null)
+        ]
+        var receiverLocal: LocalSymbol? = null
+        for attribute in parameter.GetAttributes() {
+            if attribute.AttributeClass.ToFullyQualifiedMetadataName() != "System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute" {
+                continue
+            }
+
+            for value in ForwardedValues(attribute) {
+                let name: string = value.Value else {
+                    return Invalid("Invalid handler argument name")
+                }
+                let local: LocalSymbol = if let receiverType: TypeSymbol = ReceiverType(parameter, parameters, name) {
+                    let temp = receiverLocal ?? host.Temp("handlerReceiver", receiverType, syntax)
+                    receiverLocal = temp
+                    temp
+                } else {
+                    var position = 0
+                    while position < index && parameters[position].Name != name {
+                        position++
+                    }
+                    if position == index || parameters[position].RefKind != RefKind.None {
+                        return Invalid("Handler argument '${name}' must identify an earlier by-value argument or a reference-type receiver")
+                    }
+                    let temp = host.Temp("handlerArgument", parameters[position].Type, syntax)
+                    converted[position] = BoundBlockExpression([
+                        Declare(temp, converted[position]), BoundExpressionStatement(BoundLocalAccess(temp))
+                    ], temp.Type, introduceILScope: false)
+                    temp
+                }
+                arguments.Add(BoundArgument(BoundLocalAccess(local), RefKind.None, null))
+            }
+            break
+        }
+
+        let constructors = type.Constructors.Where(static func(m) => !m.IsStatic && m.DeclaredAccessibility == Accessibility.Public).ToArray()
+        let enabled = host.Temp("handlerEnabled", boolean, syntax)
+        arguments.Add(BoundArgument(BoundAddressOfExpression(BoundLocalAccess(enabled)), RefKind.Out, null))
+        var inputs = arguments.ToArray()
+        var constructor = Resolve(constructors, inputs)
+        let guarded = constructor.Success
+        if !guarded && !constructor.IsAmbiguous {
+            arguments.RemoveAt(arguments.Count - 1)
+            inputs = arguments.ToArray()
+            constructor = Resolve(constructors, inputs)
+        }
+        let ctor: MethodSymbol = constructor.Method else {
+            return Missing(".ctor", arguments.Count)
+        }
+        if constructor.IsAmbiguous {
+            return Missing(".ctor", arguments.Count)
+        }
+        let handler = host.Temp("interpolationHandler", type, syntax)
+        let statements = List<BoundStatement>()
+        if guarded {
+            statements.Add(Declare(enabled, null))
+        }
+        statements.Add(Declare(handler, BoundObjectCreationExpression(ctor, host.Arguments(ctor, inputs, syntax))))
+        let calls = List<BoundExpression>(parts.Length)
+        var returnsBool = false
+        for part in parts {
+            arguments.Clear()
+            let member = if let hole: InterpolationSyntax = part.Content {
+                arguments.Add(BoundArgument(host.Operand(hole.Expression, null), RefKind.None, null))
+                if let width: ExpressionSyntax = hole.AlignmentExpression {
+                    if host.Constant(host.Operand(width, null), width, out let constant) && constant is int alignment {
+                        arguments.Add(BoundArgument(Number(alignment), RefKind.None, "alignment"))
+                    } else {
+                        return Invalid("Handler alignment must be a constant integer")
+                    }
+                }
+                let format = hole.FormatClauseToken.Text
+                if format.Length > 0 {
+                    arguments.Add(BoundArgument(Text(format.Substring(1)), RefKind.None, "format"))
+                }
+                "AppendFormatted"
+            } else {
+                arguments.Add(BoundArgument(Text(part.Text ?? ""), RefKind.None, null))
+                "AppendLiteral"
+            }
+            let methods = SymbolQuery(member, type, IsStatic: false).LookupMethods(scope)
+                .Where(static func(m) => !m.IsStatic && m.DeclaredAccessibility == Accessibility.Public)
+            inputs = arguments.ToArray()
+            let resolution = Resolve(methods, inputs)
+            let method: MethodSymbol = resolution.Method else {
+                return Missing(member, arguments.Count)
+            }
+            if resolution.IsAmbiguous {
+                return Missing(member, arguments.Count)
+            }
+            let result = method.ReturnType.SpecialType
+            let isBool = result == SpecialType.System_Boolean
+            if (!isBool && result != SpecialType.System_Void && result != SpecialType.System_Unit) ||
+                (calls.Count != 0 && returnsBool != isBool) {
+                return Invalid("Handler append methods must consistently return void or Boolean")
+            }
+            returnsBool = isBool
+            calls.Add(BoundInvocationExpression(method, host.Arguments(method, inputs, syntax), BoundLocalAccess(handler)))
+        }
+        let body = AppendBody(calls, returnsBool)
+        statements.Add(if guarded then BoundIfStatement(BoundLocalAccess(enabled), body) else body)
+        statements.Add(BoundExpressionStatement(BoundLocalAccess(handler)))
+        let block = BoundBlockExpression(statements, type)
+        if let captured: LocalSymbol = receiverLocal {
+            HandlerReceivers.Add(block, captured)
+        }
+        return block
+
+        func Resolve(candidates: IEnumerable<MethodSymbol>, args: BoundArgument[]) -> OverloadResolutionResult =>
+            OverloadResolver.ResolveOverload(candidates, args, host.Compilation, binder: scope, callSyntax: syntax)
+
+        func Missing(member: string, count: int) -> BoundExpression {
+            host.Diagnostics.ReportNoOverloadForMethod("method", type.Name + "." + member, count, syntax.GetLocation())
+            return BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        func Invalid(message: string) -> BoundExpression {
+            host.Diagnostics.ReportInvalidExpressionTerm(message, syntax.GetLocation())
+            return BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.ArgumentBindingFailed)
+        }
+    }
+
+    private static func ReceiverType(parameter: ParameterSymbol, parameters: ImmutableArray<ParameterSymbol>, name: string) -> TypeSymbol? {
+        let owner: MethodSymbol = parameter.ContainingSymbol else {
+            return null
+        }
+        if name.Length == 0 && !owner.IsStatic && owner.MethodKind == MethodKind.Ordinary &&
+            owner.ContainingType is NamedTypeSymbol { IsReferenceType: true } containing {
+            return containing
+        }
+        if owner.IsExtensionMethod {
+            let first = owner.Parameters[0]
+            if first.RefKind == RefKind.None && name == first.Name && !parameters.Contains(first) {
+                return first.Type
+            }
+        }
+        return null
+    }
+
+    private static func AppendBody(calls: List<BoundExpression>, returnsBool: bool) -> BoundStatement {
+        if !returnsBool {
+            return BoundBlockStatement(calls.Select(static func(call) => BoundExpressionStatement(call)))
+        }
+
+        var body: BoundStatement = BoundExpressionStatement(calls[calls.Count - 1])
+        var i = calls.Count - 2
+        while i >= 0 {
+            body = BoundIfStatement(calls[i], body)
+            i--
+        }
+        return body
+    }
+
+    private static func ForwardedValues(attribute: AttributeData) -> IEnumerable<TypedConstant> {
+        for argument in attribute.ConstructorArguments {
+            if argument.Kind == TypedConstantKind.Array {
+                for item in argument.Values {
+                    yield item
+                }
+            } else {
+                yield argument
+            }
+        }
+    }
+}

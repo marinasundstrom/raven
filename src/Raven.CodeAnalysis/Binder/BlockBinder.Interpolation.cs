@@ -2,8 +2,13 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : StringInterpolationServices
+partial class BlockBinder : InterpolationHandlerServices
 {
+    Binder InterpolationHandlerServices.Scope => this;
+
+    LocalSymbol InterpolationHandlerServices.Temp(string name, TypeSymbol type, SyntaxNode syntax)
+        => CreateTempLocal(name, type, syntax);
+
     TypeSymbol? StringInterpolationServices.Target(InterpolatedStringExpressionSyntax syntax)
         => GetTargetType(syntax);
 

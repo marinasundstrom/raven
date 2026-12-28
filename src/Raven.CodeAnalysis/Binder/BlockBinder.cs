@@ -3162,7 +3162,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                 call.ExtensionReceiver, call.RequiresReceiverAddress, isConditionallyOmitted: true);
         }
         return expression is BoundInvocationExpression invocation
-            ? PrepareHandlerReceiver(GuardInterpolatedCall(invocation, syntax))
+            ? InterpolationHandlerBinding.PrepareReceiver(GuardInterpolatedCall(invocation, syntax))
             : expression;
     }
 

@@ -18,6 +18,12 @@ public class InterpolationHandlerTests
         Assert.Equal("4/1:stop/0", Run("return logger.Write(\"stop${logger.Next()}\")", true));
 
     [Theory]
+    [InlineData(true, "4/2:2stop/2")]
+    [InlineData(false, "4/2:/1")]
+    public void MidstreamStopPreservesEarlierEffectsAndEvaluatesReceiverOnce(bool enabled, string expected) =>
+        Assert.Equal(expected, Run("return logger.GetReceiver().Write(\"${logger.Next()}stop${logger.Next()}\")", enabled));
+
+    [Theory]
     [InlineData(true, "1/1:x1")]
     [InlineData(false, "1/1:")]
     public void ForwardsEarlierArgument(bool enabled, string expected) =>
