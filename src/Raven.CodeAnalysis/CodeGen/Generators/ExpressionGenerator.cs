@@ -1024,7 +1024,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private void EmitAddressOfExpression(BoundAddressOfExpression addressOf)
+    internal void EmitAddressOfExpression(BoundAddressOfExpression addressOf)
     {
         switch (addressOf.Symbol)
         {
@@ -2630,7 +2630,7 @@ internal partial class ExpressionGenerator : Generator
                         break;
 
                     case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
-                        EmitHandlerAddress(block);
+                        InvocationArgumentEmission.EmitHandlerAddress(this, block);
                         break;
 
                     default:
@@ -4760,85 +4760,7 @@ internal partial class ExpressionGenerator : Generator
         var paramSymbols = target.Parameters;
         if (target.IsStatic && target.IsExtensionMethod && paramSymbols.Length > 0)
         {
-            var extensionArgs = InvocationFacts.Arguments(invocationExpression);
-            var hasExplicitStaticQualifier =
-                invocationExpression.ExtensionReceiver is null &&
-                invocationExpression.Receiver is BoundTypeExpression;
-            var loweredReceiverInArguments =
-                invocationExpression.ExtensionReceiver is null &&
-                invocationExpression.Receiver is null &&
-                extensionArgs.Count == paramSymbols.Length;
-            var loweredStaticQualifierInArguments =
-                invocationExpression.ExtensionReceiver is null &&
-                (invocationExpression.Receiver is null || hasExplicitStaticQualifier) &&
-                extensionArgs.Count == paramSymbols.Length + 1;
-            var staticQualifiedExtensionCall =
-                hasExplicitStaticQualifier &&
-                extensionArgs.Count == paramSymbols.Length;
-
-            var argumentStartIndex = 0;
-            var parameterStartIndex = 1;
-
-            if (loweredStaticQualifierInArguments)
-            {
-                argumentStartIndex = 1;
-                parameterStartIndex = 0;
-            }
-            else if (staticQualifiedExtensionCall)
-            {
-                argumentStartIndex = 0;
-                parameterStartIndex = 0;
-            }
-            else if (!receiverAlreadyLoaded)
-            {
-                var receiverArgument =
-                    loweredReceiverInArguments
-                        ? extensionArgs[0]
-                        : invocationExpression.ExtensionReceiver ?? invocationExpression.Receiver;
-
-                if (receiverArgument is null)
-                {
-                    throw new InvalidOperationException(
-                        $"Extension invocation '{target}' did not provide a receiver during emission.");
-                }
-
-                EmitArgument(receiverArgument, paramSymbols[0]);
-
-                if (loweredReceiverInArguments)
-                {
-                    argumentStartIndex = 1;
-                }
-            }
-            else if (loweredReceiverInArguments)
-            {
-                argumentStartIndex = 1;
-            }
-
-            var remainingArgumentCount = extensionArgs.Count - argumentStartIndex;
-            var remainingParameterCount = paramSymbols.Length - parameterStartIndex;
-            if (remainingArgumentCount != remainingParameterCount)
-            {
-                var argumentDebug = string.Join(
-                    ", ",
-                    extensionArgs.Select(static argument => $"{argument.GetType().Name}:{argument.Type}"));
-                throw new InvalidOperationException(
-                    $"Extension invocation '{target}' argument count mismatch during emission. " +
-                    $"Arguments={extensionArgs.Count}, Parameters={paramSymbols.Length}, " +
-                    $"HasExplicitStaticQualifier={hasExplicitStaticQualifier}, StaticQualifiedExtensionCall={staticQualifiedExtensionCall}, " +
-                    $"LoweredReceiverInArguments={loweredReceiverInArguments}, LoweredStaticQualifierInArguments={loweredStaticQualifierInArguments}, ReceiverAlreadyLoaded={receiverAlreadyLoaded}, " +
-                    $"ReceiverShape={invocationExpression.Receiver?.GetType().Name}:{invocationExpression.Receiver?.Type}, " +
-                    $"ExtensionReceiverShape={invocationExpression.ExtensionReceiver?.GetType().Name}:{invocationExpression.ExtensionReceiver?.Type}, " +
-                    $"ArgumentShapes=[{argumentDebug}].");
-            }
-
-            for (int argumentIndex = argumentStartIndex, parameterIndex = parameterStartIndex;
-                 argumentIndex < extensionArgs.Count;
-                 argumentIndex++, parameterIndex++)
-            {
-                EmitArgument(extensionArgs[argumentIndex], paramSymbols[parameterIndex]);
-            }
-
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(target));
+            InvocationArgumentEmission.EmitExtension(this, invocationExpression, target, paramSymbols, receiverAlreadyLoaded);
             return;
         }
 
@@ -4964,86 +4886,11 @@ internal partial class ExpressionGenerator : Generator
                     $"Invocation '{target}' has a missing bound argument at index {i} during emission.");
             }
 
-            if (paramSymbol.IsVarParams &&
-                argument is BoundCollectionExpression paramsCollection)
-            {
-                var paramsElements = paramsCollection.Elements.ToArray();
-                if (paramsElements.Length == 1 &&
-                    paramsElements[0] is BoundSpreadElement singleSpread &&
-                    singleSpread.Expression.Type is TypeSymbol spreadType)
-                {
-                    var spreadConversion = Compilation.ClassifyConversion(spreadType, paramSymbol.Type);
-                    if (spreadConversion.Exists && spreadConversion.IsImplicit)
-                    {
-                        EmitRequiredValue(singleSpread.Expression);
-                        if (!spreadConversion.IsIdentity)
-                            EmitConversion(spreadType, paramSymbol.Type, spreadConversion);
+            if (paramSymbol.IsVarParams && argument is BoundCollectionExpression collection &&
+                InvocationArgumentEmission.TryEmitSpread(this, collection, paramSymbol.Type))
+                continue;
 
-                        continue;
-                    }
-                }
-            }
-
-            if (paramSymbol.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
-            {
-                switch (argument)
-                {
-                    case BoundAddressOfExpression addressOf:
-                        EmitAddressOfExpression(addressOf);
-                        break;
-
-                    case BoundLocalAccess { Symbol: LocalSymbol local }:
-                        VariableAccessEmission.EmitLocal(this, local, address: true);
-                        break;
-
-                    case BoundParameterAccess { Parameter: ParameterSymbol p }:
-                        // For by-ref parameters use ldarg; otherwise load parameter address.
-                        VariableAccessEmission.EmitParameterAddress(this, p);
-                        break;
-
-                    case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
-                        EmitHandlerAddress(block);
-                        break;
-
-                    default:
-                        throw new NotSupportedException($"Unsupported ref/out argument: {argument?.GetType().Name}");
-                }
-            }
-            else
-            {
-                if (argument?.Type?.TypeKind == TypeKind.Null &&
-                    paramSymbol.Type is NullableTypeSymbol nullableParam &&
-                    nullableParam.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-                {
-                    EmitDefaultValue(paramSymbol.Type);
-                    continue;
-                }
-
-                EmitRequiredValue(argument);
-
-                var argumentType = argument?.Type;
-                var paramType = paramSymbol.Type;
-                var finalType = argumentType;
-
-                if (argumentType is not null &&
-                    paramType is not null &&
-                    !SymbolEqualityComparer.Default.Equals(argumentType, paramType))
-                {
-                    var conversion = Compilation.ClassifyConversion(argumentType, paramType);
-                    if (conversion.Exists && !conversion.IsIdentity)
-                    {
-                        EmitConversion(argumentType, paramType, conversion);
-                        finalType = paramType;
-                    }
-                }
-
-                if (finalType is not null &&
-                    PatternTypeFacts.RequiresValueTypeHandling(finalType) &&
-                    !PatternTypeFacts.RequiresValueTypeHandling(paramType))
-                {
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
-                }
-            }
+            InvocationArgumentEmission.Emit(this, argument, paramSymbol);
         }
 
         if (hasExpandedParamsArguments)
@@ -5120,86 +4967,6 @@ internal partial class ExpressionGenerator : Generator
             }
         }
 
-    }
-
-    private void EmitHandlerAddress(BoundBlockExpression handler)
-    {
-        var temporary = ILGenerator.DeclareLocal(ResolveClrType(handler.Type));
-        EmitRequiredValue(handler);
-        ILGenerator.Emit(OpCodes.Stloc, temporary);
-        ILGenerator.Emit(OpCodes.Ldloca, temporary);
-    }
-
-    private void EmitArgument(
-        BoundExpression argument,
-        ParameterSymbol paramSymbol)
-    {
-        // ref / out / in
-        if (paramSymbol.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
-        {
-            switch (argument)
-            {
-                case BoundAddressOfExpression addressOf:
-                    EmitAddressOfExpression(addressOf);
-                    return;
-
-                case BoundLocalAccess { Symbol: LocalSymbol local }:
-                    VariableAccessEmission.EmitLocal(this, local, address: true);
-                    return;
-
-                case BoundParameterAccess { Parameter: ParameterSymbol p }:
-                    {
-                        // For by-ref parameters use ldarg; otherwise load parameter address.
-                        VariableAccessEmission.EmitParameterAddress(this, p);
-                        return;
-                    }
-
-                case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
-                    EmitHandlerAddress(block);
-                    return;
-
-                default:
-                    throw new NotSupportedException(
-                        $"Unsupported ref/out argument: {argument.GetType().Name}");
-            }
-        }
-
-        // Special: null literal → Nullable<T>
-        if (argument.Type?.TypeKind == TypeKind.Null &&
-            paramSymbol.Type is NullableTypeSymbol nullable &&
-            nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-        {
-            EmitDefaultValue(paramSymbol.Type);
-            return;
-        }
-
-        // Normal value argument
-        EmitRequiredValue(argument);
-
-        var argumentType = argument.Type;
-        var paramType = paramSymbol.Type;
-        var finalType = argumentType;
-
-        // Apply conversion if needed
-        if (argumentType is not null &&
-            paramType is not null &&
-            !SymbolEqualityComparer.Default.Equals(argumentType, paramType))
-        {
-            var conversion = Compilation.ClassifyConversion(argumentType, paramType);
-            if (conversion.Exists && !conversion.IsIdentity)
-            {
-                EmitConversion(argumentType, paramType, conversion);
-                finalType = paramType;
-            }
-        }
-
-        // Box value types when passing to reference-type parameters
-        if (finalType is not null &&
-            PatternTypeFacts.RequiresValueTypeHandling(finalType) &&
-            !PatternTypeFacts.RequiresValueTypeHandling(paramType))
-        {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
-        }
     }
 
     private bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)

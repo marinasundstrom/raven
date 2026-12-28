@@ -1,0 +1,140 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class InvocationArgumentEmission {
+    internal static func EmitExtension(host: ExpressionGenerator, invocation: BoundInvocationExpression,
+        target: MethodSymbol, parameters: ImmutableArray<ParameterSymbol>, receiverAlreadyLoaded: bool) {
+        let arguments = InvocationFacts.Arguments(invocation)
+        let receiver = invocation.Receiver
+        let extension = invocation.ExtensionReceiver
+        let qualified = extension is null && receiver is BoundTypeExpression
+        let receiverInArguments = extension is null && receiver is null && arguments.Count == parameters.Length
+        let qualifierInArguments = extension is null && (receiver is null || qualified) &&
+            arguments.Count == parameters.Length + 1
+        let staticCall = qualified && arguments.Count == parameters.Length
+
+        // A lowered type qualifier has no runtime value. A lowered receiver
+        // supplies parameter zero unless conditional access already loaded it.
+        let argumentStart = if qualifierInArguments || receiverInArguments then 1 else 0
+        let parameterStart = if qualifierInArguments || staticCall then 0 else 1
+        if parameterStart == 1 && !receiverAlreadyLoaded {
+            let value: BoundExpression? = if receiverInArguments {
+                arguments[0]
+            } else {
+                extension ?? receiver
+            }
+            let argument: BoundExpression = value else {
+                throw InvalidOperationException("Extension invocation '${target}' did not provide a receiver during emission.")
+            }
+
+            Emit(host, argument, parameters[0])
+        }
+
+        if arguments.Count - argumentStart != parameters.Length - parameterStart {
+            let shapes = string.Join(", ", arguments.Select(func(argument) => "${argument.GetType().Name}:${argument.Type}"))
+            throw InvalidOperationException(
+                "Extension invocation '${target}' argument count mismatch during emission. " +
+                "Arguments=${arguments.Count}, Parameters=${parameters.Length}, " +
+                "HasExplicitStaticQualifier=${qualified}, StaticQualifiedExtensionCall=${staticCall}, " +
+                "LoweredReceiverInArguments=${receiverInArguments}, LoweredStaticQualifierInArguments=${qualifierInArguments}, ReceiverAlreadyLoaded=${receiverAlreadyLoaded}, " +
+                "ReceiverShape=${receiver?.GetType().Name}:${receiver?.Type}, " +
+                "ExtensionReceiverShape=${extension?.GetType().Name}:${extension?.Type}, " +
+                "ArgumentShapes=[${shapes}].")
+        }
+
+        for i in argumentStart..arguments.Count {
+            Emit(host, arguments[i], parameters[i - argumentStart + parameterStart])
+        }
+
+        host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(target))
+    }
+
+    internal static func TryEmitSpread(host: ExpressionGenerator, collection: BoundCollectionExpression, parameterType: TypeSymbol) -> bool {
+        let elements: IReadOnlyList<BoundExpression> = collection.Elements as IReadOnlyList<BoundExpression> ?? collection.Elements.ToArray()
+        if elements.Count != 1 {
+            return false
+        }
+        let spread: BoundSpreadElement = elements[0] else {
+            return false
+        }
+        let type: TypeSymbol = spread.Expression.Type else {
+            return false
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(type, parameterType)
+        if !conversion.Exists || !conversion.IsImplicit {
+            return false
+        }
+
+        host.EmitRequiredValue(spread.Expression)
+        if !conversion.IsIdentity {
+            host.EmitConversion(type, parameterType, conversion)
+        }
+
+        return true
+    }
+
+    internal static func Emit(host: ExpressionGenerator, argument: BoundExpression, parameter: ParameterSymbol) {
+        if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
+            EmitAddress(host, argument)
+            return
+        }
+
+        let source = argument.Type
+        let destination = parameter.Type
+        if source?.TypeKind == TypeKind.Null && destination is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            host.EmitDefaultValue(destination)
+            return
+        }
+
+        host.EmitRequiredValue(argument)
+        let type: TypeSymbol = source else {
+            return
+        }
+        if SymbolEqualityComparer.Default.Equals(type, destination) {
+            return
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(type, destination)
+        if conversion.Exists && !conversion.IsIdentity {
+            host.EmitConversion(type, destination, conversion)
+        } else if PatternTypeFacts.RequiresValueTypeHandling(type) && !PatternTypeFacts.RequiresValueTypeHandling(destination) {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(type))
+        }
+    }
+
+    private static func EmitAddress(host: ExpressionGenerator, argument: BoundExpression) {
+        match argument {
+            BoundAddressOfExpression address => {
+                host.EmitAddressOfExpression(address)
+            }
+            BoundLocalAccess local => {
+                VariableAccessEmission.EmitLocal(host, local.Local, address: true)
+            }
+            BoundParameterAccess parameter => {
+                VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter)
+            }
+            BoundBlockExpression block when host.Compilation.IsInterpolationHandler(block.Type) => {
+                EmitHandlerAddress(host, block)
+            }
+            _ => throw NotSupportedException("Unsupported ref/out argument: ${argument.GetType().Name}")
+        }
+    }
+
+    internal static func EmitHandlerAddress(host: ExpressionGenerator, handler: BoundBlockExpression) {
+        let il = host.ILGenerator
+        let type = handler.Type ?? throw InvalidOperationException("Missing interpolation handler type.")
+        let temporary = il.DeclareLocal(host.ResolveClrType(type))
+        host.EmitRequiredValue(handler)
+        il.Emit(OpCodes.Stloc, temporary)
+        il.Emit(OpCodes.Ldloca, temporary)
+    }
+}

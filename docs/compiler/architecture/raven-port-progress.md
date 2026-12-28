@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET argument and extension call emission (2026-12-28)
+
+In each implementation, ordinary and extension calls now share
+`InvocationArgumentEmission` for by-reference storage, nullable defaults,
+conversions and boxing. Extension calls distinguish a type qualifier from
+a value receiver and skip an already loaded receiver. The ordinary params
+spread check reuses indexed elements. Constructors reuse the interpolation
+handler temporary but retain their own argument rules.
+
+Four shared C# runtime cases use a counter to check left-to-right evaluation
+for instance syntax, explicit static calls and conditional access. A null
+receiver must skip both arguments and leave the counter at zero.
+
+The .NET 11 C# host and both hybrids matched all 356 focused and 7,669
+parity tests by name. Both hybrids used IL-verified Raven implementations
+of the argument emitter and invocation lookup together. The first hybrid
+rebuilt those helpers for the second run. The rest of the emitter was
+hosted in C#. Native neoCLR execution was outside this slice.
+
 ## Port .NET invocation target selection (2026-12-28)
 
 The C# and Raven versions of `InvocationFacts` share one method lookup

@@ -8681,6 +8681,21 @@ call still returns a value when a generic return parameter is instantiated
 with unit, including an imported runtime representation of unit. Discarding
 that value and synthesizing unit after a void call are separate operations.
 
+### Ordinary and extension arguments (.NET only)
+
+An extension receiver supplies the first parameter of the static method.
+It can arrive separately, as the first lowered argument, or already on
+the evaluation stack after conditional access. A static type qualifier
+contributes no runtime value. Explicit static calls supply the receiver
+as an ordinary argument. If conditional access short-circuits, the
+remaining arguments must not run.
+
+Both call forms use the same emission rules for addresses, null literals
+passed to nullable value parameters, conversions and boxing. A by-reference
+interpolation handler needs addressable temporary storage. A single spread
+in an ordinary params call can pass its source directly when an implicit
+conversion to the parameter type exists.
+
 ## Semantic queries during macro editing
 
 A statement expansion occupies a statement position even when invoked
