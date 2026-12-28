@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
+
 - An instance `init` accessor can initialize its declaring type's readonly
   instance fields. A static constructor can initialize its type's static
   getter-only auto-properties without exposing a setter.
