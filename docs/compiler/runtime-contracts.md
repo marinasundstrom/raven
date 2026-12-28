@@ -8700,6 +8700,22 @@ return. On normal completion, restore the address and value for the
 store. An early return preserves the effects of obtaining the address
 and skips the write.
 
+### Portable indirect assignment
+
+When an assignment begins at a statement boundary, the right-hand
+side can return from the enclosing method without leaving a pending
+address on the stack. For a direct `ref` or `out` parameter, the slot
+identity is stable, so the emitter can load the address after computing
+the value. For a computed destination, select it once before evaluating
+the value and retain it in a local of the appropriate address type.
+This requires local load and store support and a permitted storage type.
+Nested expressions with earlier operands retain their exit restrictions.
+
+The neoCLR interpreter and JIT both executed the `ref int` parameter
+case. The tested JIT rejected a managed-reference temporary during
+development. Computed destinations needing such a local remain a
+runtime qualification gap.
+
 ### Field assignment order (.NET only)
 
 For `Receiver().Item.Value = expression`, where `Item` is a struct

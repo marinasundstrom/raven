@@ -115,9 +115,34 @@ public sealed class LinearAssignmentsTests
         var value = new BoundDefaultValueExpression(integer);
         var write = new BoundByRefAssignmentExpression(address, integer, value, Named("Core", "Unit"));
         var emitter = new Emitter(accept);
-        Assert.Equal(accept, assignments.Indirect(ref emitter, write, syntax));
+        Assert.Equal(accept, assignments.Indirect(ref emitter, write, syntax, atStatementBoundary: true));
         Assert.Equal<BoundExpression?>(accept ? [address, value] : [address], emitter.Visits);
         Assert.False(emitter.Boundary);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void IndirectExitRequiresAnEmptyStackAndSupportedStorage(bool boundary, bool references)
+    {
+        var target = new EmissionCapabilities([EmissionPrimitiveType.Int32],
+            Enum.GetValues<LinearInstructionKind>(), allowsManagedReferences: references);
+        var types = new LinearBodyTypes(Make<LoweringContext>(SymbolKind.Assembly, "Context"), target);
+        var source = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var stores = new LinearAssignments(source, types, new LinearBodyMembers(source, types), locals, new LinearBodyBuilder(target));
+        var address = new BoundDefaultValueExpression(integer);
+        var value = new BoundReturnExpression(new BoundDefaultValueExpression(integer), integer);
+        var write = new BoundByRefAssignmentExpression(address, integer, value, Named("Core", "Unit"));
+        var emitter = new Emitter(true);
+
+        var accepted = stores.Indirect(ref emitter, write, syntax, boundary);
+
+        Assert.Equal(!boundary || references, accepted);
+        Assert.Equal<BoundExpression?>(accepted ? [address, value] : [address], emitter.Visits);
+        Assert.Equal(boundary && references, emitter.Boundary);
+        Assert.Equal(accepted ? null : "unsupported managed reference storage", emitter.Error);
     }
 
     [Theory]

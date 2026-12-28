@@ -83,10 +83,50 @@ internal readonly struct LinearAssignments(MethodSymbol source, LinearBodyTypes 
         return true;
     }
 
-    internal bool Indirect<T>(ref T emitter, BoundByRefAssignmentExpression assignment, SyntaxNode syntax) where T : LinearAssignmentEmitter
+    internal bool Indirect<T>(ref T emitter, BoundByRefAssignmentExpression assignment, SyntaxNode syntax,
+        bool atStatementBoundary) where T : LinearAssignmentEmitter
     {
-        if (!emitter.AssignmentAddress(assignment.Reference) || !emitter.AssignedValue(assignment.Right, null, false))
+        var reference = assignment.Reference;
+        var value = assignment.Right;
+        if (atStatementBoundary && value is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
+            BoundNodeFacts.ContainsControlTransfer(value))
+        {
+            // Save the selected destination before a value block can leave the method.
+            if (types.Capabilities is not { } target ||
+                !target.Allows(LinearInstructionKind.StoreLocal) || !target.Allows(LinearInstructionKind.LoadLocal) ||
+                !LinearOperands.TrySpillStorage(types, assignment.ElementType, out var storage))
+                return emitter.RejectAssignment("unsupported indirect assignment storage", syntax);
+
+            // Ref/out argument slots keep their address for the duration of the call.
+            var destination = -1;
+            if (reference is not BoundParameterAccess { Parameter.RefKind: RefKind.Ref or RefKind.Out })
+            {
+                if (!emitter.AssignmentAddress(reference))
+                    return false;
+                var address = storage with { IsByReference = true };
+                if (reference is { Type: PointerTypeSymbol pointer } and not BoundAddressOfExpression)
+                {
+                    if (!LinearOperands.TrySpillStorage(types, pointer, out address))
+                        return emitter.RejectAssignment("unsupported pointer assignment storage", syntax);
+                }
+                else if (!target.AllowsManagedReferences || !target.Allows(address))
+                    return emitter.RejectAssignment("unsupported managed reference storage", syntax);
+
+                destination = LinearOperands.Store(builder, locals, address, syntax);
+            }
+
+            if (!emitter.AssignedValue(value, assignment.ElementType, true))
+                return false;
+            var result = LinearOperands.Store(builder, locals, storage, syntax);
+            if (destination >= 0)
+                builder.Emit(LinearInstructionKind.LoadLocal, syntax, destination);
+            else if (!emitter.AssignmentAddress(reference))
+                return false;
+            builder.Emit(LinearInstructionKind.LoadLocal, syntax, result);
+        }
+        else if (!emitter.AssignmentAddress(reference) || !emitter.AssignedValue(value, null, false))
             return false;
+
         builder.Add(new(LinearInstructionKind.StoreIndirect, syntax, Type: assignment.ElementType));
         return true;
     }

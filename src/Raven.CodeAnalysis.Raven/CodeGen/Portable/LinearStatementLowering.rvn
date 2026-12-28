@@ -92,7 +92,7 @@ internal readonly struct LinearStatementLowering(private val source: MethodSymbo
             BoundPropertyAssignmentExpression property =>
                 return assignments.Property<T>(ref emitter, property, emitter.StatementSyntax(statement), boundary)
             BoundByRefAssignmentExpression indirect =>
-                return assignments.Indirect<T>(ref emitter, indirect, emitter.StatementSyntax(statement))
+                return assignments.Indirect<T>(ref emitter, indirect, emitter.StatementSyntax(statement), boundary)
             BoundLocalAssignmentExpression local => return assignments.Local<T>(ref emitter, local, statement, boundary)
             _ => {}
         }

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve indirect assignments across portable exits (2026-12-28)
+
+`LinearStatementLowering` forwards the enclosing stack boundary to
+`LinearAssignments.Indirect` in C# and Raven. A value block returning
+from a `ref int` assignment originally failed with NEOMETA001. Saving
+the address in a managed-reference local worked on the interpreter,
+but the tested neoCLR JIT rejected that local. Reloading stable parameter
+addresses avoids this temporary. Computed destinations still need to
+retain their original address, subject to target capabilities.
+
+The .NET 11 C# reference, Raven hybrid and rebuilt hybrid matched 159
+focused and 7,673 parity tests by name. Both hybrids passed IL
+verification. Each host compiled the same neoCLR fixture. Both the
+interpreter and JIT returned 7 without changing the initial 5 on early
+exit, then returned and stored 42 on normal completion.
+
 ## Port .NET assignment dispatch and variable writes (2026-12-28)
 
 `AssignmentEmission` dispatches assignments and handles local, parameter,
@@ -29,11 +45,6 @@ The .NET 11 reference, Raven hybrid and rebuilt hybrid matched all
 262 focused and 7,669 parity tests by name. Both hybrids passed IL
 verification. Forwarding checks covered assignment dispatch, parameter
 index lookup, indirect stores and calls to the existing member emitters.
-
-Portable lowering evaluates the address first but still rejects an
-enclosing-method exit with an earlier operand on the stack. Follow up
-in `LinearAssignments.Indirect` with managed-reference local capability
-checks and native execution before claiming neoCLR parity for this case.
 
 ## Reconcile union associated types (2026-12-28)
 

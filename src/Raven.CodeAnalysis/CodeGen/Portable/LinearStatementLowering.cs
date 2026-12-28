@@ -89,7 +89,7 @@ internal readonly struct LinearStatementLowering(MethodSymbol source, LinearBody
             case BoundPropertyAssignmentExpression property:
                 return assignments.Property(ref emitter, property, emitter.StatementSyntax(statement), boundary);
             case BoundByRefAssignmentExpression indirect:
-                return assignments.Indirect(ref emitter, indirect, emitter.StatementSyntax(statement));
+                return assignments.Indirect(ref emitter, indirect, emitter.StatementSyntax(statement), boundary);
             case BoundLocalAssignmentExpression local:
                 return assignments.Local(ref emitter, local, statement, boundary);
         }

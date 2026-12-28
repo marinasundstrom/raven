@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed neoCLR emission for assignments through a `ref` parameter when
+  the assigned value can return early. The return skips the write.
+
 - Fixed a .NET `InvalidProgramException` when assigning through a
   reference and the right-hand side can return from the method. The
   destination is evaluated once, including on the early-return path.
