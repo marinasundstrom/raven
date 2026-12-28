@@ -438,6 +438,12 @@ function areNameInlayHintsEnabled(): boolean {
     .get<boolean>('inlayHints.names.enabled', true);
 }
 
+function arePropagationInlayHintsEnabled(): boolean {
+  return vscode.workspace
+    .getConfiguration('raven')
+    .get<boolean>('inlayHints.propagation.enabled', false);
+}
+
 function getInlayHintRequestDebounceMilliseconds(): number {
   const configured = vscode.workspace
     .getConfiguration('raven')
@@ -943,7 +949,8 @@ function createLanguageClient(context: vscode.ExtensionContext): LanguageClient 
 
           const showInferredTypes = areInferredTypeInlayHintsEnabled();
           const showNames = areNameInlayHintsEnabled();
-          if (!showInferredTypes && !showNames) {
+          const showPropagation = arePropagationInlayHintsEnabled();
+          if (!showInferredTypes && !showNames && !showPropagation) {
             return [];
           }
 
@@ -966,13 +973,15 @@ function createLanguageClient(context: vscode.ExtensionContext): LanguageClient 
             return hints;
           }
 
-          if (showInferredTypes && showNames) {
+          if (showInferredTypes && showNames && showPropagation) {
             return hints;
           }
 
           return hints.filter(hint => {
             if (hint.kind === vscode.InlayHintKind.Type) {
-              return showInferredTypes;
+              // LSP has no propagation kind. Raven marks the failure channel with ↩.
+              const label = typeof hint.label === 'string' ? hint.label : hint.label.map(part => part.value).join('');
+              return label.startsWith('↩ ') ? showPropagation : showInferredTypes;
             }
 
             if (hint.kind === vscode.InlayHintKind.Parameter) {
@@ -2520,7 +2529,8 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (event.affectsConfiguration('raven.inlayHints.enabled') ||
           event.affectsConfiguration('raven.inlayHints.inferredTypes.enabled') ||
-          event.affectsConfiguration('raven.inlayHints.names.enabled')) {
+          event.affectsConfiguration('raven.inlayHints.names.enabled') ||
+          event.affectsConfiguration('raven.inlayHints.propagation.enabled')) {
         void refreshInlayHints();
       }
     })
@@ -2537,7 +2547,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
 
       if (areRavenInlayHintsEnabled() &&
-          (areInferredTypeInlayHintsEnabled() || areNameInlayHintsEnabled()) &&
+          (areInferredTypeInlayHintsEnabled() || areNameInlayHintsEnabled() || arePropagationInlayHintsEnabled()) &&
           event.contentChanges.length > 0) {
         scheduleInlayHintRefresh();
       }
@@ -2616,6 +2626,19 @@ export function activate(context: vscode.ExtensionContext): void {
       await refreshInlayHints();
       void vscode.window.showInformationMessage(
         `Raven name inlay hints ${next ? 'enabled' : 'disabled'}.`
+      );
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('raven.togglePropagationInlayHints', async () => {
+      const configuration = vscode.workspace.getConfiguration('raven');
+      const current = configuration.get<boolean>('inlayHints.propagation.enabled', false);
+      const next = !current;
+      await configuration.update('inlayHints.propagation.enabled', next, vscode.ConfigurationTarget.Global);
+      await refreshInlayHints();
+      void vscode.window.showInformationMessage(
+        `Raven propagation inlay hints ${next ? 'enabled' : 'disabled'}.`
       );
     })
   );
