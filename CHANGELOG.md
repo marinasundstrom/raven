@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed optional arguments with boxed enum defaults. The compiler preserves
+  the enum's underlying integer type, including unsigned 64-bit values above
+  `long.MaxValue` that previously caused an overflow.
+
 - Fixed a null reference when binding an omitted `CallerFilePath` argument
   on a detached syntax node. The compiler now supplies an empty path.
 

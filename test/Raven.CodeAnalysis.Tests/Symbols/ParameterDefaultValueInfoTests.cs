@@ -6,6 +6,29 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class ParameterDefaultValueInfoTests
 {
+    public enum WideFlags : ulong { High = 1UL << 63 }
+    public enum SmallCode : byte { Maximum = byte.MaxValue }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(WideFlags.High, 1UL << 63)]
+    [InlineData(SmallCode.Maximum, byte.MaxValue)]
+    public void BoxedEnumDefaultPreservesUnderlyingStorage(object value, object expected)
+    {
+        var tree = SyntaxTree.ParseText("");
+        var references = TestMetadataReferences.Default.Append(MetadataReference.CreateFromFile(value.GetType().Assembly.Location));
+        var compilation = Compilation.Create("test", [tree], references.ToArray());
+        var type = compilation.GetTypeByMetadataName(value.GetType().FullName!)!;
+        Assert.Equal(TypeKind.Enum, type.TypeKind);
+        var parameter = new ProviderParameter(compilation, type, value, false);
+        var binder = new OptionalArgumentBinder(compilation.Assembly, compilation.GetSemanticModel(tree).GetBinder(tree.GetRoot()));
+
+        var argument = Assert.IsType<BoundLiteralExpression>(binder.Create(parameter));
+
+        Assert.Equal(expected, argument.Value);
+        Assert.True(SymbolEqualityComparer.Default.Equals(type, argument.Type));
+    }
+
     [Theory]
     [InlineData(false, "0")]
     [InlineData(true, "default")]

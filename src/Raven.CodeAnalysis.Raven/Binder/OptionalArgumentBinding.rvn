@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Globalization.*
+import System.Linq.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface OptionalArgumentServices {
+    func GetSpecialType(type: SpecialType) -> NamedTypeSymbol
+
+    func NullLiteral(type: TypeSymbol) -> BoundExpression
+
+    func BindNone(type: TypeSymbol, location: Location) -> BoundExpression?
+
+    func ConvertLiteral(literal: BoundLiteralExpression, type: TypeSymbol) -> BoundExpression?
+
+    func ReportInvalidDefault(parameter: ParameterSymbol, parameterType: TypeSymbol) -> unit
+}
+
+internal static class OptionalArgumentBinding {
+    internal static func Create(host: OptionalArgumentServices, parameter: ParameterSymbol) -> BoundExpression {
+        let type = parameter.Type
+        if !parameter.HasExplicitDefaultValue || type.TypeKind == TypeKind.Error {
+            return Error(type)
+        }
+
+        // A CLI null constant on a value parameter means default(T).
+        let value: object = parameter.ExplicitDefaultValue else {
+            return if type.IsValueType then BoundDefaultValueExpression(type) else host.NullLiteral(type)
+        }
+        if value is OptionNoneParameterDefaultValue {
+            return host.BindNone(type, parameter.Locations.FirstOrDefault() ?? Location.None) ?? Error(type)
+        }
+
+        let typeDefault = parameter is IParameterDefaultValueInfo { ExplicitDefaultValueIsTypeDefault: true }
+        if typeDefault && type.IsValueType && type.SpecialType == SpecialType.None && type.TypeKind != TypeKind.Enum {
+            return BoundDefaultValueExpression(type)
+        }
+
+        if let literal: BoundLiteralExpression = Literal(host, type, value) {
+            if SymbolEqualityComparer.Default.Equals(literal.Type, type) {
+                return literal
+            }
+            if let converted: BoundExpression = host.ConvertLiteral(literal, type) {
+                return converted
+            }
+        } else if typeDefault {
+            return BoundDefaultValueExpression(type)
+        }
+
+        host.ReportInvalidDefault(parameter, type)
+        return Error(type)
+    }
+
+    private static func Error(type: TypeSymbol) -> BoundErrorExpression =>
+        BoundErrorExpression(type, null, BoundExpressionReason.ArgumentBindingFailed)
+
+    private static func Literal(host: OptionalArgumentServices, type: TypeSymbol, value: object) -> BoundLiteralExpression? {
+        if IsEnumLikeType(type) {
+            // A provider can return a boxed enum or the integral metadata constant.
+            let storage = if let member: Enum = value {
+                Convert.ChangeType(member, Enum.GetUnderlyingType(member.GetType()), CultureInfo.InvariantCulture)
+            } else {
+                value
+            }
+            if storage is byte or sbyte or short or ushort or int or uint or long or ulong {
+                return BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, storage, type)
+            }
+        }
+
+        if !ConstantValueEvaluator.TryConvert(type, value, out let result) {
+            return null
+        }
+        let converted: object = result else {
+            return null
+        }
+        return BoundLiteralExpression(GetOptionalLiteralKind(converted), converted, LiteralType(host, type, converted))
+    }
+
+    private static func LiteralType(host: OptionalArgumentServices, parameterType: TypeSymbol, value: object) -> TypeSymbol =>
+        value match {
+            bool => host.GetSpecialType(SpecialType.System_Boolean)
+            string => host.GetSpecialType(SpecialType.System_String)
+            char => host.GetSpecialType(SpecialType.System_Char)
+            sbyte => host.GetSpecialType(SpecialType.System_SByte)
+            byte => host.GetSpecialType(SpecialType.System_Byte)
+            short => host.GetSpecialType(SpecialType.System_Int16)
+            ushort => host.GetSpecialType(SpecialType.System_UInt16)
+            int => host.GetSpecialType(SpecialType.System_Int32)
+            uint => host.GetSpecialType(SpecialType.System_UInt32)
+            long => host.GetSpecialType(SpecialType.System_Int64)
+            ulong => host.GetSpecialType(SpecialType.System_UInt64)
+            float => host.GetSpecialType(SpecialType.System_Single)
+            double => host.GetSpecialType(SpecialType.System_Double)
+            decimal => host.GetSpecialType(SpecialType.System_Decimal)
+            DateTime => host.GetSpecialType(SpecialType.System_DateTime)
+            _ => parameterType
+        }
+
+    private static func IsEnumLikeType(type: TypeSymbol) -> bool {
+        if type.TypeKind == TypeKind.Enum {
+            return true
+        }
+
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        return named.EnumUnderlyingType is not null || named.BaseType?.SpecialType == SpecialType.System_Enum
+    }
+
+    private static func GetOptionalLiteralKind(value: object) -> BoundLiteralExpressionKind =>
+        value match {
+            bool b => if b then BoundLiteralExpressionKind.TrueLiteral else BoundLiteralExpressionKind.FalseLiteral
+            string => BoundLiteralExpressionKind.StringLiteral
+            char => BoundLiteralExpressionKind.CharLiteral
+            _ => BoundLiteralExpressionKind.NumericLiteral
+        }
+}

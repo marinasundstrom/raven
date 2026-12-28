@@ -5188,6 +5188,14 @@ the fact without inspecting PE symbols. `HasExplicitDefaultValue` still controls
 whether the parameter has a default; the capability cannot make a required
 parameter optional. Source default syntax and Optional.None behavior are unchanged.
 
+When a metadata provider supplies a boxed .NET enum as an optional
+argument default, the binder extracts its exact underlying integral value.
+The bound literal keeps the declared enum type. In particular, unsigned
+64-bit values retain the high bit, and byte values keep byte storage.
+Providers that already supply an integral constant use it directly.
+This rule concerns the compiler host's representation of a default and
+does not require another target to store a boxed .NET enum.
+
 PE retains CLI optional/default attribute decoding and lazy default-value
 construction. The capability does not prescribe CLI attributes or boxed default
 representations for native providers. Existing constructed-parameter behavior is

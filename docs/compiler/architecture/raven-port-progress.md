@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port optional argument binding (2026-12-28)
+
+`OptionalArgumentBinding` handles omitted parameters after caller information
+has had a chance to supply the argument. Both sources distinguish literal
+constants, provider type defaults, CLI nulls and the Raven `.None` marker.
+The block binder supplies type lookup, union case resolution, conversions
+and diagnostics. The call site still checks for a possibly inactive struct
+union. The provider flag alone cannot make a parameter optional.
+
+Two C# tests reproduced a loss of storage information for boxed enum
+defaults. A byte became a signed 64-bit value and the high bit of an
+unsigned 64-bit value caused an overflow. Both binders now extract the
+enum's underlying value using its actual storage type. Providers that
+return integral constants continue to use the direct path.
+
+The .NET 11 seed and both hybrid runs matched by name on 269 focused
+and 398 adjacent tests (660 distinct), plus 7,675 parity cases. Both
+Raven component images passed IL verification and the host called both
+Raven argument helpers. This includes neoCLR semantic tests. Native
+neoCLR execution was not exercised.
+
 ## Port caller information binding (2026-12-28)
 
 `CallerInfoBinding` synthesizes omitted arguments for line numbers, source
