@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port documentation declaration maps (2026-12-28)
+
+Integrated the source map changes from the published bootstrap branch
+(`62f091b9c`, corresponding to main `f7716506d`). Both writers compute the
+filename and source digest once per contributing tree. Both readers ignore
+malformed and stale maps. The Raven port uses explicit captures for nullable
+path results under [Raven's nullability rules](../../lang/nullability.md).
+
+The native fixture exposed a local function incorrectly listed under a
+module documentation ID. The original C# writer also failed the focused
+regression. Both writers now use the same top-level and runnable-file
+checks as binding. The fixture retained `Compute` and `Main`, excluding
+the local `AddTwo`. All 56 symbol entries matched across the three builds.
+The checks validated the assembly and source hashes and executed the
+native image on the neoCLR interpreter and JIT. No RavenDoc site was built.
+
+All 50 existing tests and 10 new declaration-map cases passed on .NET 11
+with C# and both hybrid generations. Each also passed the same 7,698
+parity cases. The hybrids used Raven's map and
+documentation ID builder and passed IL verification. The hybrid harness
+must forward the public nested `SourceLine` type as well as the map.
+
 ## Port lambda target discovery (2026-12-28)
 
 `LambdaTargets` discovers candidate delegates for identifier and member

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed source links for neoCLR module functions that share a name with
+  local functions. Missing or malformed declaration maps now fall back to
+  file-level lookup.
+
 - The experimental neoCLR backend now emits explicitly static local
   functions with supported synchronous bodies and no captures.
 

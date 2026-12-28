@@ -1,3 +1,9 @@
+**Declaration maps (neoCLR Markdown output).** The compiler writes
+[declaration lines](design/external-documentation-sidecars.md#declaration-lines-for-native-assemblies)
+beside the image. Only module members can claim module function IDs.
+Invalid maps are ignored. Neither the native image format nor the CLI
+bridge changes.
+
 **Local declaration order.** Both targets check the current declaration
 before walking enclosing blocks. An earlier declarator owns its name in
 subsequent initializers. An unresolved forward reference reports RAV0174

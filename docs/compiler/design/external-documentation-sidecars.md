@@ -60,6 +60,17 @@ ambiguous source path leaves the existing file-level lookup available.
 Source-based documentation uses syntax-tree locations directly. This map can cover
 declarations such as interfaces and abstract methods that have no executable body.
 
+The compiler records namespace or module functions and excludes nested
+functions and file-local functions in executable code. A local declaration
+can have the same name and signature as a module member and must not supply
+its source link.
+
+`DocumentationDeclarationMap.Read` returns null for a missing map, invalid
+JSON, unsupported version, mismatched image or I/O failure. It also rejects
+null location lists and entries, missing filenames or hashes and nonpositive
+line numbers. Consumers can continue with file-level lookup. The JSON file
+is optional and has no effect on assembly metadata.
+
 ## Lookup precedence
 
 When Raven resolves documentation for a metadata symbol from a referenced
