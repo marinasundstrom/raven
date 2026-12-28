@@ -1,0 +1,10 @@
+import System.*
+import System.Result.*
+
+func Length(name: string) -> int => name.Length
+
+func Check(input: Result<string, int>) -> Result<int, int> {
+    let count = Length("sample")
+    let value = input?
+    return Ok(count)
+}

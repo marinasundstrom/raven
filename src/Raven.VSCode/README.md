@@ -10,6 +10,8 @@ The extension also includes Raven's TextMate syntax grammar. See
 [GitHub Linguist integration](syntaxes/README.md) for the shared registration
 path for Raven and neoCLR repositories and the current upstream requirements.
 
+Use **Raven: Toggle Propagation Inlay Hints** to see which case a `?` or `?.` propagates, such as `↩ Failure<StreamError>`. These hints are off by default. You can also enable `raven.inlayHints.propagation.enabled` in Settings. Parameter names and inferred types have their own switches.
+
 ## Refreshing references and documentation
 
 When file events are unreliable, set `"raven.metadataPolling": true` in VS Code
