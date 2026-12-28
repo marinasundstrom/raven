@@ -674,9 +674,40 @@ contracts. Keep the native build bound to neoCLR libraries. Resolve the
 compatibility surface by symbol identity so unrelated types with the same
 name and ordinary .NET programs retain their existing semantics.
 
+### Plan the .NET shim during the port
+
+During stage 1, record BCL dependencies as compiler components are ported.
+Keep the direct translations and parity tests running on .NET. Begin shim
+implementation and rewriting in stage 2, once the Raven compiler can
+rebuild itself reproducibly on .NET.
+
+The native neoCLR BCL defines the contract. The shim exposes that API to
+Raven code running on .NET and maps it onto .NET libraries. Start with
+the subset the compiler consumes. For each dependency record the caller,
+the native symbol and revision, the observable behavior, the proposed
+.NET mapping and a test that can run against both implementations.
+Track missing native APIs explicitly so a temporary .NET convenience
+does not silently define a new platform contract.
+
+The first candidates below use neoCLR `System.Runtime` at `b17767c94`.
+These are design notes. No shim implementation is required during stage 1.
+
+| Compiler use | Native contract | Proposed .NET mapping and test |
+| --- | --- | --- |
+| `ExpressionSyntaxParser.ParseBlockSyntax` accumulates statements | `MutableList<T>.Add` and read access through `List<T>` | Back the mutable list with a .NET list. Check statement order, read-only access and visibility of edits through a shared view. |
+| `SyntaxNormalizer` replaces tokens by key | `MutableMap.Set` and `Map.Find` returning `Optional<V>` | Use dictionary assignment and `TryGetValue`. Distinguish a missing key from a stored default value. The native indexer faults on a missing key. |
+| `MacroSyntaxOrigin` tracks authored green nodes | `HashSet<T>` with explicit equality and snapshot iteration | Preserve reference identity. Check distinct equal-looking nodes and mutation after obtaining an iterator. A direct .NET enumerator would not provide the snapshot. |
+
+When an adopted native API changes, update the shared behavior tests and
+the .NET mapping together. Record the native BCL revision supported by each
+shim release. Run the same fixtures against the shim and native library,
+including failure cases. Keep an unverified platform or known difference
+visible until both runs agree. Test the mapping through the compiler
+rewriter as well, so optimization cannot change the contract.
+
 ### Share analysis and specialize code generation
 
-After the .NET self-rebuild, identify the platform APIs used by lexing,
+After the .NET self-rebuild, review the dependency inventory for lexing,
 parsing, syntax trees, binding and semantic analysis. Define narrow interfaces
 around those dependencies using neoCLR conventions. Supply implementations
 from the .NET compatibility package and the native neoCLR libraries. Keep one
