@@ -42,7 +42,10 @@ internal static class NativeSourceCoreChecks
                 func Equals(other: WrongSelf) -> bool => true
                 func GetHashCode() -> int => 7
             }
-            public record struct NativeKey(Value: int)
+            public record struct NativeKey(Value: int) {
+                val Doubled: int => Value + Value
+                static func +(left: NativeKey, right: NativeKey) -> NativeKey => NativeKey(left.Value + right.Value)
+            }
             public union Choice<T> {
                 case Some(T)
                 case None
@@ -195,6 +198,9 @@ internal static class NativeSourceCoreChecks
             if (recordMethods.Count(m => m.Name == "Equals") != 2)
                 throw new Exception("Native record requires typed and Object equality.");
         }
+        var keyMembers = views.Single(t => t.Name == "NativeKey").GetMethods().Select(m => m.Name).ToHashSet();
+        if (!keyMembers.Contains("get_Doubled") || !keyMembers.Contains("op_Addition"))
+            throw new Exception("Native record lost its authored getter or operator.");
         var selfContract = views.Single(t => t.Name == "ZeroValue").GetMethods().Single(m => m.Name == "get_Zero");
         var zeroImplementation = views.Single(t => t.Name == "Int32").GetMethods().Single(m => m.Name == "get_Zero");
         if (selfContract.ReturnType is not SelfTypeInfo || zeroImplementation.ReturnType is not PrimitiveTypeInfo { Kind: PrimitiveType.Int32 })
