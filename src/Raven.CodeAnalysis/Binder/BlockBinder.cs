@@ -65,28 +65,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     private int _tempCounter;
     private int _semanticQueryScopeDepth;
 
-    private bool IsInInitOnlyAssignmentContext(PropertySymbol property, BoundExpression? receiver)
-    {
-        if (property.IsStatic ||
-            _containingSymbol is not MethodSymbol { IsStatic: false } method ||
-            method.MethodKind is not (MethodKind.Constructor or MethodKind.InitOnly) ||
-            receiver is not (null or BoundSelfExpression or BoundBaseExpression))
-        {
-            return false;
-        }
-
-        for (var type = method.ContainingType; type is not null; type = type.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, property.ContainingType?.OriginalDefinition))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsInitOnly(PropertySymbol property)
-        => property.SetMethod?.MethodKind == MethodKind.InitOnly;
-
     public BlockBinder(Symbol containingSymbol, Binder parent) : base(containingSymbol, parent)
     {
         _invocationResolver = new InvocationResolver(this);
@@ -7565,89 +7543,21 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint);
     }
 
-    private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver)
-        => property.SetMethod is { } setter && IsSymbolAccessible(setter) &&
-           (setter.MethodKind == MethodKind.PropertySet ||
-            setter.MethodKind == MethodKind.InitOnly && IsInInitOnlyAssignmentContext(property, receiver));
+    private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver) =>
+        MemberWriteAccess.HasSetter(this, property, receiver);
 
-    private bool TryGetWritableAutoPropertyBackingField(
-        PropertySymbol propertySymbol,
-        BoundExpression left,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldSymbol? backingField)
+    private bool TryGetWritableAutoPropertyBackingField(PropertySymbol property, BoundExpression left,
+        [NotNullWhen(true)] out FieldSymbol? backingField)
     {
-        backingField = null;
-
-        if ((propertySymbol.OriginalDefinition ?? propertySymbol) is not SourcePropertySymbol sourceProperty ||
-            (!sourceProperty.IsAutoProperty && !sourceProperty.EmitAsFieldOnly) ||
-            sourceProperty.BackingField is null)
-        {
-            return false;
-        }
-
-        if (_containingSymbol is not MethodSymbol methodSymbol ||
-            !methodSymbol.IsConstructor)
-        {
-            return false;
-        }
-
-        if (!SymbolEqualityComparer.Default.Equals(methodSymbol.ContainingType?.OriginalDefinition, sourceProperty.ContainingType?.OriginalDefinition))
-        {
-            return false;
-        }
-
-        if (propertySymbol.IsStatic)
-        {
-            return false;
-        }
-
-        if (!IsConstructorSelfReceiver(methodSymbol, GetReceiver(left)))
-        {
-            return false;
-        }
-
-        backingField = ProjectPropertyBackingField(propertySymbol, sourceProperty.BackingField);
-        return true;
+        backingField = MemberWriteAccess.WritableBacking(_containingSymbol, property, GetReceiver(left));
+        return backingField is not null;
     }
 
-    private static bool TryGetFieldOnlyPropertyBackingField(
-        PropertySymbol propertySymbol,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldSymbol? backingField)
+    private static bool TryGetFieldOnlyPropertyBackingField(PropertySymbol property,
+        [NotNullWhen(true)] out FieldSymbol? backingField)
     {
-        backingField = null;
-
-        if (propertySymbol is not SourcePropertySymbol &&
-            propertySymbol.UnderlyingSymbol is SourcePropertySymbol underlying)
-        {
-            propertySymbol = underlying;
-        }
-
-        if ((propertySymbol.OriginalDefinition ?? propertySymbol) is not SourcePropertySymbol sourceProperty ||
-            sourceProperty.BackingField is null)
-        {
-            return false;
-        }
-
-        if (!sourceProperty.EmitAsFieldOnly)
-            return false;
-
-        backingField = ProjectPropertyBackingField(propertySymbol, sourceProperty.BackingField);
-        return true;
-    }
-
-    private static FieldSymbol ProjectPropertyBackingField(PropertySymbol property, SourceFieldSymbol field)
-        => property.ContainingType is ConstructedNamedTypeSymbol constructed
-            ? new SubstitutedFieldSymbol(field, constructed)
-            : field;
-
-    private static bool IsConstructorSelfReceiver(MethodSymbol methodSymbol, BoundExpression? receiver)
-    {
-        if (receiver is null)
-            return true;
-
-        if (receiver is BoundSelfExpression)
-            return true;
-
-        return false;
+        backingField = MemberWriteAccess.FieldOnly(property);
+        return backingField is not null;
     }
 
     private static BoundExpression? GetReceiver(BoundExpression left) => MemberAssignmentBinding.Receiver(left);
@@ -7718,27 +7628,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     private bool CanAssignToField(FieldSymbol fieldSymbol, BoundExpression? receiver, SyntaxNode syntax)
     {
-        if (!fieldSymbol.IsReadOnly)
+        if (MemberWriteAccess.CanWriteField(_containingSymbol, fieldSymbol, receiver))
             return true;
-
-        if (_containingSymbol is MethodSymbol methodSymbol)
-        {
-            if (fieldSymbol.IsStatic)
-            {
-                if (methodSymbol.MethodKind == MethodKind.StaticConstructor &&
-                    SymbolEqualityComparer.Default.Equals(methodSymbol.ContainingType, fieldSymbol.ContainingType))
-                {
-                    return true;
-                }
-            }
-            else if (methodSymbol.MethodKind == MethodKind.Constructor &&
-                     !methodSymbol.IsStatic &&
-                     SymbolEqualityComparer.Default.Equals(methodSymbol.ContainingType, fieldSymbol.ContainingType) &&
-                     IsConstructorSelfReceiver(methodSymbol, receiver))
-            {
-                return true;
-            }
-        }
 
         _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(syntax.GetLocation());
         return false;

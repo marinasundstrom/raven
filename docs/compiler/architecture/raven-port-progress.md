@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member write access during initialization (2026-12-28)
+
+`MemberWriteAccess` checks the owner and receiver for init properties,
+readonly fields and getter-only auto-properties. Projecting a field on a
+constructed type uses the original receiver's type arguments. The host
+keeps diagnostic reporting at the assignment site.
+
+Four execution cases failed on the C# reference before the change. Both
+implementations now allow an init accessor to write its own type's readonly
+instance field through implicit or explicit self. A static constructor
+can initialize a static getter-only auto-property by name or qualified
+access. The .NET tests inspect field and property metadata and read the
+initialized values at runtime. Negative cases cover other instances,
+inherited fields, ordinary setters and mismatched static contexts.
+The diagnostic catalog for both implementations now describes `RAV0191`
+in terms of the declaring type's initialization.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+272 focused tests and 7,679 parity cases. Both Raven images passed IL
+verification. Host calls reached Raven field checks, init access checks
+and backing field selection. With host references, neoCLR binding accepted
+the accessor's own field and rejected writes to another instance.
+Native execution remains unverified.
+
 ## Port `with` strategy selection (2026-12-28)
 
 `WithExpressionBinding` completes the path from bound entries to a value

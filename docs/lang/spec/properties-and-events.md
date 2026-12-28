@@ -112,6 +112,26 @@ Assignments, compound updates and increment/decrement invoke an accessible init
 setter in these construction contexts, including computed setters with side
 effects. The same construction rule applies to imported .NET init properties.
 
+An instance `init` accessor can also assign a readonly instance field
+declared on its own type, through the implicit receiver or `self`. This
+permission does not extend to another instance, a base type's fields,
+static fields or getter-only auto-properties.
+
+```raven
+class Box {
+    private readonly field stored: int
+
+    val Value: int {
+        get => stored
+        init { self.stored = value }
+    }
+}
+```
+
+A getter-only auto-property can be assigned by its declaring type's
+constructor. For a static auto-property, only that type's static
+constructor can make the assignment. Neither case adds a setter.
+
 ## Input nullability on assignment
 
 Direct and conditional assignment use the same input type. For example,

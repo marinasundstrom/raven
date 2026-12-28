@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MemberWriteAccess {
+    internal static func CanInitialize(owner: Symbol?, property: PropertySymbol, receiver: BoundExpression?) -> bool {
+        let method: MethodSymbol = owner else {
+            return false
+        }
+        if property.IsStatic || method.IsStatic ||
+            method.MethodKind is not (MethodKind.Constructor or MethodKind.InitOnly) ||
+            receiver is not (null or BoundSelfExpression or BoundBaseExpression) {
+            return false
+        }
+
+        let declaringType = property.ContainingType?.OriginalDefinition
+        var current = method.ContainingType
+        while let type: NamedTypeSymbol = current {
+            if SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, declaringType) {
+                return true
+            }
+            current = type.BaseType
+        }
+        return false
+    }
+
+    internal static func HasSetter(scope: Binder, property: PropertySymbol, receiver: BoundExpression?) -> bool =>
+        property.SetMethod is MethodSymbol setter && scope.IsSymbolAccessible(setter) &&
+        (setter.MethodKind == MethodKind.PropertySet ||
+            setter.MethodKind == MethodKind.InitOnly && CanInitialize(scope.ContainingSymbol, property, receiver))
+
+    internal static func CanWriteField(owner: Symbol, storage: FieldSymbol, receiver: BoundExpression?) -> bool {
+        if !storage.IsReadOnly {
+            return true
+        }
+        let method: MethodSymbol = owner else {
+            return false
+        }
+        if !SymbolEqualityComparer.Default.Equals(method.ContainingType, storage.ContainingType) {
+            return false
+        }
+
+        // Unlike an init property, readonly storage is private to the declaring type's initialization.
+        if storage.IsStatic {
+            return method.MethodKind == MethodKind.StaticConstructor
+        }
+        return !method.IsStatic && method.MethodKind is (MethodKind.Constructor or MethodKind.InitOnly) &&
+            receiver is (null or BoundSelfExpression)
+    }
+
+    internal static func WritableBacking(owner: Symbol, property: PropertySymbol, receiver: BoundExpression?) -> FieldSymbol? {
+        let method: MethodSymbol = owner else {
+            return null
+        }
+        if property.SetMethod is not null {
+            return null
+        }
+        if property.IsStatic {
+            if method.MethodKind != MethodKind.StaticConstructor ||
+                !SymbolEqualityComparer.Default.Equals(method.ContainingType, property.ContainingType) {
+                return null
+            }
+        } else if method.MethodKind != MethodKind.Constructor || method.IsStatic ||
+            receiver is not (null or BoundSelfExpression) ||
+            !SymbolEqualityComparer.Default.Equals(method.ContainingType?.OriginalDefinition, property.ContainingType?.OriginalDefinition) {
+            return null
+        }
+
+        let source: SourcePropertySymbol = property.OriginalDefinition ?? property else {
+            return null
+        }
+        if !source.IsAutoProperty && !source.EmitAsFieldOnly {
+            return null
+        }
+        let backing: SourceFieldSymbol = source.BackingField else {
+            return null
+        }
+        return Project(property, backing)
+    }
+
+    internal static func FieldOnly(property: PropertySymbol) -> FieldSymbol? {
+        var definition = property.OriginalDefinition ?? property
+        if definition is not SourcePropertySymbol && definition.UnderlyingSymbol is SourcePropertySymbol underlying {
+            definition = underlying
+        }
+        if definition is SourcePropertySymbol { EmitAsFieldOnly: true, BackingField: SourceFieldSymbol backing } {
+            return Project(property, backing)
+        }
+        return null
+    }
+
+    private static func Project(property: PropertySymbol, storage: SourceFieldSymbol) -> FieldSymbol =>
+        if let constructed: ConstructedNamedTypeSymbol = property.ContainingType {
+            SubstitutedFieldSymbol(storage, constructed)
+        } else {
+            storage
+        }
+}

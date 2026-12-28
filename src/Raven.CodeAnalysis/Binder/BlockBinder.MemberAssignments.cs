@@ -23,14 +23,14 @@ partial class BlockBinder : MemberAssignmentServices
         CanAssignToField(member, receiver, syntax);
 
     bool MemberAssignmentServices.InvalidInit(PropertySymbol property, BoundExpression? receiver) =>
-        IsInitOnly(property) && !IsInInitOnlyAssignmentContext(property, receiver);
+        property.SetMethod?.MethodKind == MethodKind.InitOnly && !MemberWriteAccess.CanInitialize(_containingSymbol, property, receiver);
 
     bool MemberAssignmentServices.HasSetter(PropertySymbol property, BoundExpression? receiver) =>
         HasAccessibleAssignmentSetter(property, receiver);
 
     FieldSymbol? MemberAssignmentServices.FieldOnly(PropertySymbol property) =>
-        TryGetFieldOnlyPropertyBackingField(property, out var field) ? field : null;
+        MemberWriteAccess.FieldOnly(property);
 
     FieldSymbol? MemberAssignmentServices.WritableBacking(PropertySymbol property, BoundExpression left) =>
-        TryGetWritableAutoPropertyBackingField(property, left, out var field) ? field : null;
+        MemberWriteAccess.WritableBacking(_containingSymbol, property, GetReceiver(left));
 }

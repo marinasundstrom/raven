@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- An instance `init` accessor can initialize its declaring type's readonly
+  instance fields. A static constructor can initialize its type's static
+  getter-only auto-properties without exposing a setter.
 - Fixed `with` method selection for imported `With` methods and parameters
   named exactly like their properties. Inaccessible getters and open generic
   update or clone methods no longer prevent a valid fallback.

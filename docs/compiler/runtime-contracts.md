@@ -143,6 +143,14 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Initialization writes.** The binder checks the receiver and the owning
+> method before granting access to readonly storage. An instance constructor
+> or `init` accessor may write a readonly field on the current instance of
+> its declaring type. Only init properties allow a derived type to initialize
+> inherited state through an accessible setter. Getter-only auto-properties
+> use their backing field in the declaring instance or static constructor,
+> preserving the property signature and the field's readonly metadata.
+
 > **Choosing an update strategy.** The target supplies the record clone
 > name. Both binders use the same strategy order for source and imported
 > members. When considering `Update` or `With`, check the visibility of the
