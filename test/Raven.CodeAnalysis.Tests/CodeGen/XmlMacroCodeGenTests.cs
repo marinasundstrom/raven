@@ -96,6 +96,22 @@ public sealed class XmlMacroCodeGenTests
         Assert.Equal("$name", root.Value);
     }
 
+    [Theory]
+    [InlineData("<item id=$missing/>")]
+    [InlineData("<item id='prefix-$known-${known + missing}'/>")]
+    [InlineData("<item>$missing</item>")]
+    [InlineData("<item>${known + missing}</item>")]
+    public void XmlMacro_ReportsUnboundIdentifierAtAuthoredSplice(string item)
+    {
+        var source = "import Raven.Macros.*\nlet known = 1\nlet node = xml! {\n" +
+            "  <root label='missing'><item>$known</item>\n    " + item + "\n  </root>\n}";
+        var tree = SyntaxTree.ParseText(source, path: "Splices.rvn");
+        var error = Assert.Single(CreateCompilation(tree).GetDiagnostics(), d => d.Id == "RAV0103");
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Equal(source.LastIndexOf("missing", StringComparison.Ordinal), error.Location.SourceSpan.Start);
+        Assert.Equal("missing".Length, error.Location.SourceSpan.Length);
+    }
+
     [Fact]
     public void XmlMacro_ReportsMismatchedClosingElement()
     {
