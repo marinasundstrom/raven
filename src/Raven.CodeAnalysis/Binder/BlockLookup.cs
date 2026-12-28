@@ -29,6 +29,9 @@ internal static class BlockLookup
         return first;
     }
 
+    internal static bool IncludesNamespaceMembers(Compilation compilation)
+        => compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports;
+
     internal static TypeSymbol? ScopedType(Binder scope, string name)
     {
         for (Binder? current = scope; current is not null; current = current.ParentBinder)

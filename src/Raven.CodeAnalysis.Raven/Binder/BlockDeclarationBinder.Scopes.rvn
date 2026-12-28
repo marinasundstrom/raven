@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
@@ -23,6 +24,19 @@ internal abstract partial class BlockDeclarationBinder {
 
     internal func LocalTypeNamed(name: string) -> TypeSymbol? =>
         if _localTypes.TryGetValue(name, out let local) then local.Symbol else null
+
+    internal func LocalNamed(name: string) -> LocalSymbol? =>
+        if _locals.TryGetValue(name, out let local) then local.Symbol else null
+
+    internal func LabelNamed(origin: BlockDeclarationBinder, name: string) -> LabelSymbol? =>
+        if ReferenceEquals(_containingSymbol, origin._containingSymbol) && _labelsByName.TryGetValue(name, out let label) {
+            label.Symbol
+        } else {
+            null
+        }
+
+    internal func FunctionsNamed(name: string) -> IReadOnlyList<MethodSymbol>? =>
+        if _functions.TryGetValue(name, out let functions) then functions else null
 
     protected abstract func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol
 

@@ -44,7 +44,7 @@ partial class BlockBinder : IdentifierServices
 
     // Known method groups do not need the final lexical type candidate.
     IEnumerable<Symbol> IdentifierServices.MethodCandidatesNamed(string name)
-        => LookupSymbolsCore(name, includeLexicalType: false);
+        => BlockCandidates.Named(this, name, BlockLookupKind.MethodGroup);
 
     bool IdentifierServices.HasCase(string name) => HasUnionCase(name);
 

@@ -25,6 +25,16 @@ internal abstract partial class BlockDeclarationBinder
     internal TypeSymbol? LocalTypeNamed(string name)
         => _localTypes.TryGetValue(name, out var local) ? local.Symbol : null;
 
+    internal LocalSymbol? LocalNamed(string name)
+        => _locals.TryGetValue(name, out var local) ? local.Symbol : null;
+
+    internal LabelSymbol? LabelNamed(BlockDeclarationBinder origin, string name)
+        => ReferenceEquals(_containingSymbol, origin._containingSymbol) && _labelsByName.TryGetValue(name, out var label)
+            ? label.Symbol : null;
+
+    internal IReadOnlyList<MethodSymbol>? FunctionsNamed(string name)
+        => _functions.TryGetValue(name, out var functions) ? functions : null;
+
     protected abstract SourceNamedTypeSymbol ResolveLocalType(TypeDeclarationStatementSyntax statement);
 
     private BlockScope EnterBlockScope()

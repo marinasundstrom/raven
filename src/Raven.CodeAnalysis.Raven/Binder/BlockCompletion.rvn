@@ -88,7 +88,7 @@ internal static class BlockCompletion {
 
             if let typeMemberBinder: TypeMemberBinder = current {
                 let containingType = typeMemberBinder.ContainingTypeSymbol
-                if origin.Compilation.IsNamespaceMemberContainer(containingType) && !IncludesNamespaceMembers(origin.Compilation) {
+                if origin.Compilation.IsNamespaceMemberContainer(containingType) && !BlockLookup.IncludesNamespaceMembers(origin.Compilation) {
                     continue
                 }
 
@@ -148,9 +148,6 @@ internal static class BlockCompletion {
         }
     }
 
-    private static func IncludesNamespaceMembers(compilation: Compilation) -> bool =>
-        compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports
-
     private static func NamespaceScope(compilation: Compilation, scope: NamespaceSymbol) -> IEnumerable<Symbol> {
         let container = compilation.GetNamespaceMembersContainer(scope)
         yield from NamespaceMembers(compilation, scope)
@@ -163,7 +160,7 @@ internal static class BlockCompletion {
     }
 
     private static func NamespaceMembers(compilation: Compilation, scope: NamespaceSymbol) -> IEnumerable<Symbol> {
-        if IncludesNamespaceMembers(compilation) {
+        if BlockLookup.IncludesNamespaceMembers(compilation) {
             for member in compilation.GetNamespaceMembers(scope) {
                 if IsNamespaceMember(member) {
                     yield member

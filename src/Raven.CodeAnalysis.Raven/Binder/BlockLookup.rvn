@@ -28,6 +28,9 @@ internal static class BlockLookup {
         return first
     }
 
+    internal static func IncludesNamespaceMembers(compilation: Compilation) -> bool =>
+        compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports
+
     internal static func ScopedType(scope: Binder, name: string) -> TypeSymbol? {
         var cursor: Binder? = scope
         while let current: Binder = cursor {

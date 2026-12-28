@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port named block lookup (2026-12-28)
+
+`BlockCandidates.Named` now walks the enclosing binders for declaration
+and expression queries in both sources. Local declarations can optionally
+see fields and stop before imports and global symbols. Method groups skip
+the final lexical type lookup. Ordinary lookup keeps that type ahead of
+unrelated global declarations. All four paths preserve lookup identity
+and the static capture rules in `BlockLookup`.
+
+Named lambdas stop the walk at their recursive name. Outer types contribute
+only static members, and an inner declaration hides those members even
+when its lookup identity has already been seen. The iterator filters fields
+directly and shares namespace member eligibility with completion.
+
+The .NET baseline, updated C# reference and both Raven hybrids passed
+the same 630 focused and 124 adjacent tests, including recursive lookup
+before and after replay. The three updated builds passed the same 7,698
+parity cases and ran the list pattern program. Both hybrid generations
+passed IL verification and call checks from the C# binder to Raven's
+`BlockCandidates.Named`, `TypeScopeLookup.Members` and capture rules.
+The hybrids retained C# declaration storage. An isolated copy of the
+Raven accessors passed IL verification and runtime checks for present
+and absent names, function groups and label ownership. These checks
+did not execute a native neoCLR host.
+
 ## Port block completion enumeration (2026-12-28)
 
 `BlockCompletion.Available` walks the binder chain lazily. Values shadow by

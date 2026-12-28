@@ -102,7 +102,7 @@ internal static class BlockCompletion
             if (current is TypeMemberBinder typeMemberBinder)
             {
                 var containingType = typeMemberBinder.ContainingTypeSymbol;
-                if (origin.Compilation.IsNamespaceMemberContainer(containingType) && !IncludesNamespaceMembers(origin.Compilation))
+                if (origin.Compilation.IsNamespaceMemberContainer(containingType) && !BlockLookup.IncludesNamespaceMembers(origin.Compilation))
                     continue;
 
                 if (names.Add(containingType))
@@ -156,9 +156,6 @@ internal static class BlockCompletion
         };
     }
 
-    private static bool IncludesNamespaceMembers(Compilation compilation)
-        => compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports;
-
     private static IEnumerable<Symbol> NamespaceScope(Compilation compilation, NamespaceSymbol scope)
     {
         var container = compilation.GetNamespaceMembersContainer(scope);
@@ -172,7 +169,7 @@ internal static class BlockCompletion
 
     private static IEnumerable<Symbol> NamespaceMembers(Compilation compilation, NamespaceSymbol scope)
     {
-        if (IncludesNamespaceMembers(compilation))
+        if (BlockLookup.IncludesNamespaceMembers(compilation))
             foreach (var member in compilation.GetNamespaceMembers(scope))
                 if (IsNamespaceMember(member))
                     yield return member;
