@@ -151,8 +151,8 @@ internal readonly struct SequencePatternEmission(ExpressionGenerator host, IILoc
             sliceType ??= text ? host.Compilation.GetSpecialType(SpecialType.System_String)
                 : host.Compilation.CreateArrayTypeSymbol(element);
             var slice = Slice(sliceType, position, suffix, width, required);
-            var target = text ? sliceType : host.GetSequencePatternInputType(part, sliceType);
-            var value = text ? slice : host.MaterializeSequencePatternInput(slice, sliceType, target);
+            var target = text ? sliceType : SequenceConversionEmission.InputType(part, sliceType);
+            var value = text ? slice : SequenceConversionEmission.Materialize(host, slice, sliceType, target);
             if (failed is not null)
             {
                 il.Emit(OpCodes.Ldloc, value);

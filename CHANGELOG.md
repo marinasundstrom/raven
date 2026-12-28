@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The .NET emitter now checks the `IEnumerable<T>` parameter when
+  selecting `CreateRange` for immutable sequence slices and immutable
+  list literals.
+
 - Fixed neoCLR emission for assignments through a `ref` parameter when
   the assigned value can return early. The return skips the write.
 

@@ -163,7 +163,7 @@ internal static class PatternAssignmentEmission
 
     private static void Load(ExpressionGenerator host, IILocal value, TypeSymbol source, TypeSymbol? target)
     {
-        var stored = host.LoadValueWithConversion(value, source, target);
+        var stored = SequenceConversionEmission.Load(host, value, source, target);
         if (stored is { IsValueType: true } && target is { SpecialType: SpecialType.System_Object })
             host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(stored));
     }

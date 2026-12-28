@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET sequence slice conversion (2026-12-28)
+
+`SequenceConversionEmission` selects the declared slice type, loads
+pattern values and converts array slices in both implementations.
+Matching array types reuse the input local. Other conversions allocate
+a destination local only after success. List constructors and immutable
+factories must accept the matching `IEnumerable<T>`. Immutable list
+literals use the same factory lookup as immutable list slices.
+
+The new .NET tests return the captured slice as `object` and check its
+runtime type and contents for empty and two-element slices of arrays,
+`List<int>`, `ImmutableList<int>` and `ImmutableArray<int>`. All four
+cases passed against the pre-port compiler.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 267
+focused and 7,673 parity tests by name. Both hybrids passed IL
+verification. Forwarding checks confirmed that the Raven sequence
+and assignment emitters called the new Raven conversion helper and
+that the C# host used its factory lookup.
+
 ## Port .NET pattern assignments and declaration stores (2026-12-28)
 
 `PatternAssignmentEmission` dispatches positional, dictionary, property,
@@ -23,7 +43,7 @@ deconstruction, declaration and discard patterns in C# and Raven. It
 reuses an existing right-hand local when available. Captures and ordinary
 locals share conversion and boxing before their respective stores.
 The conversion helper now normalizes the source and target once per
-load. Sequence materialization and conversion still use the C# host.
+load.
 
 Raven explicitly unwraps nullable type symbols and exhaustively matches
 the closed designator hierarchy. The .NET runtime regression assigns

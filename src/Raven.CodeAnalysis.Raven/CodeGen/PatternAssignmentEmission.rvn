@@ -117,7 +117,7 @@ internal static class PatternAssignmentEmission {
     }
 
     private static func Load(host: ExpressionGenerator, value: IILocal, source: TypeSymbol, target: TypeSymbol?) {
-        let stored = host.LoadValueWithConversion(value, source, target)
+        let stored = SequenceConversionEmission.Load(host, value, source, target)
         if stored is TypeSymbol { IsValueType: true } boxed && target is { SpecialType: SpecialType.System_Object } {
             host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(boxed))
         }

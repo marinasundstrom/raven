@@ -1,3 +1,10 @@
+> **Sequence slices (.NET only).** The emitter materializes a list slice
+> using `List<T>(IEnumerable<T>)`. Immutable list and immutable array
+> slices use the corresponding `CreateRange<T>(IEnumerable<T>)` factory.
+> Immutable list literals use the same lookup. Check the parameter type
+> and element type before choosing a factory, since generic arity and
+> parameter count alone cannot distinguish overloads.
+
 > **Fields on class-constrained generic receivers (.NET only).** The CLI
 > field instructions require an object reference when the declaring type
 > is a class. For a receiver of type `T` constrained to that class, emit

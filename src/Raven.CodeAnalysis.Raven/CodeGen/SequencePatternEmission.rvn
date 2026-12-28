@@ -151,8 +151,8 @@ internal readonly struct SequencePatternEmission(private val host: ExpressionGen
             })
             sliceType = segmentType
             let slice = Slice(segmentType, position, suffix, width, required)
-            let target = if text then segmentType else host.GetSequencePatternInputType(part, segmentType)
-            let value = if text then slice else host.MaterializeSequencePatternInput(slice, segmentType, target)
+            let target = if text then segmentType else SequenceConversionEmission.InputType(part, segmentType)
+            let value = if text then slice else SequenceConversionEmission.Materialize(host, slice, segmentType, target)
             if let failure: ILLabel = failed {
                 il.Emit(OpCodes.Ldloc, value)
                 host.EmitPatternTestBranchFalse(part, target, scope, failure)
