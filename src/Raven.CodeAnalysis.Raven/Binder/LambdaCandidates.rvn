@@ -113,70 +113,11 @@ internal static class LambdaCandidates {
         }
 
         let implicitSource = if method.IsExtensionMethod then implicitExtension else pipe
-        if !implicitSource || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty {
+        if receiver.TypeKind == TypeKind.Error || !implicitSource || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty {
             return null
         }
         let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
-        Match(method.Parameters[0].Type, receiver, substitutions, method)
-        return if substitutions.Count == 0 then null else substitutions
-    }
-
-    // Infer only the method parameters fixed by the receiver. The lambda may still supply TResult.
-    private static func Match(pattern: TypeSymbol, argument: TypeSymbol,
-        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>, method: MethodSymbol) -> unit {
-        if argument.TypeKind == TypeKind.Error {
-            return
-        }
-
-        match pattern {
-            TypeParameterSymbol parameter when parameter.Ordinal >= 0 && parameter.Ordinal < method.TypeParameters.Length => {
-                let canonical = method.TypeParameters[parameter.Ordinal]
-                if canonical.Name == parameter.Name || SymbolEqualityComparer.Default.Equals(canonical, parameter) {
-                    substitutions.TryAdd(canonical, argument)
-                }
-            }
-            ArrayTypeSymbol array when argument is ArrayTypeSymbol actual &&
-                array.Rank == actual.Rank && array.IsSZArray == actual.IsSZArray => {
-                Match(array.ElementType, actual.ElementType, substitutions, method)
-            }
-            NamedTypeSymbol named when argument is NamedTypeSymbol source => {
-                let parameters = TypeSubstitution.GetShallowTypeArguments(named)
-                if parameters.IsDefaultOrEmpty {
-                    return
-                }
-                let definition = TypeSubstitution.GetDefinitionForSubstitution(named)
-                if MatchNamed(definition, parameters, source, substitutions, method) {
-                    return
-                }
-                for contract in source.AllInterfaces {
-                    if MatchNamed(definition, parameters, contract, substitutions, method) {
-                        return
-                    }
-                }
-                var current = source.BaseType
-                while let parent: NamedTypeSymbol = current {
-                    if MatchNamed(definition, parameters, parent, substitutions, method) {
-                        return
-                    }
-                    current = parent.BaseType
-                }
-            }
-            _ => {}
-        }
-    }
-
-    private static func MatchNamed(definition: NamedTypeSymbol, parameters: ImmutableArray<TypeSymbol>, candidate: NamedTypeSymbol,
-        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>, method: MethodSymbol) -> bool {
-        if !SymbolEqualityComparer.Default.Equals(definition, TypeSubstitution.GetDefinitionForSubstitution(candidate)) {
-            return false
-        }
-        let arguments = TypeSubstitution.GetShallowTypeArguments(candidate)
-        if parameters.Length != arguments.Length {
-            return false
-        }
-        for i in 0..parameters.Length {
-            Match(parameters[i], arguments[i], substitutions, method)
-        }
-        return true
+        return if ExtensionReceiverInference.Exact.TryUnify(method.Parameters[0].Type, receiver, substitutions) &&
+            substitutions.Count != 0 then substitutions else null
     }
 }

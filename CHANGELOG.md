@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed callback inference in pipes and extension calls when repeated
+  type parameters in the receiver disagree. The callback no longer
+  inherits the first conflicting type.
 - Fixed generic argument inference retaining partial type bindings after
   a receiver mismatch or inferring an element type from an array of the
   wrong rank.

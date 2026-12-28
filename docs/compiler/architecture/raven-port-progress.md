@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port first-phase invocation argument inference (2026-12-28)
+
+`InvocationArgumentInference` infers generic inputs before the binder
+checks callback bodies. It handles explicit type arguments, implicit
+receivers, named arguments, by-reference inputs and variadic literals.
+Both implementations look up named parameters in one pass. Only groups
+with multiple overloads allocate a cache, on the first natural binding.
+The binder still owns expression binding and overload selection.
+
+The separate lambda candidate matcher incorrectly inferred `string` for
+a callback on a `Pair<T, T>` pipe receiving `Pair<string, int>`. The new
+shared test reproduced this on the C# seed. Both implementations now
+use the exact receiver matcher. The test also checks that a consistent
+`Pair<int, int>` still supplies `int`.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by test name
+on 1,284 focused cases and 7,679 parity cases. Both Raven images passed
+IL verification. Both hosts called the Raven inference pass, which in
+turn called the Raven receiver matcher. No native neoCLR runtime ran.
+
 ## Port invocation receiver hints and type substitution (2026-12-28)
 
 `InvocationTypeInference` applies extension, pipe and instance receiver
@@ -32,8 +52,6 @@ array of the wrong rank. Exact mode in `ExtensionReceiverInference`
 reuses the existing rollback and array checks without permitting
 conversion-based widening. The regression tests check both failures,
 preservation of earlier bindings and the argument hint for a pipe.
-The separate partial matcher for generic lambda candidates still needs
-review when porting inference from ordinary arguments.
 
 The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
 1,283 focused cases and 7,679 parity cases. Both Raven images passed

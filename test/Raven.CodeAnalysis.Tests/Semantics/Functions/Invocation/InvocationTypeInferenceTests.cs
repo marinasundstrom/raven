@@ -6,6 +6,35 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class InvocationTypeInferenceTests : CompilationTestBase
 {
+    private sealed class Services : LambdaCandidateServices
+    {
+        public NamedTypeSymbol? NominalTarget(NamedTypeSymbol type) => null;
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void PipeCallbackRequiresAConsistentReceiverMatch()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.*
+            interface Pair<A, B> {}
+            class Projector {
+                static func Pick<T>(source: Pair<T, T>, callback: Func<T, int>) -> int => 0
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics());
+        var pair = compilation.GetTypeByMetadataName("Pair`2")!;
+        var owner = compilation.GetTypeByMetadataName("Projector")!;
+        var method = Assert.IsAssignableFrom<MethodSymbol>(Assert.Single(owner.GetMembers("Pick")));
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+
+        TypeSymbol CallbackInput(TypeSymbol source) =>
+            Assert.Single(LambdaCandidates.Collect(new Services(), [method], 1, false, source, true, null, [])).TypeArguments[0];
+
+        Assert.Same(method.TypeParameters[0], CallbackInput(pair.Construct(text, number)));
+        Assert.Same(number, CallbackInput(pair.Construct(number, number)));
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void PipeHintsKeepUnmatchedInputsOpenAndCloseMatchingInputs()
     {

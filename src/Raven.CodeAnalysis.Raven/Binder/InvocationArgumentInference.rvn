@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class InvocationArgumentInference {
+    // Infer inputs before target-typing callbacks. Each overload owns its own type parameters.
+    internal static func Infer(binder: Binder, methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, receiver: BoundExpression?, pipeReceiverType: TypeSymbol?,
+        explicitTypeArguments: ImmutableArray<TypeSymbol>) -> Dictionary<TypeParameterSymbol, TypeSymbol> {
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        if methods.IsDefaultOrEmpty {
+            return substitutions
+        }
+
+        if !explicitTypeArguments.IsDefaultOrEmpty {
+            for candidate in methods {
+                if candidate.TypeParameters.IsDefaultOrEmpty {
+                    continue
+                }
+                let arity = candidate.TypeParameters.Length
+                if explicitTypeArguments.Length > arity {
+                    continue
+                }
+                let offset = arity - explicitTypeArguments.Length
+                for i in 0..explicitTypeArguments.Length {
+                    let explicitType = explicitTypeArguments[i]
+                    if explicitType.TypeKind != TypeKind.Error {
+                        substitutions[candidate.TypeParameters[offset + i]] = explicitType
+                    }
+                }
+            }
+        }
+
+        if methods.Length > 1 && !arguments.Any(func(argument) => argument?.Expression is FunctionExpressionSyntax) {
+            return substitutions
+        }
+
+        var cache: Dictionary<int, BoundExpression>? = null
+        for method in methods {
+            if method.TypeParameters.IsDefaultOrEmpty {
+                continue
+            }
+
+            // Seed from the implicit first argument (pipe source or extension receiver).
+            if pipeReceiverType is TypeSymbol pipe && !method.Parameters.IsDefaultOrEmpty {
+                ExtensionReceiverInference.Exact.TryUnify(method.Parameters[0].Type, pipe, substitutions)
+            } else if method.IsExtensionMethod && receiver?.Type is TypeSymbol source && !method.Parameters.IsDefaultOrEmpty {
+                let pattern = method.GetExtensionReceiverType() ?? method.Parameters[0].Type
+                if pattern.TypeKind != TypeKind.Error && source.TypeKind != TypeKind.Error {
+                    ExtensionReceiverInference.Exact.TryUnify(pattern, source, substitutions)
+                }
+            }
+
+            let offset = if (method.IsExtensionMethod && receiver != null) || pipeReceiverType != null then 1 else 0
+            for i in 0..arguments.Count {
+                let arg = arguments[i]
+                // Leave missing arguments to the ordinary argument binder.
+                if arg == null || arg.Expression == null {
+                    continue
+                }
+
+                // Lambdas consume inferred inputs. Never read an out declaration or discard.
+                if arg.Expression is FunctionExpressionSyntax ||
+                    (arg.RefKindKeyword.Kind == SyntaxKind.OutKeyword &&
+                    (arg.Expression is DiscardExpressionSyntax || arg.BindingKeyword.Kind != SyntaxKind.None)) {
+                    continue
+                }
+
+                let parameter: ParameterSymbol = Parameter(method.Parameters, arg, i + offset) else {
+                    continue
+                }
+                if !ContainsAnyTypeParameter(parameter.Type, method.TypeParameters) {
+                    continue
+                }
+
+                let naturalBound = if cache is Dictionary<int, BoundExpression> known && known.TryGetValue(i, out let cached) {
+                    cached
+                } else {
+                    let bound = binder.BindExpression(arg.Expression)
+                    if methods.Length > 1 {
+                        let entries = cache ?? Dictionary<int, BoundExpression>()
+                        entries.Add(i, bound)
+                        cache = entries
+                    }
+                    bound
+                }
+                let argumentType: TypeSymbol = naturalBound.Type else {
+                    continue
+                }
+                if argumentType.TypeKind == TypeKind.Error {
+                    continue
+                }
+
+                let parameterType = if RefKindFacts.IsByRef(parameter.RefKind) then parameter.GetByRefElementType() else parameter.Type
+                if parameter.IsVarParams && naturalBound is BoundCollectionExpression &&
+                    ParamsArgumentBinding.ElementType(parameterType) is TypeSymbol parameterElement &&
+                    ParamsArgumentBinding.ElementType(argumentType) is TypeSymbol argumentElement {
+                    // A collection literal's natural type is provisional. Infer from its elements.
+                    ExtensionReceiverInference.Exact.TryUnify(parameterElement, argumentElement, substitutions)
+                    continue
+                }
+                ExtensionReceiverInference.Exact.TryUnify(parameterType, argumentType, substitutions)
+            }
+        }
+        return substitutions
+    }
+
+    private static func Parameter(parameters: ImmutableArray<ParameterSymbol>, argument: ArgumentSyntax, index: int) -> ParameterSymbol? {
+        let name: string = argument.NameColon?.Name.Identifier.ValueText else {
+            return if index < parameters.Length then parameters[index] else null
+        }
+        for parameter in parameters {
+            if string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase) {
+                return parameter
+            }
+        }
+        return null
+    }
+
+    internal static func ContainsAnyTypeParameter(type: TypeSymbol, typeParameters: ImmutableArray<TypeParameterSymbol>) -> bool {
+        if typeParameters.IsDefaultOrEmpty {
+            return false
+        }
+        return type match {
+            TypeParameterSymbol parameter => typeParameters.Contains(parameter, SymbolEqualityComparer.Default)
+            NamedTypeSymbol named => {
+                for argument in named.TypeArguments {
+                    if ContainsAnyTypeParameter(argument, typeParameters) {
+                        return true
+                    }
+                }
+                false
+            }
+            ArrayTypeSymbol array => ContainsAnyTypeParameter(array.ElementType, typeParameters)
+            RefTypeSymbol reference => ContainsAnyTypeParameter(reference.ElementType, typeParameters)
+            AddressTypeSymbol address => ContainsAnyTypeParameter(address.ReferencedType, typeParameters)
+            NullableTypeSymbol nullable => ContainsAnyTypeParameter(nullable.UnderlyingType, typeParameters)
+            _ => false
+        }
+    }
+}

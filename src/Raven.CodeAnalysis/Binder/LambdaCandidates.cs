@@ -116,59 +116,11 @@ internal static class LambdaCandidates
             return ExtensionReceiverInference.Exact.TryUnify(owner, receiver, map) ? map : null;
         }
 
-        if (!(method.IsExtensionMethod ? implicitExtension : pipe) || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty)
+        if (receiver.TypeKind == TypeKind.Error || !(method.IsExtensionMethod ? implicitExtension : pipe) || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty)
             return null;
 
         var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-        Match(method.Parameters[0].Type, receiver, substitutions, method);
-        return substitutions.Count == 0 ? null : substitutions;
-    }
-
-    // Infer only the method parameters fixed by the receiver. The lambda may still supply TResult.
-    private static void Match(TypeSymbol pattern, TypeSymbol argument,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions, MethodSymbol method)
-    {
-        if (argument.TypeKind == TypeKind.Error)
-            return;
-
-        switch (pattern)
-        {
-            case TypeParameterSymbol parameter when parameter.Ordinal >= 0 && parameter.Ordinal < method.TypeParameters.Length:
-                var canonical = method.TypeParameters[parameter.Ordinal];
-                if (canonical.Name == parameter.Name || SymbolEqualityComparer.Default.Equals(canonical, parameter))
-                    substitutions.TryAdd(canonical, argument);
-                break;
-            case ArrayTypeSymbol array when argument is ArrayTypeSymbol actual &&
-                array.Rank == actual.Rank && array.IsSZArray == actual.IsSZArray:
-                Match(array.ElementType, actual.ElementType, substitutions, method);
-                break;
-            case NamedTypeSymbol named when argument is NamedTypeSymbol source:
-                var parameters = TypeSubstitution.GetShallowTypeArguments(named);
-                if (parameters.IsDefaultOrEmpty)
-                    return;
-                var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
-                if (MatchNamed(definition, parameters, source, substitutions, method))
-                    return;
-                foreach (var contract in source.AllInterfaces)
-                    if (MatchNamed(definition, parameters, contract, substitutions, method))
-                        return;
-                for (var parent = source.BaseType; parent is not null; parent = parent.BaseType)
-                    if (MatchNamed(definition, parameters, parent, substitutions, method))
-                        return;
-                break;
-        }
-    }
-
-    private static bool MatchNamed(NamedTypeSymbol definition, ImmutableArray<TypeSymbol> parameters, NamedTypeSymbol candidate,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions, MethodSymbol method)
-    {
-        if (!SymbolEqualityComparer.Default.Equals(definition, TypeSubstitution.GetDefinitionForSubstitution(candidate)))
-            return false;
-        var arguments = TypeSubstitution.GetShallowTypeArguments(candidate);
-        if (parameters.Length != arguments.Length)
-            return false;
-        for (var i = 0; i < parameters.Length; i++)
-            Match(parameters[i], arguments[i], substitutions, method);
-        return true;
+        return ExtensionReceiverInference.Exact.TryUnify(method.Parameters[0].Type, receiver, substitutions) &&
+            substitutions.Count != 0 ? substitutions : null;
     }
 }

@@ -135,6 +135,15 @@
 > Binding and semantic queries use the same recursive substitution for
 > nested types, retaining unchanged symbols and array shapes.
 
+> **Callback inputs.** Seed explicit type arguments first. Bind ordinary
+> input expressions without a target type and reuse their natural types
+> across overloads. Skip lambdas, missing arguments, output declarations
+> and output discards. For a variadic collection literal, infer from the
+> elements before choosing the final collection type. Apply the same
+> exact receiver check when collecting delegate candidates. For example,
+> `Pair<string, int>` cannot fix the input of `Func<T, int>` through a
+> receiver parameter of type `Pair<T, T>` alone.
+
 > **Lambda candidate selection.** Count the implicit source exactly once.
 > For a non-extension pipe, the source occupies parameter zero and the
 > first written argument maps to parameter one. For an implicit extension

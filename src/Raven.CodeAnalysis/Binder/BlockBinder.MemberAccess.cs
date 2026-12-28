@@ -467,7 +467,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (hasImplicitExtensionReceiver && method.Parameters.Length > 0)
             {
                 var extensionReceiverType = method.Parameters[0].Type;
-                var hasOpenReceiverTypeParameters = ContainsAnyTypeParameter(extensionReceiverType, method.TypeParameters);
+                var hasOpenReceiverTypeParameters = InvocationArgumentInference.ContainsAnyTypeParameter(extensionReceiverType, method.TypeParameters);
                 if (!hasOpenReceiverTypeParameters)
                 {
                     var conversion = Compilation.ClassifyConversion(receiver.Type, extensionReceiverType);
@@ -545,7 +545,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         hasErrors = false;
 
         // Pre-inference pass: infer type parameters from non-lambda arguments.
-        var preInferredSubstitutions = TryPreInferTypeArguments(methods, arguments, receiver, pipeReceiverType, explicitTypeArguments);
+        var preInferredSubstitutions = InvocationArgumentInference.Infer(this, methods, arguments, receiver, pipeReceiverType, explicitTypeArguments);
 
         // Collect all method type parameters so we can detect unresolved ones.
         var allMethodTypeParams = CollectDistinctMethodTypeParameters(methods);
@@ -663,7 +663,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             {
                 var hasUnresolved = CanUseOpenDelegateReturnTypeHint(arg.Expression)
                     ? ContainsAnyTypeParameterInDelegateInputParams(targetType, allMethodTypeParams)
-                    : ContainsAnyTypeParameter(targetType, allMethodTypeParams);
+                    : InvocationArgumentInference.ContainsAnyTypeParameter(targetType, allMethodTypeParams);
                 if (hasUnresolved)
                     targetType = null;
             }
@@ -723,7 +723,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             // and result-selector overloads). Infer its inputs from the ordinary
             // arguments before binding the lambda body.
             var lambdaSubstitutions = lambdaMethods.Length == 1
-                ? TryPreInferTypeArguments(lambdaMethods, arguments, receiver, pipeReceiverType, explicitTypeArguments)
+                ? InvocationArgumentInference.Infer(this, lambdaMethods, arguments, receiver, pipeReceiverType, explicitTypeArguments)
                 : preInferredSubstitutions;
             RecordLambdaTargets(
                 expression,
@@ -1032,199 +1032,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
     }
 
     /// <summary>
-    /// Phase-1 generic type inference: bind every non-lambda argument naturally (no target type)
-    /// and unify its type against the corresponding parameter type to build a
-    /// <c>{ T → int, U → string, … }</c> substitution map.
-    ///
-    /// This mirrors C#'s two-phase inference: infer type parameters from fixed arguments first,
-    /// then use the inferred types when target-typing lambda arguments.
-    /// </summary>
-    private Dictionary<TypeParameterSymbol, TypeSymbol> TryPreInferTypeArguments(
-        ImmutableArray<MethodSymbol> methods,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        BoundExpression? receiver,
-        TypeSymbol? pipeReceiverType,
-        ImmutableArray<TypeSymbol> explicitTypeArguments = default)
-    {
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        if (!explicitTypeArguments.IsDefaultOrEmpty)
-        {
-            foreach (var candidateMethod in methods)
-            {
-                if (candidateMethod.TypeParameters.IsDefaultOrEmpty)
-                    continue;
-
-                var arity = candidateMethod.TypeParameters.Length;
-                if (explicitTypeArguments.Length > arity)
-                    continue;
-
-                var offset = arity - explicitTypeArguments.Length;
-                for (int i = 0; i < explicitTypeArguments.Length; i++)
-                {
-                    var explicitType = explicitTypeArguments[i];
-                    if (explicitType.TypeKind != TypeKind.Error)
-                        substitutions[candidateMethod.TypeParameters[offset + i]] = explicitType;
-                }
-            }
-        }
-
-        if (methods.IsDefaultOrEmpty ||
-            (methods.Length > 1 && !arguments.Any(argument => argument?.Expression is FunctionExpressionSyntax)))
-        {
-            return substitutions;
-        }
-
-        // Each overload owns distinct method type parameters. Infer its callback
-        // inputs from ordinary arguments without choosing an overload yet.
-        var naturalArguments = new Dictionary<ExpressionSyntax, BoundExpression>();
-        foreach (var method in methods)
-        {
-            if (method.TypeParameters.IsDefaultOrEmpty)
-                continue;
-
-            // Seed from the implicit first argument (pipe source or extension receiver).
-            if (pipeReceiverType is not null && !method.Parameters.IsDefaultOrEmpty)
-            {
-                ExtensionReceiverInference.Exact.TryUnify(method.Parameters[0].Type, pipeReceiverType, substitutions);
-            }
-            else if (method.IsExtensionMethod && receiver is not null && !method.Parameters.IsDefaultOrEmpty)
-            {
-                var extensionReceiverType = method.GetExtensionReceiverType() ?? method.Parameters[0].Type;
-                if (extensionReceiverType is not null &&
-                    extensionReceiverType.TypeKind != TypeKind.Error &&
-                    receiver.Type is not null &&
-                    receiver.Type.TypeKind != TypeKind.Error)
-                {
-                    ExtensionReceiverInference.Exact.TryUnify(extensionReceiverType, receiver.Type, substitutions);
-                }
-            }
-
-            for (int i = 0; i < arguments.Count; i++)
-            {
-                var arg = arguments[i];
-                // Parser recovery can leave a missing argument. The ordinary
-                // argument binder reports it; pre-inference has no type to use.
-                if (arg is null || arg.Expression is null)
-                    continue;
-
-                // Lambdas consume inferred types; output declarations and discards
-                // have no input type and must not be bound as reads here.
-                if (arg.Expression is FunctionExpressionSyntax ||
-                    (arg.RefKindKeyword.Kind == SyntaxKind.OutKeyword &&
-                     (arg.Expression is DiscardExpressionSyntax || arg.BindingKeyword.Kind != SyntaxKind.None)))
-                    continue;
-
-                int parameterIndex;
-                if (arg.NameColon is not null)
-                {
-                    var argName = arg.NameColon.Name.Identifier.ValueText;
-                    var param = method.Parameters.FirstOrDefault(p =>
-                        string.Equals(p.Name, argName, StringComparison.OrdinalIgnoreCase));
-                    if (param is null) continue;
-                    parameterIndex = method.Parameters.IndexOf(param);
-                }
-                else
-                {
-                    parameterIndex = ((method.IsExtensionMethod && receiver is not null) || pipeReceiverType is not null) ? i + 1 : i;
-                }
-
-                if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
-                    continue;
-
-                var parameter = method.Parameters[parameterIndex];
-                var parameterType = parameter.Type;
-
-                // Only bother if this parameter type involves type parameters.
-                if (!ContainsAnyTypeParameter(parameterType, method.TypeParameters))
-                    continue;
-
-                // Bind the argument without any target type to get its natural type.
-                if (!naturalArguments.TryGetValue(arg.Expression, out var naturalBound))
-                {
-                    naturalBound = BindExpression(arg.Expression);
-                    naturalArguments.Add(arg.Expression, naturalBound);
-                }
-                if (naturalBound.Type is null || naturalBound.Type.TypeKind == TypeKind.Error)
-                    continue;
-
-                var argumentType = naturalBound.Type;
-                if (parameter.RefKind.IsByRef)
-                {
-                    parameterType = parameter.GetByRefElementType();
-                    argumentType = argumentType switch
-                    {
-                        AddressTypeSymbol addressType => addressType.ReferencedType,
-                        RefTypeSymbol refType => refType.ElementType,
-                        _ => argumentType,
-                    };
-                }
-
-                if (parameter.IsVarParams && naturalBound is BoundCollectionExpression &&
-                    ParamsArgumentBinding.ElementType(parameterType) is { } parameterElementType &&
-                    ParamsArgumentBinding.ElementType(argumentType) is { } argumentElementType)
-                {
-                    // A collection expression's natural collection is provisional.
-                    // Infer its elements so the actual argument can bind against
-                    // the closed collector type (for example int[] instead of T[]).
-                    ExtensionReceiverInference.Exact.TryUnify(parameterElementType, argumentElementType, substitutions);
-                }
-                else
-                {
-                    ExtensionReceiverInference.Exact.TryUnify(parameterType, argumentType, substitutions);
-                }
-            }
-
-        }
-
-        return substitutions;
-    }
-
-    /// <summary>
-    /// Returns <c>true</c> when <paramref name="type"/> references any of the given type parameters.
-    /// </summary>
-    private static bool ContainsAnyTypeParameter(
-        TypeSymbol type,
-        ImmutableArray<TypeParameterSymbol> typeParameters)
-    {
-        if (typeParameters.IsDefaultOrEmpty)
-            return false;
-
-        return ContainsAnyTypeParameterCore(type, typeParameters);
-    }
-
-    private static bool ContainsAnyTypeParameterCore(
-        TypeSymbol type,
-        ImmutableArray<TypeParameterSymbol> typeParameters)
-    {
-        if (type is TypeParameterSymbol tp)
-            return typeParameters.Contains(tp, SymbolEqualityComparer.Default);
-
-        if (type is NamedTypeSymbol named)
-        {
-            foreach (var arg in named.TypeArguments)
-            {
-                if (ContainsAnyTypeParameterCore(arg, typeParameters))
-                    return true;
-            }
-        }
-
-        if (type is ArrayTypeSymbol array)
-            return ContainsAnyTypeParameterCore(array.ElementType, typeParameters);
-
-        if (type is RefTypeSymbol refType)
-            return ContainsAnyTypeParameterCore(refType.ElementType, typeParameters);
-
-        if (type is AddressTypeSymbol addressType)
-            return ContainsAnyTypeParameterCore(addressType.ReferencedType, typeParameters);
-
-        if (type is NullableTypeSymbol nullableType)
-            return ContainsAnyTypeParameterCore(nullableType.UnderlyingType, typeParameters);
-
-        return false;
-    }
-
-    /// <summary>
     /// For lambda argument positions where no common delegate target type could be computed
     /// (i.e. <see cref="TryGetCommonPositionalParameterType"/> returned <c>null</c> because the
     /// candidates' parameter types disagree), returns the first candidate that provides a
@@ -1352,7 +1159,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
 
             if (parameterType.GetNonNullableType() is NamedTypeSymbol namedType &&
                 TryGetIEnumerableElementType(namedType, out var elementType) &&
-                ContainsAnyTypeParameter(elementType, method.TypeParameters))
+                InvocationArgumentInference.ContainsAnyTypeParameter(elementType, method.TypeParameters))
             {
                 return true;
             }
@@ -1393,7 +1200,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 // Only check input parameter types; the return type is intentionally excluded.
                 foreach (var param in invoke.Parameters)
                 {
-                    if (ContainsAnyTypeParameterCore(param.Type, typeParameters))
+                    if (InvocationArgumentInference.ContainsAnyTypeParameter(param.Type, typeParameters))
                         return true;
                 }
                 return false;
@@ -1401,7 +1208,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
 
         // Not a recognised delegate type — fall back to the full check.
-        return ContainsAnyTypeParameterCore(type, typeParameters);
+        return InvocationArgumentInference.ContainsAnyTypeParameter(type, typeParameters);
     }
 
     private BoundExpression BindConstructorInvocation(
