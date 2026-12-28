@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis.NeoClr;
 
 // Native declarations retain their own generic parameter scopes.
 // Keep unsupported categories at the reader boundary rather than manufacturing members.
-internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayTypeProvider, IImportedSelfConstraint, IImportedAssociatedType, IImportedNominalCallable
+internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayTypeProvider, IImportedSelfConstraint, IImportedAssociatedType, IImportedNominalCallable, IExtensionTypeInfo
 {
     public override Raven.CodeAnalysis.Documentation.DocumentationComment? GetDocumentationComment() => NativeDocumentation.Get(this);
     private readonly Compilation compilation;
@@ -152,6 +152,8 @@ internal partial class NativeNamedTypeSymbol : Symbol, INamedTypeSymbol, IArrayT
         return declared.Add(new AttributeData(marker, constructor, [], [], null));
     }
     internal void AddNestedType(INamedTypeSymbol type) => members = members.Add(type);
+    ITypeSymbol? IExtensionTypeInfo.ExtensionReceiverType => null;
+    bool IExtensionTypeInfo.HasMemberLevelExtensions => isExtensionContainer;
     internal bool IsExtensionContainer => isExtensionContainer;
     private bool ReadExtensionContainer()
     {

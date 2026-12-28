@@ -405,6 +405,10 @@ public static partial class SymbolExtensions
         {
             get
             {
+                if (method.MethodKind == MethodKind.UserDefinedOperator && method.IsStatic &&
+                    method.ContainingType?.HasStaticExtensionMembers == true)
+                    return Raven.CodeAnalysis.ExtensionMemberKind.Static;
+
                 if (IsInstanceExtensionMemberCore(method))
                     return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
 

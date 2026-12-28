@@ -123,6 +123,15 @@ internal static class Int32Emitter
                     foreach (var extensionMember in extension.Members)
                     {
                         diagnosticSyntax = extensionMember;
+                        if (extensionMember is OperatorDeclarationSyntax op && (op.Body is not null || op.ExpressionBody is not null) &&
+                            op.AttributeLists.Count == 0 && op.Modifiers.All(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword) &&
+                            model.GetDeclaredSymbol(op) is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.UserDefinedOperator } methodOperator &&
+                            methodOperator.Parameters.Length == 2 && SymbolEqualityComparer.Default.Equals(
+                                methodOperator.Parameters[0].Type, ((SourceNamedTypeSymbol)extensionSymbol).ExtensionReceiverType))
+                        {
+                            plans.Add(GetPlan(methodOperator));
+                            continue;
+                        }
                         if (extensionMember is ConversionOperatorDeclarationSyntax conversion && (conversion.Body is not null || conversion.ExpressionBody is not null) &&
                             conversion.AttributeLists.Count == 0 && conversion.Modifiers.All(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.StaticKeyword) &&
                             model.GetDeclaredSymbol(conversion) is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Conversion } conversionMethod)
