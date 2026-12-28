@@ -95,7 +95,14 @@ internal class LambdaBinding(private val host: LambdaBindingServices) {
         }
 
         let rebound: BoundFunctionExpression? = if let unbound: BoundUnboundFunctionExpression = lambda.Unbound {
-            host.BindBody(unbound, type)
+            counters.RecordBindingInvocation()
+            let bound = host.BindBody(unbound, type)
+            if bound is null {
+                counters.RecordBindingFailure()
+            } else {
+                counters.RecordBindingSuccess()
+            }
+            bound
         } else if lambda.IsCompatibleWithDelegate(type, host.Functions) {
             lambda
         } else {

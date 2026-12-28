@@ -447,6 +447,12 @@ while inferring the body result. Explicit value returns can therefore select a
 value-returning callback such as `Func<int>` alongside `Action`. A uniquely known
 `Action` target or an explicit return annotation remains authoritative.
 
+When a completion-only target accepts a value-producing expression body,
+the callback evaluates the expression once, discards its value and completes
+with `unit`. For example, `let remove: () -> unit = () => items.Remove(7)`
+discards the Boolean result of `List<int>.Remove` on .NET. An explicit
+`return value` still requires a value-returning target.
+
 When two applicable callbacks have matching parameter types and both return
 `unit` after inference, their result conventions can still differ. On .NET,
 a completion-only lambda selects `Action` over `Func<unit>` in this case.

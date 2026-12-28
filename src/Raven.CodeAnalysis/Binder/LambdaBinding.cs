@@ -99,9 +99,21 @@ internal sealed class LambdaBinding(LambdaBindingServices host)
             counters.RecordCacheMiss();
         }
 
-        var rebound = lambda.Unbound is { } unbound
-            ? host.BindBody(unbound, type)
-            : lambda.IsCompatibleWithDelegate(type, host.Functions) ? lambda : null;
+        BoundFunctionExpression? rebound;
+        if (lambda.Unbound is { } unbound)
+        {
+            counters.RecordBindingInvocation();
+            rebound = host.BindBody(unbound, type);
+            if (rebound is null)
+                counters.RecordBindingFailure();
+            else
+                counters.RecordBindingSuccess();
+        }
+        else
+        {
+            rebound = lambda.IsCompatibleWithDelegate(type, host.Functions) ? lambda : null;
+        }
+
         if (rebound is null)
         {
             counters.RecordReplayFailure();

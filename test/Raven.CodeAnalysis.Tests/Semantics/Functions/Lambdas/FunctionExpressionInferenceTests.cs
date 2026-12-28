@@ -1767,6 +1767,8 @@ class Container {
         var parameter = Assert.Single(boundLambda.Parameters);
         Assert.Equal("Builder", parameter.Type.Name);
         Assert.Equal(SpecialType.System_Unit, boundLambda.ReturnType.SpecialType);
+        Assert.Equal(SpecialType.System_Unit, boundLambda.Body.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(lambda.ExpressionBody!.Expression).Type?.SpecialType);
     }
 
     [Fact]

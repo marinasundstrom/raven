@@ -13,7 +13,7 @@ internal interface LambdaBodyServices
     TypeSymbol Resolve(TypeSyntax syntax);
     Binder Parent { get; }
     TypeSymbol UnwrapTarget(TypeSymbol target);
-    BoundExpression? ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax);
+    BoundExpression? ConvertValue(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax);
     DiagnosticBag Diagnostics { get; }
     void Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result);
 }
@@ -103,7 +103,7 @@ internal static class LambdaBodyReplay
         if (!symbol.IsIterator && inferred is { TypeKind: not TypeKind.Error } &&
             expected.TypeKind != TypeKind.Error && expected is not TypeParameterSymbol)
         {
-            if (host.ConvertResult(body, inferred, expected, bodySyntax) is not { } converted)
+            if (LambdaBodyBinding.ConvertResult(host, body, inferred, expected, bodySyntax, unit) is not { } converted)
                 return null;
             body = converted;
         }

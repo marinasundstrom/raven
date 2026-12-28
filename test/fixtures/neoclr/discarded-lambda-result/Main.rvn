@@ -1,0 +1,17 @@
+module Examples.DiscardedResultCheck
+import System.*
+
+func Apply(action: () -> unit) {
+    action()
+}
+
+func Report(value: int) -> int {
+    Console.WriteLine(value)
+    return value
+}
+
+func Main() {
+    let action: () -> unit = () => Report(8)
+    action()
+    Apply(() => Report(6))
+}

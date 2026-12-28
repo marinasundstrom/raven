@@ -1,3 +1,10 @@
+**Discarded lambda results.** Initial binding and overload replay both
+preserve the type of the original expression for semantic queries. When
+a value-producing body is converted to a completion-only callback, the
+bound block evaluates it once and ends in a unit expression. The delegate
+factory applies the target's result representation and parameter passing
+modes. This includes .NET `Action` and neoCLR structural functions.
+
 **Declaration maps (neoCLR Markdown output).** The compiler writes
 [declaration lines](design/external-documentation-sidecars.md#declaration-lines-for-native-assemblies)
 beside the image. Only module members can claim module function IDs.

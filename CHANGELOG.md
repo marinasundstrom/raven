@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed the bound type of lambda bodies that discard an expression result
+  for a completion-only callback. The body now yields `unit` while semantic
+  queries on the expression retain its original type.
+
 - Fixed source links for neoCLR module functions that share a name with
   local functions. Missing or malformed declaration maps now fall back to
   file-level lookup.

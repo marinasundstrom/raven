@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -10,16 +9,12 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, InitialLambdaServices, LambdaTargetServices
 {
-    private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
-    {
-        var result = InitialLambdaBinding.Bind(this, syntax, GetTargetType(syntax));
-        // A provisional body must not populate the semantic cache before overload replay.
-        if (syntax.Parent is ArgumentSyntax && result.CandidateDelegates.Length > 1)
-            ClearCachedLambdaBodyNodes(LambdaBinding.BodySyntax(syntax));
-        else
-            CacheBoundNode(syntax, result);
-        return result;
-    }
+    private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax) =>
+        InitialLambdaBinding.Bind(this, syntax, GetTargetType(syntax));
+
+    void InitialLambdaServices.Cache(FunctionExpressionSyntax syntax, BoundFunctionExpression result) => CacheBoundNode(syntax, result);
+
+    void InitialLambdaServices.Forget(SyntaxNode syntax) => RemoveCachedBoundNode(syntax);
 
     FunctionExpressionServices InitialLambdaServices.Conversions => Compilation;
     AttributeValidationServices InitialLambdaServices.Attributes => Compilation;
@@ -47,18 +42,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
 
     bool InitialLambdaServices.HasBodyErrors(BoundExpression body) => HasExpressionErrors(body);
 
-    TypeSymbol InitialLambdaServices.NaturalDelegate(SourceLambdaSymbol symbol)
-    {
-        var parameters = symbol.Parameters;
-        foreach (var parameter in parameters)
-            if (parameter.RefKind != RefKind.None)
-                return Compilation.GetMethodReferenceDelegate(symbol);
-
-        var types = parameters.IsEmpty ? Array.Empty<TypeSymbol>() : new TypeSymbol[parameters.Length];
-        for (var i = 0; i < parameters.Length; i++)
-            types[i] = parameters[i].Type;
-        return Compilation.CreateFunctionTypeSymbol(types, symbol.ReturnType);
-    }
+    TypeSymbol InitialLambdaServices.NaturalDelegate(SourceLambdaSymbol symbol) => Compilation.GetMethodReferenceDelegate(symbol);
 
     private void ReportSelectedLambdaReturnDiagnostics(BoundFunctionExpression lambda, TypeSymbol targetType) =>
         LambdaReturnAnalysis.ReportDiagnostics(Compilation, this, _diagnostics, lambda, targetType);
@@ -96,17 +80,8 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     bool LambdaBindingServices.HasErrors(BoundFunctionExpression lambda) => HasFunctionExpressionErrors(lambda);
     bool LambdaBindingServices.HasBinding(SyntaxNode syntax) => TryGetCachedBoundNode(syntax) is not null;
 
-    BoundFunctionExpression? LambdaBindingServices.BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol delegateType)
-    {
-        var counters = Compilation.PerformanceInstrumentation.LambdaReplay;
-        counters.RecordBindingInvocation();
-        var result = LambdaBodyReplay.Bind(this, unbound, delegateType);
-        if (result is null)
-            counters.RecordBindingFailure();
-        else
-            counters.RecordBindingSuccess();
-        return result;
-    }
+    BoundFunctionExpression? LambdaBindingServices.BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol delegateType) =>
+        LambdaBodyReplay.Bind(this, unbound, delegateType);
 
     Symbol LambdaBodyServices.Owner => _containingSymbol;
     AsyncReturnTypeServices LambdaBodyServices.Returns => Compilation;
@@ -116,47 +91,13 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     Binder LambdaBodyServices.Parent => this;
     TypeSymbol LambdaBodyServices.UnwrapTarget(TypeSymbol target) => UnwrapTaskLikeTargetType(UnwrapAlias(target));
 
-    BoundExpression? LambdaBodyServices.ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax)
-    {
-        if (ShouldDiscardLambdaBodyResult(target, source))
-            return DiscardLambdaBodyResult(body);
-        return IsAssignable(target, source, out var conversion) ? ApplyConversion(body, target, conversion, syntax) : null;
-    }
+    BoundExpression? LambdaBodyServices.ConvertValue(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax) =>
+        IsAssignable(target, source, out var conversion) ? ApplyConversion(body, target, conversion, syntax) : null;
 
     void LambdaBodyServices.Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result)
     {
         DelegateTargets.Set(syntax, result.CandidateDelegates);
         CacheBoundNode(syntax, result);
-    }
-
-    private bool ShouldDiscardLambdaBodyResult(TypeSymbol expectedBodyType, TypeSymbol actualBodyType)
-    {
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-
-        if (!SymbolEqualityComparer.Default.Equals(expectedBodyType, unitType) &&
-            expectedBodyType.SpecialType != SpecialType.System_Void)
-        {
-            return false;
-        }
-
-        return !SymbolEqualityComparer.Default.Equals(actualBodyType, unitType) &&
-               actualBodyType.SpecialType != SpecialType.System_Void;
-    }
-
-    private BoundBlockExpression DiscardLambdaBodyResult(BoundExpression body)
-    {
-        return new BoundBlockExpression(
-            [new BoundExpressionStatement(body)],
-            Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
-
-    private void ClearCachedLambdaBodyNodes(SyntaxNode bodyNode)
-    {
-        RemoveCachedBoundNode(bodyNode);
-        foreach (var child in bodyNode.DescendantNodes())
-        {
-            RemoveCachedBoundNode(child);
-        }
     }
 
     private void ReportSuppressedLambdaDiagnostics(IEnumerable<BoundArgument> arguments)

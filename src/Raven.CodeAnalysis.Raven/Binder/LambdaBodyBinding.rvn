@@ -42,6 +42,20 @@ internal static class LambdaBodyBinding {
         return body
     }
 
+    internal static func ConvertResult(host: LambdaBodyServices, body: BoundExpression, source: TypeSymbol,
+        target: TypeSymbol, syntax: ExpressionSyntax, unitType: TypeSymbol) -> BoundExpression? {
+        // A value returned to an action still has to be evaluated once for its effects.
+        if IsCompletion(target, unitType) && !IsCompletion(source, unitType) {
+            return BoundBlockExpression(
+                [BoundExpressionStatement(body), BoundExpressionStatement(BoundUnitExpression(unitType))], unitType)
+        }
+
+        return host.ConvertValue(body, source, target, syntax)
+    }
+
+    private static func IsCompletion(type: TypeSymbol, unitType: TypeSymbol) -> bool =>
+        type.SpecialType == SpecialType.System_Void || SymbolEqualityComparer.Default.Equals(type, unitType)
+
     internal static func BindReplay(host: LambdaBodyServices, binder: FunctionExpressionBinder,
         symbol: SourceLambdaSymbol, inputs: ImmutableArray<ParameterSyntax>, syntax: ExpressionSyntax) -> BoundExpression {
         let prologue = Declare(binder, symbol.Parameters, inputs)

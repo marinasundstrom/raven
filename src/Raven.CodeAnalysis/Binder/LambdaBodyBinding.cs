@@ -44,6 +44,20 @@ internal static class LambdaBodyBinding
         return body;
     }
 
+    internal static BoundExpression? ConvertResult(LambdaBodyServices host, BoundExpression body, TypeSymbol source,
+        TypeSymbol target, ExpressionSyntax syntax, TypeSymbol unit)
+    {
+        // A value returned to an action still has to be evaluated once for its effects.
+        if (IsCompletion(target, unit) && !IsCompletion(source, unit))
+            return new BoundBlockExpression(
+                [new BoundExpressionStatement(body), new BoundExpressionStatement(new BoundUnitExpression(unit))], unit);
+
+        return host.ConvertValue(body, source, target, syntax);
+    }
+
+    private static bool IsCompletion(TypeSymbol type, TypeSymbol unit) =>
+        type.SpecialType == SpecialType.System_Void || SymbolEqualityComparer.Default.Equals(type, unit);
+
     internal static BoundExpression BindReplay(LambdaBodyServices host, FunctionExpressionBinder binder,
         SourceLambdaSymbol symbol, ImmutableArray<ParameterSyntax> inputs, ExpressionSyntax syntax)
     {

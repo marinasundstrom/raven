@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda cache decisions and result conversion (2026-12-28)
+
+`InitialLambdaBinding` now decides when to cache a function expression and
+when to clear provisional body bindings. Constructor probes use the same
+subtree invalidation. The host supplies individual cache operations.
+Natural delegate selection uses the existing method-reference factory,
+which collects types and passing modes in one traversal and respects the
+target's callable representation. `LambdaBinding` counts actual body
+binding attempts, successes and failures separately from replay cache hits.
+
+Before this change an `Action` body returning an integer expression still
+had type `int` even though the lambda returned `unit`. The bound block
+inherited the type of its last expression. Initial binding and replay now
+share `LambdaBodyBinding.ConvertResult`. It evaluates the discarded value,
+then yields unit. Replay reuses the unit symbol it already resolved.
+The regression checks both the bound body's unit type and the original
+expression's integer type. Two .NET execution tests remove one of two equal
+list elements to detect missing or repeated evaluation.
+
+The .NET 11 reference and both Raven hybrids passed the same 554
+focused cases, 947 adjacent cases and 7,698 parity cases. The focused
+and adjacent filters overlap. Both Raven generations passed IL
+verification. Host call checks covered initial binding, subtree invalidation,
+body replay and both paths through the shared converter. The
+[neoCLR fixture](../../../test/fixtures/neoclr/discarded-lambda-result)
+printed 8 and 6 exactly once on the interpreter and JIT for all three
+builds. It exercises both a stored callback and an argument.
+
 ## Port documentation declaration maps (2026-12-28)
 
 Integrated the source map changes from the published bootstrap branch

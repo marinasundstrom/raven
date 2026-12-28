@@ -36,20 +36,32 @@ public sealed class BoundFunctionExpressionContractTests
         host.Missing = null;
         Assert.Same(refreshed, binding.Replay(lambda, target));
         Assert.Equal(2, host.Bindings);
+
+        host.Missing = typeof(IdentifierNameSyntax);
+        host.Reject = true;
+        Assert.Null(binding.Replay(lambda, target));
+        Assert.Equal(3, host.Bindings);
+#if RAVEN_INSTRUMENTATION
+        Assert.Equal(2, host.Counters.CacheHits);
+        Assert.Equal(3, host.Counters.BindingInvocations);
+        Assert.Equal(2, host.Counters.BindingSuccesses);
+        Assert.Equal(1, host.Counters.BindingFailures);
+#endif
     }
 
     private sealed class ReplayHost(TypeSymbol result) : LambdaBindingServices
     {
         public Type? Missing { get; set; }
         public FunctionExpressionServices Functions { get; } = new Services();
-        public LambdaReplayInstrumentation Counters => PerformanceInstrumentation.Disabled.LambdaReplay;
+        public LambdaReplayInstrumentation Counters { get; } = new(isEnabled: true);
+        public bool Reject { get; set; }
         public int Bindings { get; private set; }
         public bool HasErrors(BoundFunctionExpression lambda) => false;
         public bool HasBinding(SyntaxNode syntax) => Missing?.IsInstanceOfType(syntax) != true;
-        public BoundFunctionExpression BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol type)
+        public BoundFunctionExpression? BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol type)
         {
             Bindings++;
-            return Node(result);
+            return Reject ? null : Node(result);
         }
     }
 

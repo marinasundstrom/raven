@@ -19,7 +19,7 @@ internal interface LambdaBodyServices {
 
     func UnwrapTarget(target: TypeSymbol) -> TypeSymbol
 
-    func ConvertResult(body: BoundExpression, source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression?
+    func ConvertValue(body: BoundExpression, source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression?
 
     val Diagnostics: DiagnosticBag { get; }
 
@@ -116,7 +116,7 @@ internal static class LambdaBodyReplay {
 
         if !symbol.IsIterator && inferred is TypeSymbol { TypeKind: not TypeKind.Error } sourceType &&
             expected.TypeKind != TypeKind.Error && expected is not TypeParameterSymbol {
-            let converted: BoundExpression = host.ConvertResult(body, sourceType, expected, bodySyntax) else {
+            let converted: BoundExpression = LambdaBodyBinding.ConvertResult(host, body, sourceType, expected, bodySyntax, unitType) else {
                 return null
             }
             body = converted

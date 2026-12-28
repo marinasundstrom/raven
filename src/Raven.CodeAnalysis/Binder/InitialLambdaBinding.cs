@@ -13,6 +13,8 @@ internal interface InitialLambdaServices : LambdaBodyServices, LambdaCandidateSe
     ImmutableArray<NamedTypeSymbol> Candidates(FunctionExpressionSyntax syntax);
     bool HasBodyErrors(BoundExpression body);
     TypeSymbol NaturalDelegate(SourceLambdaSymbol symbol);
+    void Cache(FunctionExpressionSyntax syntax, BoundFunctionExpression result);
+    void Forget(SyntaxNode syntax);
 }
 
 internal static class InitialLambdaBinding
@@ -50,7 +52,7 @@ internal static class InitialLambdaBinding
             var expected = isAsync && !yields ? AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, result) ?? result : result;
             if (expected is not TypeParameterSymbol && expected.TypeKind != TypeKind.Error)
             {
-                if (host.ConvertResult(body, inferred, expected, expression) is { } converted)
+                if (LambdaBodyBinding.ConvertResult(host, body, inferred, expected, expression, returns.GetSpecialType(SpecialType.System_Unit)) is { } converted)
                     body = converted;
                 else
                     Mismatch(diagnostics, inferred, expected, ResultLocation(expression, bodySyntax));
@@ -81,7 +83,20 @@ internal static class InitialLambdaBinding
 
         var bound = new BoundFunctionExpression(parameters, result, body, symbol, callable, captures, candidates);
         bound.AttachUnbound(new BoundUnboundFunctionExpression(symbol, syntax, inputs, candidates, suppressed));
+
+        // Overload replay must not reuse provisional bindings from another candidate.
+        if (syntax.Parent is ArgumentSyntax && candidates.Length > 1)
+            ClearBody(host, bodySyntax);
+        else
+            host.Cache(syntax, bound);
         return bound;
+    }
+
+    internal static void ClearBody(InitialLambdaServices host, SyntaxNode body)
+    {
+        host.Forget(body);
+        foreach (var child in body.DescendantNodes())
+            host.Forget(child);
     }
 
     private static NamedTypeSymbol? Target(InitialLambdaServices host, FunctionExpressionSyntax syntax,

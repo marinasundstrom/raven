@@ -15,6 +15,10 @@ internal interface InitialLambdaServices : LambdaBodyServices, LambdaCandidateSe
     func HasBodyErrors(body: BoundExpression) -> bool
 
     func NaturalDelegate(symbol: SourceLambdaSymbol) -> TypeSymbol
+
+    func Cache(syntax: FunctionExpressionSyntax, result: BoundFunctionExpression)
+
+    func Forget(syntax: SyntaxNode)
 }
 
 internal static class InitialLambdaBinding {
@@ -47,7 +51,7 @@ internal static class InitialLambdaBinding {
         if !invalid && !symbol.IsIterator && inferred is TypeSymbol { TypeKind: not TypeKind.Error } actual {
             let expected = if isAsync && !yields then AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, result) ?? result else result
             if expected is not TypeParameterSymbol && expected.TypeKind != TypeKind.Error {
-                if let converted: BoundExpression = host.ConvertResult(body, actual, expected, expression) {
+                if let converted: BoundExpression = LambdaBodyBinding.ConvertResult(host, body, actual, expected, expression, returns.GetSpecialType(SpecialType.System_Unit)) {
                     body = converted
                 } else {
                     Mismatch(diagnostics, actual, expected, ResultLocation(expression, bodySyntax))
@@ -90,7 +94,21 @@ internal static class InitialLambdaBinding {
 
         let bound = BoundFunctionExpression(parameters, result, body, symbol, callable, captures, candidates)
         bound.AttachUnbound(BoundUnboundFunctionExpression(symbol, syntax, inputs, candidates, suppressed))
+
+        // Overload replay must not reuse provisional bindings from another candidate.
+        if syntax.Parent is ArgumentSyntax && candidates.Length > 1 {
+            ClearBody(host, bodySyntax)
+        } else {
+            host.Cache(syntax, bound)
+        }
         return bound
+    }
+
+    internal static func ClearBody(host: InitialLambdaServices, body: SyntaxNode) {
+        host.Forget(body)
+        for child in body.DescendantNodes() {
+            host.Forget(child)
+        }
     }
 
     private static func Target(host: InitialLambdaServices, syntax: FunctionExpressionSyntax,

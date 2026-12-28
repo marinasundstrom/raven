@@ -150,7 +150,7 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
 
     void ConstructorServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
 
-    void ConstructorServices.ClearLambdas(InvocationExpressionSyntax invocation) => ClearCachedLambdaBodyNodes(invocation);
+    void ConstructorServices.ClearLambdas(InvocationExpressionSyntax invocation) => InitialLambdaBinding.ClearBody(this, invocation);
 
     protected static MethodSymbol EnsureConstructedConstructor(MethodSymbol constructor, NamedTypeSymbol typeSymbol)
     {
