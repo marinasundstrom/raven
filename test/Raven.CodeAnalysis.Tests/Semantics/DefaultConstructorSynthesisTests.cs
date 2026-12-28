@@ -21,7 +21,9 @@ public sealed class DefaultConstructorSynthesisTests
                 public init() {}
             }
             """, new ParseOptions { DocumentationMode = true, DocumentationFormat = DocumentationFormat.Markdown });
-        var compilation = Compilation.Create("Constructors", [tree], TestMetadataReferences.Default,
+        var compilation = Compilation.Create("Constructors", [tree],
+            TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net11.0"))
+                .Select(MetadataReference.CreateFromFile).ToArray(),
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         compilation.EnsureSourceDeclarationsComplete();
 
