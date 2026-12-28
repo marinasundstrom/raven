@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code for dictionary literals with struct receivers
+  or non-void `Add` methods. Dictionary spreads now apply implicit
+  conversions to both keys and values.
+
 - Fixed a .NET runtime crash when a collection literal called a
   mutating `Add` method on a struct, including through a spread.
 

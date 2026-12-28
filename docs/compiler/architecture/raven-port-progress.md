@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET dictionary literals and comprehensions (2026-12-28)
+
+`DictionaryLiteralEmission` uses one insertion path for direct entries,
+spreads and comprehensions. Immutable dictionaries populate a mutable
+dictionary before calling `CreateRange`. Binding and fallback emission
+share the two-parameter `Add` lookup. The new implementation reuses
+`CollectionInsertion` for receiver addresses and return values.
+
+`ComprehensionEmission` shares filters, range bounds and iteration locals
+between keyed and unkeyed comprehensions. `CollectionEnumeration` also
+serves spreads. This removes duplicate enumeration loops, per-entry
+method resolution, callback closures and the unused list-of-pairs path.
+Follow up on enumerator disposal for non-generic spreads and comprehensions,
+including exceptional exits and nested expressions.
+
+The first eight new .NET cases previously threw `InvalidProgramException`.
+Six cover non-void `Add` on classes and structs. Two cover widening
+both keys and values from integers to doubles during a spread.
+
+A ninth case verifies that a replacement receiver survives a subsequent
+spread. The .NET 11 reference, Raven hybrid and rebuilt hybrid matched
+342 distinct focused and 7,673 parity tests by name. Both hybrids passed
+IL verification and dispatched dictionary literals and comprehensions
+to Raven. Native neoCLR was not run.
+
 ## Port .NET collection literal dispatch and insertion (2026-12-28)
 
 `CollectionLiteralEmission` handles empty and populated literals for

@@ -110,7 +110,7 @@ internal static class DictionaryExpressionBinding {
     internal static func IsCandidate(type: NamedTypeSymbol) -> bool =>
         Receiver(type) is not null || FindAdd(type) is not null
 
-    private static func FindAdd(type: NamedTypeSymbol) -> MethodSymbol? {
+    internal static func FindAdd(type: NamedTypeSymbol) -> MethodSymbol? {
         for member in type.GetMembers("Add") {
             if let MethodSymbol { IsStatic: false, Parameters.Length: 2 } method = member {
                 return method

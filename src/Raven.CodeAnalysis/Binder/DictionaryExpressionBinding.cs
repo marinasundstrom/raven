@@ -108,7 +108,7 @@ internal static class DictionaryExpressionBinding
 
     internal static bool IsCandidate(NamedTypeSymbol type) => Receiver(type) is not null || FindAdd(type) is not null;
 
-    private static MethodSymbol? FindAdd(NamedTypeSymbol type)
+    internal static MethodSymbol? FindAdd(NamedTypeSymbol type)
     {
         foreach (var member in type.GetMembers("Add"))
         {

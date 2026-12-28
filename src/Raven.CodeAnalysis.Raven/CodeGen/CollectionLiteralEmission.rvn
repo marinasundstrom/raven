@@ -107,13 +107,7 @@ internal static class CollectionLiteralEmission {
         let il = host.ILGenerator
         let local = il.DeclareLocal(host.ResolveClrType(target))
         il.Emit(OpCodes.Stloc, local)
-        let opcode = if !target.IsValueType && (add.IsVirtual || add.ContainingType?.TypeKind == TypeKind.Interface) {
-            OpCodes.Callvirt
-        } else {
-            OpCodes.Call
-        }
-        let insertion = CollectionInsertion(host, local, target, add.Parameters[0].Type,
-            host.GetMethodInfo(add), opcode, add.ReturnType)
+        let insertion = CollectionInsertion.Create(host, local, target, add)
         for item in collection.Elements {
             insertion.Emit(item)
         }
@@ -121,7 +115,7 @@ internal static class CollectionLiteralEmission {
         il.Emit(OpCodes.Ldloc, local)
     }
 
-    private static func Construct(host: ExpressionGenerator, type: NamedTypeSymbol) {
+    internal static func Construct(host: ExpressionGenerator, type: NamedTypeSymbol) {
         let ctor = type.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty)
             ?? throw NotSupportedException("Collection type requires a parameterless constructor")
         if ctor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol {
@@ -177,6 +171,17 @@ internal static class CollectionLiteralEmission {
 internal readonly struct CollectionInsertion(private val host: ExpressionGenerator, private val local: IILocal,
     private val target: NamedTypeSymbol, private val element: TypeSymbol, private val add: MethodInfo,
     private val opcode: OpCode, private val result: TypeSymbol?) {
+    internal static func Create(host: ExpressionGenerator, local: IILocal, target: NamedTypeSymbol,
+        add: MethodSymbol) -> CollectionInsertion {
+        let call = if !target.IsValueType && (add.IsVirtual || add.ContainingType?.TypeKind == TypeKind.Interface) {
+            OpCodes.Callvirt
+        } else {
+            OpCodes.Call
+        }
+        return CollectionInsertion(host, local, target, add.Parameters[add.Parameters.Length - 1].Type,
+            host.GetMethodInfo(add), call, add.ReturnType)
+    }
+
     internal func Emit(item: BoundExpression) {
         if let spread: BoundSpreadElement = item {
             Spread(spread)
@@ -191,11 +196,11 @@ internal readonly struct CollectionInsertion(private val host: ExpressionGenerat
         Add()
     }
 
-    private func Receiver() {
+    internal func Receiver() {
         host.ILGenerator.Emit(if target.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, local)
     }
 
-    private func Add() {
+    internal func Add() {
         let il = host.ILGenerator
         il.Emit(opcode, add)
         let type: TypeSymbol = result else {
@@ -219,29 +224,10 @@ internal readonly struct CollectionInsertion(private val host: ExpressionGenerat
     }
 
     private func Spread(spread: BoundSpreadElement) {
-        let il = host.ILGenerator
-        let enumerable = host.EmitNonGenericEnumerable(spread.Expression)
-        let getEnumerator = enumerable.GetMembers("GetEnumerator").OfType<MethodSymbol>().First()
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getEnumerator))
-        let type = getEnumerator.ReturnType
-        let iterator = il.DeclareLocal(host.ResolveClrType(type))
-        il.Emit(OpCodes.Stloc, iterator)
-
-        let start = il.DefineLabel()
-        let end = il.DefineLabel()
-        il.MarkLabel(start)
-        let move = type.GetMembers("MoveNext").OfType<MethodSymbol>().First()
-        il.Emit(OpCodes.Ldloc, iterator)
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(move))
-        il.Emit(OpCodes.Brfalse, end)
-
+        let enumeration = CollectionEnumeration.Begin(host, spread.Expression)
         Receiver()
-        let current = type.GetMembers("Current").OfType<PropertySymbol>().First().GetMethod!
-        il.Emit(OpCodes.Ldloc, iterator)
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(current))
-        host.EmitEnumerableItemConversion(element)
+        enumeration.Current(element)
         Add()
-        il.Emit(OpCodes.Br, start)
-        il.MarkLabel(end)
+        enumeration.End()
     }
 }

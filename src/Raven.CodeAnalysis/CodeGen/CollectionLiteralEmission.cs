@@ -95,17 +95,14 @@ internal static class CollectionLiteralEmission
         var il = host.ILGenerator;
         var local = il.DeclareLocal(host.ResolveClrType(target));
         il.Emit(OpCodes.Stloc, local);
-        var opcode = !target.IsValueType && (add.IsVirtual || add.ContainingType?.TypeKind == TypeKind.Interface)
-            ? OpCodes.Callvirt : OpCodes.Call;
-        var insertion = new CollectionInsertion(host, local, target, add.Parameters[0].Type,
-            host.GetMethodInfo(add), opcode, add.ReturnType);
+        var insertion = CollectionInsertion.Create(host, local, target, add);
         foreach (var item in node.Elements)
             insertion.Emit(item);
 
         il.Emit(OpCodes.Ldloc, local);
     }
 
-    private static void Construct(ExpressionGenerator host, NamedTypeSymbol type)
+    internal static void Construct(ExpressionGenerator host, NamedTypeSymbol type)
     {
         var ctor = type.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty)
             ?? throw new NotSupportedException("Collection type requires a parameterless constructor");
@@ -159,6 +156,14 @@ internal static class CollectionLiteralEmission
 internal readonly struct CollectionInsertion(ExpressionGenerator host, IILocal local, NamedTypeSymbol target,
     TypeSymbol element, MethodInfo add, OpCode opcode, TypeSymbol? result)
 {
+    internal static CollectionInsertion Create(ExpressionGenerator host, IILocal local, NamedTypeSymbol target, MethodSymbol add)
+    {
+        var opcode = !target.IsValueType && (add.IsVirtual || add.ContainingType?.TypeKind == TypeKind.Interface)
+            ? OpCodes.Callvirt : OpCodes.Call;
+        return new CollectionInsertion(host, local, target, add.Parameters[^1].Type,
+            host.GetMethodInfo(add), opcode, add.ReturnType);
+    }
+
     internal void Emit(BoundExpression item)
     {
         if (item is BoundSpreadElement spread)
@@ -174,10 +179,10 @@ internal readonly struct CollectionInsertion(ExpressionGenerator host, IILocal l
         Add();
     }
 
-    private void Receiver()
+    internal void Receiver()
         => host.ILGenerator.Emit(target.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, local);
 
-    private void Add()
+    internal void Add()
     {
         var il = host.ILGenerator;
         il.Emit(opcode, add);
@@ -201,29 +206,10 @@ internal readonly struct CollectionInsertion(ExpressionGenerator host, IILocal l
 
     private void Spread(BoundSpreadElement spread)
     {
-        var il = host.ILGenerator;
-        var enumerable = host.EmitNonGenericEnumerable(spread.Expression);
-        var getEnumerator = enumerable.GetMembers("GetEnumerator").OfType<MethodSymbol>().First();
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getEnumerator));
-        var type = getEnumerator.ReturnType;
-        var iterator = il.DeclareLocal(host.ResolveClrType(type));
-        il.Emit(OpCodes.Stloc, iterator);
-
-        var start = il.DefineLabel();
-        var end = il.DefineLabel();
-        il.MarkLabel(start);
-        var move = type.GetMembers("MoveNext").OfType<MethodSymbol>().First();
-        il.Emit(OpCodes.Ldloc, iterator);
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(move));
-        il.Emit(OpCodes.Brfalse, end);
-
+        var loop = CollectionEnumeration.Begin(host, spread.Expression);
         Receiver();
-        var current = type.GetMembers("Current").OfType<PropertySymbol>().First().GetMethod!;
-        il.Emit(OpCodes.Ldloc, iterator);
-        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(current));
-        host.EmitEnumerableItemConversion(element);
+        loop.Current(element);
         Add();
-        il.Emit(OpCodes.Br, start);
-        il.MarkLabel(end);
+        loop.End();
     }
 }

@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class DictionaryLiteralEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundDictionaryExpression) {
+        let named: NamedTypeSymbol = node.Type else {
+            throw NotSupportedException("Dictionary expressions require a named target type.")
+        }
+
+        var target = named
+        var method = node.CollectionSymbol as MethodSymbol
+        var factory: MethodSymbol? = null
+        if target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2" {
+            let definition = host.Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")
+                ?? throw NotSupportedException("Missing Dictionary<TKey, TValue>.")
+            let key = target.TypeArguments[0]
+            let value = target.TypeArguments[1]
+            let helper = host.Compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableDictionary")
+                ?? throw NotSupportedException("Missing ImmutableDictionary factory.")
+            let create = helper.GetMembers("CreateRange").OfType<MethodSymbol>()
+                .FirstOrDefault(m => m.IsStatic && m.TypeParameters.Length == 2 && m.Parameters.Length == 1)
+                ?? throw NotSupportedException("Missing ImmutableDictionary.CreateRange<TKey, TValue>.")
+            factory = create.Construct(key, value)
+            target = (NamedTypeSymbol)definition.Construct(key, value)
+            method = null
+        }
+
+        let add = method ?? DictionaryExpressionBinding.FindAdd(target)
+            ?? throw NotSupportedException("Dictionary expression target requires an Add(key, value) method.")
+        let il = host.ILGenerator
+        CollectionLiteralEmission.Construct(host, target)
+        let local = il.DeclareLocal(host.ResolveClrType(target))
+        il.Emit(OpCodes.Stloc, local)
+        let insertion = CollectionInsertion.Create(host, local, target, add)
+        for item in node.Elements {
+            match item {
+                DictionaryEntryBinding entry => {
+                    insertion.Receiver()
+                    host.EmitExpression(entry.Key)
+                    host.EmitExpression(entry.Value)
+                    insertion.Add()
+                }
+                DictionarySpreadBinding spread => Spread(host, insertion, spread.Expression, add)
+                DictionaryComprehensionBinding comprehension => ComprehensionEmission.EmitDictionary(host, insertion, comprehension)
+            }
+        }
+
+        il.Emit(OpCodes.Ldloc, local)
+        if let createRange: MethodSymbol = factory {
+            il.Emit(OpCodes.Call, host.GetMethodInfo(createRange))
+        }
+    }
+
+    private static func Spread(host: ExpressionGenerator, insertion: CollectionInsertion, source: BoundExpression, add: MethodSymbol) {
+        let pair = DictionaryElementInference.Spread(source.Type)?.Type
+            ?? throw NotSupportedException("Dictionary spread expressions require IEnumerable<KeyValuePair<TKey, TValue>>.")
+        let il = host.ILGenerator
+        let current = il.DeclareLocal(host.ResolveClrType(pair))
+        let enumeration = CollectionEnumeration.Begin(host, source)
+        enumeration.Current(pair)
+        il.Emit(OpCodes.Stloc, current)
+        insertion.Receiver()
+        Read(host, pair, current, "Key", add.Parameters[0].Type)
+        Read(host, pair, current, "Value", add.Parameters[1].Type)
+        insertion.Add()
+        enumeration.End()
+    }
+
+    private static func Read(host: ExpressionGenerator, pair: NamedTypeSymbol, current: IILocal, name: string, target: TypeSymbol) {
+        let getter = pair.GetMembers(name).OfType<PropertySymbol>().First().GetMethod
+            ?? throw NotSupportedException("Missing KeyValuePair.${name} getter.")
+        host.ILGenerator.Emit(OpCodes.Ldloca, current)
+        host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(getter))
+        let source = getter.ReturnType
+        if !SymbolEqualityComparer.Default.Equals(source, target) {
+            host.EmitConversion(source, target, host.Compilation.ClassifyConversion(source, target))
+        }
+    }
+}

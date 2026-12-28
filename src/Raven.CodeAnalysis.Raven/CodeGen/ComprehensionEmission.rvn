@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct ComprehensionEmission(private val host: ExpressionGenerator, private val insertion: CollectionInsertion,
+    private val condition: BoundExpression?, private val selector: BoundExpression, private val element: TypeSymbol,
+    private val dictionary: DictionaryComprehensionBinding?) {
+    internal static func Emit(host: ExpressionGenerator, node: BoundCollectionComprehensionExpression) {
+        let definition = host.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")
+            ?? throw InvalidOperationException("Missing List<T>.")
+        let list = (NamedTypeSymbol)definition.Construct(node.ElementType)
+        CollectionLiteralEmission.Construct(host, list)
+        let il = host.ILGenerator
+        let local = il.DeclareLocal(host.ResolveClrType(list))
+        il.Emit(OpCodes.Stloc, local)
+        let add = list.GetMembers("Add").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1)
+        let append = CollectionInsertion(host, local, list, node.ElementType, host.GetMethodInfo(add), OpCodes.Callvirt, null)
+        let emission = ComprehensionEmission(host, append, node.Condition, node.Selector, node.ElementType, null)
+        emission.Loop(node.Source, node.IterationLocal)
+        il.Emit(OpCodes.Ldloc, local)
+        let toArray = list.GetMembers("ToArray").OfType<MethodSymbol>().First(m => m.Parameters.IsEmpty)
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(toArray))
+    }
+
+    internal static func EmitDictionary(host: ExpressionGenerator, insertion: CollectionInsertion, node: DictionaryComprehensionBinding) {
+        let emission = ComprehensionEmission(host, insertion, node.Condition, node.ValueSelector, node.ValueType, node)
+        emission.Loop(node.Source, node.IterationLocal)
+    }
+
+    private func Loop(source: BoundExpression, variable: LocalSymbol) {
+        let scope = Scope(host)
+        let local = host.ILGenerator.DeclareLocal(host.ResolveClrType(variable.Type))
+        scope.AddLocal(variable, local)
+        if let range: BoundRangeExpression = source {
+            Range(scope, local, variable.Type.UnwrapLiteralType() ?? variable.Type, range)
+            return
+        }
+
+        let enumeration = CollectionEnumeration.Begin(host, source)
+        enumeration.Current(variable.Type)
+        host.ILGenerator.Emit(OpCodes.Stloc, local)
+        Body(scope, enumeration.Start)
+        enumeration.End()
+    }
+
+    private func Body(scope: Scope, next: ILLabel) {
+        if let filter: BoundExpression = condition {
+            ExpressionGenerator(scope, filter, EmitContext.Value).Emit2()
+            host.ILGenerator.Emit(OpCodes.Brfalse, next)
+        }
+
+        insertion.Receiver()
+        if let keyed: DictionaryComprehensionBinding = dictionary {
+            Select(scope, keyed.KeySelector, keyed.KeyType)
+        }
+        Select(scope, selector, element)
+        insertion.Add()
+    }
+
+    private func Select(scope: Scope, value: BoundExpression, target: TypeSymbol) {
+        ExpressionGenerator(scope, value, EmitContext.Value).Emit2()
+        if value.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, target) {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+    }
+
+    private func Range(scope: Scope, local: IILocal, type: TypeSymbol, range: BoundRangeExpression) {
+        let il = host.ILGenerator
+        let clr = host.ResolveClrType(type)
+        let left = range.Left?.Value ?? throw InvalidOperationException("Range comprehension requires a start value.")
+        let right = range.Right?.Value ?? throw InvalidOperationException("Range comprehension requires an end value.")
+        let current = ForLoopEmission.EmitBound(scope, clr, left)
+        let last = ForLoopEmission.EmitBound(scope, clr, right)
+        let step = il.DeclareLocal(clr)
+        One(il, type.SpecialType)
+        il.Emit(OpCodes.Stloc, step)
+
+        let start = il.DefineLabel()
+        let next = il.DefineLabel()
+        let end = il.DefineLabel()
+        il.MarkLabel(start)
+        ForLoopEmission.EmitRangeExit(il, type.SpecialType, current, last, end, true, range.IsUpperExclusive)
+        il.Emit(OpCodes.Ldloc, current)
+        il.Emit(OpCodes.Stloc, local)
+        Body(scope, next)
+
+        il.MarkLabel(next)
+        // Stop at an inclusive maximum before incrementing, even when the filter rejected it.
+        if !range.IsUpperExclusive {
+            ForLoopEmission.EmitRangeExit(il, type.SpecialType, current, last, end, true, true)
+        }
+        host.EmitRangeLoopIncrement(type, current, step, end)
+        il.Emit(OpCodes.Br, start)
+        il.MarkLabel(end)
+    }
+
+    private static func One(il: IILBuilder, kind: SpecialType) {
+        match kind {
+            SpecialType.System_Int64 => il.Emit(OpCodes.Ldc_I8, 1L)
+            SpecialType.System_UInt64 => {
+                il.Emit(OpCodes.Ldc_I8, 1L)
+                il.Emit(OpCodes.Conv_U8)
+            }
+            SpecialType.System_Single => il.Emit(OpCodes.Ldc_R4, 1f)
+            SpecialType.System_Double => il.Emit(OpCodes.Ldc_R8, 1d)
+            SpecialType.System_Decimal => {
+                il.Emit(OpCodes.Ldc_I4_1)
+                il.Emit(OpCodes.Newobj, typeof(decimal).GetConstructor([typeof(int)])
+                    ?? throw InvalidOperationException("Failed to resolve decimal(int) constructor."))
+            }
+            _ => il.Emit(OpCodes.Ldc_I4_1)
+        }
+    }
+}
+
+internal readonly struct CollectionEnumeration(private val host: ExpressionGenerator, private val iterator: IILocal,
+    private val type: TypeSymbol, private val start: ILLabel, private val end: ILLabel) {
+    internal val Start: ILLabel => start
+
+    internal static func Begin(host: ExpressionGenerator, source: BoundExpression) -> CollectionEnumeration {
+        let il = host.ILGenerator
+        host.EmitExpression(source)
+        if source.Type is TypeSymbol input && (input is TypeParameterSymbol || input.IsValueType) {
+            il.Emit(OpCodes.Box, host.ResolveClrType(input))
+        }
+
+        let enumerable = host.Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")
+            ?? throw InvalidOperationException("Missing IEnumerable.")
+        il.Emit(OpCodes.Castclass, host.ResolveClrType(enumerable))
+        let getEnumerator = enumerable.GetMembers("GetEnumerator").OfType<MethodSymbol>().First()
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getEnumerator))
+        let enumeratorType = getEnumerator.ReturnType
+        let storage = il.DeclareLocal(host.ResolveClrType(enumeratorType))
+        il.Emit(OpCodes.Stloc, storage)
+
+        let loopStart = il.DefineLabel()
+        let loopEnd = il.DefineLabel()
+        il.MarkLabel(loopStart)
+        let move = enumeratorType.GetMembers("MoveNext").OfType<MethodSymbol>().First()
+        il.Emit(OpCodes.Ldloc, storage)
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(move))
+        il.Emit(OpCodes.Brfalse, loopEnd)
+        return CollectionEnumeration(host, storage, enumeratorType, loopStart, loopEnd)
+    }
+
+    internal func Current(item: TypeSymbol) {
+        let getter = type.GetMembers("Current").OfType<PropertySymbol>().First().GetMethod
+            ?? throw InvalidOperationException("Missing IEnumerator.Current getter.")
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Ldloc, iterator)
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(getter))
+        il.Emit(if item is TypeParameterSymbol || item.IsValueType then OpCodes.Unbox_Any else OpCodes.Castclass, host.ResolveClrType(item))
+    }
+
+    internal func End() {
+        host.ILGenerator.Emit(OpCodes.Br, start)
+        host.ILGenerator.MarkLabel(end)
+    }
+}

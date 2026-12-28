@@ -553,6 +553,84 @@ class Foo {
 
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("class", "[4: 2]")]
+    [InlineData("class", "[0: 0, ...source]")]
+    [InlineData("class", "[for x in [|3, 4|] if x > 3 => x: 2]")]
+    [InlineData("struct", "[4: 2]")]
+    [InlineData("struct", "[0: 0, ...source]")]
+    [InlineData("struct", "[for x in 3..=4 if x > 3 => x: 2]")]
+    public void DotNetDictionaryNonVoidAddPreservesReceiver(string kind, string literal)
+    {
+        var code = $$"""
+            {{kind}} Digits {
+                public field Value: int
+
+                func Add(key: int, value: int) -> bool {
+                    Value += key * 10 + value
+                    return true
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [4: 2]
+                    let digits: Digits = {{literal}}
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunComprehension(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetDictionaryAddReplacesReceiverAcrossEntriesAndSpreads()
+    {
+        const string code = """
+            class Digits {
+                var Value: int = 0
+
+                func Add(key: int, value: int) -> Digits {
+                    let result = Digits()
+                    result.Value = Value * 10 + value
+                    return result
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [1: 2]
+                    let digits: Digits = [0: 4, ...source]
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunComprehension(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Dictionary")]
+    [InlineData("ImmutableDictionary")]
+    public void DotNetDictionarySpreadWidensKeysAndValues(string target)
+    {
+        var code = $$"""
+            import System.Collections.Generic.*
+            import System.Collections.Immutable.*
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [4: 2]
+                    let values: {{target}}<double, double> = [0.0: 0.0, ...source]
+                    return if values[4.0] == 2.0 then 42 else 0
+                }
+            }
+            """;
+        Assert.Equal(42, RunComprehension(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("")]
     [InlineData(": Dictionary<string, int>")]
     public void DotNetDictionarySpreadConstraintSuppliesPairForBindingAndEmission(string annotation)
