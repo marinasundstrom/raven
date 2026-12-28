@@ -1,4 +1,5 @@
 using Raven.CodeAnalysis;
+using Raven.CodeAnalysis.Documentation;
 using Raven.CodeAnalysis.Syntax;
 
 using CSharpSyntax = Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -8,12 +9,27 @@ public sealed record DocumentationSourceRepository(
     string Url,
     string Revision = "main",
     string Root = ".",
-    IReadOnlyList<string>? Paths = null);
+    IReadOnlyList<string>? Paths = null)
+{
+    /// <summary>Repository revision of the indexed source text for links with line anchors.</summary>
+    public string? DeclarationRevision { get; init; }
+}
 
 internal sealed class DocumentationSourceLinks
 {
     private readonly DocumentationSourceRepository? repository;
     private readonly Dictionary<string, List<string>> declarations = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<IAssemblySymbol, DocumentationDeclarationMap> maps = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<string, HashSet<string>> filesByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> hashes = new(StringComparer.Ordinal);
+
+    public void AddAssembly(Compilation compilation, MetadataReference reference, string path)
+    {
+        if (repository is not null && DocumentationDeclarationMap.Read(path) is { } map &&
+            compilation.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol assembly)
+            maps[assembly] = map;
+    }
 
     public DocumentationSourceLinks(DocumentationSourceRepository? repository)
     {
@@ -37,6 +53,9 @@ internal sealed class DocumentationSourceLinks
             {
                 if (RelativePath(file) is null)
                     throw new InvalidOperationException($"Source input must be inside the repository root: {file}");
+                var nameKey = Path.GetFileName(file);
+                if (!filesByName.TryGetValue(nameKey, out var paths)) filesByName[nameKey] = paths = new(StringComparer.Ordinal);
+                paths.Add(file);
                 if (Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
                 {
                     IndexCSharp(file);
@@ -119,7 +138,7 @@ internal sealed class DocumentationSourceLinks
     {
         if (repository is null || RelativePath(path) is not { } relative) return null;
         var encoded = string.Join("/", relative.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
-        return repository.Url.TrimEnd('/') + "/blob/" + Uri.EscapeDataString(repository.Revision) + "/" + encoded +
+        return repository.Url.TrimEnd('/') + "/blob/" + Uri.EscapeDataString(line.HasValue ? repository.DeclarationRevision ?? repository.Revision : repository.Revision) + "/" + encoded +
             (line is { } number ? "#L" + number : "");
     }
 
@@ -130,6 +149,22 @@ internal sealed class DocumentationSourceLinks
         if (source.Length > 0)
             return source.Select(location => (Path.GetFileName(location.SourceTree!.FilePath),
                 Url(location.SourceTree.FilePath, location.GetLineSpan().StartLinePosition.Line + 1))).Distinct().ToArray();
+        if (symbol.ContainingAssembly is { } assembly && maps.TryGetValue(assembly, out var map))
+        {
+            var linked = new List<(string File, string? Url)>();
+            foreach (var location in map.GetLocations(symbol))
+            {
+                if (location.Line <= 0 || !filesByName.TryGetValue(location.FileName, out var paths)) continue;
+                var matching = paths.Where(path =>
+                {
+                    if (!hashes.TryGetValue(path, out var hash))
+                        hashes[path] = hash = DocumentationDeclarationMap.HashText(File.ReadAllText(path));
+                    return hash == location.ContentHash;
+                }).Take(2).ToArray();
+                if (matching.Length == 1) linked.Add((location.FileName, Url(matching[0], location.Line)));
+            }
+            if (linked.Count > 0) return linked;
+        }
         // Metadata members point to their declaring type's files, without claiming an exact member line.
         var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
         if (type is null || !declarations.TryGetValue(TypeName(type), out var files)) return [];

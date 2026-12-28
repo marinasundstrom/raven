@@ -45,6 +45,21 @@ lib/net10.0/MyLib.docs/
 This same layout is valid for local build output and for NuGet packages under
 `lib/<tfm>/`.
 
+## Declaration lines for native assemblies
+
+When a neoCLR project emits Markdown documentation, the compiler also writes
+`declarations.json` in the assembly's `.docs` directory. Each documentation ID
+identifies a declaration, including the generic arity and parameter types of a method.
+The map records the one-based identifier line, source filename and SHA-256 of
+the source text encoded as UTF-8. It also records the SHA-256 of the assembly image.
+
+RavenDoc uses the map beside a referenced assembly when that image matches. It
+resolves each recorded filename and source hash against the configured repository
+paths. Each overload gets its own link. A stale map, modified source file or
+ambiguous source path leaves the existing file-level lookup available.
+Source-based documentation uses syntax-tree locations directly. This map can cover
+declarations such as interfaces and abstract methods that have no executable body.
+
 ## Lookup precedence
 
 When Raven resolves documentation for a metadata symbol from a referenced

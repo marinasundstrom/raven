@@ -112,6 +112,7 @@ internal static class NeoClrCommand
                             path.StartsWith(markdownOutput + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidDataException("Native Markdown output must be a dedicated .docs directory outside source inputs.");
                     DocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Markdown, temporaryMarkdown);
+                    Raven.CodeAnalysis.Documentation.DocumentationDeclarationMap.Write(compilation, temporaryMarkdown, image.GetBuffer().AsSpan(0, checked((int)image.Length)));
                 }
                 File.WriteAllBytes(temporary, image.ToArray());
                 if (xmlOutput is not null)
