@@ -203,6 +203,12 @@ class Button {
 }
 ```
 
+A conditional subscription such as `button?.Clicked += MakeHandler()`
+evaluates `button` once. If it is null, Raven skips both `MakeHandler()`
+and the add accessor. The same rule applies to removal with `-=`. Both
+direct and conditional event access reject plain assignment and other
+compound operators (`RAV0201`).
+
 ### Custom event accessors
 
 Custom events supply `add` and `remove` accessors, which receive the implicit

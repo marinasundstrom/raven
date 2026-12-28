@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConstructorServices, ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : ConstructorServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -676,9 +676,7 @@ partial class BlockBinder : ConstructorServices, ConditionalChainServices, Eleme
 
     BoundExpression ConditionalChainServices.Assign(BoundExpression target, ExpressionSyntax right, SyntaxNode node,
         ConditionalAccessExpressionSyntax left, SyntaxKind op)
-        => op == SyntaxKind.EqualsToken
-            ? BindSimpleAssignmentToBoundTarget(target, right, node, left)
-            : BindCompoundAssignmentToBoundTarget(target, right, node, left, op);
+        => new AssignmentBinding(this, this, _diagnostics).BoundTarget(target, right, node, left, op);
 
     private BoundExpression BindElementAccessExpression(ElementAccessExpressionSyntax syntax)
     {
@@ -837,48 +835,14 @@ partial class BlockBinder : ConstructorServices, ConditionalChainServices, Eleme
             : $"({string.Join(", ", parameterTypes)})";
     }
 
-    protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
-    {
-        if (operatorTokenKind != SyntaxKind.EqualsToken)
-            return BindCompoundAssignment(leftSyntax, rightSyntax, node, operatorTokenKind);
+    protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
+        SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null) =>
+        new AssignmentBinding(this, this, _diagnostics).Bind(leftSyntax, rightSyntax, node, operatorTokenKind, boundRight);
 
-        if (leftSyntax is DiscardExpressionSyntax)
-        {
-            var right = boundRight ?? BindExpression(rightSyntax);
-            var assignmentType = right.Type ?? Compilation.ErrorTypeSymbol;
-            var discardType = assignmentType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : assignmentType;
-            var pattern = new BoundDiscardPattern(discardType);
-            return BoundFactory.CreatePatternAssignmentExpression(assignmentType, pattern, right);
-        }
+    BoundExpression AssignmentServices.BindLeft(ExpressionSyntax syntax) => BindExpressionAllowingEvent(syntax);
 
-        if (leftSyntax is ElementAccessExpressionSyntax elementAccess)
-            return ElementAssignmentBinding.Bind(this, _diagnostics, BindExpression(elementAccess.Expression),
-                elementAccess, rightSyntax, node, operatorTokenKind, SyntaxKind.None, boundRight);
-
-        // Fall back to normal variable/property assignment
-        var left = BindExpressionAllowingEvent(leftSyntax);
-
-        if (IsErrorExpression(left))
-            return AsErrorExpression(left);
-
-        if (left.Symbol is EventSymbol eventSymbol)
-        {
-            _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(eventSymbol.Name, leftSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (left is BoundConditionalAccessExpression conditionalAccess &&
-            leftSyntax is ConditionalAccessExpressionSyntax conditionalSyntax)
-        {
-            return BindConditionalAccessAssignment(conditionalSyntax, conditionalAccess, rightSyntax, node, operatorTokenKind);
-        }
-
-        if (left is BoundDereferenceExpression or BoundLocalAccess or BoundParameterAccess)
-            return VariableAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, node,
-                SyntaxKind.None, boundRight);
-
-        return MemberAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, boundRight);
-    }
+    bool AssignmentServices.CanSubscribe(MethodSymbol accessor, SyntaxNode syntax) =>
+        EnsureMemberAccessible(accessor, syntax.GetLocation(), GetSymbolKindForDiagnostic(accessor));
 
     private BoundExpression ConvertValueForAssignment(BoundExpression value, TypeSymbol targetType, SyntaxNode syntax)
     {

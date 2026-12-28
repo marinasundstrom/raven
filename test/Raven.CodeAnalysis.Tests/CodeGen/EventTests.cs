@@ -8,6 +8,55 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class EventTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_ConditionalEvent_EvaluatesReceiverOnceAndSkipsHandlerWhenNull()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Publisher {
+                event Changed: System.Action?
+                static var Receivers: int = 0
+                static var Handlers: int = 0
+                static var Hits: int = 0
+
+                static func Receiver(value: Publisher?) -> Publisher? {
+                    Receivers += 1
+                    return value
+                }
+
+                static func Handler(value: System.Action) -> System.Action {
+                    Handlers += 1
+                    return value
+                }
+
+                static func Run() -> int {
+                    let source = Publisher()
+                    let callback: System.Action = () => {
+                        Hits += 1
+                    }
+                    Receiver(null)?.Changed += Handler(callback)
+                    Receiver(source)?.Changed += Handler(callback)
+                    source.Changed?.Invoke()
+                    Receiver(null)?.Changed -= Handler(callback)
+                    Receiver(source)?.Changed -= Handler(callback)
+                    source.Changed?.Invoke()
+                    return Receivers * 100 + Handlers * 10 + Hits
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("ConditionalEvent", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var run = loaded.Assembly.GetType("Publisher", throwOnError: true)!.GetMethod("Run")!.CreateDelegate<Func<int>>();
+        Assert.Equal(421, run());
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNet_StaticEvent_RemovesLastMatchingSubscription()

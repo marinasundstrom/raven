@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port assignment dispatch and event updates (2026-12-28)
+
+`AssignmentBinding` routes simple and compound writes to the storage
+binders. It preserves supplied values from deconstruction, stabilizes
+compound receivers and guards null-coalescing writes. Conditional chains
+pass their captured target to `BoundTarget`. The host still resolves
+the left side with event access enabled and checks accessor visibility.
+
+Direct and conditional events now share subscription binding. Before the
+fix, `button?.Clicked = handler` produced the generic assignment error
+`RAV0131`. Both implementations now report `RAV0201` for `=`, `*=` and
+`??=`. A .NET runtime test exercises addition and removal on present
+and absent receivers. Four receiver evaluations produce two handler
+evaluations and one callback.
+
+Both hybrid images passed IL verification. The host called Raven for
+ordinary and captured assignments. The dispatcher called Raven variable,
+element, member, mutation and conditional-chain binders in the same image.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+1,058 distinct focused and adjacent tests (368 and 795 with 105 in
+common) and 7,679 parity cases. The tests include neoCLR semantic
+checks with host references. Native execution remains unverified.
+
 ## Port mutating instance operators (2026-12-28)
 
 `InstanceOperatorBinding` selects instance compound assignments and

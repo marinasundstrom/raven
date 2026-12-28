@@ -6,6 +6,24 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class EventBindingTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("=")]
+    [InlineData("*=")]
+    [InlineData("??=")]
+    public void ConditionalEvent_RejectsNonSubscriptionOperators(string op)
+    {
+        var verifier = CreateVerifier($$"""
+            class Button {
+                event Clicked: System.Action?
+                static func Assign(button: Button?, handler: System.Action) {
+                    button?.Clicked {{op}} handler
+                }
+            }
+            """, [new DiagnosticResult("RAV0201").WithAnySpan().WithArguments("Clicked")]);
+
+        verifier.Verify();
+    }
+
     [Fact]
     public void InvokingEventOutsideContainingType_ReportsDiagnostic()
     {

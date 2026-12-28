@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Event assignment.** Direct and conditional event updates use the same
+> operator check, delegate conversion and accessor accessibility checks.
+> For a conditional update the accessor invocation and its argument stay
+> inside the non-null branch. An invalid operator reports `RAV0201` on
+> the event access before binding the handler.
+
 > **Instance updates.** When binding a postfix expression statement
 > inside a value-producing block, only the last statement can supply
 > the block result. Earlier statements discard their results and prefer
