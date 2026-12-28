@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed grouped operands such as `(value) == other` being parsed as casts
+  with missing operands.
+
 - Fixed `try` expressions silently producing an error type when the runtime
   result union is missing or malformed. RAV1926 now identifies the missing
   contract. Symbol lookup no longer substitutes a local `Result` type.

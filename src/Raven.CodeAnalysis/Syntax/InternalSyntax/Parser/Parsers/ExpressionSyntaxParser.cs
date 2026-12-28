@@ -2669,7 +2669,9 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 !next.IsKind(SyntaxKind.OpenBraceToken))
             {
                 var expression = ParseFactorExpression();
-                return CastExpression(openParenToken, typeName, closeParen, expression);
+                // An infix operator after a group cannot supply a cast operand.
+                if (expression is not ExpressionSyntax.Missing)
+                    return CastExpression(openParenToken, typeName, closeParen, expression);
             }
         }
         checkpoint.Rewind();

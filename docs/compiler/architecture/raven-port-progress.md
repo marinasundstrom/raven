@@ -16,6 +16,13 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve grouped equality operands during cast parsing (2026-12-29)
+
+Both expression parsers now rewind the speculative cast when the factor
+parser returns a missing operand. Three shared syntax tests previously saw
+casts in place of groups. They check the left operand, diagnostics and
+source round trip for names and nested leading-dot members.
+
 ## Bind exception capture and resolve propagation contexts (2026-12-29)
 
 Both binders and their semantic type queries now use `TryExpressionBinding`

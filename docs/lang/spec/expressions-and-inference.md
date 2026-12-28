@@ -253,6 +253,10 @@ The following clarifications extend the type inference model:
 * **Type stability**: Variable declarations have a fixed static type. A successful pattern may introduce a separate binding, but it does not change the type of the matched variable.
 * **Diagnostics**: When conversion fails, diagnostics should identify the conflicting conversions and why. For overloads, diagnostics should explain alternative selections.
 
+A cast requires an operand after the closing parenthesis. In
+`(value) == other` and `((value)) != other`, the left side is a grouped
+expression, even if `value` also names a type.
+
 Parentheses preserve an expression's contextual target type. In particular, a
 lambda returning a nullable value type may parenthesize a conditional whose
 branches return null or the underlying value without changing its conversions.

@@ -17,6 +17,20 @@ public sealed class ExpressionParserContractTests
     }
 
     [Theory]
+    [InlineData("(value) == other")]
+    [InlineData("((.B)) != Value.A")]
+    [InlineData("((.A)) == Value.B")]
+    public void ParenthesizedEqualityOperandDoesNotBecomeACast(string source)
+    {
+        var parser = Parser(source);
+        var result = Assert.IsAssignableFrom<InfixOperatorExpressionSyntax>(parser.ParseExpression().CreateRed());
+        Assert.IsType<ParenthesizedExpressionSyntax>(result.Left);
+        Assert.Empty(result.DescendantNodes().OfType<CastExpressionSyntax>());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(source, result.ToFullString());
+    }
+
+    [Theory]
     [InlineData("\nconst Next = 1", SyntaxKind.ConstKeyword)]
     [InlineData("\nlet next = 1", SyntaxKind.LetKeyword)]
     [InlineData("\nNext()", SyntaxKind.IdentifierToken)]
