@@ -21,6 +21,74 @@ internal static class FieldAccessEmission
             host.ILGenerator.Emit(OpCodes.Pop);
     }
 
+    internal static void Write(ExpressionGenerator host, BoundFieldAssignmentExpression assignment, bool preserveResult)
+    {
+        var field = assignment.Field;
+        var receiver = assignment.Receiver;
+        var right = assignment.Right;
+        var il = host.ILGenerator;
+        var result = preserveResult && assignment.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) };
+        if (!result && right is BoundDefaultValueExpression && field.Type.IsValueType)
+        {
+            if (!field.IsStatic)
+                EmitOwner(host, receiver, field, alreadyLoaded: false, direct: false);
+            ReceiverAddressEmission.EmitFieldAddress(host, field);
+            il.Emit(OpCodes.Initobj, host.ResolveClrType(field.Type));
+            host.EmitAsyncInvestigationStore(field);
+            return;
+        }
+
+        IILocal? savedOwner = null;
+        IILocal? savedValue = null;
+        if (!field.IsStatic)
+        {
+            var owner = field.ContainingType ?? throw new InvalidOperationException($"Field '{field.Name}' has no owner.");
+            var stable = receiver is null or BoundSelfExpression or BoundBaseExpression;
+            // A resume label can bypass earlier local stores. Reload self after the value.
+            var spill = result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right);
+            if (!spill || !stable)
+            {
+                EmitOwner(host, receiver, field, alreadyLoaded: false, direct: false);
+                if (spill)
+                {
+                    // Preserve the actual storage, not a copy of the struct, across RHS branches.
+                    var type = host.ResolveClrType(owner);
+                    savedOwner = il.DeclareLocal(owner.IsValueType ? type.MakeByRefType() : type);
+                    il.Emit(OpCodes.Stloc, savedOwner);
+                }
+            }
+
+            if (spill)
+                savedValue = il.DeclareLocal(host.ResolveClrType(field.Type));
+        }
+
+        host.EmitRequiredValue(right);
+        if (right.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, field.Type))
+            il.Emit(OpCodes.Box, host.ResolveClrType(source));
+        if (field.Type.SpecialType == SpecialType.System_Byte && UnionFieldUtilities.IsTagFieldName(field.Name))
+            il.Emit(OpCodes.Conv_U1);
+
+        if (savedValue is not null)
+        {
+            il.Emit(OpCodes.Stloc, savedValue);
+            if (savedOwner is not null)
+                il.Emit(OpCodes.Ldloc, savedOwner);
+            else
+                EmitOwner(host, receiver, field, alreadyLoaded: false, direct: false);
+            il.Emit(OpCodes.Ldloc, savedValue);
+        }
+        else if (result)
+        {
+            il.Emit(OpCodes.Dup);
+        }
+
+        var info = host.GetField(field);
+        il.Emit(field.IsStatic ? OpCodes.Stsfld : OpCodes.Stfld, info);
+        host.EmitAsyncInvestigationStore(field, info);
+        if (result && savedValue is not null)
+            il.Emit(OpCodes.Ldloc, savedValue);
+    }
+
     private static void Load(ExpressionGenerator host, BoundExpression? receiver, FieldSymbol field,
         bool alreadyLoaded, bool direct)
     {

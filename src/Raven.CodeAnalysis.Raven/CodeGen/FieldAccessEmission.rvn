@@ -19,6 +19,73 @@ internal static class FieldAccessEmission {
         }
     }
 
+    internal static func Write(host: ExpressionGenerator, assignment: BoundFieldAssignmentExpression, preserveResult: bool) {
+        let @field = assignment.Field
+        let receiver = assignment.Receiver
+        let right = assignment.Right
+        let il = host.ILGenerator
+        let result = preserveResult && assignment.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) }
+        if !result && right is BoundDefaultValueExpression && @field.Type.IsValueType {
+            if !@field.IsStatic {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+            }
+            ReceiverAddressEmission.EmitFieldAddress(host, @field)
+            il.Emit(OpCodes.Initobj, host.ResolveClrType(@field.Type))
+            host.EmitAsyncInvestigationStore(@field)
+            return
+        }
+
+        var savedOwner: IILocal? = null
+        var savedValue: IILocal? = null
+        if !@field.IsStatic {
+            let owner = @field.ContainingType ?? throw InvalidOperationException("Field '${@field.Name}' has no owner.")
+            let stable = receiver is null or BoundSelfExpression or BoundBaseExpression
+            // A resume label can bypass earlier local stores. Reload self after the value.
+            let spill = result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right)
+            if !spill || !stable {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+                if spill {
+                    // Preserve the actual storage, not a copy of the struct, across RHS branches.
+                    let type = host.ResolveClrType(owner)
+                    let slot = il.DeclareLocal(if owner.IsValueType then type.MakeByRefType() else type)
+                    il.Emit(OpCodes.Stloc, slot)
+                    savedOwner = slot
+                }
+            }
+
+            if spill {
+                savedValue = il.DeclareLocal(host.ResolveClrType(@field.Type))
+            }
+        }
+
+        host.EmitRequiredValue(right)
+        if right.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, @field.Type) {
+            il.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+        if @field.Type.SpecialType == SpecialType.System_Byte && UnionFieldUtilities.IsTagFieldName(@field.Name) {
+            il.Emit(OpCodes.Conv_U1)
+        }
+
+        if let value: IILocal = savedValue {
+            il.Emit(OpCodes.Stloc, value)
+            if let target: IILocal = savedOwner {
+                il.Emit(OpCodes.Ldloc, target)
+            } else {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+            }
+            il.Emit(OpCodes.Ldloc, value)
+        } else if result {
+            il.Emit(OpCodes.Dup)
+        }
+
+        let info = host.GetField(@field)
+        il.Emit(if @field.IsStatic then OpCodes.Stsfld else OpCodes.Stfld, info)
+        host.EmitAsyncInvestigationStore(@field, info)
+        if result && savedValue is IILocal stored {
+            il.Emit(OpCodes.Ldloc, stored)
+        }
+    }
+
     private static func Load(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
         alreadyLoaded: bool, direct: bool) {
         if @field.IsConst {

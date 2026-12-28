@@ -2796,185 +2796,9 @@ internal partial class ExpressionGenerator : Generator
                 EmitByRefAssignmentExpression(refTypeAssignmentExpression, preserveResult);
                 break;
 
-            case BoundFieldAssignmentExpression fieldAssignmentExpression:
-                {
-                    var fieldSymbol = fieldAssignmentExpression.Field;
-                    var right = fieldAssignmentExpression.Right
-                        ?? new BoundDefaultValueExpression(fieldSymbol.Type);
-                    var receiver = fieldAssignmentExpression.Receiver;
-                    var requiresAddress = fieldAssignmentExpression.RequiresReceiverAddress;
-                    var containingType = fieldSymbol.ContainingType;
-                    var needsReceiverAddress = containingType?.IsValueType == true;
-                    var needsAddress = requiresAddress || needsReceiverAddress;
-                    var fieldResultType = assignmentExpression.Type;
-                    var fieldNeedsResult = preserveResult
-                        && fieldResultType is not null
-                        && fieldResultType.SpecialType is not SpecialType.System_Unit
-                        and not SpecialType.System_Void;
-                    var fieldNeedsBox = right.Type is { IsValueType: true }
-                        && !fieldSymbol.Type.IsValueType;
-
-                    if (right is BoundDefaultValueExpression && fieldSymbol.Type.IsValueType)
-                    {
-                        if (fieldSymbol.IsStatic)
-                        {
-                            ReceiverAddressEmission.EmitFieldAddress(this, fieldSymbol);
-                        }
-                        else
-                        {
-                            if (containingType?.IsReferenceType == true)
-                                ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
-                            else if (!ReceiverAddressEmission.TryEmitValue(this, receiver, receiver?.Type, containingType))
-                            {
-                                if (receiver is not null)
-                                {
-                                    EmitExpression(receiver);
-
-                                    if (fieldSymbol.ContainingType!.IsValueType)
-                                        ReceiverAddressEmission.SpillValue(this, receiver?.Type, fieldSymbol.ContainingType);
-
-                                    if (needsReceiverAddress)
-                                        ReceiverAddressEmission.SpillValue(this, containingType!);
-                                }
-                                else
-                                {
-                                    ILGenerator.Emit(OpCodes.Ldarg_0);
-
-                                    if (needsReceiverAddress)
-                                        ReceiverAddressEmission.SpillValue(this, containingType!);
-                                }
-                            }
-
-                            ReceiverAddressEmission.EmitFieldAddress(this, fieldSymbol);
-                        }
-
-                        ILGenerator.Emit(OpCodes.Initobj, ResolveClrType(fieldSymbol.Type));
-                        EmitAsyncInvestigationStore(fieldSymbol);
-                        break;
-                    }
-
-                    var rightHasControlTransfer = BoundNodeFacts.ContainsControlTransfer(right);
-                    var cacheRightValue = !fieldSymbol.IsStatic &&
-                        (containingType?.IsValueType == true || rightHasControlTransfer);
-                    IILocal? cachedRightLocal = null;
-                    IILocal? cachedReceiverLocal = null;
-
-                    // Self/base are stable across control transfers, including async resume
-                    // labels that bypass emitter-local initialization. Reload them after the RHS.
-                    var cacheReceiver = receiver is not null and not BoundSelfExpression and not BoundBaseExpression;
-                    if (!fieldSymbol.IsStatic && containingType?.IsReferenceType == true && rightHasControlTransfer && cacheReceiver)
-                    {
-                        // Evaluate the receiver first, but leave an empty stack for RHS returns.
-                        // Reload this same object after the RHS, even if it changes the receiver variable.
-                        ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
-                        cachedReceiverLocal = ILGenerator.DeclareLocal(ResolveClrType(containingType));
-                        ILGenerator.Emit(OpCodes.Stloc, cachedReceiverLocal);
-                    }
-
-                    if (cacheRightValue)
-                    {
-                        EmitRequiredValue(right);
-
-                        if (fieldNeedsBox)
-                            ILGenerator.Emit(OpCodes.Box, ResolveClrType(right.Type));
-
-                        cachedRightLocal = ILGenerator.DeclareLocal(ResolveClrType(fieldSymbol.Type));
-                        ILGenerator.Emit(OpCodes.Stloc, cachedRightLocal);
-                    }
-
-                    if (!fieldSymbol.IsStatic)
-                    {
-                        if (cachedReceiverLocal is not null)
-                        {
-                            ILGenerator.Emit(OpCodes.Ldloc, cachedReceiverLocal);
-                        }
-                        else if (containingType?.IsReferenceType == true)
-                        {
-                            ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
-                        }
-                        else if (needsAddress)
-                        {
-                            if (!ReceiverAddressEmission.TryEmitValue(this, receiver, receiver?.Type, containingType))
-                            {
-                                if (receiver is not null)
-                                {
-                                    EmitExpression(receiver);
-
-                                    if (needsReceiverAddress)
-                                        ReceiverAddressEmission.SpillValue(this, containingType!);
-                                }
-                                else
-                                {
-                                    ILGenerator.Emit(OpCodes.Ldarg_0);
-
-                                    if (needsReceiverAddress)
-                                        ReceiverAddressEmission.SpillValue(this, containingType!);
-                                }
-                            }
-                        }
-                        else if (receiver is not null)
-                        {
-                            EmitExpression(receiver);
-
-                            if (fieldSymbol.ContainingType!.IsValueType)
-                            {
-                                ReceiverAddressEmission.SpillValue(this, receiver?.Type, fieldSymbol.ContainingType);
-                            }
-                            if (needsReceiverAddress)
-                                ReceiverAddressEmission.SpillValue(this, containingType!);
-                        }
-                        else
-                        {
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-
-                            if (needsReceiverAddress)
-                                ReceiverAddressEmission.SpillValue(this, containingType!);
-                        }
-                    }
-
-                    var needsTagConversion = fieldSymbol.Type.SpecialType == SpecialType.System_Byte
-                        && UnionFieldUtilities.IsTagFieldName(fieldSymbol.Name);
-
-                    if (!cacheRightValue)
-                    {
-                        // Emit RHS value
-                        EmitRequiredValue(right);
-
-                        // Box if assigning value type to reference type
-                        if (fieldNeedsBox)
-                        {
-                            ILGenerator.Emit(OpCodes.Box, ResolveClrType(right.Type));
-                        }
-
-                        if (needsTagConversion)
-                        {
-                            ILGenerator.Emit(OpCodes.Conv_U1);
-                        }
-
-                        if (fieldNeedsResult)
-                        {
-                            ILGenerator.Emit(OpCodes.Dup);
-                        }
-                    }
-                    else if (cachedRightLocal is not null)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, cachedRightLocal);
-
-                        if (needsTagConversion)
-                        {
-                            ILGenerator.Emit(OpCodes.Conv_U1);
-                        }
-                    }
-
-                    ILGenerator.Emit(fieldSymbol.IsStatic ? OpCodes.Stsfld : OpCodes.Stfld, (FieldInfo)GetField(fieldSymbol));
-                    EmitAsyncInvestigationStore(fieldSymbol);
-
-                    if (fieldNeedsResult && cacheRightValue && cachedRightLocal is not null)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, cachedRightLocal);
-                    }
-                    break;
-                }
+            case BoundFieldAssignmentExpression fieldAssignment:
+                FieldAccessEmission.Write(this, fieldAssignment, preserveResult);
+                break;
 
             case BoundPropertyAssignmentExpression propertyAssignmentExpression:
                 PropertyAccessEmission.Write(this, propertyAssignmentExpression);
@@ -4319,19 +4143,19 @@ internal partial class ExpressionGenerator : Generator
         return builder.ToString().Trim('_');
     }
 
-    private void EmitAsyncInvestigationStore(FieldSymbol fieldSymbol)
+    internal void EmitAsyncInvestigationStore(FieldSymbol fieldSymbol, FieldInfo? info = null)
     {
         if (!TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var label))
             return;
 
         if (fieldSymbol.IsStatic)
         {
-            ILGenerator.Emit(OpCodes.Ldsflda, GetField(fieldSymbol));
+            ILGenerator.Emit(OpCodes.Ldsflda, info ?? GetField(fieldSymbol));
         }
         else
         {
             ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldSymbol));
+            ILGenerator.Emit(OpCodes.Ldflda, info ?? GetField(fieldSymbol));
         }
 
         EmitAsyncInvestigationLog(label, AsyncInvestigationOperation.Store);

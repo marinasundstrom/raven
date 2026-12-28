@@ -8691,6 +8691,20 @@ call still returns a value when a generic return parameter is instantiated
 with unit, including an imported runtime representation of unit. Discarding
 that value and synthesizing unit after a void call are separate operations.
 
+### Field assignment order (.NET only)
+
+For `Receiver().Item.Value = expression`, where `Item` is a struct
+field, evaluate `Receiver()` once and select the storage for `Item`
+before evaluating `expression`. Replacing the receiver variable during
+evaluation does not redirect the write. Returning from the expression
+skips the write but preserves receiver side effects.
+
+When a branch in the value requires an empty evaluation stack, the CLI
+emitter saves the object reference or the managed address of the struct
+in a local. Stable receivers such as generated state-machine `self` can
+be reloaded after the value so resume paths do not depend on earlier
+local initialization.
+
 ### Constrained receiver storage (.NET only)
 
 When an interface constraint permits both classes and structs, a call on

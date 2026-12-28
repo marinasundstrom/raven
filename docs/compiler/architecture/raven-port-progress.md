@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET field assignments (2026-12-28)
+
+`FieldAccessEmission.Write` shares receiver selection with reads and
+handles default initialization, assignment results, boxing and union
+tags. Static stores skip the control-transfer walk. Ordinary traced
+stores reuse the resolved field. Explicit struct receivers retain the
+original storage across branches.
+
+The original C# compiler evaluated a nested field receiver after the
+value, or skipped it entirely when the value returned early. Four
+Debug and Release tests check the order and the destination after
+replacing the receiver variable. The portable emitter already evaluates
+the struct receiver first in both sources.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched all
+198 focused and 7,669 parity tests by name. Both hybrids passed IL
+verification and forwarded field writes to Raven. Native neoCLR
+execution was outside this slice.
+
 ## Port .NET field reads (2026-12-28)
 
 `FieldAccessEmission` handles direct, member and pointer field reads in

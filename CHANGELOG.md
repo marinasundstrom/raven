@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET assignments to nested struct fields. The receiver runs once
+  before the right-hand side, even when the latter returns early or
+  replaces the object containing the struct.
+
 - Fixed .NET async field reads on user types whose names contain
   `DisplayClass`. Accessing an inherited field on another object now
   reads that object even after suspension.
