@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port prefix and postfix binding (2026-12-28)
+
+`UnaryExpressionBinding` dispatches address operations, user-defined and
+built-in operators, mutations and postfix suppression. Await dispatch
+still calls the host. A nullable operand loses its nullable layer before
+a later `!` can extract a carrier payload. Both carrier operators now use
+the same alias lookup. The two new tests exercise `Optional<int>?` and
+`Result<int, string>?` and check exactly which expression warns.
+
+Merged the published native record associated bindings and verified the
+RAV0481 diagnostic with the native source-core probe. On .NET 11 the C#
+reference and both Raven hybrids passed the same 734 focused cases and
+7,709 parity cases. Verified both assemblies and calls into Raven prefix,
+postfix and carrier binding. Each host compiled the same negation, postfix
+increment, logical not and parse-result extraction example for neoCLR.
+The interpreter and JIT both printed 8 then 6.
+
 ## Check target-typed tuple conversions (2026-12-28)
 
 The tuple binder now uses the bound expression for implicit conversions

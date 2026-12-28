@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 
@@ -13,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -364,8 +363,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             PropagateExpressionSyntax propagateExpression => BindPropagateExpression(propagateExpression),
             FunctionExpressionSyntax lambdaExpression => BindLambdaExpression(lambdaExpression),
             InterpolatedStringExpressionSyntax interpolated => StringInterpolationBinding.Bind(this, interpolated),
-            PrefixOperatorExpressionSyntax unaryExpression => BindUnaryExpression(unaryExpression),
-            PostfixOperatorExpressionSyntax postfixUnary => BindPostfixUnaryExpression(postfixUnary),
+            PrefixOperatorExpressionSyntax unaryExpression => UnaryExpressionBinding.Prefix(this, _diagnostics, unaryExpression),
+            PostfixOperatorExpressionSyntax postfixUnary => UnaryExpressionBinding.Postfix(this, _diagnostics, postfixUnary),
             IndexExpressionSyntax indexExpression => BindIndexExpression(indexExpression),
             SelfExpressionSyntax selfExpression => BindSelfExpression(selfExpression),
             BaseExpressionSyntax baseExpression => BindBaseExpression(baseExpression),
@@ -668,121 +667,16 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return value;
     }
 
-    private BoundExpression BindUnaryExpression(PrefixOperatorExpressionSyntax unaryExpression)
-    {
-        if (unaryExpression.Kind == SyntaxKind.AwaitExpression)
-            return BindAwaitExpression(unaryExpression);
+    Compilation UnaryExpressionServices.Compilation => Compilation;
 
-        if (unaryExpression.Kind is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression)
-            return BindIncrementOrDecrement(unaryExpression.Expression, unaryExpression.OperatorToken, isPostfix: false);
+    BoundExpression UnaryExpressionServices.Operand(ExpressionSyntax syntax, TypeSymbol? target) =>
+        target is null ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, target);
 
-        var operand = BindExpression(unaryExpression.Expression);
+    TypeSymbol? UnaryExpressionServices.Expected(PostfixOperatorExpressionSyntax syntax) => GetTargetType(syntax);
 
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        switch (unaryExpression.Kind)
-        {
-            case SyntaxKind.AddressOfExpression:
-                return AddressBinding.BindAddress(this, operand);
-
-            case SyntaxKind.FixedExpression:
-                return AddressBinding.BindFixed(this, _diagnostics, operand, unaryExpression);
-
-            case SyntaxKind.DereferenceExpression:
-                return AddressBinding.BindDereference(this, _diagnostics, operand, unaryExpression);
-
-            case SyntaxKind.LogicalNotExpression:
-            case SyntaxKind.BitwiseNotExpression:
-            case SyntaxKind.UnaryMinusExpression:
-            case SyntaxKind.UnaryPlusExpression:
-                {
-                    var opKind = unaryExpression.OperatorToken.Kind;
-                    var operandType = operand.Type ?? Compilation.ErrorTypeSymbol;
-                    var userDefined = BindUserDefinedUnaryOperator(opKind, operand, unaryExpression.OperatorToken.GetLocation(), unaryExpression.Expression, unaryExpression);
-                    if (userDefined is not null)
-                        return userDefined;
-
-                    if (BoundUnaryOperator.TryLookup(Compilation, opKind, operandType, out var op))
-                    {
-                        return new BoundUnaryExpression(CheckedBinding.Unary(op, unaryExpression), operand);
-                    }
-
-                    var operatorText = SyntaxFacts.GetSyntaxTokenText(opKind) ?? opKind.ToString();
-                    _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
-                        operatorText,
-                        operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        unaryExpression.OperatorToken.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-
-            default:
-                throw new NotSupportedException("Unsupported unary expression");
-        }
-    }
-
-    private BoundExpression BindPostfixUnaryExpression(PostfixOperatorExpressionSyntax postfixUnary)
-    {
-        if (postfixUnary.OperatorToken.Kind == SyntaxKind.ExclamationToken)
-            return BindSuppressNullableWarningExpression(postfixUnary);
-
-        return BindIncrementOrDecrement(postfixUnary.Expression, postfixUnary.OperatorToken, isPostfix: true);
-    }
-
-    private BoundExpression BindSuppressNullableWarningExpression(PostfixOperatorExpressionSyntax postfixUnary)
-    {
-        var operand = BindNullableSuppressionOperand(postfixUnary);
-
-        if (operand is BoundErrorExpression || operand.Type is null)
-            return operand;
-
-        if (operand.Type.TypeKind == TypeKind.Null &&
-            GetTargetType(postfixUnary)?.GetNonNullableType() is { IsReferenceType: true } referenceTarget)
-        {
-            _diagnostics.ReportNullableSuppressionUsed(postfixUnary.GetLocation());
-            return new BoundConversionExpression(
-                operand,
-                referenceTarget,
-                new Conversion(isImplicit: false, isIdentity: true, isLifted: true),
-                isNullableSuppression: true);
-        }
-
-        if (!operand.Type.IsNullable &&
-            UnwrapAlias(operand.Type) is NamedTypeSymbol carrier &&
-            TryGetPropagationInfo(carrier, out var propagation))
-        {
-            return CarrierOperatorBinding.Unwrap(this, _diagnostics, postfixUnary, operand, propagation);
-        }
-
-        if (!operand.Type.IsNullable)
-            return operand;
-
-        var unwrappedType = operand.Type.GetNonNullableType();
-
-        _diagnostics.ReportNullableSuppressionUsed(postfixUnary.GetLocation());
-
-        if (operand.Type is NullableTypeSymbol nullableValueType && nullableValueType.UnderlyingType.IsValueType)
-            return new BoundNullableValueExpression(operand, nullableValueType.UnderlyingType);
-
-        return new BoundConversionExpression(
-            operand,
-            unwrappedType,
-            new Conversion(isImplicit: false, isIdentity: true, isLifted: true),
-            isNullableSuppression: true);
-    }
-
-    private BoundExpression BindNullableSuppressionOperand(PostfixOperatorExpressionSyntax postfixUnary)
-    {
-        if (postfixUnary.Expression is DefaultExpressionSyntax defaultExpression &&
-            defaultExpression.Type is null &&
-            GetTargetType(postfixUnary) is { } targetType &&
-            targetType.TypeKind != TypeKind.Error)
-        {
-            return BindExpressionWithTargetType(defaultExpression, targetType.GetDefaultValueType());
-        }
-
-        return BindExpression(postfixUnary.Expression);
-    }
+    BoundExpression? UnaryExpressionServices.InstanceMutation(BoundExpression operand, ExpressionSyntax syntax,
+        SyntaxKind kind, bool returnInvocation) =>
+        TryBindInstanceCompoundAssignment(operand, null, syntax, kind, returnInvocation);
 
     private BoundExpression BindIndexExpression(IndexExpressionSyntax indexExpression)
     {
@@ -865,25 +759,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return new BoundIndexExpression(bound, isFromEnd: false, GetIndexType());
     }
 
-    private BoundExpression BindIncrementOrDecrement(
-        ExpressionSyntax operandSyntax,
-        SyntaxToken operatorToken,
-        bool isPostfix)
-    {
-        var operand = BindExpression(operandSyntax);
-
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        var binding = new IncrementBinding(this, _diagnostics, operandSyntax, operatorToken, isPostfix);
-        var discarded = binding.IsDiscarded();
-        if ((!isPostfix || discarded) &&
-            TryBindInstanceCompoundAssignment(operand, null, operandSyntax, operatorToken.Kind, !discarded) is { } instance)
-            return instance is BoundInvocationExpression invocation ? binding.Prefix(invocation) : instance;
-
-        return StabilizeMutation(binding.Bind(operand), operand, operandSyntax);
-    }
-
     bool IncrementServices.DiscardsStatement(ExpressionStatementSyntax statement) =>
         !IsImplicitReturnTarget(statement) || (_containingSymbol is MethodSymbol method &&
             GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void);
@@ -904,11 +779,11 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         CreateTempLocal(name, type, syntax);
 
     BoundExpression? IncrementServices.Unary(SyntaxKind kind, BoundExpression value, ExpressionSyntax syntax) =>
-        BindUserDefinedUnaryOperator(kind, value, syntax.GetLocation(), syntax, syntax);
+        UserDefinedOperatorBinding.Bind(this, kind, value, null, syntax.GetLocation(), syntax, null, syntax);
 
     TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 
-    private BoundExpression BindAwaitExpression(PrefixOperatorExpressionSyntax awaitExpression)
+    BoundExpression UnaryExpressionServices.BindAwait(PrefixOperatorExpressionSyntax awaitExpression)
     {
         if (!IsAwaitExpressionAllowed())
         {
@@ -1738,12 +1613,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return enclosingReturnType is not null;
     }
 
-    private bool TryGetPropagationInfo(NamedTypeSymbol typeSymbol, [NotNullWhen(true)] out PropagationInfo? info)
-    {
-        info = PropagationBinding.Resolve(typeSymbol, Compilation.Options.RuntimePropagationContract);
-        return info is not null;
-    }
-
     protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) =>
         SequencePatternTypes.Element(Compilation, input.GetNonNullableType());
 
@@ -2541,14 +2410,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
         => HasExpressionErrors(condition) ? condition : TruthOperatorBinding.Condition(this, condition, syntax);
-
-    private BoundExpression? BindUserDefinedUnaryOperator(
-        SyntaxKind opKind,
-        BoundExpression operand,
-        Location? diagnosticLocation,
-        ExpressionSyntax? operandSyntax,
-        SyntaxNode? callSyntax)
-        => UserDefinedOperatorBinding.Bind(this, opKind, operand, null, diagnosticLocation, operandSyntax, null, callSyntax);
 
     private BoundExpression BindInvocationExpression(InvocationExpressionSyntax syntax)
     {

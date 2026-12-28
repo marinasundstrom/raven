@@ -10,9 +10,6 @@ partial class BlockBinder : MutationBindingServices
     LocalSymbol MutationBindingServices.CreateLocation(TypeSymbol type, SyntaxNode syntax)
         => CreateTempLocal("mutationLocation", type, syntax);
 
-    private BoundExpression StabilizeMutation(BoundExpression result, BoundExpression target, SyntaxNode syntax)
-        => MutationBinding.Stabilize(this, result, target, syntax);
-
     private BoundExpression GuardNullCoalescingAssignment(BoundExpression expression, SyntaxNode syntax)
         => MutationBinding.GuardNullCoalescingAssignment(this, expression, syntax);
 }

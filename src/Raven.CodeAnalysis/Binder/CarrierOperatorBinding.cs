@@ -16,15 +16,20 @@ internal interface CarrierOperatorServices
 
 internal static class CarrierOperatorBinding
 {
+    internal static TypeSymbol Unalias(TypeSymbol type)
+    {
+        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
+            type = alias;
+        return type;
+    }
+
     internal static BoundExpression Propagate(CarrierOperatorServices services, DiagnosticBag diagnostics,
         BoundExpression operand, SyntaxToken token, PropagationInfo? known = null)
     {
         if (operand is BoundErrorExpression)
             return operand;
 
-        var type = operand.Type ?? services.ErrorType;
-        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
-            type = alias;
+        var type = Unalias(operand.Type ?? services.ErrorType);
         if (type.TypeKind == TypeKind.Error)
             return new BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.TypeMismatch);
 

@@ -22,19 +22,24 @@ internal interface CarrierOperatorServices {
 }
 
 internal static class CarrierOperatorBinding {
-    internal static func Propagate(services: CarrierOperatorServices, diagnostics: DiagnosticBag,
-        operand: BoundExpression, token: SyntaxToken, known: PropagationInfo? = null) -> BoundExpression {
-        if operand is BoundErrorExpression {
-            return operand
-        }
-
-        var type = operand.Type ?? services.ErrorType
+    internal static func Unalias(input: TypeSymbol) -> TypeSymbol {
+        var type = input
         while type.IsAlias {
             let alias: TypeSymbol = type.UnderlyingSymbol else {
                 break
             }
             type = alias
         }
+        return type
+    }
+
+    internal static func Propagate(services: CarrierOperatorServices, diagnostics: DiagnosticBag,
+        operand: BoundExpression, token: SyntaxToken, known: PropagationInfo? = null) -> BoundExpression {
+        if operand is BoundErrorExpression {
+            return operand
+        }
+
+        let type = Unalias(operand.Type ?? services.ErrorType)
         if type.TypeKind == TypeKind.Error {
             return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.TypeMismatch)
         }
