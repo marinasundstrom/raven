@@ -52,9 +52,9 @@ public macro Xml(context: TokenTreeMacroContext)
     }
 
     let expression = ParseExpression(
-        result.ExpressionText,
+        result.Code.Text,
         context.Syntax.SyntaxTree?.Options)
-    expand FreestandingMacroExpansionResult.FromExpression(expression)
+    expand FreestandingMacroExpansionResult.FromExpression(context.WithOrigins(expression, result.Code.SourceMaps))
 }
 
 func GetXmlFragments(
@@ -73,22 +73,46 @@ func ProjectXmlBody(
 [LocalMacro]
 class XmlDslError(val Span: TextSpan, val Message: string)
 
+// Keep each splice's origin with its generated text as nested elements and
+// attribute conversions are assembled. Literal text never gets a source map.
+[LocalMacro]
+class XmlCode(val Text: string, val SourceMaps: ImmutableArray<MacroExpansionSourceMap>) {
+    static func Join(prefix: string, parts: ImmutableArray<XmlCode>, separator: string, suffix: string) -> XmlCode {
+        let text = StringBuilder(prefix)
+        var maps: ImmutableArray<MacroExpansionSourceMap> = []
+        var first = true
+        for part in parts {
+            if !first {
+                text.Append(separator)
+            }
+            first = false
+            for map in part.SourceMaps {
+                maps = maps.Add(MacroExpansionSourceMap(
+                    TextSpan(text.Length + map.ExpandedSpan.Start, map.ExpandedSpan.Length),
+                    map.BodyRelativeSpan))
+            }
+            text.Append(part.Text)
+        }
+        XmlCode(text.Append(suffix).ToString(), maps)
+    }
+}
+
 [LocalMacro]
 class XmlDslExpansion {
-    val ExpressionText: string
+    val Code: XmlCode
     val Error: XmlDslError?
     val Fragments: ImmutableArray<MacroFragmentRegion>
     val Diagnostics: ImmutableArray<Diagnostic>
     val Projection: string
 
     init(
-        expressionText: string,
+        code: XmlCode,
         error: XmlDslError?,
         fragments: ImmutableArray<MacroFragmentRegion>,
         diagnostics: ImmutableArray<Diagnostic>,
         projection: string
     ) {
-        ExpressionText = expressionText
+        Code = code
         Error = error
         Fragments = fragments
         Diagnostics = diagnostics
@@ -133,21 +157,21 @@ class XmlDslParser {
             _projection.ToString())
     }
 
-    private func ParseElement(inherited: ImmutableDictionary<string, string>) -> string {
+    private func ParseElement(inherited: ImmutableDictionary<string, string>) -> XmlCode {
         var namespaces = inherited
-        var attributes: ImmutableArray<KeyValuePair<string, string>> = []
-        var content: ImmutableArray<string> = []
+        var attributes: ImmutableArray<KeyValuePair<string, XmlCode>> = []
+        var content: ImmutableArray<XmlCode> = []
         let openingPosition = _position
         if !Consume("<") {
             ErrorAt(_position, 1, "Expected '<' to start an XML element.")
-            return ""
+            return XmlCode("", [])
         }
 
         let nameStart = _position
         let name = ReadName()
         if name.Length == 0 {
             ErrorAt(nameStart, 0, "Expected an XML element name.")
-            return ""
+            return XmlCode("", [])
         }
         SkipWhitespace()
 
@@ -155,19 +179,19 @@ class XmlDslParser {
             let attributeName = ReadName()
             if attributeName.Length == 0 {
                 ErrorAt(_position, 1, "Expected an XML attribute name or '>'.")
-                return ""
+                return XmlCode("", [])
             }
             SkipWhitespace()
             if !Consume("=") {
                 ErrorAt(_position, 0, "Expected '=' after the XML attribute name.")
-                return ""
+                return XmlCode("", [])
             }
             SkipWhitespace()
 
             let declaration = attributeName == "xmlns" || attributeName.StartsWith("xmlns:", StringComparison.Ordinal)
             let valueStart = _position
             let previousFragments = _fragments.Length
-            var value = "\"\""
+            var value = XmlCode("\"\"", [])
             if At("\"") || At("'") {
                 value = ParseQuotedValue()
             } else if At("$") {
@@ -183,7 +207,7 @@ class XmlDslParser {
             if declaration && _error is null {
                 if previousFragments != _fragments.Length {
                     ErrorAt(valueStart, _position - valueStart, "Namespace declarations require a literal URI.")
-                    return ""
+                    return XmlCode("", [])
                 }
                 // Read the attribute with XML entity and whitespace normalization.
                 let literal = _source.Substring(valueStart, _position - valueStart)
@@ -191,12 +215,12 @@ class XmlDslParser {
                     let uri = XElement.Parse("<n uri=" + literal + "/>").Attribute(XName.Get("uri"))!.Value
                     let prefix = if attributeName == "xmlns" { "" } else { attributeName.Substring(6) }
                     namespaces = namespaces.SetItem(prefix, uri)
-                    attributes = attributes.Add(KeyValuePair<string, string>(attributeName, "\"" + EscapeRavenString(uri) + "\""))
+                    attributes = attributes.Add(KeyValuePair<string, XmlCode>(attributeName, XmlCode("\"" + EscapeRavenString(uri) + "\"", [])))
                 } catch (XmlException exception) {
                     ErrorAt(valueStart, literal.Length, exception.Message)
                 }
             } else {
-                attributes = attributes.Add(KeyValuePair<string, string>(attributeName, value))
+                attributes = attributes.Add(KeyValuePair<string, XmlCode>(attributeName, value))
             }
             SkipWhitespace()
         }
@@ -205,7 +229,7 @@ class XmlDslParser {
         let elementName = NameExpression(name, namespaces, false)
         for attribute in attributes {
             let attributeName = NameExpression(attribute.Key, namespaces, true)
-            content = content.Add("System.Xml.Linq.XAttribute(" + attributeName + ", " + attribute.Value + ")")
+            content = content.Add(XmlCode.Join("System.Xml.Linq.XAttribute(" + attributeName + ", ", [attribute.Value], "", ")"))
         }
         if Consume("/>") {
             return ElementExpression(elementName, content)
@@ -240,7 +264,7 @@ class XmlDslParser {
                 let text = ReadText()
                 let textValue = NormalizeXmlText(DecodeXml(text))
                 if textValue.Length > 0 {
-                    content = content.Add("\"" + EscapeRavenString(textValue) + "\"")
+                    content = content.Add(XmlCode("\"" + EscapeRavenString(textValue) + "\"", []))
                 }
             }
         }
@@ -260,24 +284,24 @@ class XmlDslParser {
         "System.Xml.Linq.XName.Get(\"" + EscapeRavenString(local) + "\", \"" + EscapeRavenString(uri) + "\")"
     }
 
-    private static func ElementExpression(name: string, content: ImmutableArray<string>) -> string {
+    private static func ElementExpression(name: string, content: ImmutableArray<XmlCode>) -> XmlCode {
         let start = "System.Xml.Linq.XElement(" + name
-        if content.Length == 0 { return start + ")" }
-        start + ", [null, " + String.Join(", ", content) + "])"
+        if content.Length == 0 { return XmlCode(start + ")", []) }
+        XmlCode.Join(start + ", [null, ", content, ", ", "])")
     }
 
-    private func ParseQuotedValue() -> string {
+    private func ParseQuotedValue() -> XmlCode {
         let quote = Current()
         let valueStart = _position + 1
         _position = _position + 1
         var segmentStart = _position
-        var parts: ImmutableArray<string> = []
+        var parts: ImmutableArray<XmlCode> = []
 
         while _error is null && !IsEnd() && !At(quote) {
             if At("$") && IsSpliceStart() {
                 let segmentText = _source.Substring(segmentStart, _position - segmentStart)
                 if segmentText.Length > 0 {
-                    parts = parts.Add("\"" + EscapeRavenString(DecodeXml(segmentText)) + "\"")
+                    parts = parts.Add(XmlCode("\"" + EscapeRavenString(DecodeXml(segmentText)) + "\"", []))
                 }
                 parts = parts.Add(ParseSplice(inQuotedValue: true))
                 segmentStart = _position
@@ -288,12 +312,12 @@ class XmlDslParser {
 
         if IsEnd() {
             ErrorAt(valueStart - 1, Math.Max(1, _position - valueStart + 1), "Unterminated XML attribute value.")
-            return "\"\""
+            return XmlCode("\"\"", [])
         }
 
         let trailingText = _source.Substring(segmentStart, _position - segmentStart)
         if trailingText.Length > 0 || parts.Length == 0 {
-            parts = parts.Add("\"" + EscapeRavenString(DecodeXml(trailingText)) + "\"")
+            parts = parts.Add(XmlCode("\"" + EscapeRavenString(DecodeXml(trailingText)) + "\"", []))
         }
         _position = _position + 1
 
@@ -301,10 +325,10 @@ class XmlDslParser {
             return parts[0]
         }
 
-        "(" + String.Join(" + ", parts) + ")"
+        XmlCode.Join("(", parts, " + ", ")")
     }
 
-    private func ParseSplice(inQuotedValue: bool) -> string {
+    private func ParseSplice(inQuotedValue: bool) -> XmlCode {
         let spliceStart = _position
         Consume("$")
         var expressionStart = _position
@@ -344,12 +368,12 @@ class XmlDslParser {
             }
             if depth > 0 {
                 ErrorAt(spliceStart, Math.Max(1, _position - spliceStart), "Unterminated Raven splice.")
-                return "\"\""
+                return XmlCode("\"\"", [])
             }
         } else {
             if !IsIdentifierStart(Current()) {
                 ErrorAt(spliceStart, 1, "Expected an identifier or '{' after '$'.")
-                return "\"\""
+                return XmlCode("\"\"", [])
             }
             _position = _position + 1
             while !IsEnd() && IsIdentifierPart(Current()) {
@@ -361,7 +385,7 @@ class XmlDslParser {
         let expressionSpan = TextSpan.FromBounds(expressionStart, expressionEnd)
         if expressionSpan.Length == 0 {
             ErrorAt(spliceStart, _position - spliceStart, "Raven splice expressions cannot be empty.")
-            return "\"\""
+            return XmlCode("\"\"", [])
         }
 
         _fragments = _fragments.Add(_context.CreateFragmentRegion(
@@ -371,10 +395,11 @@ class XmlDslParser {
         let parsed = _context.ParseExpressionResult(expressionSpan)
         _diagnostics = _diagnostics.AddRange(parsed.Diagnostics)
         let source = _source.Substring(expressionSpan.Start, expressionSpan.Length)
+        let code = XmlCode(source, [MacroExpansionSourceMap(TextSpan(0, source.Length), expressionSpan)])
         if inQuotedValue {
-            return "System.Convert.ToString(" + source + ")"
+            return XmlCode.Join("System.Convert.ToString(", [code], "", ")")
         }
-        source
+        code
     }
 
     private func ReadText() -> string {
