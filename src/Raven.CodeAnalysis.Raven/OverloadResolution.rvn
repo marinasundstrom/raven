@@ -73,10 +73,10 @@ internal static class OverloadResolution {
             applicableCandidates.Add(ApplicableOverloadCandidate(method, score, treatAsExtension, expanded))
         }
         let best = OverloadCandidateSelection.Select(applicableCandidates, services, out let ambiguousCandidates)
-        if logger is not null && candidateLogs is not null {
-            let resolvedCandidates = MarkCandidates(candidateLogs!, best?.Method, ambiguousCandidates)
+        if logger is IOverloadResolutionLogger sink && candidateLogs is List<OverloadCandidateLog> entries {
+            let resolvedCandidates = MarkCandidates(entries, best?.Method, ambiguousCandidates)
             let argumentLogs = CreateArgumentLogs(arguments)
-            logger!.Log(OverloadResolutionLogEntry(callSyntax, receiver?.Type, argumentLogs, resolvedCandidates, best?.Method, ambiguousCandidates))
+            sink.Log(OverloadResolutionLogEntry(callSyntax, receiver?.Type, argumentLogs, resolvedCandidates, best?.Method, ambiguousCandidates))
         }
         if !ambiguousCandidates.IsDefaultOrEmpty {
             return OverloadResolutionResult.Ambiguous(ambiguousCandidates)
@@ -87,11 +87,13 @@ internal static class OverloadResolution {
             let logs: List<OverloadCandidateLog> = candidateLogs else {
                 return
             }
-            logs.Add(OverloadCandidateLog(original, constructedMethod, status, score, isExtension, IsBest: false, IsAmbiguous: false, (if comparisons is null {
-                ImmutableArray<OverloadArgumentComparisonLog>.Empty
+            let details = if let items: List<OverloadArgumentComparisonLog> = comparisons {
+                items.ToImmutableArray()
             } else {
-                comparisons!.ToImmutableArray()
-            })))
+                ImmutableArray<OverloadArgumentComparisonLog>.Empty
+            }
+            logs.Add(OverloadCandidateLog(original, constructedMethod, status, score, isExtension,
+                IsBest: false, IsAmbiguous: false, details))
         }
     }
 

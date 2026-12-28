@@ -1,0 +1,179 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LambdaBodyServices {
+    val Owner: Symbol { get; }
+
+    val Returns: AsyncReturnTypeServices { get; }
+
+    func References(syntax: SyntaxNode) -> SyntaxReference[]
+
+    func Resolve(syntax: TypeSyntax, kind: RefKind) -> TypeSymbol
+
+    func BindScoped(symbol: SourceLambdaSymbol, unbound: BoundUnboundFunctionExpression,
+        body: ExpressionSyntax, out binder: FunctionExpressionBinder) -> BoundExpression
+
+    func ConvertResult(body: BoundExpression, source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression?
+
+    func Captures(binder: FunctionExpressionBinder, body: BoundExpression, symbol: SourceLambdaSymbol, location: Location) -> ImmutableArray<Symbol>
+
+    func Publish(syntax: FunctionExpressionSyntax, result: BoundFunctionExpression) -> unit
+}
+
+internal static class LambdaBodyReplay {
+    internal static func Bind(host: LambdaBodyServices, unbound: BoundUnboundFunctionExpression, target: NamedTypeSymbol) -> BoundFunctionExpression? {
+        let invoke: MethodSymbol = target.GetDelegateInvokeMethod() else {
+            return null
+        }
+        let parameters = invoke.Parameters
+        let inputs = unbound.ParameterSyntaxes
+        if parameters.Length != inputs.Length {
+            return null
+        }
+
+        let syntax = unbound.Syntax
+        let owner = host.Owner
+        let location = syntax.GetLocation()
+        let isAsync = unbound.LambdaSymbol.IsAsync
+        var resultType = invoke.ReturnType
+        let symbol = SourceLambdaSymbol([], resultType, owner, (owner as NamedTypeSymbol) ?? (owner.ContainingType as NamedTypeSymbol),
+            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync)
+        let symbols = ImmutableArray.CreateBuilder<ParameterSymbol>(inputs.Length)
+        var optional = false
+        for i in 0..inputs.Length {
+            // Preserve defaults from initial binding. A rejected candidate must not diagnose them.
+            let original: ParameterSymbol? = if i < unbound.Parameters.Length then unbound.Parameters[i] else null
+            let hasDefault = original?.HasExplicitDefaultValue == true
+            if optional && !hasDefault {
+                return null
+            }
+            optional = hasDefault
+
+            let input = inputs[i]
+            let parameter = parameters[i]
+            let kind = parameter.RefKind
+            var type = parameter.Type
+            if let annotation: TypeSyntax = input.TypeAnnotation?.Type {
+                if annotation is ByRefTypeSyntax && ByRefKind(input) != kind {
+                    return null
+                }
+                let declared = host.Resolve(annotation, kind)
+                if !Matches(declared, type) {
+                    return null
+                }
+                type = declared
+            }
+
+            symbols.Add(SourceParameterSymbol(ParameterName(input, i), type, symbol, symbol.ContainingType,
+                symbol.ContainingNamespace, [ParameterLocation(input)], host.References(input), kind,
+                hasDefault, if hasDefault then original?.ExplicitDefaultValue else null,
+                isMutable: kind is RefKind.Ref or RefKind.Out, scopedKind: ParameterSyntaxUtilities.GetScopedKind(input)))
+        }
+        symbol.SetParameters(symbols.MoveToImmutable())
+
+        let bodySyntax = BodyExpression(syntax)
+        var body = host.BindScoped(symbol, unbound, bodySyntax, out let binder)
+        if ReturnAnnotation(syntax) is TypeSyntax annotationType && !Matches(host.Resolve(annotationType, RefKind.None), resultType) {
+            return null
+        }
+
+        let returns = host.Returns
+        let collected = if isAsync then ReturnTypeCollector.InferAsync(returns, body) else ReturnTypeCollector.Infer(body)
+        let yields = IteratorAnalysis.ContainsYield(body)
+        if yields && !symbol.IsIterator {
+            return null
+        }
+
+        let unitType = returns.GetSpecialType(SpecialType.System_Unit)
+        var inferred = body.Type
+        if inferred is null || SymbolEqualityComparer.Default.Equals(inferred, unitType) {
+            inferred = collected
+        }
+        if let TypeSymbol { TypeKind: not TypeKind.Error } actual = inferred {
+            inferred = TypeSymbolNormalization.NormalizeForInference(actual)
+        }
+
+        var expected = resultType
+        if isAsync && !yields {
+            if resultType.TypeKind == TypeKind.Error || ContainsTypeParameter(resultType) {
+                let inferredAsync = collected ?? AsyncReturnTypeUtilities.InferAsyncReturnType(returns, inferred ?? resultType)
+                if inferredAsync.TypeKind != TypeKind.Error {
+                    resultType = inferredAsync
+                }
+            }
+            expected = AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, resultType) ?? resultType
+            if let source: TypeSymbol = inferred {
+                inferred = AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, source) ?? source
+            }
+        }
+
+        if !symbol.IsIterator && inferred is TypeSymbol { TypeKind: not TypeKind.Error } sourceType &&
+            expected.TypeKind != TypeKind.Error && expected is not TypeParameterSymbol {
+            let converted: BoundExpression = host.ConvertResult(body, sourceType, expected, bodySyntax) else {
+                return null
+            }
+            body = converted
+        }
+
+        binder.CacheLambdaBodyBinders(bodySyntax)
+        let captures = host.Captures(binder, body, symbol, location)
+        symbol.SetCapturedVariables(captures)
+        symbol.SetClosureFrameType(if captures.IsEmpty then null else ClosureFrameSymbolFactory.Create(symbol))
+        symbol.SetReturnType(resultType)
+        symbol.SetDelegateType(target)
+
+        var candidates = unbound.CandidateDelegates
+        if candidates.IsDefaultOrEmpty {
+            candidates = ImmutableArray.Create(target)
+        } else if !candidates.Contains(target, SymbolEqualityComparer.Default) {
+            candidates = candidates.Add(target)
+        }
+
+        let result = BoundFunctionExpression(symbol.Parameters, resultType, body, symbol, target, captures, candidates)
+        result.AttachUnbound(unbound)
+        host.Publish(syntax, result)
+        return result
+    }
+
+    private static func Matches(declared: TypeSymbol, target: TypeSymbol) -> bool =>
+        declared.TypeKind == TypeKind.Error || target.TypeKind == TypeKind.Error ||
+            SymbolEqualityComparer.Default.Equals(declared, target)
+
+    internal static func ByRefKind(input: ParameterSyntax) -> RefKind => input.RefKindKeyword.Kind match {
+        SyntaxKind.OutKeyword => RefKind.Out
+        SyntaxKind.InKeyword => RefKind.In
+        _ => RefKind.Ref
+    }
+
+    internal static func ParameterName(input: ParameterSyntax, index: int) -> string {
+        let name = input.Identifier.ValueText
+        return if string.IsNullOrEmpty(name) then "__destructuredArg${index}" else name
+    }
+
+    internal static func ParameterLocation(input: ParameterSyntax) -> Location =>
+        input.Pattern?.GetLocation() ?? input.Identifier.GetLocation()
+
+    internal static func BodyExpression(syntax: FunctionExpressionSyntax) -> ExpressionSyntax =>
+        syntax.Body ?? syntax.ExpressionBody?.Expression ??
+            throw InvalidOperationException("Function expression is missing both block and expression bodies.")
+
+    internal static func ReturnAnnotation(syntax: FunctionExpressionSyntax) -> TypeSyntax? => syntax match {
+        SimpleFunctionExpressionSyntax simple => simple.ReturnType?.Type
+        ParenthesizedFunctionExpressionSyntax group => group.ReturnType?.Type
+    }
+
+    internal static func ContainsTypeParameter(type: TypeSymbol) -> bool => type match {
+        TypeParameterSymbol => true
+        NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty => named.TypeArguments.Any(ContainsTypeParameter)
+        ArrayTypeSymbol array => ContainsTypeParameter(array.ElementType)
+        RefTypeSymbol reference => ContainsTypeParameter(reference.ElementType)
+        NullableTypeSymbol nullable => ContainsTypeParameter(nullable.UnderlyingType)
+        TupleTypeSymbol tuple => tuple.TupleElements.Any(e => ContainsTypeParameter(e.Type))
+        _ => false
+    }
+}

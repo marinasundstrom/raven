@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda body replay (2026-12-28)
+
+`LambdaBodyReplay` reconstructs a candidate's parameters, checks explicit
+annotations and retains defaults without validating them against rejected
+overloads. It uses one immutable parameter snapshot for the symbol and
+bound function. It infers the result, handles async and iterator bodies,
+sets up closures and publishes a successful replay. Initial binding and
+replay now share the same type-parameter search and syntax helpers.
+
+The host binds the expression in its local scope, applies conversions,
+analyzes captures and updates semantic caches. A named lambda's temporary
+registration now covers parameter declaration and destructuring inside
+the same try/finally as the body. The previous registration is restored
+even if setup fails.
+
+Two .NET tests reverse the order of integer and string overloads, inspect
+the optional parameter's default after binding and execute the selected
+lambda with two different captures. The isolated Raven build includes
+`ReturnTypeCollector`. Explicit nullable captures in return collection
+and overload logging replace null assertions.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+7,679 parity cases, 267 focused cases, 559 overload cases and 100
+async, iterator, capture and logging cases (802 distinct across the
+last three suites). Both Raven images passed IL verification. The host
+called Raven body replay, which called Raven for synchronous and async
+return collection. Tests covered neoCLR mixed lambda return inference
+with host references. Native neoCLR execution was outside this slice.
+
 ## Port lambda target binding and replay (2026-12-28)
 
 `LambdaBinding` selects delegate and expression-tree targets, replays a

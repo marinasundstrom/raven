@@ -87,8 +87,8 @@ internal static class ReturnTypeCollector {
         }
 
         override func VisitReturnStatement(node: BoundReturnStatement) {
-            if TryGetReturnExpressionType(node.Expression, out let type) {
-                AddType(type!)
+            if TryGetReturnExpressionType(node.Expression, out let type) && type is TypeSymbol result {
+                AddType(result)
             }
             base.VisitReturnStatement(node)
         }
