@@ -8701,9 +8701,21 @@ For a vector element used as a constrained receiver, the CLI emitter
 uses a controlled-mutability address. This allows a call through an
 interface array backed by a more specific class array without authorizing
 replacement of the element. Ordinary writable element references retain
-the runtime array type check. The portable call planner already requests
-a local address for a constrained call. Its target capabilities still
-determine which receiver forms are supported.
+the runtime array type check.
+
+### Portable constrained calls
+
+The call emitter asks the receiver planner for storage before evaluating
+arguments. Both ordinary value calls and constrained calls use the same
+address selection. A writable source instance field needs field-address
+support, an array element needs element-address support and a readonly
+field needs an addressable temporary. All three require managed references.
+A mutable static field cannot use the instance field-address operation.
+The .NET general emitter handles static field addresses independently.
+
+**neoCLR only, experimental.** The interpreter preserved mutations to
+named struct array elements. The tested JIT rejected that array address.
+See [native validation](neoclr-cli-bridge.md#constrained-receiver-storage-2026-12-28).
 
 ### Ordinary and extension arguments (.NET only)
 

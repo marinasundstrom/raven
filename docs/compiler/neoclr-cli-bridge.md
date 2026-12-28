@@ -5561,6 +5561,25 @@ was exposed by these checks and validated separately on the main-based fixes bra
 c96305e50 (ten tests); it is not a dependency on experimental metadata for ordinary .NET.
 Fourteen focused integration tests pass, plus the ten expression-body execution tests.
 
+## Constrained receiver storage (2026-12-28)
+
+For a call on an interface-constrained type parameter, the portable
+receiver planner borrows writable storage and copies readonly values
+into an addressable temporary. Native emission uses the existing
+`FieldAddress`, `ElementAddress` and `ConstrainedCall` operations.
+There is no new CLI encoding or metadata change. The instance field
+operation cannot represent mutable static storage. That requires an
+explicit target capability and native static field address support.
+
+A native counter starting at 40 returned 41 then 42 through a mutable
+field and 41 then 41 through a readonly field on the interpreter and JIT.
+An array element starting at 50 returned 51 then 52 on the interpreter.
+The JIT rejected `ArrayAddress(Named(...))` for the struct element in
+both tested SDKs (2026-12-27 and 2026-12-28). This is a runtime code
+generation gap. Replacing the receiver with a temporary would lose the
+mutation. Recheck both calls after the JIT supports named struct element
+addresses. The native run used the metadata image path.
+
 ## Owned field-address continuation (2026-10-03)
 
 The FieldAddress shared operation carries FieldSymbol, while NeoClrFieldReference

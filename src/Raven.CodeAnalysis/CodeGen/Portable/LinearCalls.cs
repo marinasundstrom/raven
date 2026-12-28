@@ -150,7 +150,7 @@ internal readonly struct LinearCalls(MethodSymbol source, LinearBodyTypes types,
         foreach (var formal in parameters)
             if (formal.RefKind != RefKind.None)
                 return emitter.RejectOperand("unsupported constrained instance signature", syntax);
-        if (!emitter.CallReference(receiver is BoundLocalAccess local ? new BoundAddressOfExpression(local) : receiver)) return false;
+        if (!emitter.ConstrainedReceiver(receiver, syntax)) return false;
         for (var i = 0; i < arguments.Count; i++)
             if (!emitter.OperandValue(arguments[i], parameters[i].Type, false)) return false;
         var adapter = method is NativeSelfMethodSymbol projected ? projected.AdapterMethod : method;

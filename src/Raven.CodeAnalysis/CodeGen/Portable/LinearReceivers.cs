@@ -42,9 +42,24 @@ internal readonly struct LinearReceivers(MethodSymbol source, LinearBodyFrame fr
             !(target.Allows(EmissionDeclarationKind.ValueType) && SourceTypePlan.TryCreate(owner, out _, target) ||
               target.AllowsExternalValueInstanceCalls && CallableSignature.IsExternalValue(owner, target.AllowsNestedExternalTypes, target.AllowsInternalExternalSymbols)))
             return emitter.RejectReceiver("target does not support value receivers", syntax);
+        return Address(ref emitter, receiver, owner, target, syntax);
+    }
+
+    internal bool Constrained<T>(ref T emitter, BoundExpression receiver, SyntaxNode syntax) where T : LinearReceiverEmitter
+    {
+        if (types.Capabilities is not { AllowsManagedReferences: true } target)
+            return emitter.RejectReceiver("target does not support constrained receiver addresses", syntax);
+
+        return Address(ref emitter, receiver, null, target, syntax);
+    }
+
+    private bool Address<T>(ref T emitter, BoundExpression? receiver, NamedTypeSymbol? owner,
+        EmissionCapabilities target, SyntaxNode syntax) where T : LinearReceiverEmitter
+    {
         while (receiver is BoundParenthesizedExpression grouped)
             receiver = grouped.Expression;
-        if (receiver is null or BoundSelfExpression && !frame.IsStatic && SymbolEqualityComparer.Default.Equals(source.ContainingType, owner))
+        if (owner is not null && receiver is null or BoundSelfExpression && !frame.IsStatic &&
+            SymbolEqualityComparer.Default.Equals(source.ContainingType, owner))
         {
             builder.Emit(LinearInstructionKind.Receiver, syntax);
             return true;

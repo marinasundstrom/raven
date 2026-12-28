@@ -9,7 +9,7 @@ internal readonly struct LinearReferences(MethodSymbol source, LinearBodyFrame f
     internal bool FieldAddress<T>(ref T emitter, BoundExpression? receiver, FieldSymbol member, SyntaxNode syntax) where T : LinearReferenceEmitter
     {
         var owner = member.ContainingType;
-        if (types.Capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || member.IsReadOnly ||
+        if (types.Capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || member.IsStatic || member.IsReadOnly ||
             owner?.OriginalDefinition is not SourceNamedTypeSymbol || !members.SupportsField(member))
             return emitter.RejectReference("unsupported mutable source field address", syntax);
         if (!emitter.FieldReceiver(receiver, owner, syntax)) return false;

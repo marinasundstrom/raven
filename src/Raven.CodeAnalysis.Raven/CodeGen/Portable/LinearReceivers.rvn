@@ -45,11 +45,25 @@ internal readonly struct LinearReceivers(private val source: MethodSymbol, priva
               target.AllowsExternalValueInstanceCalls && CallableSignature.IsExternalValue(owner, target.AllowsNestedExternalTypes, target.AllowsInternalExternalSymbols)) {
             return emitter.RejectReceiver("target does not support value receivers", syntax)
         }
+        return Address<T>(ref emitter, input, owner, target, syntax)
+    }
+
+    internal func Constrained<T>(ref emitter: T, receiver: BoundExpression, syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
+        if types.Capabilities is not EmissionCapabilities { AllowsManagedReferences: true } target {
+            return emitter.RejectReceiver("target does not support constrained receiver addresses", syntax)
+        }
+
+        return Address<T>(ref emitter, receiver, null, target, syntax)
+    }
+
+    private func Address<T>(ref emitter: T, input: BoundExpression?, owner: NamedTypeSymbol?,
+        target: EmissionCapabilities, syntax: SyntaxNode) -> bool where T: LinearReceiverEmitter {
         var receiver = input
         while let grouped: BoundParenthesizedExpression = receiver {
             receiver = grouped.Expression
         }
-        if receiver is null or BoundSelfExpression && !frame.IsStatic && SymbolEqualityComparer.Default.Equals(source.ContainingType, owner) {
+        if owner is not null && receiver is null or BoundSelfExpression && !frame.IsStatic &&
+            SymbolEqualityComparer.Default.Equals(source.ContainingType, owner) {
             builder.Emit(LinearInstructionKind.Receiver, syntax)
             return true
         }

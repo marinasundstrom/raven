@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed portable lowering of interface-constrained calls on instance
+  fields and array elements. The neoCLR interpreter preserves struct
+  element mutations. The tested neoCLR JIT still rejects named struct
+  array addresses.
+
 - Fixed .NET interface calls on generic struct locals, by-value parameters,
   writable fields and array elements losing mutations between calls.
 

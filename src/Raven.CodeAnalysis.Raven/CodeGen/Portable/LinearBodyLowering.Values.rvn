@@ -143,12 +143,12 @@ internal partial struct LinearBodyLowering {
             BoundParenthesizedExpression parenthesized =>
                 return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary)
             BoundConversionExpression conversion => {
-                if conversion.Expression.Type is {} source && source.IsNever() &&
+                if conversion.Type is {} destination && conversion.Expression.Type is {} source && source.IsNever() &&
                     source.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is {} absurd {
                     if !LowerValue(conversion.Expression) {
                         return false
                     }
-                    instructions.Add(LinearInstruction(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(conversion.Type!)))
+                    instructions.Add(LinearInstruction(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(destination)))
                     return true
                 }
                 return operands.Convert(ref self, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary)

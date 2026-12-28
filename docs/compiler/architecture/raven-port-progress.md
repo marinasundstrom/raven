@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share portable receiver storage for constrained calls (2026-12-28)
+
+Three source cases failed before the change. The call planner passed
+fields and elements to the explicit reference argument path. Both
+implementations now route constrained receivers through the value
+receiver planner. Tests cover admission with and without managed
+references and the individual storage capabilities. Static storage
+still needs its own address operation. The lowering driver also checks
+the destination type before constructing a never conversion.
+
+The .NET 11 reference and both hybrids matched 352 focused tests and
+7,669 parity tests by name. Both hybrids used IL-verified Raven code for
+the lowering driver, calls, call emitter contract, receivers and references.
+The first hybrid rebuilt those components for the second run.
+
+The .NET 10 C# seed and both .NET 11 hybrids emitted native neoCLR images.
+Mutable and readonly field results matched on the interpreter and JIT.
+Struct array mutations matched on the interpreter. The JIT rejected the
+named struct array address. See [native evidence and remaining limits](../neoclr-cli-bridge.md#constrained-receiver-storage-2026-12-28).
+
 ## Port .NET receiver addresses and preserve generic fields (2026-12-28)
 
 `ReceiverAddressEmission` handles local and captured storage, parameters,
@@ -35,12 +55,6 @@ parity tests by name. Both hybrids used IL-verified Raven receiver address,
 array access, invocation, lookup and argument helpers together. The first
 hybrid rebuilt those helpers for the second run. Native neoCLR execution
 was outside this slice.
-
-Portable follow-up: `LinearCalls.Constrained` wraps a local as an address
-but passes a field expression directly to `LinearReferences.Lower`, which
-expects field storage inside an address expression. Check source-field
-admission, readonly copies and target capabilities separately before
-claiming neoCLR support. The .NET regression uses imported fields.
 
 ## Port .NET invocation dispatch and preserve generic receiver storage (2026-12-28)
 

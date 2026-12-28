@@ -8,6 +8,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
     bool LinearCallEmitter.CallReceiver(BoundExpression? receiver, NamedTypeSymbol owner, SyntaxNode syntax) =>
         Receiver(receiver, owner, syntax);
 
+    bool LinearCallEmitter.ConstrainedReceiver(BoundExpression receiver, SyntaxNode syntax) =>
+        receivers.Constrained(ref this, receiver, syntax);
+
     bool LinearCallEmitter.CallReference(BoundExpression expression) => LowerReference(expression);
 
     bool LinearCallEmitter.SpillArgument(BoundExpression expression, TypeSymbol type, out int slot) =>
@@ -171,10 +174,11 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
             case BoundParenthesizedExpression parenthesized:
                 return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary);
-            case BoundConversionExpression conversion when conversion.Expression.Type.IsNever() &&
-                conversion.Expression.Type.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } absurd:
+            case BoundConversionExpression { Type: { } destination } conversion when
+                conversion.Expression.Type is { } sourceType && sourceType.IsNever() &&
+                sourceType.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } absurd:
                 if (!LowerValue(conversion.Expression)) return false;
-                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(conversion.Type)));
+                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(destination)));
                 return true;
             case BoundConversionExpression conversion:
                 return operands.Convert(ref this, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary);

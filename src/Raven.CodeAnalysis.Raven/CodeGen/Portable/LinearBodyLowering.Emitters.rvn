@@ -186,6 +186,9 @@ internal partial struct LinearBodyLowering : LinearArrayEmitter,
     func CallReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool =>
         Receiver(receiver, owner, syntax)
 
+    func ConstrainedReceiver(receiver: BoundExpression, syntax: SyntaxNode) -> bool =>
+        receivers.Constrained(ref self, receiver, syntax)
+
     func CallReference(expression: BoundExpression) -> bool => LowerReference(expression)
 
     func SpillArgument(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool =>

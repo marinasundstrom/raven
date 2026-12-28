@@ -33,6 +33,8 @@ public sealed class LinearCallsTests
         public bool CallReceiver(BoundExpression? receiver, NamedTypeSymbol owner, SyntaxNode syntax) =>
             throw new InvalidOperationException();
 
+        public bool ConstrainedReceiver(BoundExpression receiver, SyntaxNode syntax) => throw new InvalidOperationException();
+
         public bool CallReference(BoundExpression expression) => throw new InvalidOperationException();
 
         public List<BoundExpression> Spills { get; } = [];

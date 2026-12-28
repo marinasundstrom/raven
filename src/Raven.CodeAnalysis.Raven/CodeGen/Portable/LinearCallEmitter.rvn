@@ -6,6 +6,8 @@ import Raven.CodeAnalysis.Syntax.*
 internal interface LinearCallEmitter : LinearOperandEmitter {
     func CallReceiver(receiver: BoundExpression?, owner: NamedTypeSymbol, syntax: SyntaxNode) -> bool
 
+    func ConstrainedReceiver(receiver: BoundExpression, syntax: SyntaxNode) -> bool
+
     func CallReference(expression: BoundExpression) -> bool
 
     func SpillArgument(expression: BoundExpression, type: TypeSymbol, out slot: int) -> bool

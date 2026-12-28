@@ -8,7 +8,7 @@ internal readonly struct LinearReferences(private val source: MethodSymbol, priv
     private val types: LinearBodyTypes, private val members: LinearBodyMembers,
     private val locals: LinearBodyLocals, private val builder: LinearBodyBuilder) {
     internal func FieldAddress<T>(ref emitter: T, receiver: BoundExpression?, member: FieldSymbol, syntax: SyntaxNode) -> bool where T: LinearReferenceEmitter {
-        if types.Capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || member.IsReadOnly ||
+        if types.Capabilities?.Allows(LinearInstructionKind.FieldAddress) != true || member.IsStatic || member.IsReadOnly ||
             member.ContainingType is not NamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol } owner || !members.SupportsField(member) {
             return emitter.RejectReference("unsupported mutable source field address", syntax)
         }

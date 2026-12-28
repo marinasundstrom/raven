@@ -172,12 +172,7 @@ internal readonly struct LinearCalls(private val source: MethodSymbol, private v
                 return emitter.RejectOperand("unsupported constrained instance signature", syntax)
             }
         }
-        let address: BoundExpression = if let local: BoundLocalAccess = receiver {
-            BoundAddressOfExpression(local)
-        } else {
-            receiver
-        }
-        if !emitter.CallReference(address) {
+        if !emitter.ConstrainedReceiver(receiver, syntax) {
             return false
         }
         for i in 0..arguments.Count {
