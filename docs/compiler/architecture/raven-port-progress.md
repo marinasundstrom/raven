@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind qualified member access (2026-12-28)
+
+`MemberAccessBinding` handles namespace members, static and instance
+members, extension properties and the projection of nested union and
+closed hierarchy cases. Calls defer partial generic arguments to overload
+resolution. A method reference without a call still binds supplied type
+arguments during lookup. Static extensions are considered when no declared
+method group exists. Instance extensions join instance candidates.
+
+The lookup keeps the first result while looking for a non-method member.
+It can then report an inaccessible member after trying methods without
+enumerating the same fallback query again. Property filtering owns the
+accessibility diagnostic. Both paths reuse the same extension getter
+selection. The host retains framework projection, generic construction,
+invocation conversion and access to declaration state.
+
+The .NET reference, Raven replacement and rebuild passed identical sets
+of 1,363 focused and 7,698 parity cases. The initial namespace filter
+also selected 38 documentation cases, excluded from subsequent runs.
+Both Raven assemblies passed IL verification. The existing RAV0403
+warnings in `AddressBinding` and `InvocationDispatch` remain. All three
+drivers produced verified programs that printed `42` using a namespace
+function, an instance property and a static extension property. The
+neoCLR tests ran on the .NET host without executing native neoCLR.
+
 ## Enforce extension member visibility (2026-12-28)
 
 An access probe compiled a private extension property as public.

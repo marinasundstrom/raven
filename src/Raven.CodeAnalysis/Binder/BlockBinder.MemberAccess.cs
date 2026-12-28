@@ -8,9 +8,9 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodGroupServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGroupServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
 {
-    private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
+    ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol receiverType, Location location, bool isStatic)
     {
         if (Compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
             FrameworkProjectionCatalog.TryGetStandard(receiverType, name, out _))
@@ -21,23 +21,7 @@ partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodG
             return resolution.Methods;
         }
 
-        return new SymbolQuery(name, receiverType, IsStatic: true)
-            .LookupMethods(this)
-            .ToImmutableArray();
-    }
-
-    private ImmutableArray<MethodSymbol> LookupInstanceMethodCandidates(string name, TypeSymbol receiverType, Location location)
-    {
-        if (Compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
-            FrameworkProjectionCatalog.TryGetStandard(receiverType, name, out _))
-        {
-            var resolution = FrameworkProjectionCatalog.ResolveStandardMethods(Compilation, receiverType, name);
-            foreach (var failure in resolution.Failures)
-                _diagnostics.ReportFrameworkProjectionUnavailable(failure.ProjectionId, failure.Reason, location);
-            return resolution.Methods;
-        }
-
-        return new SymbolQuery(name, receiverType, IsStatic: false)
+        return new SymbolQuery(name, receiverType, IsStatic: isStatic)
             .LookupMethods(this)
             .ToImmutableArray();
     }
@@ -459,9 +443,6 @@ partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodG
     TypeSymbol MemberReceiverServices.PrepareReceiver(TypeSymbol type, string name)
         => EnsureSourceMemberSignatureDeclaredForExactLookup(type, name);
 
-    ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol type, Location location, bool isStatic)
-        => isStatic ? LookupStaticMethodCandidates(name, type, location) : LookupInstanceMethodCandidates(name, type, location);
-
     void MemberReceiverServices.RememberType(ExpressionSyntax syntax, BoundTypeExpression receiver)
         => CacheBoundNode(syntax, receiver);
 
@@ -484,542 +465,39 @@ partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodG
         bool suppressNullWarning,
         TypeSymbol? receiverTypeForLookup,
         bool forceExtensionReceiver)
+        => MemberAccessBinding.Bind(this, receiver, simpleName, preferMethods, allowEventAccess,
+            suppressNullWarning, receiverTypeForLookup, forceExtensionReceiver);
+
+    NamedTypeSymbol? MemberAccessServices.NamespaceType(NamespaceSymbol owner, string name, int arity)
+        => LookupCanonicalNamespaceType(owner, name, arity);
+
+    ImmutableArray<TypeSymbol> MemberAccessServices.MemberArguments(GenericNameSyntax generic)
     {
-        // Raven feature: allow partial explicit method type arguments at the call site, e.g.:
-        //   items.CountItems<double>(2)
-        // Overload resolution will right-align the explicit args and infer the rest.
-        // Therefore, member lookup must NOT require exact generic arity matches here.
-        //
-        // Implementation: strip the type-argument list for lookup so the existing method/extension
-        // lookup can find candidates by name, then let OverloadResolver apply the explicit args.
-        if (preferMethods && simpleName is GenericNameSyntax g)
-        {
-            var identifierOnly = SyntaxFactory.IdentifierName(g.Identifier);
-
-            return BindMemberAccessOnReceiver(
-                receiver,
-                identifierOnly,
-                preferMethods,
-                allowEventAccess,
-                suppressNullWarning,
-                receiverTypeForLookup,
-                forceExtensionReceiver);
-        }
-
-        // NOTE: For '.' we already reported null-ref and pass suppressNullWarning=true here.
-        // For '?.' we also suppress, because conditional access handles null.
-        // This method should not report possible null reference itself.
-
-        if (simpleName.Identifier.IsMissing)
-        {
-            _diagnostics.ReportIdentifierExpected(simpleName.Identifier.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        var name = simpleName.Identifier.ValueText;
-        ImmutableArray<TypeSymbol>? explicitTypeArguments = null;
-        GenericNameSyntax? genericTypeSyntax = null;
-
-        if (simpleName is GenericNameSyntax genericName)
-        {
-            _ = BindTypeSyntax(genericName);
-
-            var boundTypeArguments = TryBindTypeArguments(genericName);
-            if (boundTypeArguments is null)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            explicitTypeArguments = boundTypeArguments;
-            genericTypeSyntax = genericName;
-        }
-
-        var nameLocation = simpleName.GetLocation();
-        // Deferred field to hold an inaccessible non-method member candidate.
-        Symbol? inaccessibleNonMethodMember = null;
-
-        if (receiver is BoundNamespaceExpression nsExpr)
-        {
-            var ns2 = nsExpr.Namespace.LookupNamespace(name);
-
-            if (ns2 is not null)
-                return new BoundNamespaceExpression(ns2);
-
-            if (LookupCanonicalNamespaceType(nsExpr.Namespace, name, explicitTypeArguments?.Length ?? 0) is { } definition)
-            {
-                var type = explicitTypeArguments is { } arguments ? definition.Construct(arguments.ToArray()) : definition;
-                if (!EnsureMemberAccessible(type, nameLocation, "type"))
-                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                return new BoundTypeExpression(type);
-            }
-
-            var namespaceMembers = Compilation.GetNamespaceMembers(nsExpr.Namespace, name, Compilation.Options.AllowNamespaceMemberImports);
-            var topLevelMethods = namespaceMembers.OfType<MethodSymbol>().ToImmutableArray();
-            if (!topLevelMethods.IsDefaultOrEmpty)
-            {
-                if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                {
-                    var instantiated = MethodCandidates.Instantiate(this, topLevelMethods, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                    if (!instantiated.IsDefaultOrEmpty)
-                        return BindMethodGroup(topLevelMethods[0].ContainingType is { } container ? new BoundTypeExpression(container) : null, instantiated, nameLocation);
-                }
-                else
-                {
-                    return BindMethodGroup(topLevelMethods[0].ContainingType is { } container ? new BoundTypeExpression(container) : null, topLevelMethods, nameLocation);
-                }
-            }
-
-            var topLevelField = namespaceMembers.OfType<FieldSymbol>().FirstOrDefault();
-            if (topLevelField is not null)
-            {
-                if (!EnsureMemberAccessible(topLevelField, nameLocation, GetSymbolKindForDiagnostic(topLevelField)))
-                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-                return new BoundMemberAccessExpression(topLevelField.ContainingType is { } fieldContainer ? new BoundTypeExpression(fieldContainer) : null, topLevelField);
-            }
-
-            _diagnostics.ReportTypeOrNamespaceNameDoesNotExistInTheNamespace(name, nsExpr.Namespace.Name, nameLocation);
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (receiver is BoundTypeExpression typeExpr)
-        {
-            var typeLookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(typeExpr.Type, name);
-
-            if (preferMethods)
-            {
-                var methodCandidates = LookupStaticMethodCandidates(name, typeLookupType, nameLocation);
-
-                if (!methodCandidates.IsDefaultOrEmpty)
-                {
-                    if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                    {
-                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                        if (!instantiated.IsDefaultOrEmpty)
-                            return BindMethodGroup(typeExpr, instantiated, nameLocation);
-                    }
-                    else
-                    {
-                        return BindMethodGroup(typeExpr, methodCandidates, nameLocation);
-                    }
-                }
-                else
-                {
-                    var extensionCandidates = LookupExtensionStaticMethods(name, typeLookupType).ToImmutableArray();
-
-                    if (!extensionCandidates.IsDefaultOrEmpty)
-                    {
-                        if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                        {
-                            var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                            if (!instantiated.IsDefaultOrEmpty)
-                                return BindMethodGroup(typeExpr, instantiated, nameLocation);
-                        }
-                        else
-                        {
-                            return BindMethodGroup(typeExpr, extensionCandidates, nameLocation);
-                        }
-                    }
-                }
-            }
-
-            var nonMethodMember = new SymbolQuery(name, typeLookupType, IsStatic: true)
-                .Lookup(this)
-                .FirstOrDefault(static m => m is not MethodSymbol);
-
-            if (nonMethodMember is not null)
-            {
-                if (nonMethodMember is EventSymbol && !allowEventAccess)
-                {
-                    _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(nonMethodMember.Name, nameLocation);
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-
-                if (!IsSymbolAccessible(nonMethodMember))
-                {
-                    inaccessibleNonMethodMember = nonMethodMember;
-                }
-                else
-                {
-                    if (nonMethodMember is TypeSymbol typeMember)
-                    {
-                        if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null && typeMember is NamedTypeSymbol namedMember)
-                        {
-                            if (!ValidateTypeArgumentConstraints(namedMember, typeArgs, i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i)))
-                                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-                            if (TryConstructGeneric(namedMember, typeArgs, namedMember.Arity) is NamedTypeSymbol constructedType)
-                                typeMember = constructedType;
-                        }
-
-                        // For DU case types (e.g. Err.MissingName), return a BoundUnionCaseExpression
-                        // whose Type is the union root (Err) so that generic type inference infers
-                        // the union root rather than the individual case type.
-                        if (UnionCaseValueBinding.FromType(typeMember, typeExpr.Type as NamedTypeSymbol) is { } unionCaseExpr)
-                            return UnionCaseValueBinding.Project(this, unionCaseExpr, simpleName);
-
-                        return new BoundTypeExpression(typeMember);
-                    }
-
-                    ReportMemberUseDiagnostics(nonMethodMember, nameLocation);
-                    return new BoundMemberAccessExpression(typeExpr, nonMethodMember);
-                }
-            }
-
-            if (!preferMethods)
-            {
-                var methodCandidates = LookupStaticMethodCandidates(name, typeLookupType, nameLocation);
-
-                if (!methodCandidates.IsDefaultOrEmpty)
-                {
-                    if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                    {
-                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                        if (!instantiated.IsDefaultOrEmpty)
-                            return BindMethodGroup(typeExpr, instantiated, nameLocation);
-                    }
-                    else
-                    {
-                        return BindMethodGroup(typeExpr, methodCandidates, nameLocation);
-                    }
-                }
-                else
-                {
-                    var extensionCandidates = LookupExtensionStaticMethods(name, typeLookupType).ToImmutableArray();
-
-                    if (!extensionCandidates.IsDefaultOrEmpty)
-                    {
-                        if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                        {
-                            var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                            if (!instantiated.IsDefaultOrEmpty)
-                                return BindMethodGroup(typeExpr, instantiated, nameLocation);
-                        }
-                        else
-                        {
-                            return BindMethodGroup(typeExpr, extensionCandidates, nameLocation);
-                        }
-                    }
-                }
-            }
-
-            var member = new SymbolQuery(name, typeLookupType, IsStatic: true)
-                .Lookup(this)
-                .FirstOrDefault();
-
-            if (member is null)
-            {
-                var extensionProperties = LookupExtensionStaticProperties(name, typeExpr.Type).ToImmutableArray();
-
-                if (!extensionProperties.IsDefaultOrEmpty)
-                {
-                    var accessibleProperties = GetAccessibleProperties(extensionProperties, nameLocation);
-
-                    if (!accessibleProperties.IsDefaultOrEmpty)
-                    {
-                        if (accessibleProperties.Length == 1)
-                            return BindExtensionPropertyGetInvocation(typeExpr, accessibleProperties[0], receiverSyntax: simpleName);
-
-                        var ambiguousMethods = accessibleProperties
-                            .Select(p => p.GetMethod ?? p.SetMethod)
-                            .Where(m => m is not null)
-                            .Cast<MethodSymbol>()
-                            .ToImmutableArray();
-
-                        if (!ambiguousMethods.IsDefaultOrEmpty)
-                            _diagnostics.ReportCallIsAmbiguous(name, ambiguousMethods, nameLocation);
-
-                        return ErrorExpression(
-                            reason: BoundExpressionReason.Ambiguous,
-                            candidates: AsSymbolCandidates(ambiguousMethods));
-                    }
-
-                    EnsureMemberAccessible(extensionProperties[0], nameLocation, GetSymbolKindForDiagnostic(extensionProperties[0]));
-                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                }
-
-                if (TryBindDiscriminatedUnionCase(typeLookupType, name, nameLocation) is BoundExpression unionCase)
-                    return unionCase;
-
-                if (TryBindSealedHierarchyCase(typeLookupType, name, explicitTypeArguments, genericTypeSyntax, nameLocation) is BoundExpression sealedCase)
-                    return sealedCase;
-
-                var typeName = typeExpr.Symbol!.Name;
-                _diagnostics.ReportMemberDoesNotContainDefinition(typeName, simpleName.ToString(), nameLocation);
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            if (!EnsureMemberAccessible(member, nameLocation, GetSymbolKindForDiagnostic(member)))
-                return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-            if (member is TypeSymbol typeMemberSymbol)
-            {
-                if (UnionCaseValueBinding.FromType(typeMemberSymbol, null) is { } unionCase)
-                    return UnionCaseValueBinding.Project(this, unionCase, simpleName);
-
-                return new BoundTypeExpression(typeMemberSymbol);
-            }
-
-            if (member is EventSymbol && !allowEventAccess)
-            {
-                _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(member.Name, nameLocation);
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            ReportMemberUseDiagnostics(member, nameLocation);
-            return new BoundMemberAccessExpression(typeExpr, member);
-        }
-
-        if (receiver.Type is not null)
-        {
-            var receiverType = receiverTypeForLookup ?? (receiver.Type.UnwrapLiteralType() ?? receiver.Type);
-            receiverType = EnsureSourceMemberSignatureDeclaredForExactLookup(receiverType, name);
-
-            if (!suppressNullWarning)
-                ReportNullableValueMemberAccess(receiver, simpleName);
-
-            var allowExtensions = forceExtensionReceiver || IsExtensionReceiver(receiver);
-
-            if (preferMethods)
-            {
-                var methodCandidates = ImmutableArray<MethodSymbol>.Empty;
-
-                var instanceMethods = LookupInstanceMethodCandidates(name, receiverType, nameLocation);
-
-                if (!instanceMethods.IsDefaultOrEmpty)
-                    methodCandidates = instanceMethods;
-
-                if (allowExtensions)
-                {
-                    var extensionMethods = LookupExtensionMethods(name, receiverType)
-                        .ToImmutableArray();
-
-                    if (!extensionMethods.IsDefaultOrEmpty)
-                    {
-                        methodCandidates = methodCandidates.IsDefaultOrEmpty
-                            ? extensionMethods
-                            : methodCandidates.AddRange(extensionMethods);
-                    }
-                }
-
-                if (!methodCandidates.IsDefaultOrEmpty)
-                {
-                    if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                    {
-                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                        if (!instantiated.IsDefaultOrEmpty)
-                            return BindMethodGroup(receiver, instantiated, nameLocation);
-                    }
-                    else
-                    {
-                        return BindMethodGroup(receiver, methodCandidates, nameLocation);
-                    }
-                }
-            }
-
-            var nonMethodMember = new SymbolQuery(name, receiverType, IsStatic: false)
-                .Lookup(this)
-                .FirstOrDefault(static m => m is not MethodSymbol);
-
-            if (nonMethodMember is not null)
-            {
-                if (nonMethodMember is EventSymbol && !allowEventAccess)
-                {
-                    _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(nonMethodMember.Name, nameLocation);
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-
-                // DO NOT report accessibility yet — may still bind to methods/extensions
-                if (IsSymbolAccessible(nonMethodMember))
-                {
-                    ReportMemberUseDiagnostics(nonMethodMember, nameLocation);
-
-                    if (nonMethodMember is PropertySymbol property &&
-                        TryGetFieldOnlyPropertyBackingField(property, out var backingField))
-                    {
-                        return new BoundMemberAccessExpression(receiver, backingField);
-                    }
-
-                    return new BoundMemberAccessExpression(receiver, nonMethodMember);
-                }
-                inaccessibleNonMethodMember = nonMethodMember;
-            }
-
-            if (!preferMethods)
-            {
-                var methodCandidates = ImmutableArray<MethodSymbol>.Empty;
-
-                var instanceMethods = new SymbolQuery(name, receiverType, IsStatic: false)
-                    .LookupMethods(this)
-                    .ToImmutableArray();
-
-                if (!instanceMethods.IsDefaultOrEmpty)
-                    methodCandidates = instanceMethods;
-
-                if (allowExtensions)
-                {
-                    var extensionMethods = LookupExtensionMethods(name, receiverType)
-                        .ToImmutableArray();
-
-                    if (!extensionMethods.IsDefaultOrEmpty)
-                    {
-                        methodCandidates = methodCandidates.IsDefaultOrEmpty
-                            ? extensionMethods
-                            : methodCandidates.AddRange(extensionMethods);
-                    }
-                }
-
-                if (!methodCandidates.IsDefaultOrEmpty)
-                {
-                    if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                    {
-                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
-                        if (!instantiated.IsDefaultOrEmpty)
-                            return BindMethodGroup(receiver, instantiated, nameLocation);
-                    }
-                    else
-                    {
-                        return BindMethodGroup(receiver, methodCandidates, nameLocation);
-                    }
-                }
-            }
-
-            var instanceMember = new SymbolQuery(name, receiverType, IsStatic: false)
-                .Lookup(this)
-                .FirstOrDefault();
-
-            if (instanceMember is not null)
-            {
-                if (!EnsureMemberAccessible(instanceMember, nameLocation, GetSymbolKindForDiagnostic(instanceMember)))
-                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-                if (instanceMember is EventSymbol && !allowEventAccess)
-                {
-                    _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(instanceMember.Name, nameLocation);
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-
-                ReportMemberUseDiagnostics(instanceMember, nameLocation);
-
-                if (instanceMember is PropertySymbol property &&
-                    TryGetFieldOnlyPropertyBackingField(property, out var backingField))
-                {
-                    return new BoundMemberAccessExpression(receiver, backingField);
-                }
-
-                return new BoundMemberAccessExpression(receiver, instanceMember);
-            }
-
-            if (allowExtensions)
-            {
-                var extensionProperties = LookupExtensionProperties(name, receiverType).ToImmutableArray();
-
-                if (!extensionProperties.IsDefaultOrEmpty)
-                {
-                    var accessibleProperties = GetAccessibleProperties(extensionProperties, nameLocation);
-
-                    if (!accessibleProperties.IsDefaultOrEmpty)
-                    {
-                        if (accessibleProperties.Length == 1)
-                        {
-                            var receiverSyntaxNode = simpleName.Parent ?? (SyntaxNode)simpleName;
-                            return BindExtensionPropertyGetInvocation(receiver, accessibleProperties[0], receiverSyntaxNode);
-                        }
-
-                        var ambiguousMethods = accessibleProperties
-                            .Select(p => p.GetMethod ?? p.SetMethod)
-                            .Where(m => m is not null)
-                            .Cast<MethodSymbol>()
-                            .ToImmutableArray();
-
-                        if (!ambiguousMethods.IsDefaultOrEmpty)
-                            _diagnostics.ReportCallIsAmbiguous(name, ambiguousMethods, nameLocation);
-
-                        return ErrorExpression(
-                            reason: BoundExpressionReason.Ambiguous,
-                            candidates: AsSymbolCandidates(ambiguousMethods));
-                    }
-
-                    EnsureMemberAccessible(extensionProperties[0], nameLocation, GetSymbolKindForDiagnostic(extensionProperties[0]));
-                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                }
-            }
-        }
-
-        // Fallback: if we saw a non-method member but it was inaccessible, report that now.
-        if (inaccessibleNonMethodMember is not null)
-        {
-            EnsureMemberAccessible(inaccessibleNonMethodMember, nameLocation, GetSymbolKindForDiagnostic(inaccessibleNonMethodMember));
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-        }
-
-        if (preferMethods && receiver.Type is not null)
-        {
-            var receiverType = receiverTypeForLookup ?? (receiver.Type.UnwrapLiteralType() ?? receiver.Type);
-            _diagnostics.ReportMemberDoesNotContainDefinition(receiverType.Name, name, nameLocation ?? simpleName.GetLocation() ?? Location.None);
-        }
-        else
-        {
-            _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, nameLocation ?? simpleName.GetLocation() ?? Location.None);
-        }
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
+        _ = BindTypeSyntax(generic);
+        return MethodCandidates.TypeArguments(this, generic);
     }
 
-    private BoundExpression BindExtensionPropertyGetInvocation(
-        BoundExpression receiver,
-        PropertySymbol property,
-        SyntaxNode receiverSyntax)
+    TypeSymbol? MemberAccessServices.ConstructMember(NamedTypeSymbol type, GenericNameSyntax syntax,
+        ImmutableArray<TypeSymbol> arguments, bool requireConstruction)
     {
-        ReportMemberUseDiagnostics(property, receiverSyntax.GetLocation());
-
-        var getter = property.GetMethod;
-        if (getter is null)
-            return new BoundMemberAccessExpression(receiver, property);
-
-        // Lowered extension-property getter should be: static get_Xxx(self: TReceiver, ...) -> TResult
-        var looksLikeLoweredExtensionGetter =
-            getter.IsStatic &&
-            getter.Parameters.Length > 0 &&
-            string.Equals(getter.Parameters[0].Name, "self", StringComparison.Ordinal);
-
-        // If this isn’t the lowered extension form, keep it as a normal property access.
-        if (!looksLikeLoweredExtensionGetter && !getter.IsExtensionMethod)
-            return new BoundMemberAccessExpression(receiver, property);
-
-        // Property getter has no call-site args.
-        var boundArguments = Array.Empty<BoundArgument>();
-
-        // Receiver becomes the extension receiver.
-        var extensionReceiver = receiver;
-
-        // Critical: run type argument inference so T/E get inferred from `self` (and/or return type later).
-        var inferred = OverloadResolver.ApplyTypeArgumentInference(
-            getter,
-            extensionReceiver,
-            boundArguments,
-            Compilation,
-            this,
-            explicitTypeArguments: ImmutableArray<TypeSymbol>.Empty);
-
-        var chosen = inferred ?? getter;
-
-        var convertedArgs = ConvertInvocationArguments(
-            chosen,
-            boundArguments,
-            extensionReceiver,
-            receiverSyntax,
-            receiverSyntax,
-            out var convertedExtensionReceiver);
-
-        // Extension call: no instance receiver, only ExtensionReceiver.
-        ReportMemberUseDiagnostics(chosen, receiverSyntax.GetLocation());
-        return new BoundInvocationExpression(
-            chosen,
-            convertedArgs,
-            receiver: null,
-            convertedExtensionReceiver);
+        if (!ValidateTypeArgumentConstraints(type, arguments,
+            i => GetTypeArgumentLocation(syntax.TypeArgumentList.Arguments, syntax.GetLocation(), i)))
+            return null;
+        return TryConstructGeneric(type, arguments, type.Arity) as NamedTypeSymbol ?? (requireConstruction ? null : type);
     }
 
-    // --- your BindMemberBindingExpression and below remains unchanged ---
-    // (keeping your original implementation)
+    BoundExpression MemberAccessServices.MemberGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
+        => BindMethodGroup(receiver, methods, location);
+
+    BoundExpression MemberAccessServices.InvokeGetter(MethodSymbol getter, BoundExpression receiver, SyntaxNode syntax)
+    {
+        var arguments = Array.Empty<BoundArgument>();
+        var chosen = OverloadResolver.ApplyTypeArgumentInference(getter, receiver, arguments,
+            Compilation, this, ImmutableArray<TypeSymbol>.Empty) ?? getter;
+        var converted = ConvertInvocationArguments(chosen, arguments, receiver, syntax, syntax, out var extensionReceiver);
+        ReportMemberUseDiagnostics(chosen, syntax.GetLocation());
+        return new BoundInvocationExpression(chosen, converted, receiver: null, extensionReceiver);
+    }
 
     private BoundExpression BindMemberBindingExpression(MemberBindingExpressionSyntax binding, bool allowEventAccess = false)
         => ImplicitMemberBinding.Bind(this, binding, allowEventAccess);
@@ -1029,52 +507,6 @@ partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodG
 
     private BoundExpression? TryBindDiscriminatedUnionCase(TypeSymbol? receiverType, string memberName, Location location)
         => UnionCaseValueBinding.Lookup(this, receiverType, memberName, location);
-
-    private BoundExpression? TryBindSealedHierarchyCase(
-        TypeSymbol? receiverType,
-        string memberName,
-        ImmutableArray<TypeSymbol>? explicitTypeArguments,
-        GenericNameSyntax? genericTypeSyntax,
-        Location location)
-    {
-        var targetType = receiverType?.UnwrapLiteralType() ?? receiverType;
-        targetType = UnwrapAlias(targetType);
-        if (targetType is not null)
-            targetType = UnwrapTaskLikeTargetType(targetType);
-
-        if (targetType is not NamedTypeSymbol namedType)
-            return null;
-
-        if (!SealedHierarchyFacts.TryGetCaseDefinition(namedType, memberName, out _, out var caseDefinition) ||
-            caseDefinition is null)
-        {
-            return null;
-        }
-
-        NamedTypeSymbol caseType = SealedHierarchyFacts.ProjectCaseTypeToHierarchyArguments(caseDefinition, namedType);
-
-        if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-        {
-            if (!ValidateTypeArgumentConstraints(
-                    caseDefinition,
-                    typeArgs,
-                    i => GetTypeArgumentLocation(genericTypeSyntax.TypeArgumentList.Arguments, genericTypeSyntax.GetLocation(), i)))
-            {
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-            }
-
-            if (TryConstructGeneric(caseDefinition, typeArgs, caseDefinition.Arity) is not NamedTypeSymbol constructedCaseType)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            caseType = constructedCaseType;
-        }
-
-        var accessibleType = EnsureTypeAccessible(caseType, location);
-        if (accessibleType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-        return new BoundTypeExpression(accessibleType);
-    }
 
     private TypeSymbol UnwrapTaskLikeTargetType(TypeSymbol type)
     {
