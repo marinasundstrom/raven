@@ -19,7 +19,7 @@ public open partial class SemanticModel {
     }
 
     private func RegisterUnionDeclaredMember(member: MemberDeclarationSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol) {
-        if member is CaseDeclarationSyntax {
+        if member is CaseDeclarationSyntax or AssociatedTypeMemberSyntax {
             return
         }
 

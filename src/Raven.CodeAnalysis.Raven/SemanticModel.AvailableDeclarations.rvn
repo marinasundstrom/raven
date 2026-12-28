@@ -42,7 +42,7 @@ public open partial class SemanticModel {
 
         node match {
             TypeDeclarationSyntax type => {
-                AssociatedTypeBinding.ValidateMembers(type, Compilation.Options.TargetPlatform, _declarationDiagnostics)
+                AssociatedTypeBinding.ValidateMembers(type.Members.OfType<AssociatedTypeMemberSyntax>(), Compilation.Options.TargetPlatform, _declarationDiagnostics)
                 RegisterClassSymbol(type, symbol)
             }
             UnionDeclarationSyntax decl when symbol is SourceUnionSymbol unionSymbol => RegisterUnionSymbol(decl, unionSymbol)

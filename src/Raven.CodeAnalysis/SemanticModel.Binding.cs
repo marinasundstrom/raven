@@ -3403,17 +3403,15 @@ public partial class SemanticModel
         UnionDeclarationSyntax unionDecl,
         UnionDeclarationBinder unionBinder)
     {
-        if (unionDecl.BaseList is null)
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-
+        var bindings = unionDecl.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
+        AssociatedTypeBinding.ValidateMembers(bindings, Compilation.Options.TargetPlatform, unionBinder.Diagnostics);
+        var used = new HashSet<AssociatedTypeMemberSyntax>();
         var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        foreach (var baseTypeSyntax in unionDecl.BaseList.Types)
+        foreach (var baseTypeSyntax in unionDecl.BaseList?.Types ?? default)
         {
-            if (!unionBinder.TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out var resolved, reportDiagnostics: true) ||
-                resolved is null)
-            {
+            var resolved = unionBinder.BindBaseTypeWithAssociations(baseTypeSyntax.Type, bindings, used);
+            if (resolved is null)
                 continue;
-            }
 
             if (resolved.TypeKind != TypeKind.Interface)
             {
@@ -3428,6 +3426,7 @@ public partial class SemanticModel
             builder.Add(resolved);
         }
 
+        unionBinder.ReportUnusedAssociatedBindings(bindings, used);
         return builder.Count == 0
             ? ImmutableArray<NamedTypeSymbol>.Empty
             : builder.ToImmutable();
@@ -5409,7 +5408,7 @@ public partial class SemanticModel
 
         if (node is TypeDeclarationSyntax typeDecl)
         {
-            AssociatedTypeBinding.ValidateMembers(typeDecl, Compilation.Options.TargetPlatform, _declarationDiagnostics);
+            AssociatedTypeBinding.ValidateMembers(typeDecl.Members.OfType<AssociatedTypeMemberSyntax>(), Compilation.Options.TargetPlatform, _declarationDiagnostics);
             RegisterClassSymbol(typeDecl, symbol);
         }
         else if (node is UnionDeclarationSyntax unionDecl && symbol is SourceUnionSymbol unionSymbol)

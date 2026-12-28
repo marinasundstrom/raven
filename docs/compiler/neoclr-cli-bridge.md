@@ -25762,3 +25762,7 @@ the configured Runtime Contract. The native declaration collector visits
 effective namespace members so a file-level macro can contribute a class and
 its methods. The Markdown navigation prototype exercises a Raven-authored
 plugin and a generated static method calling the target's HtmlWriter.
+
+### Named associated types on native unions
+
+A union can implement a neoCLR interface by naming it in the base list and binding its associated types in the body. For example, `Result<T, E>: Propagatable` declares `type Output = T` and `type Residual = E`. The compiler matches each binding to its requirement by name, including when the interface comes from another assembly. The emitted interface instantiation uses the existing metadata slots in interface declaration order. The runtime contract selection and .NET propagation behavior are unchanged.
