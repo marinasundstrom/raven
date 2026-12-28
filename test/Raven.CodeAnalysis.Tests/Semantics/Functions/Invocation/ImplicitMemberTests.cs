@@ -6,6 +6,35 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class ImplicitMemberTests : CompilationTestBase
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void QualifiedCasePatternDoesNotRequireThePayloadOfAStandaloneValue(bool queryFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union Choice {
+                case Some(value: int)
+                case None
+            }
+
+            func HasValue(input: Choice) -> bool => match input {
+                Choice.Some => true
+                Choice.None => false
+            }
+
+            func Make() -> Choice => Choice.Some
+            """);
+        var names = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Where(name => name.Name.Identifier.ValueText == "Some").ToArray();
+        Assert.Equal(2, names.Length);
+        if (queryFirst)
+            _ = compilation.GetSemanticModel(tree).GetTypeInfo(names[0]);
+
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1501", error.Id);
+        Assert.Equal(names[1].Span, error.Location.SourceSpan);
+    }
+
+    [Theory]
     [InlineData(".Some", false)]
     [InlineData(".Some", true)]
     [InlineData("Choice.Some", false)]

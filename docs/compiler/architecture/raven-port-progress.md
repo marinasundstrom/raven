@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep qualified union case tests separate from construction (2026-12-28)
+
+The pattern baseline found four failures for a payload-bearing case inside
+an imported generic union. The parser represents `Issue.First` there as a
+member access directly inside a constant pattern. Completing it as a
+standalone value produced RAV1501 and could also report a missing arm.
+`UnionCaseValueBinding.Complete` now leaves qualified names in that position
+for the pattern binder to project onto the input type. An ordinary value
+still needs its payload. The new shared cases check both positions in one
+compilation, with and without a semantic query before diagnostics.
+
+Both new tests failed on the original seed. The corrected C# reference
+and two generations of the .NET hybrid passed the same 771 focused and
+7,698 parity cases. Both Raven replacements passed IL verification and
+call checks. A two-arm match reproduced RAV1501 and RAV2100 with the
+original .NET and neoCLR drivers. With all three corrected compilers,
+the program printed `some` and `none` on .NET and on neoCLR's interpreter
+and JIT. Existing RAV0403 warnings remain in `AddressBinding` and
+`InvocationDispatch`.
+
 ## Bind conditional calls and guarded interpolation (2026-12-28)
 
 `ConditionalCallBinding.Apply` handles conditional access, caller-defined

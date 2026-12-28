@@ -66,6 +66,9 @@ internal static class UnionCaseValueBinding
     // Only a value needs a complete constructor. A call still has its own arguments to bind.
     internal static BoundExpression Complete(ImplicitMemberServices host, BoundUnionCaseExpression value, ExpressionSyntax syntax)
     {
+        // A qualified case in a pattern tests the active variant without constructing it.
+        if (syntax is MemberAccessExpressionSyntax or QualifiedNameSyntax && syntax.Parent is ConstantPatternSyntax)
+            return value;
         if (syntax.Parent is InvocationExpressionSyntax invocation && ReferenceEquals(invocation.Expression, syntax))
             return value;
 

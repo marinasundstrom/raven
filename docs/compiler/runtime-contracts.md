@@ -53,6 +53,10 @@ because the bottom type converts to every type.
 > before lowering. Binding supplies a single unit payload by its special
 > type or its identity under the compilation’s unit contract. Other missing
 > payloads produce RAV1501. A direct invocation binds its own arguments.
+> A qualified case directly naming a pattern tests the variant type.
+> Binding leaves it unconstructed for pattern resolution, including in
+> nested patterns over imported unions. This exception does not apply to
+> ordinary value expressions inside a pattern.
 > Member lookup keeps the expected union as the expression type so generic
 > inference sees the carrier.
 

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed spurious RAV1501 and non-exhaustive match diagnostics when a
+  qualified union case such as `Choice.Some` tests the active variant
+  without unpacking its payload. Constructing the value still requires
+  the payload.
+
 - Fixed a false RAV0174 when a later initializer in a comma-separated
   declaration reads an earlier binding and an enclosing block declares
   the same name further down.
