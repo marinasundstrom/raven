@@ -1847,6 +1847,18 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
 
         bool LowerValue(BoundExpression expression, ITypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
         {
+            // Implicit returns (including getter tails) can reach lowering without
+            // a conversion node. Give their impossible result the expected stack type.
+            if (nullTarget is not null && !nullTarget.IsNever() && expression.Type.IsNever() &&
+                expression.Type.GetMembers("Absurd").OfType<IMethodSymbol>().SingleOrDefault() is { } eliminate)
+            {
+                if (!LowerValue(expression, atStatementBoundary: atStatementBoundary)) return false;
+                if (nullTarget.SpecialType == SpecialType.System_Void || !materializeUnit)
+                    Add(LinearInstructionKind.Pop, Syntax(expression));
+                else
+                    Add(LinearInstructionKind.Call, Syntax(expression), method: eliminate.Construct(nullTarget));
+                return true;
+            }
             if (capabilities?.AllowsDecimalValueContracts == true &&
                 DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
                 return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);

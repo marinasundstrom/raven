@@ -15,7 +15,12 @@ public class NeverTests
     {
         const string code = """
             import System.*
+            import System.Result.*
             class Gate {
+                public static func Known() -> int {
+                    let result: Result<int, !> = Ok(42)
+                    return match result { Ok(let value) => value }
+                }
                 public static func Stop() -> ! { throw InvalidOperationException("closed") }
                 public static func Marker() -> System.Collections.Generic.List<!> => []
                 public static func Read(ready: bool) -> int {
@@ -32,6 +37,7 @@ public class NeverTests
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(pe, references);
         var gate = loaded.Assembly.GetType("Gate")!;
+        Assert.Equal(42, gate.GetMethod("Known")!.Invoke(null, null));
         var stop = gate.GetMethod("Stop")!;
         Assert.Equal(typeof(void), stop.ReturnType);
         Assert.Contains(stop.CustomAttributes, a => a.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
@@ -57,6 +63,31 @@ public class NeverTests
         using var pe = new MemoryStream();
         var result = compilation.Emit(pe);
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+    }
+
+    [Theory]
+    [InlineData("int", "!", "Ok(let n) => n", false)]
+    [InlineData("!", "int", "Failure(let n) => n", false)]
+    [InlineData("int", "int", "Ok(let n) => n", true)]
+    [InlineData("int", "System.Optional<!>", "Ok(let n) => n", true)]
+    public void MatchCoverageUsesConstructedCasePayloads(string output, string error, string arms, bool missing)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+            import System.Result.*
+            class Reader {
+                static func Read(value: Result<{{output}}, {{error}}>) -> int {
+                    return match value { {{arms}} }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("never-match", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (missing)
+            Assert.True(errors.Length == 1 && errors[0].Id == "RAV2100", string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        else
+            Assert.Empty(errors);
     }
 
     [Theory]

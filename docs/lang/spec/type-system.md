@@ -15,6 +15,21 @@ shapes a consistent source-language meaning. Nullable reference and value types,
 for example, are both written and analyzed as `T?` even though .NET represents
 them differently in metadata.
 
+## Never-returning expressions
+
+A function returning `!` can terminate execution or transfer control, but it
+cannot return a value to its caller. Code after an unconditional call is
+unreachable. A call to such a function can occupy a value position of any type.
+
+In `Result<int, !>`, constructing `Failure` would require a value of `!`.
+An exhaustive match can handle just `Ok`. With `Result<!, string>` it can
+handle just `Failure`. A wrapper can still have values: `Optional<!>` has
+`None`, so a failure carrying that optional still needs handling.
+
+neoCLR records `System.Never` directly in method signatures and generic
+arguments. On .NET a direct `-> !` return is emitted as `[DoesNotReturn] void`;
+a generic argument uses the `Raven.Never` marker from Raven.Core.
+
 ## Never
 
 In type position, `!` denotes a computation with no possible value. A function

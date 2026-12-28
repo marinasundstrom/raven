@@ -23654,6 +23654,12 @@ The .NET projection emits a direct method return as `[DoesNotReturn] void` and
 uses `Raven.Never` in generic arguments. Both targets retain their existing
 terminal mechanisms.
 
+Raven recognizes terminal calls by the return type. The named runtime failure
+contract selects the function used for generated faults and recognizes calls
+into older unit-returning cores. Native implicit getter returns use the same
+bottom conversion as explicit returns. Exhaustiveness uses the constructed
+case payload types on both targets.
+
 ### Virtual dispatch for record copies
 
 Raven emits a public parameterless `<Clone>$` method for record classes.

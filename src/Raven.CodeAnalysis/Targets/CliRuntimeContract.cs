@@ -110,7 +110,7 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
             var methods = members.OfType<IMethodSymbol>().Concat(members.OfType<INamedTypeSymbol>()
                 .SelectMany(type => type.GetMembers().OfType<IMethodSymbol>()));
             if (methods.Where(failure.Matches).Distinct(SymbolEqualityComparer.Default).Count() != 1)
-                return "the failure contract requires one public namespace function with the configured owner and string-to-unit signature";
+                return "the failure contract requires one public namespace function with the configured owner, one string parameter and a Never (or legacy unit) return type";
         }
 
         if (Options.MetadataImportOptions?.AsyncAssemblyName is { } asyncProvider)
