@@ -26,7 +26,7 @@ let expression: ExpressionSyntax = quote! {
 let error: IError = ParseError.InvalidValue("age")
 
 // A statement-shaped macro can give its braces ordinary block semantics.
-timer! {
+stopwatch! {
     WriteLine("Query total: ${projected.Sum()}")
 }
 

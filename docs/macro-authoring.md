@@ -1235,7 +1235,7 @@ and execution API no longer require another carrier-model redesign for it.
 ### Author the carrier shapes
 
 A token-body macro can give an ordinary Raven block a statement-like outer
-shape. For example, this abbreviated version of `timer` parses its complete
+shape. For example, this abbreviated version of `stopwatch` parses its complete
 body and surrounds it with `Stopwatch` boilerplate:
 
 ```raven
@@ -1244,8 +1244,8 @@ import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
-macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
-    fragments by GetTimerFragments
+macro Stopwatch(context: TokenTreeMacroContext) -> StatementSyntax
+    fragments by GetStopwatchFragments
 {
     let bodyResult = context.ParseBlockResult()
     context.ReportDiagnostics(bodyResult)
@@ -1253,7 +1253,7 @@ macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
     expand BuildTimedBlock(bodyResult.Syntax, stopwatch)
 }
 
-func GetTimerFragments(context: TokenTreeMacroContext) -> ImmutableArray<MacroFragmentRegion> {
+func GetStopwatchFragments(context: TokenTreeMacroContext) -> ImmutableArray<MacroFragmentRegion> {
     [context.CreateFragmentRegion(
         MacroFragmentKind.Block,
         TextSpan(0, context.BodySpan.Length))]
@@ -1268,14 +1268,14 @@ declaration with an executor class:
 [MacroCarrier(
     MacroCarrierKinds.TokenTree | MacroCarrierKinds.ExpressionHeader,
     MacroBodyRequirement.Required)]
-macro Timer(context: TokenTreeMacroContext) -> StatementSyntax {
+macro Stopwatch(context: TokenTreeMacroContext) -> StatementSyntax {
     let message = context.ExpressionArgument
     let body = context.ParseBlockResult()
     expand BuildTimedBlock(body.Syntax, message)
 }
 ```
 
-This admits both `timer! { ... }` and `timer! message { ... }`. A
+This admits both `stopwatch! { ... }` and `stopwatch! message { ... }`. A
 context-owned expression header is intentionally raw syntax; typed and
 semantically constrained headers should remain declared `ExpressionSyntax<T>`
 inputs when the header is required. A future optional-input projection should
@@ -1285,7 +1285,7 @@ weakening Raven's ordinary default-parameter ordering rules.
 The application is statement-shaped source:
 
 ```raven
-timer! {
+stopwatch! {
     let index = LoadIndex()
     Rebuild(index)
     Save(index)
@@ -1299,10 +1299,10 @@ completely custom DSL. That freedom comes with an authoring responsibility: the
 chosen interpretation should match the expectations created by the macro's
 surface syntax.
 
-For `timer`, the block-like expectation is intentional. It asks Raven to parse
+For `stopwatch`, the block-like expectation is intentional. It asks Raven to parse
 the complete body as `BlockStatementSyntax`. `BuildTimedBlock` places that
 authored block inside a generated `try` and reports the elapsed duration from
-`finally`, so the timer is stopped even when control leaves the body early.
+`finally`, so the stopwatch is stopped even when control leaves the body early.
 `CreateUniqueName` prevents the generated stopwatch local from colliding with a
 caller local. Its `IMacroFragmentProvider` also publishes the complete body as
 a `MacroFragmentKind.Block`, preserving ordinary hover and related editor
@@ -1315,11 +1315,11 @@ statement and lexical-scope building blocks; it does not by itself guarantee a
 well-behaved expansion. The author remains responsible for preserving the
 control-flow, evaluation, and scope behavior that the surface form leads users
 to expect. A macro may deliberately generate unusual behavior, but it should
-not make Raven-shaped syntax misleading accidentally. `timer` therefore keeps
+not make Raven-shaped syntax misleading accidentally. `stopwatch` therefore keeps
 the authored body as one nested block instead of flattening its statements into
 the generated scope.
 
-The standard `timer` macro in `Raven.Macros` also reports `TIMER002` when an
+The standard `stopwatch` macro in `Raven.Macros` also reports `STOPWATCH002` when an
 invocation is left in release code. That is macro policy rather than carrier
 syntax: the macro still expands normally, but reports a warning at its
 invocation when the compilation uses release optimization.

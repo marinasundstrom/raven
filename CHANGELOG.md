@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-28: Renamed the standard `timer!` macro to `stopwatch!`, including its release diagnostic (`STOPWATCH002`). Update existing invocations.
+
 - Exhaustive matches can omit cases with a required Never payload on .NET and neoCLR. Native core contracts accept `Panic(string) -> !`, including calls in getter tails. Reachability tests cover imported terminal calls, eager arguments, conditional branches, match arms and short-circuit operands.
 
 - RavenDoc lists extensions on the canonical Never type only when they declare it as their receiver.

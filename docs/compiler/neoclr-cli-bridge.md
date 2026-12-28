@@ -23780,3 +23780,9 @@ plugin and a generated static method calling the target's HtmlWriter.
 ### Named associated types on native unions
 
 A union can implement a neoCLR interface by naming it in the base list and binding its associated types in the body. For example, `Result<T, E>: Propagatable` declares `type Output = T` and `type Residual = E`. The compiler matches each binding to its requirement by name, including when the interface comes from another assembly. The emitted interface instantiation uses the existing metadata slots in interface declaration order. The runtime contract selection and .NET propagation behavior are unchanged.
+
+The neoCLR stopwatch demo references the framework's host macro project.
+The compiler executes it on .NET and binds its expanded calls against neoCLR's
+System.Runtime. The standard .NET macro uses the .NET Stopwatch and a finally
+block. The neoCLR demo reports on normal fall-through because its emitter
+does not yet lower general try/finally statements.

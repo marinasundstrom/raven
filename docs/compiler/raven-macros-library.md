@@ -1,7 +1,7 @@
 # Raven Macro Library
 
 `Raven.Macros` is the standard compiler-plugin library distributed with Raven.
-It contains reusable macros such as `quote`, `compile`, `timer`, `json`, `xml`, and the
+It contains reusable macros such as `quote`, `compile`, `stopwatch`, `json`, `xml`, and the
 attached `Error` macro without making them intrinsic compiler declarations or
 members of `Raven.Core`. These macros demonstrate the broader purpose of the
 feature: concise forms can hide repetitive or domain-specific expansion code
@@ -76,15 +76,21 @@ does not already declare that property, so an authored implementation always
 takes precedence. `ErrorMessage` is valid only on a case nested in an
 `#[Error]` union and accepts a string literal or interpolated string.
 
-## `timer!`
+## `stopwatch!`
 
-`timer!` removes the usual `Stopwatch` setup and cleanup around a block of Raven
+This standard macro targets .NET. For neoCLR, the framework's
+`Raven.Macros.NeoClr` project provides a demo with the same invocation syntax.
+The host compiler runs both macros on .NET; the generated code uses the target
+platform's `System.Diagnostics.Stopwatch`.
+
+
+`stopwatch!` removes the usual `Stopwatch` setup and cleanup around a block of Raven
 statements:
 
 ```raven
 import Raven.Macros.*
 
-timer! {
+stopwatch! {
     let index = LoadIndex()
     Rebuild(index)
     Save(index)
@@ -95,13 +101,13 @@ An expression-header form accepts an optional message template:
 
 ```raven
 let indexName = "products"
-timer! "$indexName index rebuilt in {time}" {
+stopwatch! "$indexName index rebuilt in {time}" {
     RebuildIndex(indexName)
 }
 ```
 
 `$indexName` and `${expression}` retain Raven's ordinary caller-scope string
-interpolation. `{time}` is deliberately a separate timer placeholder so it
+interpolation. `{time}` is deliberately a separate stopwatch placeholder so it
 cannot capture a caller variable named `time`.
 
 Conceptually, it expands to the following boilerplate:
@@ -130,7 +136,7 @@ Raven editor features remain available within the braces.
 It uses `try`/`finally` so timing also stops when control leaves the body early.
 The actual stopwatch name is generated to avoid collisions; this expansion is
 illustrative rather than an exact syntax-tree contract. Release builds report
-`TIMER002` to make accidental instrumentation visible.
+`STOPWATCH002` to make accidental instrumentation visible.
 
 ## `query!`
 
@@ -211,7 +217,7 @@ instead of depending indefinitely on implementation helpers in the compiler.
 Each port is deliberate language and API dogfooding: awkward
 syntax construction, missing semantic operations, hidden compiler hooks, or a
 required C# escape hatch should be treated as evidence of a Raven compiler or
-macro-authoring problem to diagnose and improve. `timer` is implemented wholly
+macro-authoring problem to diagnose and improve. `stopwatch` is implemented wholly
 in `Raven.Macros`. `embedFileContent` also runs wholly from Raven and uses the
 public dependency-tracked file-reading API. `sha256Digest` consumes the public
 constant information already carried by its `MacroArgument`. The `Error` and
