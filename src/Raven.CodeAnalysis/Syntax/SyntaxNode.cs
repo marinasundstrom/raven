@@ -214,11 +214,9 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode>
 
     public Location GetLocation()
     {
-        if (SyntaxTree is null)
-        {
-            return Location.None;
-        }
-        return SyntaxTree.GetLocation(Span);
+        return SyntaxTree is { } tree
+            ? Macros.MacroSyntaxOrigin.GetLocation(tree, this, Span)
+            : Location.None;
     }
 
     public static bool operator ==(SyntaxNode? left, SyntaxNode? right) => Equals(left, right);

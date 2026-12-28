@@ -118,6 +118,20 @@ internal static class MacroSyntaxOrigin
         return false;
     }
 
+    internal static Location GetLocation(SyntaxTree tree, SyntaxNode? node, TextSpan span)
+    {
+        if (node is null || !TryGetSourceSpan(node, tree, out var authored))
+            return tree.GetLocation(span);
+
+        // A mapped fragment preserves offsets within the node. WithOrigin can
+        // also associate a generated node with a whole, differently sized span.
+        var generated = node.Span;
+        if (generated.Length == authored.Length && generated.Contains(span))
+            authored = new TextSpan(authored.Start + (span.Start - generated.Start), span.Length);
+
+        return tree.GetLocation(authored);
+    }
+
     public static bool TryGetSourceSpan(
         SyntaxNode syntax,
         SourceDeclarationServices services,
@@ -242,7 +256,7 @@ internal static class MacroSyntaxOrigin
             !int.TryParse(parts[1], out var start) ||
             !int.TryParse(parts[2], out var length) ||
             start < 0 ||
-            length < 0)
+            length < 0 || length > int.MaxValue - start)
         {
             return false;
         }

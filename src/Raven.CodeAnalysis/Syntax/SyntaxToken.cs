@@ -150,11 +150,9 @@ public struct SyntaxToken : IEquatable<SyntaxToken>
 
     public Location GetLocation()
     {
-        if (SyntaxTree is null)
-        {
-            return Location.None;
-        }
-        return SyntaxTree!.GetLocation(Span);
+        return SyntaxTree is { } tree
+            ? Macros.MacroSyntaxOrigin.GetLocation(tree, Parent, Span)
+            : Location.None;
     }
 
     public IEnumerable<SyntaxAnnotation> GetAnnotations(IEnumerable<string> annotationKinds)

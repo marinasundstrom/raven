@@ -182,7 +182,17 @@ public abstract class GreenNode {
         return _annotations!.Where(x => annotationKinds.Contains(x.Kind))
     }
 
-    func GetAnnotation(kind: string) -> SyntaxAnnotation? => _annotations?.FirstOrDefault(x => x.Kind == kind)
+    func GetAnnotation(kind: string) -> SyntaxAnnotation? {
+        let annotations: SyntaxAnnotation[] = _annotations else {
+            return null
+        }
+        for annotation in annotations {
+            if annotation.Kind == kind {
+                return annotation
+            }
+        }
+        return null
+    }
 
     func HasAnnotation(annotation: SyntaxAnnotation) -> bool => _annotations?.Any(x => x == annotation) ?? false
 

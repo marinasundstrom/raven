@@ -32,6 +32,40 @@ public sealed class MacroContextContractTests
         Assert.Equal("__macro_other_0", context.CreateUniqueName("other"));
     }
 
+    [Theory]
+    [InlineData(3, 13, 1)]
+    [InlineData(8, 12, 8)]
+    public void NodeAndTokenLocationsRespectAuthoredSpanWidth(int width, int tokenStart, int tokenLength)
+    {
+        var tree = SyntaxTree.ParseText(new string(' ', 40), path: "splice.rvn");
+        var expression = SyntaxFactory.ParseExpression("a+b");
+        var mapped = MacroSyntaxOrigin.AttachBodyOrigin(expression, tree, new TextSpan(10, 20), new TextSpan(2, width));
+        var attached = Assert.IsType<InfixOperatorExpressionSyntax>(mapped.WithParent(tree.GetRoot(), 4));
+
+        Assert.Same(tree, attached.GetLocation().SourceTree);
+        Assert.Equal(new TextSpan(12, width), attached.GetLocation().SourceSpan);
+        var token = attached.OperatorToken.GetLocation();
+        Assert.Same(tree, token.SourceTree);
+        Assert.Equal(new TextSpan(tokenStart, tokenLength), token.SourceSpan);
+    }
+
+    [Fact]
+    public void DetachedOrUnusableOriginsKeepOrdinaryLocations()
+    {
+        var tree = SyntaxTree.ParseText(new string(' ', 40), path: "current.rvn");
+        var other = SyntaxTree.ParseText(new string(' ', 40), path: "other.rvn");
+        var expression = SyntaxFactory.ParseExpression("a+b");
+        var foreign = MacroSyntaxOrigin.AttachBodyOrigin(expression, other, new TextSpan(10, 20), new TextSpan(2, 3));
+        Assert.Same(Location.None, foreign.GetLocation());
+        var invalid = expression.WithAdditionalAnnotations(new SyntaxAnnotation("MacroAuthoredOrigin", "YQ==:2147483647:1"));
+        foreach (var node in new[] { expression, foreign, invalid })
+        {
+            var attached = Assert.IsType<InfixOperatorExpressionSyntax>(node.WithParent(tree.GetRoot(), 4));
+            Assert.Equal(attached.Span, attached.GetLocation().SourceSpan);
+            Assert.Equal(attached.OperatorToken.Span, attached.OperatorToken.GetLocation().SourceSpan);
+        }
+    }
+
     [Fact]
     public void RequiredShapeReturnsIdentityOrReportsAtAuthoredOrigin()
     {

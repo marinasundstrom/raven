@@ -313,7 +313,15 @@ public abstract class GreenNode
 
     public SyntaxAnnotation? GetAnnotation(string kind)
     {
-        return _annotations?.FirstOrDefault(x => x.Kind == kind);
+        if (_annotations is null)
+            return null;
+
+        foreach (var annotation in _annotations)
+        {
+            if (annotation.Kind == kind)
+                return annotation;
+        }
+        return null;
     }
 
     public bool HasAnnotation(SyntaxAnnotation annotation)

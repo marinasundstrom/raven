@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile macro source locations (2026-12-28)
+
+The .NET XML and JSON macro update also changes the shared syntax API.
+`MacroSyntaxOrigin.GetLocation` maps nodes and tokens to the authored
+source when the origin matches the current tree. Tokens retain their
+relative offsets within equal-width fragments. With different widths
+the diagnostic covers the full authored span. Detached syntax keeps
+`Location.None` and foreign or overflowing spans fall back to the
+ordinary location.
+
+Both versions of `GreenNode.GetAnnotation` scan the annotation array
+directly. A location query on an unannotated node returns immediately
+without creating a predicate that captures the annotation kind.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+250 focused tests and 7,698 parity cases. Both hybrid images passed IL
+verification. The C# syntax types called Raven `MacroSyntaxOrigin.GetLocation`.
+A separate probe compiled the Raven entry point bodies as extensions on
+host syntax types and checked node, token, detached and annotation results.
+The macro library built for .NET 10 and 11. Native neoCLR was not run.
+
 ## Port array and stack allocation binding (2026-12-28)
 
 `AllocationBinding` binds array constructor arguments and stack allocation

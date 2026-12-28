@@ -101,9 +101,7 @@ The XML parser accepts:
 It expands to `XElement`, `XAttribute`, and `XName` construction from
 `System.Xml.Linq` and returns a strongly typed `ExpressionSyntax<XElement>`
 contract. LINQ to XML owns escaping and the interpretation of inserted values
-or nodes. Namespace declarations and qualified names are deferred to a
-follow-up slice so the first version does not invent a second name-resolution
-system.
+or nodes. Literal namespace declarations resolve qualified names to LINQ to XML expanded names.
 
 The MVP excludes DTDs, external entities, processing instructions, XPath,
 schema validation, and document parsing. It constructs values and therefore
@@ -178,7 +176,7 @@ example before the documentation site is published.
 1. Both macros use `$identifier` and `${expression}`.
 2. JSON value splices use `JsonSerializer`; interpolation inside a JSON string
    remains string interpolation.
-3. XML namespaces are the first follow-up rather than MVP behavior.
+3. The first follow-up added scoped default and prefixed XML namespaces.
 4. The concrete contracts are `JsonObject` and `XElement`.
 5. The macros ship in `Raven.Macros` as an initial standard-library surface;
    their deliberately small DSL grammars may evolve before Raven 1.0.

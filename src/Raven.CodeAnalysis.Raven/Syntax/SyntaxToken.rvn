@@ -7,6 +7,7 @@ import System.Linq.*
 import System.Runtime.InteropServices.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Text.*
+import Raven.CodeAnalysis.Macros.*
 
 [StructLayout(LayoutKind.Auto)]
 [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
@@ -94,8 +95,10 @@ public struct SyntaxToken : IEquatable<SyntaxToken> {
     }
 
     func GetLocation() -> Location {
-        if SyntaxTree is null { return Location.None }
-        return SyntaxTree!.GetLocation(Span)
+        let tree: SyntaxTree = SyntaxTree else {
+            return Location.None
+        }
+        return MacroSyntaxOrigin.GetLocation(tree, Parent, Span)
     }
 
     func GetAnnotations(annotationKinds: IEnumerable<string>) -> IEnumerable<SyntaxAnnotation> => Green?.GetAnnotations(annotationKinds) ?? []

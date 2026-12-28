@@ -6,6 +6,7 @@ import System.Diagnostics.*
 import System.Linq.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Text.*
+import Raven.CodeAnalysis.Macros.*
 
 [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
 public abstract partial class SyntaxNode : IEquatable<SyntaxNode> {
@@ -110,8 +111,10 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode> {
     internal func WithParent(parent: SyntaxNode?, position: int) -> SyntaxNode => Green.CreateRed(parent, position)
 
     func GetLocation() -> Location {
-        if SyntaxTree is null { return Location.None }
-        return SyntaxTree!.GetLocation(Span)
+        let tree: SyntaxTree = SyntaxTree else {
+            return Location.None
+        }
+        return MacroSyntaxOrigin.GetLocation(tree, self, Span)
     }
 
     static func ==(left: SyntaxNode?, right: SyntaxNode?) -> bool => Equals(left, right)

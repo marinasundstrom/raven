@@ -100,6 +100,22 @@ internal static class MacroSyntaxOrigin {
         return false
     }
 
+    internal static func GetLocation(tree: SyntaxTree, node: SyntaxNode?, span: TextSpan) -> Location {
+        let syntax: SyntaxNode = node else {
+            return tree.GetLocation(span)
+        }
+        if !TryGetSourceSpan(syntax, tree, out let authored) {
+            return tree.GetLocation(span)
+        }
+
+        // Equal lengths preserve token offsets. Otherwise use the whole authored span.
+        let generated = syntax.Span
+        if generated.Length == authored.Length && generated.Contains(span) {
+            return tree.GetLocation(TextSpan(authored.Start + (span.Start - generated.Start), span.Length))
+        }
+        return tree.GetLocation(authored)
+    }
+
     static func TryGetSourceSpan(syntax: SyntaxNode, services: SourceDeclarationServices, [NotNullWhen(true)] out sourceTree: SyntaxTree?, out sourceSpan: TextSpan) -> bool {
         sourceTree = null
         sourceSpan = default
@@ -192,7 +208,7 @@ internal static class MacroSyntaxOrigin {
         filePath = string.Empty
         span = default
         let parts = data.Split(':')
-        if parts.Length != 3 || !int.TryParse(parts[1], out let start) || !int.TryParse(parts[2], out let length) || start < 0 || length < 0 {
+        if parts.Length != 3 || !int.TryParse(parts[1], out let start) || !int.TryParse(parts[2], out let length) || start < 0 || length < 0 || length > int.MaxValue - start {
             return false
         }
         try {

@@ -76,6 +76,15 @@ does not already declare that property, so an authored implementation always
 takes precedence. `ErrorMessage` is valid only on a case nested in an
 `#[Error]` union and accepts a string literal or interpolated string.
 
+## Source locations in expansions
+
+`SyntaxNode.GetLocation()` and `SyntaxToken.GetLocation()` use an authored
+origin when it points into the same source file. When the original and
+expanded node have equal lengths, a token keeps its offset within the
+node. When their lengths differ, the location covers the entire authored
+fragment. The node's `Span` still describes its position in the expansion.
+Detached syntax returns `Location.None`.
+
 ## `stopwatch!`
 
 This standard macro targets .NET. For neoCLR, the framework's
@@ -198,9 +207,17 @@ hover, completion, navigation, and diagnostics therefore own splice positions,
 while an embedded-language service can own the surrounding data syntax. The
 macros validate the masked literal with the platform JSON/XML parser during
 compilation, so malformed escapes, entities, delimiters, and nesting are
-reported at the authored body instead of becoming runtime string failures. The
-initial XML grammar deliberately diagnoses qualified names; namespace support
-is a follow-up requiring an explicit `XNamespace` mapping contract.
+reported at the authored body. A binding error inside a JSON splice points to the
+expression in the literal.
+
+`xml!` resolves names against literal `xmlns` declarations on the element and
+its ancestors. The default namespace applies to unprefixed element names.
+Unprefixed attributes keep the empty namespace. LINQ to XML preserves the
+declarations, so you can also look up a prefix with `GetNamespaceOfPrefix`.
+
+JSON property names such as `"$schema"` are literal. In XML text or attribute
+values, write `&#36;name` for the literal text `$name` and `$name` to splice
+the Raven variable.
 
 ## Authoring model
 
