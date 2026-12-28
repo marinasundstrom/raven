@@ -677,9 +677,11 @@ name and ordinary .NET programs retain their existing semantics.
 ### Plan the .NET shim during the port
 
 During stage 1, record BCL dependencies as compiler components are ported.
-Keep the direct translations and parity tests running on .NET. Begin shim
-implementation and rewriting in stage 2, once the Raven compiler can
-rebuild itself reproducibly on .NET.
+Keep the direct translations and parity tests running on .NET. Defer implementation
+experiments to stage 2. First demonstrate a reproducible .NET self-rebuild,
+resolve serious correctness bugs and missing language features that affect
+compiler workloads, and review remaining known gaps against the parity suite.
+A successful self-rebuild alone does not establish language stability.
 
 Use the shim only in the portable compiler core. Write that code as a
 neoCLR application so the same source can use the native BCL on neoCLR
@@ -709,8 +711,8 @@ When an adopted native API changes, update the shared behavior tests and
 the .NET mapping together. Record the native BCL revision supported by each
 shim release. Run the same fixtures against the shim and native library,
 including failure cases. Keep an unverified platform or known difference
-visible until both runs agree. Test the mapping through the compiler
-rewriter as well, so optimization cannot change the contract.
+visible until both runs agree. For any proposed rewrite, test the
+mapping through the compiler as well.
 
 ### Share analysis and specialize code generation
 
@@ -741,9 +743,18 @@ Record native execution separately from metadata round trips.
 
 ### Map library APIs and validate the bootstrap seed
 
+Compare three approaches on the same portable compiler workload. Run it
+with a .NET library implementing the neoCLR API, with calls rewritten from
+that API surface to .NET equivalents, and with selective rewrites backed by
+adapters. Start with one parser or binder path. Use the same native BCL
+revision, inputs and expected results. Reject variants that fail behavior
+or interoperability tests before comparing allocations, compile time,
+execution time and the cost of tracking BCL changes. Record the decision
+per API and rerun the comparison when its contract changes.
+
 For each API choose a direct .NET mapping when behavior matches, an adapter
 when a boundary needs translation, or a real .NET implementation when the
-contract requires one. The choice remains open per API. The .NET rewriter
+contract requires one. The choice remains open per API. Any .NET rewrite
 must preserve evaluation order, generic arguments, aliasing and observable
 behavior. Keep the mappings in the .NET backend and package, outside shared
 binding and semantic algorithms.
@@ -762,8 +773,8 @@ cleanup, and retain diagnostics and defect context. The compiler must still
 support the source language’s exception semantics where the output target
 supports them.
 
-Before locking C#, run the same contract tests through the C# and Raven
-rewriters, verify .NET consumer interoperability and repeat the clean
+Before locking C#, run the same contract tests with both compilers
+for each selected mapping, verify .NET consumer interoperability and repeat the clean
 self-rebuild with the package and mapping revisions recorded. Verify the
 seed can build the Raven compiler without depending on its own output.
 
