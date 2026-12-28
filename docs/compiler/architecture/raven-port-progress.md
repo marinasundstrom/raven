@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port caller information binding (2026-12-28)
+
+`CallerInfoBinding` synthesizes omitted arguments for line numbers, source
+paths, member names and argument expressions. The binder supplies the
+containing symbol, type services, normal-form array classification and
+conversion application. A missing result falls back to the ordinary
+optional argument. The C# and Raven implementations walk parent pointers
+directly and reuse the kind computed during attribute selection. Selection
+can stop at the first line-number attribute, which has highest precedence.
+
+A call detached from its syntax tree used to throw when retrieving its
+file path. Both implementations now use the empty path. A shared C# test
+reproduced the exception before the fix. Another case verifies that a
+named argument loses its label and outer parentheses while retaining
+comments inside the expression.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+238 focused, 297 adjacent and 7,675 parity cases. Both Raven component
+images passed IL verification. The C# block binder used the Raven service
+interface and called Raven's argument factory in each hybrid. The tests
+include neoCLR binding and diagnostics, without native runtime execution.
+
 ## Combine Raven method binding with operator binding and generation (2026-12-28)
 
 The earlier CS7068 failure came from moving an interface inherited by

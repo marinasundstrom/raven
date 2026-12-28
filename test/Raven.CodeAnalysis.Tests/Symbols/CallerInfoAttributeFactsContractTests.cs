@@ -25,10 +25,30 @@ public sealed class CallerInfoAttributeFactsContractTests
         var member = Attribute("CallerMemberName");
         var file = Attribute("CallerFilePath");
         var expression = Attribute("CallerArgumentExpression");
-        Assert.Null(CallerInfoAttributeFacts.GetEffectiveAttribute([]));
-        Assert.Null(CallerInfoAttributeFacts.GetEffectiveAttribute([Attribute("Unknown")]));
-        Assert.Same(line, CallerInfoAttributeFacts.GetEffectiveAttribute([expression, member, file, line]));
-        Assert.Same(line, CallerInfoAttributeFacts.GetEffectiveAttribute([line, file, member, expression, Attribute("CallerLineNumber")]));
+        Assert.Null(CallerInfoAttributeFacts.GetEffectiveAttribute([], out var kind));
+        Assert.Equal(CallerInfoKind.None, kind);
+        Assert.Null(CallerInfoAttributeFacts.GetEffectiveAttribute([Attribute("Unknown")], out kind));
+        Assert.Equal(CallerInfoKind.None, kind);
+        Assert.Same(line, CallerInfoAttributeFacts.GetEffectiveAttribute([expression, member, file, line], out kind));
+        Assert.Equal(CallerInfoKind.LineNumber, kind);
+        Assert.Same(line, CallerInfoAttributeFacts.GetEffectiveAttribute([line, file, member, expression, Attribute("CallerLineNumber")], out kind));
+        Assert.Equal(CallerInfoKind.LineNumber, kind);
+    }
+
+    [Fact]
+    public void DetachedCallSuppliesEmptyCallerFilePath()
+    {
+        var provider = new Provider();
+        var parameter = Parameter(provider);
+        Set(parameter, "GetAttributes", ImmutableArray.Create(Attribute("CallerFilePath")));
+        var syntax = SyntaxFactory.IdentifierName("Call");
+        Assert.Null(syntax.SyntaxTree);
+
+        var argument = CallerInfoBinding.Create(provider, parameter, [parameter], [null], null, null, [], -1, syntax);
+
+        Assert.Equal(string.Empty, Assert.IsType<BoundLiteralExpression>(argument).Value);
+        Assert.Equal(SpecialType.System_String, provider.RequestedType);
+        Assert.False(provider.IncludeUserDefined);
     }
 
     [Fact]
@@ -132,8 +152,13 @@ public sealed class CallerInfoAttributeFactsContractTests
         return parameter;
     }
 
-    private sealed class Provider : CallerInfoValidationServices
+    private sealed class Provider : CallerInfoValidationServices, CallerInfoBindingServices
     {
+        public CallerInfoValidationServices Types => this;
+        public Symbol? Caller => null;
+        public bool AcceptsArray(TypeSymbol type, BoundExpression value) => throw new NotSupportedException();
+        public BoundExpression Apply(BoundExpression value, TypeSymbol type, Conversion conversion) => value;
+
         public NamedTypeSymbol Type { get; } = Named("Runtime", "System.String");
         public Conversion Conversion { get; set; } = new(isIdentity: true, isImplicit: true);
         public ImmutableArray<AttributeData> Attributes { get; set; } = [];

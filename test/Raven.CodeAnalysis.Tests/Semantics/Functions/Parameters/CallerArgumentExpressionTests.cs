@@ -20,6 +20,7 @@ public sealed class CallerArgumentExpressionTests
     [InlineData("Capture(value: 1 + 2)", "1 + 2")]
     [InlineData("Capture(((1 + 2)))", "1 + 2")]
     [InlineData("Capture(1 /* retained */ + 2)", "1 /* retained */ + 2")]
+    [InlineData("Capture(value: ((1 /* retained */ + 2)))", "1 /* retained */ + 2")]
     [InlineData("Capture(1, text: \"explicit\")", "explicit")]
     [InlineData("Capture()", "fallback")]
     public void SourceAttributeCapturesOnlyOmittedArgument(string call, string expected)

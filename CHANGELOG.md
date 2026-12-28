@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a null reference when binding an omitted `CallerFilePath` argument
+  on a detached syntax node. The compiler now supplies an empty path.
+
 - Fixed invalid .NET code when a constructor call combined a null argument
   or omitted null default with another argument that required temporary storage.
 

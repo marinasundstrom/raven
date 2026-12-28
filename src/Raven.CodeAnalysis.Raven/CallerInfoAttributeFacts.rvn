@@ -23,14 +23,17 @@ internal static class CallerInfoAttributeFacts {
             _ => CallerInfoKind.None
         }
 
-    internal static func GetEffectiveAttribute(attributes: ImmutableArray<AttributeData>) -> AttributeData? {
+    internal static func GetEffectiveAttribute(attributes: ImmutableArray<AttributeData>, out selectedKind: CallerInfoKind) -> AttributeData? {
         var selected: AttributeData? = null
-        var selectedKind = CallerInfoKind.None
+        selectedKind = CallerInfoKind.None
         for attribute in attributes {
             let kind = GetKind(attribute)
             if kind > selectedKind {
                 selected = attribute
                 selectedKind = kind
+                if kind == CallerInfoKind.LineNumber {
+                    break
+                }
             }
         }
         return selected
@@ -65,8 +68,8 @@ internal static class CallerInfoAttributeFacts {
             return
         }
         let attributes = compilation.GetAttributesForUsageValidation(parameter)
-        if let effective: AttributeData = GetEffectiveAttribute(attributes) {
-            if GetKind(effective) > kind {
+        if let effective: AttributeData = GetEffectiveAttribute(attributes, out let selectedKind) {
+            if selectedKind > kind {
                 sink.ReportCallerInfoAttributeOverridden(name, parameter.Name, effective.AttributeClass.Name, location)
                 return
             }

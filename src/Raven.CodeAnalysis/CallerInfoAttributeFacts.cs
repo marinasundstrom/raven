@@ -26,10 +26,10 @@ internal static class CallerInfoAttributeFacts
             _ => CallerInfoKind.None
         };
 
-    internal static AttributeData? GetEffectiveAttribute(ImmutableArray<AttributeData> attributes)
+    internal static AttributeData? GetEffectiveAttribute(ImmutableArray<AttributeData> attributes, out CallerInfoKind selectedKind)
     {
         AttributeData? selected = null;
-        var selectedKind = CallerInfoKind.None;
+        selectedKind = CallerInfoKind.None;
         foreach (var attribute in attributes)
         {
             var kind = GetKind(attribute);
@@ -37,6 +37,8 @@ internal static class CallerInfoAttributeFacts
             {
                 selected = attribute;
                 selectedKind = kind;
+                if (kind == CallerInfoKind.LineNumber)
+                    break;
             }
         }
 
@@ -72,7 +74,7 @@ internal static class CallerInfoAttributeFacts
         }
 
         var attributes = compilation.GetAttributesForUsageValidation(parameter);
-        if (GetEffectiveAttribute(attributes) is { } effective && GetKind(effective) > kind)
+        if (GetEffectiveAttribute(attributes, out var selectedKind) is { } effective && selectedKind > kind)
         {
             diagnostics.ReportCallerInfoAttributeOverridden(name, parameter.Name, effective.AttributeClass!.Name, location);
             return;

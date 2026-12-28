@@ -1,3 +1,12 @@
+> **Caller information.** For omitted arguments, select the highest-priority
+> caller attribute once, retaining the first attribute on a tie. Use only a
+> standard implicit conversion to the parameter type. A call node detached
+> from its syntax tree has no source path and supplies an empty string for
+> `CallerFilePath`. If no call node is available, retain the declared default
+> for file, line and member information. For `CallerArgumentExpression`,
+> prefer the mapped expression or extension receiver. An expanded parameter
+> array uses the invocation text.
+
 > **Constructor argument evaluation.** When a block or an expression that
 > requires an empty evaluation stack forces argument evaluation into
 > temporaries, leave null literals at the call site. This includes omitted

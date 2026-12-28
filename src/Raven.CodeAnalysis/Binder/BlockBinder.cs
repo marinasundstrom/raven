@@ -8063,10 +8063,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
             if (argument is null)
             {
-                converted[i] = TryCreateCallerInfoArgument(parameter, parameters, mappedArguments,
-                    receiverParameter, receiverSyntax, paramsArguments, paramsParameterIndex, callSyntax, out var callerArgument)
-                    ? callerArgument
-                    : CreateOptionalArgument(parameter, callSyntax);
+                converted[i] = CallerInfoBinding.Create(this, parameter, parameters, mappedArguments,
+                    receiverParameter, receiverSyntax, paramsArguments, paramsParameterIndex, callSyntax)
+                    ?? CreateOptionalArgument(parameter, callSyntax);
                 continue;
             }
 

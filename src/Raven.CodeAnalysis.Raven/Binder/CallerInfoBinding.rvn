@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class CallerInfoBinding {
+    internal static func Create(host: CallerInfoBindingServices, parameter: ParameterSymbol,
+        parameters: ImmutableArray<ParameterSymbol>, mappedArguments: BoundArgument?[],
+        receiverParameter: ParameterSymbol?, receiverSyntax: SyntaxNode?, paramsArguments: BoundArgument[],
+        paramsParameterIndex: int, callSyntax: SyntaxNode?) -> BoundExpression? {
+        if !parameter.HasExplicitDefaultValue {
+            return null
+        }
+        let attribute: AttributeData = CallerInfoAttributeFacts.GetEffectiveAttribute(parameter.GetAttributes(), out let kind) else {
+            return null
+        }
+
+        let value: object? = kind match {
+            CallerInfoKind.LineNumber when callSyntax is SyntaxNode call => call.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+            CallerInfoKind.FilePath when callSyntax is SyntaxNode call => call.SyntaxTree?.FilePath ?? string.Empty
+            CallerInfoKind.MemberName when callSyntax is SyntaxNode call => GetCallerMemberName(host, call)
+            CallerInfoKind.ArgumentExpression when attribute.ConstructorArguments is [{ Value: string name }] && name != parameter.Name =>
+                GetCallerArgumentText(host, name, parameters, mappedArguments, receiverParameter, receiverSyntax,
+                    paramsArguments, paramsParameterIndex, callSyntax)
+            _ => null
+        }
+        if value is null {
+            return null
+        }
+
+        let isLineNumber = value is int
+        let types = host.Types
+        let type = types.GetSpecialType(if isLineNumber then SpecialType.System_Int32 else SpecialType.System_String)
+        let conversion = types.ClassifyConversion(type, parameter.Type, includeUserDefined: false)
+        if !conversion.Exists || !conversion.IsImplicit {
+            return null
+        }
+
+        let literalKind = if isLineNumber then BoundLiteralExpressionKind.NumericLiteral else BoundLiteralExpressionKind.StringLiteral
+        return host.Apply(BoundLiteralExpression(literalKind, value, type), parameter.Type, conversion)
+    }
+
+    private static func GetCallerMemberName(host: CallerInfoBindingServices, callSyntax: SyntaxNode) -> string? {
+        // Initializers and local functions can bind without the field or property as their owner.
+        var current: SyntaxNode? = callSyntax
+        while let ancestor: SyntaxNode = current {
+            current = ancestor.Parent
+            if ancestor is VariableDeclaratorSyntax variable && current?.Parent is FieldDeclarationSyntax {
+                return variable.Identifier.ValueText
+            }
+            let member: MemberDeclarationSyntax = ancestor else {
+                continue
+            }
+            let name: string? = member match {
+                MethodDeclarationSyntax method => method.Identifier.ValueText
+                PropertyDeclarationSyntax property => property.Identifier.ValueText
+                EventDeclarationSyntax declaration => declaration.Identifier.ValueText
+                _ => null
+            }
+            if name is not null {
+                return name
+            }
+            break
+        }
+
+        var owner = host.Caller
+        while let symbol: Symbol = owner {
+            owner = symbol.ContainingSymbol
+            if let method: MethodSymbol = symbol {
+                if method.MethodKind == MethodKind.LambdaMethod ||
+                    method.MethodKind == MethodKind.Function && owner is MethodSymbol {
+                    continue
+                }
+                return method.AssociatedSymbol?.Name ?? method.Name
+            }
+            if symbol is PropertySymbol or FieldSymbol or EventSymbol {
+                return symbol.Name
+            }
+        }
+        return null
+    }
+
+    private static func GetCallerArgumentText(host: CallerInfoBindingServices, name: string,
+        parameters: ImmutableArray<ParameterSymbol>, mappedArguments: BoundArgument?[],
+        receiverParameter: ParameterSymbol?, receiverSyntax: SyntaxNode?, paramsArguments: BoundArgument[],
+        paramsParameterIndex: int, callSyntax: SyntaxNode?) -> string? {
+        var syntax: SyntaxNode? = null
+        if receiverParameter?.Name == name {
+            syntax = receiverSyntax
+        } else {
+            for i in 0..parameters.Length {
+                if parameters[i].Name != name {
+                    continue
+                }
+                syntax = mappedArguments[i]?.Syntax
+                if syntax is null && i == paramsParameterIndex && paramsArguments.Length > 0 {
+                    // A normal-form array keeps its expression. Expanded params capture the invocation.
+                    syntax = if paramsArguments.Length == 1 && !paramsArguments[0].IsSpread &&
+                        paramsArguments[0].Type is not null &&
+                        host.AcceptsArray(parameters[i].Type, paramsArguments[0].Expression) {
+                        paramsArguments[0].Syntax
+                    } else {
+                        callSyntax
+                    }
+                }
+                break
+            }
+        }
+
+        if let argument: ArgumentSyntax = syntax {
+            syntax = argument.Expression
+        }
+        while let parenthesized: ParenthesizedExpressionSyntax = syntax {
+            syntax = parenthesized.Expression
+        }
+        return syntax?.ToString()
+    }
+}
