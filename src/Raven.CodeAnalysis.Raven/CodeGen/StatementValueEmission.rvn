@@ -95,24 +95,57 @@ internal static class StatementValueEmission {
         }
     }
 
-    private static func TryEmitMoveNextReturn(host: Generator, expression: BoundExpression) -> bool {
+    private static func GetMoveNextMembers(host: Generator) -> SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers? {
         let method = host.MethodSymbol
         let owner = method.ContainingType
         var members: SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers = default
         match owner {
             SynthesizedAsyncStateMachineTypeSymbol machine => {
                 if !SymbolEqualityComparer.Default.Equals(method, machine.MoveNextMethod) {
-                    return false
+                    return null
                 }
                 members = machine.GetConstructedMembers(machine.AsyncMethod)
             }
             ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol definition } => {
                 members = definition.GetConstructedMembers(definition.AsyncMethod)
                 if !SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, members.MoveNext.OriginalDefinition) {
-                    return false
+                    return null
                 }
             }
-            _ => return false
+            _ => return null
+        }
+
+        return members
+    }
+
+    internal static func EmitPropagationReturn(host: Generator, result: TypeSymbol) {
+        let cleanup = DisposalEmission.FindFirst(host)
+        let il = host.ILGenerator
+        if let members: SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers = GetMoveNextMembers(host) {
+            let temp = Spill(host, host.ResolveClrType(result), EmitInfo.ForValue())
+            DisposalEmission.EmitExit(cleanup)
+            CompleteMoveNext(host, members, result, temp)
+            return
+        }
+
+        if let exit: ILLabel = host.ExceptionExitLabel {
+            il.Emit(OpCodes.Stloc, host.MethodBodyGenerator.EnsureReturnValueLocal())
+            DisposalEmission.EmitExit(cleanup)
+            il.Emit(OpCodes.Leave, exit)
+            return
+        }
+
+        if cleanup is not null {
+            let temp = Spill(host, host.ResolveClrType(result), EmitInfo.ForValue())
+            DisposalEmission.EmitExit(cleanup)
+            il.Emit(OpCodes.Ldloc, temp)
+        }
+        il.Emit(OpCodes.Ret)
+    }
+
+    private static func TryEmitMoveNextReturn(host: Generator, expression: BoundExpression) -> bool {
+        let members: SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers = GetMoveNextMembers(host) else {
+            return false
         }
 
         let cleanup = DisposalEmission.FindFirst(host)
@@ -124,6 +157,13 @@ internal static class StatementValueEmission {
         }
         DisposalEmission.EmitExit(cleanup)
 
+        CompleteMoveNext(host, members, expression.Type, temp)
+        return true
+    }
+
+    private static func CompleteMoveNext(host: Generator, members: SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers,
+        valueType: TypeSymbol?, temp: IILocal?) {
+        let method = host.MethodSymbol
         let il = host.ILGenerator
         let resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver
         il.Emit(OpCodes.Ldarg_0)
@@ -131,7 +171,7 @@ internal static class StatementValueEmission {
         il.Emit(OpCodes.Stfld, resolver.GetFieldInfo(members.StateField))
 
         if members.StateMachineBuilderMembers.SetResult is MethodSymbol setResult &&
-            temp is IILocal local && expression.Type is TypeSymbol source {
+            temp is IILocal local && valueType is TypeSymbol source {
             il.Emit(OpCodes.Ldarg_0)
             il.Emit(OpCodes.Ldflda, resolver.GetFieldInfo(members.BuilderField))
             il.Emit(OpCodes.Ldloc, local)
@@ -145,7 +185,6 @@ internal static class StatementValueEmission {
         }
 
         EmitExit(host.MethodBodyGenerator, host.IsInsideExceptionHandler)
-        return true
     }
 
     private static func EmitExit(body: MethodBodyGenerator, protectedExit: bool) {

@@ -100,7 +100,7 @@ internal static class StatementValueEmission
             host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source));
     }
 
-    private static bool TryEmitMoveNextReturn(Generator host, BoundExpression expression)
+    private static SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers? GetMoveNextMembers(Generator host)
     {
         var method = host.MethodSymbol;
         var owner = method.ContainingType;
@@ -108,19 +108,56 @@ internal static class StatementValueEmission
         if (owner is SynthesizedAsyncStateMachineTypeSymbol machine)
         {
             if (!SymbolEqualityComparer.Default.Equals(method, machine.MoveNextMethod))
-                return false;
+                return null;
             members = machine.GetConstructedMembers(machine.AsyncMethod);
         }
         else if (owner is ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol definition })
         {
             members = definition.GetConstructedMembers(definition.AsyncMethod);
             if (!SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, members.MoveNext.OriginalDefinition))
-                return false;
+                return null;
         }
         else
         {
-            return false;
+            return null;
         }
+
+        return members;
+    }
+
+    internal static void EmitPropagationReturn(Generator host, TypeSymbol result)
+    {
+        var cleanup = DisposalEmission.FindFirst(host);
+        var il = host.ILGenerator;
+        if (GetMoveNextMembers(host) is { } members)
+        {
+            var temp = Spill(host, host.ResolveClrType(result), EmitInfo.ForValue());
+            DisposalEmission.EmitExit(cleanup);
+            CompleteMoveNext(host, members, result, temp);
+            return;
+        }
+
+        if (host.ExceptionExitLabel is { } exit)
+        {
+            il.Emit(OpCodes.Stloc, host.MethodBodyGenerator.EnsureReturnValueLocal());
+            DisposalEmission.EmitExit(cleanup);
+            il.Emit(OpCodes.Leave, exit);
+            return;
+        }
+
+        if (cleanup is not null)
+        {
+            var temp = Spill(host, host.ResolveClrType(result), EmitInfo.ForValue());
+            DisposalEmission.EmitExit(cleanup);
+            il.Emit(OpCodes.Ldloc, temp);
+        }
+        il.Emit(OpCodes.Ret);
+    }
+
+    private static bool TryEmitMoveNextReturn(Generator host, BoundExpression expression)
+    {
+        if (GetMoveNextMembers(host) is not { } members)
+            return false;
 
         var cleanup = DisposalEmission.FindFirst(host);
         var source = expression.Type;
@@ -128,6 +165,14 @@ internal static class StatementValueEmission
         var temp = source is null ? null : Spill(host, host.ResolveClrType(source), info);
         DisposalEmission.EmitExit(cleanup);
 
+        CompleteMoveNext(host, members, source, temp);
+        return true;
+    }
+
+    private static void CompleteMoveNext(Generator host, SynthesizedAsyncStateMachineTypeSymbol.ConstructedMembers members,
+        TypeSymbol? source, IILocal? temp)
+    {
+        var method = host.MethodSymbol;
         var il = host.ILGenerator;
         var resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver;
         il.Emit(OpCodes.Ldarg_0);
@@ -149,7 +194,6 @@ internal static class StatementValueEmission
         }
 
         EmitExit(host.MethodBodyGenerator, host.IsInsideExceptionHandler);
-        return true;
     }
 
     private static void EmitExit(MethodBodyGenerator body, bool protectedExit)

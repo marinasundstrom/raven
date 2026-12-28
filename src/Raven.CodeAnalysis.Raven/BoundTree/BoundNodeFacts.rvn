@@ -98,7 +98,7 @@ internal static class BoundNodeFacts {
         }
 
         override func VisitExpression(node: BoundExpression) {
-            if includeStackBoundaries && (node is (BoundTryExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression) ||
+            if includeStackBoundaries && (node is (BoundTryExpression or BoundPropagateExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression) ||
                 node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)) {
                 Found = true
             } else if !Found {

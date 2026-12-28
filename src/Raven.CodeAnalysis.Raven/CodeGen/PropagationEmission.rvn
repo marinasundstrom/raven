@@ -1,0 +1,155 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// For propagation expressions that survive lowering.
+internal readonly struct PropagationEmission(private val host: ExpressionGenerator, private val node: BoundPropagateExpression,
+    private val owner: Type, private val operand: IILocal) {
+    private static readonly field InvalidOperation: ConstructorInfo = typeof(InvalidOperationException).GetConstructor([typeof(string)])!
+
+    internal static func Emit(host: ExpressionGenerator, node: BoundPropagateExpression, preserveResult: bool) {
+        let runtimeType = host.ResolveClrType(node.Operand.Type!)
+        let info = ExpressionGenerator(host, node.Operand).Emit2()
+        let storage = StatementValueEmission.Spill(host, runtimeType, info)
+        PropagationEmission(host, node, runtimeType, storage).EmitValue(preserveResult)
+    }
+
+    private func Find(variant: TypeSymbol?, name: string, payload: TypeSymbol?) -> MethodSymbol {
+        if node.Operand.Type?.GetNonNullableType() is NamedTypeSymbol carrier &&
+            PropagationAccessors.Find(carrier, variant, name, payload) is MethodSymbol accessor {
+            return accessor
+        }
+        throw InvalidOperationException("Missing propagation accessor for '${name}' on '${node.Operand.Type}'.")
+    }
+
+    private func EmitValue(preserveResult: bool) {
+        let il = host.ILGenerator
+        let accessor = node.TryGetOutputMethod ?? Find(node.OkCaseType, node.OkCaseName, node.OkType)
+        let method = RuntimeCarrierProjection.CloseMethod(owner, host.GetMethodInfo(accessor))
+        let direct = node.TryGetOutputMethod is not null || node.OkCaseType is null ||
+            PropagationAccessors.CarriesPayload(accessor.Parameters[0].GetByRefElementType(), node.OkType)
+        let type = if direct {
+            host.ResolveClrType(node.OkType)
+        } else {
+            RuntimeCarrierProjection.TryGetOutLocalElementType(method, method.DeclaringType ?? owner)
+                ?? host.ResolveClrType(node.OkCaseType!)
+        }
+        let success = il.DefineLabel()
+        let output = Extract(method, type, success)
+        EmitFailure()
+        StatementValueEmission.EmitPropagationReturn(host, node.EnclosingResultType)
+        il.MarkLabel(success)
+
+        if direct {
+            if preserveResult {
+                il.Emit(OpCodes.Ldloc, output)
+            }
+            return
+        }
+
+        let getter = if let symbol: MethodSymbol = node.OkValueProperty?.GetMethod {
+            host.GetMethodInfo(symbol)
+        } else {
+            type.GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetMethod
+                ?? throw InvalidOperationException("Missing success payload getter on '${type}'.")
+        }
+        Read(type, output, getter)
+        if !preserveResult {
+            il.Emit(OpCodes.Pop)
+        }
+    }
+
+    private func Extract(method: MethodInfo, type: Type, present: ILLabel) -> IILocal {
+        let il = host.ILGenerator
+        let output = il.DeclareLocal(type)
+        il.Emit(if owner.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, operand)
+        il.Emit(OpCodes.Ldloca, output)
+        il.Emit(if owner.IsValueType then OpCodes.Call else OpCodes.Callvirt, method)
+        il.Emit(OpCodes.Brtrue, present)
+        return output
+    }
+
+    private func Read(type: Type, local: IILocal, getter: MethodInfo) {
+        let il = host.ILGenerator
+        il.Emit(if type.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, local)
+        il.Emit(if type.IsValueType then OpCodes.Call else OpCodes.Callvirt, getter)
+    }
+
+    private func EmitFailure() {
+        let il = host.ILGenerator
+        let factory = node.EnclosingErrorConstructor
+        if node.TryGetOutputMethod is not null {
+            if !factory.IsStatic || factory.Parameters.Length != 1 || node.TryGetResidualMethod is not MethodSymbol residual {
+                throw InvalidOperationException("Missing propagation residual contract.")
+            }
+            EmitPayload(residual, factory.Parameters[0].Type, true)
+            il.Emit(OpCodes.Call, host.GetMethodInfo(factory))
+            return
+        }
+
+        if factory.Parameters.Length == 1 {
+            EmitPayload(Find(node.ErrorCaseType, node.ErrorCaseName, null), factory.Parameters[0].Type, false)
+        } else if factory.Parameters.Length != 0 {
+            throw InvalidOperationException("Expected zero or one error payload.")
+        }
+
+        il.Emit(OpCodes.Newobj, host.GetConstructorInfo(factory))
+        let variant = factory.ContainingType!
+        if SymbolEqualityComparer.Default.Equals(node.EnclosingResultType, variant) {
+            return
+        }
+        if node.EnclosingResultType is not NamedTypeSymbol carrier ||
+            !carrier.TryGetUnionCarrierConstructor(variant, out let constructor) {
+            throw InvalidOperationException("Missing union constructor for '${variant}'.")
+        }
+        il.Emit(OpCodes.Newobj, host.GetConstructorInfo(constructor!))
+    }
+
+    private func EmitPayload(accessor: MethodSymbol, target: TypeSymbol, residual: bool) {
+        let il = host.ILGenerator
+        let output = accessor.Parameters[0].GetByRefElementType()
+        let type = host.ResolveClrType(output)
+        let method = RuntimeCarrierProjection.CloseMethod(owner, host.GetMethodInfo(accessor))
+        let present = il.DefineLabel()
+        let local = Extract(method, type, present)
+        // Match the default exception emitted by PropagationLowering for an invalid residual.
+        if residual {
+            il.Emit(OpCodes.Ldnull)
+        } else {
+            il.Emit(OpCodes.Ldstr, "Propagation failed to extract a failure payload.")
+            il.Emit(OpCodes.Newobj, InvalidOperation)
+        }
+        il.Emit(OpCodes.Throw)
+        il.MarkLabel(present)
+
+        let source = if residual then output else node.ErrorType ?? host.Compilation.ErrorTypeSymbol
+        if residual || PropagationAccessors.CarriesPayload(output, source) {
+            il.Emit(OpCodes.Ldloc, local)
+        } else {
+            let getter = Getter(output, "Value") ?? Getter(output, "Error") ?? Getter(output, "Data")
+                ?? throw InvalidOperationException("Missing error payload getter on '${output}'.")
+            Read(type, local, host.GetMethodInfo(getter))
+        }
+
+        let conversion = if node.ErrorConversion.Exists then node.ErrorConversion else host.Compilation.ClassifyConversion(source, target)
+        if conversion.Exists && !conversion.IsIdentity {
+            host.EmitConversion(source, target, conversion)
+        } else if !conversion.Exists && !residual {
+            let destination = host.ResolveClrType(target)
+            il.Emit(if destination.IsValueType then OpCodes.Unbox_Any else OpCodes.Castclass, destination)
+        }
+    }
+
+    private static func Getter(type: TypeSymbol, name: string) -> MethodSymbol? {
+        for member in type.GetMembers(name) {
+            if let property: PropertySymbol = member {
+                return property.GetMethod
+            }
+        }
+        return null
+    }
+}

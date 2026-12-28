@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET fallback emission for `?` in user-defined `MoveNext`
+  methods that resemble async state machines. Earlier operands no longer
+  remain on the stack across a propagation return.
+
 - Fixed .NET `stackalloc` for spans of source-defined structs and invalid
   code when stack allocation follows an earlier argument or binary operand.
 

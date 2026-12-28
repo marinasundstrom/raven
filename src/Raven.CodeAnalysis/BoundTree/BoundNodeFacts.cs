@@ -140,7 +140,7 @@ internal static class BoundNodeFacts
 
         public override void VisitExpression(BoundExpression node)
         {
-            if (includeStackBoundaries && (node is BoundTryExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
+            if (includeStackBoundaries && (node is BoundTryExpression or BoundPropagateExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
                 node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)))
                 Found = true;
             else if (!Found)

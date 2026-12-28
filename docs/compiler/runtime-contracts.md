@@ -1,3 +1,12 @@
+> **Propagation returns (.NET only).** A surviving `?` expression must
+> evaluate its operand once with an empty evaluation stack. Store a
+> failure in the method's return slot before leaving a protected region.
+> Only the synthesized state machine's own `MoveNext` completes an async
+> builder. A user method with the same name and fields returns normally.
+> When exception handling is disabled, lower propagation before rewriting
+> explicit scope exits so cleanup can see each return. The emitter cannot
+> recover resources after that pass has removed them from the scope.
+
 > **Stack allocation (.NET only).** Evaluate the count once. The CLI
 > allocation instruction requires the byte count to be the only value on
 > the evaluation stack. Preserve earlier arguments and operands in

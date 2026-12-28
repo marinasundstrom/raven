@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET propagation emission (2026-12-28)
+
+`PropagationEmission` handles surviving `?` expressions. C# and Raven
+share the same design for extracting success and residual values,
+converting error payloads and constructing the enclosing carrier.
+`StatementValueEmission` identifies synthesized async methods by symbol
+and handles completion for both ordinary and propagation returns.
+`BoundNodeFacts` now recognizes an unlowered propagation as a stack
+boundary. The portable backend continues to consume lowered control flow.
+
+Six shared C# runtime cases cover a user-defined `MoveNext` with
+state-machine-like fields, a preceding binary operand, single evaluation
+and reverse disposal on both outcomes. The normal pipeline lowers these
+expressions before emission. An isolated compiler copy returning no
+rewrite from `Lowerer.RewritePropagateExpression` reproduced four
+`InvalidProgramException` failures in the previous emitter. That probe
+covers plain and protected exits, numeric conversions, discarded output,
+empty cases and custom carriers. All 16 cases passed on the C# host,
+the Raven hybrid and its rebuild. A malformed residual must retain the
+existing .NET null throw behavior. Explicit scope cleanup requires
+propagation lowering first and is tested through the normal pipeline only.
+
+On .NET 11, the same 761 distinct focused and adjacent tests and
+7,673 compiler parity tests passed on all three hosts. Both Raven
+component assemblies passed IL verification. Native neoCLR execution
+was outside this slice.
+
 ## Port .NET storage addresses and stack allocation (2026-12-28)
 
 `StorageAddressEmission` shares field addressing between explicit

@@ -17,7 +17,7 @@ internal partial class ExpressionGenerator
 
         // Evaluate receiver once
         var receiverInfo = EmitExpression(expr.Receiver);
-        var tmp = SpillValueToLocalIfNeeded(receiverClrType, receiverInfo, keepValueOnStack: false);
+        var tmp = StatementValueEmission.Spill(this, receiverClrType, receiverInfo);
 
         switch (expr.CarrierKind)
         {
