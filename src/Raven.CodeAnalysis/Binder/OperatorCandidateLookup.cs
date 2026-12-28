@@ -4,13 +4,6 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal interface OperatorCandidateServices
-{
-    IEnumerable<MethodSymbol> Constrained(string name, TypeParameterSymbol operand);
-    IEnumerable<MethodSymbol> Extensions(string name, TypeSymbol operand);
-    ImmutableArray<MethodSymbol> Accessible(ImmutableArray<MethodSymbol> methods, Location? location);
-}
-
 internal struct OperatorCandidateLookup
 {
     private MethodSymbol? _first;

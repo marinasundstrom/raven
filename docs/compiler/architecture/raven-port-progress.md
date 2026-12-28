@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Combine Raven method binding with operator binding and generation (2026-12-28)
+
+The earlier CS7068 failure came from moving an interface inherited by
+the C# base class after compiling the Raven subclass against the seed.
+Both source trees now group the three related interfaces in
+`Binder/OperatorBindingServices`. Their signatures and inheritance are
+unchanged. The combined build keeps the interfaces with `BlockBinder`
+and uses Raven's `MethodBodyBinder`, `ConstructorInitializerBinder`,
+truth and user-defined operator binding, and candidate lookup. The hybrid
+rebuilt those components and the generators together from 132 Raven files.
+A second build moved the interfaces and operator implementations together
+to Raven to check both sides of the temporary assembly boundary.
+
+A new C# runtime test passes an overloaded logical expression through
+a delegating constructor. It checks that the right operand is skipped
+for a true left operand and evaluated once otherwise, and that the
+selected constructor receives both expected results.
+
+On .NET 11 the C# seed, Raven operator component, combined hybrid and
+rebuilt hybrid matched by name on 297 distinct focused tests and 7,674
+parity cases. The seed and both combined builds also matched on 512
+adjacent cases (807 distinct with the focused tests). ILVerify passed
+for the operator component. Both combined images reported only the
+known stack allocation in decimal emission. Native neoCLR was not run.
+
 ## Exercise event accessors through the combined Raven generators (2026-12-28)
 
 A shared .NET test subscribes one handler to two instances of
@@ -33,9 +58,9 @@ cases, including all eight event tests.
 
 The host still supplies the top-level code generator and method binder.
 Including the Raven method binder in this particular split produced
-CS7068 for `UserDefinedOperatorServices`. Revisit that assembly boundary
-when combining the binders. This is component bootstrap evidence on .NET,
-with no native neoCLR execution.
+CS7068 for `UserDefinedOperatorServices`. The subsequent combined binder
+build above resolves that assembly boundary. This is component bootstrap
+evidence on .NET, with no native neoCLR execution.
 
 ## Keep null constructor arguments target-typed (2026-12-28)
 

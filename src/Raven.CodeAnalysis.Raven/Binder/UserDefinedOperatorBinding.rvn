@@ -4,24 +4,6 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface UserDefinedOperatorServices : OperatorCandidateServices {
-    val ErrorType: TypeSymbol { get; }
-
-    val UnitType: TypeSymbol { get; }
-
-    func Resolve(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[], syntax: SyntaxNode?) -> OverloadResolutionResult
-
-    func Ambiguous(kind: SyntaxKind, candidates: ImmutableArray<MethodSymbol>, location: Location?) -> BoundExpression
-
-    func Convert(method: MethodSymbol, arguments: BoundArgument[], syntax: SyntaxNode?, location: Location?) -> BoundExpression[]
-
-    func Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol
-
-    func HasValue(value: BoundExpression) -> BoundExpression
-
-    func Boolean(value: bool) -> BoundLiteralExpression
-}
-
 internal static class UserDefinedOperatorBinding {
     internal static func Bind(host: UserDefinedOperatorServices, kind: SyntaxKind, left: BoundExpression,
         right: BoundExpression?, location: Location?, leftSyntax: ExpressionSyntax?, rightSyntax: ExpressionSyntax?,

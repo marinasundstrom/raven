@@ -3,18 +3,6 @@ namespace Raven.CodeAnalysis
 import System.Linq.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface TruthOperatorServices : UserDefinedOperatorServices {
-    val BooleanType: TypeSymbol { get; }
-
-    func Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion
-
-    func Apply(value: BoundExpression, target: TypeSymbol, conversion: Conversion, syntax: SyntaxNode) -> BoundExpression
-
-    func InvalidCondition(source: TypeSymbol, target: TypeSymbol, location: Location) -> BoundExpression
-
-    func InvalidLogical(kind: SyntaxKind, left: BoundExpression, right: BoundExpression, location: Location?) -> BoundExpression
-}
-
 internal static class TruthOperatorBinding {
     internal static func Condition(host: TruthOperatorServices, condition: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
         let source = condition.Type ?? host.ErrorType

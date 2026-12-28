@@ -472,6 +472,15 @@ together, including earlier files that still own other types. For a hybrid
 factory, verify that it constructs each ported implementation. A passing test
 against a C# fallback cannot establish parity for the corresponding Raven type.
 
+Check inherited interfaces when a Raven subclass still derives from a C#
+base. In a hybrid build, keep each service interface in one assembly and
+ensure the reference used to compile the subclass points there too. For
+example, while C# owns `BlockBinder`, keep `OperatorBindingServices` with
+it when compiling Raven's `MethodBodyBinder` and operator implementations.
+Exercise the Raven service declarations separately with their implementations
+and the C# base, then compare the same operator tests across both arrangements.
+This split is temporary and does not apply to a fully Raven compiler.
+
 When a compiler build or parity run takes unexpectedly long, investigate within
 minutes instead of repeatedly waiting for completion. Capture the exact command,
 process tree, elapsed time and latest output, then collect a short managed stack

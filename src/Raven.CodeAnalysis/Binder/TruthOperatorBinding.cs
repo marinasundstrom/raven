@@ -2,15 +2,6 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface TruthOperatorServices : UserDefinedOperatorServices
-{
-    TypeSymbol BooleanType { get; }
-    Conversion Classify(TypeSymbol source, TypeSymbol target);
-    BoundExpression Apply(BoundExpression value, TypeSymbol target, Conversion conversion, SyntaxNode syntax);
-    BoundExpression InvalidCondition(TypeSymbol source, TypeSymbol target, Location location);
-    BoundExpression InvalidLogical(SyntaxKind kind, BoundExpression left, BoundExpression right, Location? location);
-}
-
 internal static class TruthOperatorBinding
 {
     internal static BoundExpression Condition(TruthOperatorServices host, BoundExpression condition, SyntaxNode syntax)

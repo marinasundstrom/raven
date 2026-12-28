@@ -54,6 +54,45 @@ public class TruthOperatorTests
             """);
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DelegatingConstructorShortCircuitsUserDefinedOperatorBeforeOverloadCall()
+    {
+        Run(Truth + "\n" + """
+            class Runner {
+                static var Calls: int = 0
+                val Result: int
+
+                init(left: Truth) : self((left || Runner.Right()).State) {}
+
+                private init(value: int) {
+                    Result = value
+                }
+
+                static func Right() -> Truth {
+                    Calls += 1
+                    let right = Truth()
+                    right.State = 41
+                    return right
+                }
+
+                static func Run() -> int {
+                    let left = Truth()
+                    left.State = 1
+                    let first = Runner(left)
+                    if Calls != 0 {
+                        return -1
+                    }
+                    left.State = 0
+                    let second = Runner(left)
+                    if Calls != 1 {
+                        return -2
+                    }
+                    return first.Result + second.Result
+                }
+            }
+            """);
+    }
+
     [Fact]
     public void TruthOperatorsControlConditionsAndEmitStandardNames()
     {
