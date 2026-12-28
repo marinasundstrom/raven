@@ -120,6 +120,9 @@ ordinary throwing CLR `int.Parse` member.
 * `try expr` does not accept `catch` or `finally` clauses; use statement-form
   `try` for structured exception handling.
 * Nested `try` expressions are invalid and produce `RAV1906`.
+* Exception capture (.NET only) requires `System.Exception` and the
+  `System.Result<T, E>` union supplied by Raven.Core. A local type named
+  `Result` cannot replace it. Missing runtime support produces `RAV1926`.
 * `try expr?` may be followed by `match`, like other propagated expressions.
 * The former `try? expr` syntax is rejected with `RAV1925`.
 * Each postfix `?` propagates one carrier layer. If `expr` already returns a

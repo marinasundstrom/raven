@@ -16,6 +16,31 @@ internal interface CarrierOperatorServices
 
 internal static class CarrierOperatorBinding
 {
+    internal static NamedTypeSymbol? EnclosingCarrier(Binder scope)
+    {
+        if (AwaitExpressionBinding.EnclosingMethod(scope) is not { ReturnType: { } declared } method)
+            return null;
+
+        var type = Unalias(declared);
+        if (method.IsAsync)
+            type = AsyncReturnTypeUtilities.ExtractAsyncResultType(scope.Compilation, type) ?? type;
+        return type as NamedTypeSymbol;
+    }
+
+    internal static BoundExpression UnwrapFailure(Compilation compilation)
+    {
+        if (compilation.GetTypeByMetadataName("System.InvalidOperationException") is { } exception)
+        {
+            foreach (var constructor in exception.Constructors)
+            {
+                if (!constructor.IsStatic && constructor.Parameters.IsEmpty)
+                    return new BoundObjectCreationExpression(constructor, []);
+            }
+        }
+
+        return new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception));
+    }
+
     internal static TypeSymbol Unalias(TypeSymbol type)
     {
         while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)

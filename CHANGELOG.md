@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `try` expressions silently producing an error type when the runtime
+  result union is missing or malformed. RAV1926 now identifies the missing
+  contract. Symbol lookup no longer substitutes a local `Result` type.
+
 - Fixed symbol queries on method references inside explicit delegate casts.
   They now report the selected overload or constructed generic method, or
   retain failure candidates when the signature is incompatible.

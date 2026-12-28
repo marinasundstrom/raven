@@ -5,16 +5,18 @@ namespace Raven.CodeAnalysis;
 
 internal static class AwaitExpressionBinding
 {
-    internal static bool Allowed(Binder scope)
+    internal static bool Allowed(Binder scope) => EnclosingMethod(scope)?.IsAsync == true;
+
+    internal static MethodSymbol? EnclosingMethod(Binder scope)
     {
         // Lambdas and local functions own their async context, even inside an async method.
         for (Binder? current = scope; current is not null; current = current.ParentBinder)
         {
             if (current.ContainingSymbol is MethodSymbol method)
-                return method.IsAsync;
+                return method;
         }
 
-        return false;
+        return null;
     }
 
     internal static BoundExpression Bind(Binder scope, DiagnosticBag diagnostics, PrefixOperatorExpressionSyntax syntax)

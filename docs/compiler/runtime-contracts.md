@@ -1,3 +1,11 @@
+**Exception capture (.NET only).** The binder and semantic type queries use
+the same lookup for `System.Exception` and `System.Result<T, E>`. The union
+must provide a single payload constructor for each of `Ok` and `Failure`
+(legacy `Error` is accepted). An unrelated in-scope `Result` cannot supply
+the contract. Binding reports RAV1926 at the `try` keyword when lookup
+fails. Postfix propagation still uses the configured propagation contract
+and the nearest function's effective return type.
+
 **Compile-time queries.** The binder resolves `nameof` in lexical scope
 before considering type and macro names. The fallback that searches
 `System` requires the entire chain to resolve. A bound name supplies

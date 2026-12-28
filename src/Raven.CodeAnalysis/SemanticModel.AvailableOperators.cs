@@ -78,19 +78,8 @@ public partial class SemanticModel
         if (expressionType is null || expressionType.TypeKind == TypeKind.Error)
             return false;
 
-        var exceptionType = Compilation.GetTypeByMetadataName("System.Exception") ?? Compilation.ErrorTypeSymbol;
-        if (exceptionType.TypeKind == TypeKind.Error)
-            return false;
-
-        var resultDefinition = Compilation.GetTypeByMetadataName("System.Result`2") as NamedTypeSymbol;
-        if (resultDefinition is null &&
-            (!TryLookupAvailableNamedType("Result", 2, out resultDefinition) || resultDefinition is null))
-        {
-            return false;
-        }
-
-        type = resultDefinition.Construct(expressionType, exceptionType);
-        return true;
+        type = TryExpressionBinding.ResultType(Compilation, expressionType);
+        return type is not null;
     }
 
     private bool TryGetAvailableLiteralType(ExpressionSyntax expression, out TypeSymbol? type)

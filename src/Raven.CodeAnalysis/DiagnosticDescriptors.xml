@@ -938,6 +938,10 @@
     Title="Removed try propagation syntax"
     Message="The 'try?' syntax is no longer supported; use '(try expression)?' and propagate each carrier layer explicitly"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV1926" Identifier="TryExpressionRequiresResult"
+    Title="Missing try expression runtime support"
+    Message="A 'try' expression requires System.Exception and the System.Result&lt;T, E&gt; union with success and failure payloads"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV1955" Identifier="NonInvocableMember" Title="Non-invocable member"
     Message="Non-invocable member '{memberName}' cannot be used like a method" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />

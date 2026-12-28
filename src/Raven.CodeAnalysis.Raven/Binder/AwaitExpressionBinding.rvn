@@ -4,17 +4,19 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class AwaitExpressionBinding {
-    internal static func Allowed(scope: Binder) -> bool {
+    internal static func Allowed(scope: Binder) -> bool => EnclosingMethod(scope)?.IsAsync == true
+
+    internal static func EnclosingMethod(scope: Binder) -> MethodSymbol? {
         // Lambdas and local functions own their async context, even inside an async method.
         var current: Binder? = scope
         while let binder: Binder = current {
             if let method: MethodSymbol = binder.ContainingSymbol {
-                return method.IsAsync
+                return method
             }
             current = binder.ParentBinder
         }
 
-        return false
+        return null
     }
 
     internal static func Bind(scope: Binder, diagnostics: DiagnosticBag, syntax: PrefixOperatorExpressionSyntax) -> BoundExpression {

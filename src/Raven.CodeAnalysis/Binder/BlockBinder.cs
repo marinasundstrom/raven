@@ -344,7 +344,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                 matchExpression,
                 matchExpression.Expression,
                 matchExpression.Arms, _allowReturnsInExpression),
-            TryExpressionSyntax tryExpression => BindTryExpression(tryExpression),
+            TryExpressionSyntax tryExpression => TryExpressionBinding.Bind(this, tryExpression),
             ReturnExpressionSyntax returnExpression => BindReturnExpression(returnExpression),
             ThrowExpressionSyntax throwExpression => BindThrowExpression(throwExpression),
             BreakExpressionSyntax breakExpression => BindBreakExpression(breakExpression),
@@ -776,43 +776,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ImmutableArray<Symbol>.CastUp(methods);
     }
 
-    private BoundExpression BindTryExpression(TryExpressionSyntax tryExpression)
-    {
-        if (tryExpression.Expression is TryExpressionSyntax nestedTry)
-        {
-            _diagnostics.ReportTryExpressionCannotBeNested(nestedTry.TryKeyword.GetLocation());
-            return ErrorExpression();
-        }
-
-        var expression = BindExpression(tryExpression.Expression);
-        var exceptionType = Compilation.GetTypeByMetadataName("System.Exception") ?? Compilation.ErrorTypeSymbol;
-        var expressionType = expression.Type ?? Compilation.ErrorTypeSymbol;
-
-        var resultDefinition = Compilation.GetTypeByMetadataName("System.Result`2") as NamedTypeSymbol;
-        if (resultDefinition is null)
-            return ErrorExpression();
-
-        var resultType = (NamedTypeSymbol?)resultDefinition.Construct(expressionType, exceptionType);
-
-        var union = resultType.TryGetUnion();
-        if (union is null)
-            return ErrorExpression();
-
-        var okCase = union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == ResultFacts.OkCaseName);
-        var errorCase = ResultFacts.FindFailureCase(union);
-        if (okCase is null || errorCase is null)
-            return ErrorExpression();
-
-        var okConstructor = okCase.Constructors.FirstOrDefault(ctor => ctor.Parameters.Length == okCase.ConstructorParameters.Length);
-        var errorConstructor = errorCase.Constructors.FirstOrDefault(ctor => ctor.Parameters.Length == errorCase.ConstructorParameters.Length);
-        if (okConstructor is null || errorConstructor is null)
-            return ErrorExpression();
-
-        var boundTry = new BoundTryExpression(expression, exceptionType, resultType, okConstructor, errorConstructor);
-
-        return boundTry;
-    }
-
     protected override TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression)
     {
         var targetType = GetTargetType(expression);
@@ -837,7 +800,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     TypeSymbol CarrierOperatorServices.UnitType => Compilation.UnitTypeSymbol;
 
     NamedTypeSymbol? CarrierOperatorServices.EnclosingCarrier =>
-        TryGetEnclosingCarrierReturnType(out var type) ? type : null;
+        CarrierOperatorBinding.EnclosingCarrier(this);
 
     PropagationInfo? CarrierOperatorServices.Resolve(NamedTypeSymbol carrier)
         => PropagationBinding.Resolve(carrier, Compilation.Options.RuntimePropagationContract);
@@ -848,52 +811,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     LocalSymbol CarrierOperatorServices.Temp(string name, TypeSymbol type, SyntaxNode syntax)
         => CreateTempLocal(name, type, syntax);
 
-    BoundExpression CarrierOperatorServices.UnwrapFailure()
-    {
-        var exceptionType = Compilation.GetTypeByMetadataName("System.InvalidOperationException");
-        var constructor = exceptionType?.Constructors.FirstOrDefault(ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
-        return constructor is null
-            ? new BoundDefaultValueExpression(Compilation.GetSpecialType(SpecialType.System_Exception))
-            : new BoundObjectCreationExpression(constructor, []);
-    }
-
-    private bool TryGetEnclosingCarrierReturnType(out NamedTypeSymbol? enclosingReturnType)
-    {
-        enclosingReturnType = null;
-
-        TypeSymbol? declaredReturnType = null;
-        var enclosingIsAsync = false;
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            if (current.ContainingSymbol is MethodSymbol method)
-            {
-                declaredReturnType = method.ReturnType;
-                enclosingIsAsync = method.IsAsync;
-                break;
-            }
-
-            if (current.ContainingSymbol is LambdaSymbol lambda)
-            {
-                declaredReturnType = lambda.ReturnType;
-                enclosingIsAsync = lambda.IsAsync;
-                break;
-            }
-        }
-
-        if (declaredReturnType is null)
-            return false;
-
-        var effectiveReturnType = UnwrapAlias(declaredReturnType);
-
-        if (enclosingIsAsync)
-        {
-            effectiveReturnType = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, effectiveReturnType)
-                ?? effectiveReturnType;
-        }
-
-        enclosingReturnType = effectiveReturnType as NamedTypeSymbol;
-        return enclosingReturnType is not null;
-    }
+    BoundExpression CarrierOperatorServices.UnwrapFailure() => CarrierOperatorBinding.UnwrapFailure(Compilation);
 
     protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) =>
         SequencePatternTypes.Element(Compilation, input.GetNonNullableType());

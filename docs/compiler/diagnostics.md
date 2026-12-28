@@ -242,6 +242,7 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV1916` | Error | Extern member cannot have a body | '{memberName}' cannot declare a body because it is marked extern | `samples/unmanaged/pointers.rav`, `samples/unmanaged/test.rav` |
 | `RAV1917` | Warning | Unsafe mode is enabled | Unsafe mode is enabled | `samples/unmanaged/pointers.rav`, `samples/unmanaged/test.rav` |
 | `RAV1925` | Error | Removed try propagation syntax | The 'try?' syntax is no longer supported; use '(try expression)?' and propagate each carrier layer explicitly | — |
+| `RAV1926` | Error | Missing try expression runtime support | A 'try' expression requires System.Exception and the System.Result&lt;T, E&gt; union with success and failure payloads | — |
 | `RAV1955` | Error | Non-invocable member | Non-invocable member '{memberName}' cannot be used like a method | — |
 | `RAV2001` | Error | Numeric literal out of range | The numeric literal is out of range for its target type | — |
 | `RAV2002` | Error | Unterminated character literal | Unterminated character literal | — |

@@ -215,6 +215,19 @@ writability and single evaluation without depending on CLI instructions.
 The .NET regression covers class and struct instantiations and IL
 verification. Native neoCLR execution remains unverified.
 
+## Exception capture and carrier propagation (2026-12-29)
+
+The .NET expression `try value` requires a catch handler to construct
+`System.Result<T, Exception>`. The binder reports RAV1926 for a missing
+exception or result contract. Native cleanup regions alone cannot provide
+this behavior. No CLI encoding or native metadata change was made.
+
+For native neoCLR, postfix `?` still propagates an existing result through
+the enclosing function. A native probe returned `Ok(7)` or `Failure("6")`,
+incremented the successful payload through `?`, then unwrapped the success
+with `!` and matched the failure. The interpreter and JIT printed 8 and 6
+for programs compiled by the C# reference and both Raven binder hybrids.
+
 ## Planned native try/finally support (2026-12-15)
 
 neoCLR plans to support protected regions with `finally` for scope cleanup.

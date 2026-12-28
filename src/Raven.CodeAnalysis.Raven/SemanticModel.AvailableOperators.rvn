@@ -77,21 +77,8 @@ public open partial class SemanticModel {
             return false
         }
 
-        let exceptionType = Compilation.GetTypeByMetadataName("System.Exception") ?? Compilation.ErrorTypeSymbol
-        if exceptionType.TypeKind == TypeKind.Error {
-            return false
-        }
-
-        var definition = Compilation.GetTypeByMetadataName("System.Result`2")
-        if definition is null && !TryLookupAvailableNamedType("Result", 2, out definition) {
-            return false
-        }
-        let result: NamedTypeSymbol = definition else {
-            return false
-        }
-
-        type = result.Construct(operand, exceptionType)
-        return true
+        type = TryExpressionBinding.ResultType(Compilation, operand)
+        return type is not null
     }
 
     private func TryGetAvailableLiteralType(expression: ExpressionSyntax, out type: TypeSymbol?) -> bool {

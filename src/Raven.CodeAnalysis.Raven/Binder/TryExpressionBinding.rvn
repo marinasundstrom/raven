@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TryExpressionBinding {
+    private readonly record struct Shape(Result: TypeSymbol, Exception: TypeSymbol, Success: MethodSymbol, Failure: MethodSymbol)
+
+    internal static func Bind(scope: Binder, syntax: TryExpressionSyntax) -> BoundExpression {
+        let compilation = scope.Compilation
+        if let nested: TryExpressionSyntax = syntax.Expression {
+            scope.Diagnostics.ReportTryExpressionCannotBeNested(nested.TryKeyword.GetLocation())
+            return compilation.BoundNodeFactory.ErrorExpression()
+        }
+
+        let operand = scope.BindExpression(syntax.Expression)
+        let shape: Shape = Resolve(compilation, operand.Type ?? compilation.ErrorTypeSymbol) else {
+            scope.Diagnostics.ReportTryExpressionRequiresResult(syntax.TryKeyword.GetLocation())
+            return compilation.BoundNodeFactory.ErrorExpression()
+        }
+
+        return BoundTryExpression(operand, shape.Exception, shape.Result, shape.Success, shape.Failure)
+    }
+
+    internal static func ResultType(compilation: Compilation, operand: TypeSymbol) -> TypeSymbol? =>
+        Resolve(compilation, operand)?.Result
+
+    private static func Resolve(compilation: Compilation, operand: TypeSymbol) -> Shape? {
+        let exception: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Exception") else {
+            return null
+        }
+        if exception.TypeKind == TypeKind.Error {
+            return null
+        }
+        let definition: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Result`2") else {
+            return null
+        }
+        let result = definition.Construct(operand, exception)
+        let unionSymbol: UnionSymbol = result.TryGetUnion() else {
+            return null
+        }
+        let failure: MethodSymbol = Constructor(ResultFacts.FindFailureCase(unionSymbol)) else {
+            return null
+        }
+
+        for variant in unionSymbol.DeclaredCaseTypes {
+            if variant.Name == ResultFacts.OkCaseName {
+                if let success: MethodSymbol = Constructor(variant) {
+                    return Shape(result, exception, success, failure)
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func Constructor(variant: UnionCaseTypeSymbol?) -> MethodSymbol? {
+        let caseType: UnionCaseTypeSymbol = variant else {
+            return null
+        }
+        if caseType.ConstructorParameters.Length != 1 {
+            return null
+        }
+
+        for constructor in caseType.Constructors {
+            if !constructor.IsStatic && constructor.Parameters.Length == 1 {
+                return constructor
+            }
+        }
+
+        return null
+    }
+}

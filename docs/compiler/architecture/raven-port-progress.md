@@ -16,6 +16,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind exception capture and resolve propagation contexts (2026-12-29)
+
+Both binders and their semantic type queries now use `TryExpressionBinding`
+to resolve the exception and the two result constructors. The C# seed
+silently produced an error node without Raven.Core, and a local class named
+`Result` could make the same expression appear valid in a type query. Six
+new cases reproduced these failures. RAV1926 now identifies the missing
+runtime shape. Two more cases cover a valid runtime union alongside a
+local type of the same name.
+
+`CarrierOperatorBinding` now owns effective carrier return types and
+unwrap failure construction. Propagation and await share the nearest
+method lookup, including lambdas. The block binder keeps operand context
+and temporary local creation.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed the
+same 492 focused cases and 7,709 parity cases. A separate, overlapping
+22-case run covered caching, exception handling and source-defined
+result unions with either failure case name.
+
+The hybrid harness replaces try, carrier and await binding and `ResultFacts`
+with Raven. Both assemblies passed IL verification and call-site checks,
+including the call from the C# semantic model into Raven result lookup.
+The complete Raven semantic model was outside this run. Both diagnostic
+generators consumed the updated XML.
+
+All three hosts compiled a neoCLR result propagation probe. The native
+interpreter and JIT printed 8 for success and 6 for the propagated
+failure. Exception capture remains .NET only.
+
 ## Bind method references to delegates (2026-12-29)
 
 `DelegateBinding` selects compatible constructed methods and reports

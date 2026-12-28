@@ -22,6 +22,35 @@ internal interface CarrierOperatorServices {
 }
 
 internal static class CarrierOperatorBinding {
+    internal static func EnclosingCarrier(scope: Binder) -> NamedTypeSymbol? {
+        let method: MethodSymbol = AwaitExpressionBinding.EnclosingMethod(scope) else {
+            return null
+        }
+        let declared: TypeSymbol = method.ReturnType else {
+            return null
+        }
+
+        let result = Unalias(declared)
+        let effective = if method.IsAsync {
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(scope.Compilation, result) ?? result
+        } else {
+            result
+        }
+        return effective as NamedTypeSymbol
+    }
+
+    internal static func UnwrapFailure(compilation: Compilation) -> BoundExpression {
+        if let exception: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.InvalidOperationException") {
+            for constructor in exception.Constructors {
+                if !constructor.IsStatic && constructor.Parameters.IsEmpty {
+                    return BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+                }
+            }
+        }
+
+        return BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception))
+    }
+
     internal static func Unalias(input: TypeSymbol) -> TypeSymbol {
         var type = input
         while type.IsAlias {
