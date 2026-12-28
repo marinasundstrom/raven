@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unterminated character literals being bound as string constants
+  during error recovery. The lexer diagnostic is preserved.
+
 - Fixed empty XML and Markdown sidecars when documentation was the first
   request on a compilation.
 

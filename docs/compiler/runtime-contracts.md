@@ -1,3 +1,17 @@
+**Literal binding.** The compilation selects the special type and character
+policy. The default .NET character represents one UTF-16 code unit. Scalar
+mode rejects surrogate code units, and neoCLR accepts one well-formed
+grapheme cluster. The shared binder uses the token's decoded payload and
+checks the first text element's length without allocating a table of
+grapheme boundaries. An unterminated character token without a value
+binds as an error and retains the lexer diagnostic. Its raw spelling
+does not become a string constant.
+
+Ordinary literals use their intrinsic types. A null literal requests its
+contextual type and records it only for an implicit conversion. An untyped
+`default` still requires a target. Explicit default types go through type
+resolution and accessibility checks.
+
 **Synthesized constructors.** Default instance constructors and static
 constructors supplied by the compiler report `IsImplicitlyDeclared` on
 both targets. Their syntax references still locate the type declaration.

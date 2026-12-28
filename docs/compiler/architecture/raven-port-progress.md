@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port literal and default binding (2026-12-28)
+
+Moved ordinary, null, character and encoded literals and both forms of
+`default` into `LiteralBinding`. The host supplies contextual typing, type
+accessibility and the struct union return check. Unit expressions use the
+factory directly. Removed an unused contextual lookup and unused literal
+precision helpers. Validate decoded characters without converting ordinary
+code units or scalars to strings. Graphemes no longer need a boundary array.
+
+An unterminated character has no decoded payload. The old binder used the
+token spelling as a string value. Preserve the lexer diagnostic and bind an
+error instead. A seven-input comparison with the previous C# compiler
+confirmed unchanged diagnostic IDs. The new tests also check contextual
+lookup, conversion, character modes and the first offending ASCII scalar.
+
+The .NET 11 reference and two hybrids passed the same 435 focused cases
+(including all 428 baseline cases) and 7,698 parity cases. Both Raven
+generations passed IL verification and both binder entry points called
+Raven. The C# host supplied compilation services. A separate probe compiled
+the Raven factory property with stub type providers and verified reuse.
+All three compilers produced the original decomposed accent and joined
+emoji on the native neoCLR interpreter and JIT.
+
 ## Port compilation sidecars and public documentation IDs (2026-12-28)
 
 Ported the compilation adapter for XML and Markdown output and the

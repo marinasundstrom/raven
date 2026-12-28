@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Globalization.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LiteralBindingServices {
+    val Compilation: Compilation { get; }
+
+    val Diagnostics: DiagnosticBag { get; }
+
+    func LiteralTarget(syntax: ExpressionSyntax) -> TypeSymbol?
+
+    func ResolveDefaultType(syntax: TypeSyntax) -> TypeSymbol
+
+    func InvalidDefaultReturn(type: TypeSymbol, expression: BoundExpression, syntax: DefaultExpressionSyntax) -> bool
+}
+
+internal static class LiteralBinding {
+    internal static func Bind(host: LiteralBindingServices, syntax: LiteralExpressionSyntax) -> BoundExpression {
+        let compilation = host.Compilation
+        if syntax.Kind == SyntaxKind.NullLiteralExpression {
+            if let target: TypeSymbol = host.LiteralTarget(syntax) {
+                let conversion = compilation.ClassifyConversion(compilation.NullTypeSymbol, target)
+                if conversion.Exists && conversion.IsImplicit {
+                    return compilation.BoundNodeFactory.NullLiteral(target)
+                }
+            }
+
+            return compilation.BoundNodeFactory.NullLiteral()
+        }
+
+        let token = syntax.Token
+        let payload = token.Value
+        // An unterminated character has no decoded value. The lexer already reported it.
+        if payload is null && syntax.Kind == SyntaxKind.CharacterLiteralExpression && token.ContainsDiagnostics {
+            return compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+
+        let value = payload ?? token.Text
+        if let encoded: EncodedStringLiteralValue = value {
+            return BindEncoded(compilation, host.Diagnostics, syntax, encoded)
+        }
+
+        if syntax.Kind == SyntaxKind.CharacterLiteralExpression && !IsValidCharacter(value, compilation.Options) {
+            return Invalid(host, syntax)
+        }
+
+        let type = match value {
+            byte => SpecialType.System_Byte
+            int => SpecialType.System_Int32
+            long => SpecialType.System_Int64
+            float => SpecialType.System_Single
+            double => SpecialType.System_Double
+            decimal => SpecialType.System_Decimal
+            bool => SpecialType.System_Boolean
+            char or Rune or GraphemeLiteralValue => SpecialType.System_Char
+            string => SpecialType.System_String
+            _ => SpecialType.None
+        }
+
+        let kind: BoundLiteralExpressionKind? = match syntax.Kind {
+            SyntaxKind.NumericLiteralExpression => BoundLiteralExpressionKind.NumericLiteral
+            SyntaxKind.StringLiteralExpression => BoundLiteralExpressionKind.StringLiteral
+            SyntaxKind.CharacterLiteralExpression => BoundLiteralExpressionKind.CharLiteral
+            SyntaxKind.TrueLiteralExpression => BoundLiteralExpressionKind.TrueLiteral
+            SyntaxKind.FalseLiteralExpression => BoundLiteralExpressionKind.FalseLiteral
+            _ => null
+        }
+
+        if type == SpecialType.None || kind is null {
+            return Invalid(host, syntax)
+        }
+
+        return BoundLiteralExpression(kind.Value, value, compilation.GetSpecialType(type))
+    }
+
+    private static func Invalid(host: LiteralBindingServices, syntax: LiteralExpressionSyntax) -> BoundExpression {
+        DiagnosticBagExtensions.ReportInvalidExpressionTerm(host.Diagnostics, syntax.Token.Text, syntax.GetLocation())
+        return host.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+    }
+
+    internal static func IsValidCharacter(value: object?, options: CompilationOptions) -> bool => match value {
+        char ch => !char.IsSurrogate(ch) || (!options.UseGraphemeChar && !options.UseUnicodeScalarChar)
+        Rune => options.UseGraphemeChar || options.UseUnicodeScalarChar
+        GraphemeLiteralValue grapheme => options.UseGraphemeChar && IsSingleGrapheme(grapheme.Text)
+        _ => false
+    }
+
+    private static func IsSingleGrapheme(text: string) -> bool {
+        if text.Length == 0 || StringInfo.GetNextTextElementLength(text) != text.Length {
+            return false
+        }
+
+        // Segmentation treats unpaired surrogates as replacement characters.
+        var i = 0
+        while i < text.Length {
+            if char.IsSurrogate(text[i]) {
+                if !char.IsSurrogatePair(text, i) {
+                    return false
+                }
+                i += 1
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private static func BindEncoded(compilation: Compilation, diagnostics: DiagnosticBag,
+        syntax: LiteralExpressionSyntax, encoded: EncodedStringLiteralValue) -> BoundExpression {
+        let item = compilation.GetSpecialType(SpecialType.System_Byte)
+        let array = compilation.CreateArrayTypeSymbol(item)
+        if encoded.ContainsInterpolation {
+            DiagnosticBagExtensions.ReportEncodedStringLiteralInterpolationNotSupported(diagnostics, syntax.GetLocation())
+            return compilation.BoundNodeFactory.ErrorExpression(array, reason: BoundExpressionReason.TypeMismatch)
+        }
+
+        let bytes = if encoded.Encoding == EncodedStringLiteralEncoding.Utf8 {
+            Encoding.UTF8.GetBytes(encoded.Text)
+        } else {
+            for rune in encoded.Text.EnumerateRunes() {
+                if rune.IsAscii {
+                    continue
+                }
+
+                DiagnosticBagExtensions.ReportEncodedStringLiteralAsciiOutOfRange(diagnostics, rune.ToString(), syntax.GetLocation())
+                return compilation.BoundNodeFactory.ErrorExpression(array, reason: BoundExpressionReason.TypeMismatch)
+            }
+            Encoding.ASCII.GetBytes(encoded.Text)
+        }
+
+        let elements = BoundExpression[](bytes.Length)
+        for i in 0..bytes.Length {
+            elements[i] = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, bytes[i], item)
+        }
+
+        return BoundCollectionExpression(array, elements)
+    }
+
+    internal static func BindDefault(host: LiteralBindingServices, syntax: DefaultExpressionSyntax) -> BoundExpression {
+        if let explicitType: TypeSyntax = syntax.Type {
+            return BoundDefaultValueExpression(host.ResolveDefaultType(explicitType).GetDefaultValueType())
+        }
+
+        let target: TypeSymbol = host.LiteralTarget(syntax) else {
+            DiagnosticBagExtensions.ReportDefaultLiteralRequiresTargetType(host.Diagnostics, syntax.GetLocation())
+            return host.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+
+        if target.TypeKind == TypeKind.Error {
+            return host.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+
+        let expression = BoundDefaultValueExpression(target.GetDefaultValueType())
+        if syntax.Parent is ArrowExpressionClauseSyntax && host.InvalidDefaultReturn(target, expression, syntax) {
+            return BoundErrorExpression(target, null, BoundExpressionReason.OtherError)
+        }
+
+        return expression
+    }
+}

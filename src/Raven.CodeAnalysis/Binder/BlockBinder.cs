@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Text;
 using System.Threading;
 
 using Raven.CodeAnalysis.Macros;
@@ -14,7 +13,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -317,7 +316,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
         var boundNode = syntax switch
         {
-            LiteralExpressionSyntax literal => BindLiteralExpression(literal),
+            LiteralExpressionSyntax literal => LiteralBinding.Bind(this, literal),
             IdentifierNameSyntax identifier => BindIdentifierName(identifier),
             TypeSyntax type => BindTypeSyntaxAsExpression(type),
             InfixOperatorExpressionSyntax binary => BinaryExpressionBinding.Bind(this, binary),
@@ -337,7 +336,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             ParenthesizedExpressionSyntax parenthesizedExpression => BindParenthesizedExpression(parenthesizedExpression),
             CastExpressionSyntax castExpression => BindConversionExpression(castExpression),
             AsExpressionSyntax asExpression => BindAsExpression(asExpression),
-            DefaultExpressionSyntax defaultExpression => BindDefaultExpression(defaultExpression),
+            DefaultExpressionSyntax defaultExpression => LiteralBinding.BindDefault(this, defaultExpression),
             TypeOfExpressionSyntax typeOfExpression => BindTypeOfExpression(typeOfExpression),
             SizeOfExpressionSyntax sizeOfExpression => BindSizeOfExpression(sizeOfExpression),
             StackAllocExpressionSyntax stackAllocExpression => AllocationBinding.BindStack(this, _diagnostics, stackAllocExpression),
@@ -373,7 +372,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             ReceiverBindingExpressionSyntax receiverBindingExpression => BindReceiverBindingExpression(receiverBindingExpression),
             DiscardExpressionSyntax discardExpression => BindDiscardExpression(discardExpression),
             FreestandingMacroExpressionSyntax freestandingMacroExpression => BindFreestandingMacroExpression(freestandingMacroExpression),
-            UnitExpressionSyntax unitExpression => BindUnitExpression(unitExpression),
+            UnitExpressionSyntax => BoundFactory.UnitExpression(),
             ExpressionSyntax.Missing missing => BindMissingExpression(missing),
             _ => throw new NotSupportedException($"Unsupported expression: {syntax.Kind}")
         };
@@ -2455,198 +2454,13 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return Math.Max(argumentCount, inferredArity);
     }
 
-    private static bool IsWellFormedCharacterText(string text)
-    {
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (!char.IsSurrogate(text[i])) continue;
-            if (!char.IsHighSurrogate(text[i]) || ++i >= text.Length || !char.IsLowSurrogate(text[i])) return false;
-        }
-        return true;
-    }
+    TypeSymbol? LiteralBindingServices.LiteralTarget(ExpressionSyntax syntax) => GetTargetType(syntax);
 
-    private BoundExpression BindLiteralExpression(LiteralExpressionSyntax syntax)
-    {
-        if (syntax.Kind == SyntaxKind.NullLiteralExpression)
-        {
-            TypeSymbol? convertedType = null;
-            var targetType = GetTargetType(syntax);
+    TypeSymbol LiteralBindingServices.ResolveDefaultType(TypeSyntax syntax) =>
+        EnsureTypeAccessible(ResolveTypeSyntaxOrError(syntax), syntax.GetLocation());
 
-            if (targetType is not null)
-            {
-                var conversion = Compilation.ClassifyConversion(Compilation.NullTypeSymbol, targetType);
-                if (conversion.Exists && conversion.IsImplicit)
-                    convertedType = targetType;
-            }
-
-            return BoundFactory.NullLiteral(convertedType);
-        }
-
-        var value = syntax.Token.Value ?? syntax.Token.Text!;
-        if (value is EncodedStringLiteralValue encodedStringLiteral)
-            return BindEncodedStringLiteral(syntax, encodedStringLiteral);
-
-        if (syntax.Kind == SyntaxKind.CharacterLiteralExpression)
-        {
-            var text = value.ToString()!;
-            var valid = Compilation.Options.UseGraphemeChar
-                ? !text.Any(c => char.IsSurrogate(c)) || IsWellFormedCharacterText(text)
-                : value is not GraphemeLiteralValue && (value is not System.Text.Rune || Compilation.Options.UseUnicodeScalarChar)
-                    && !(value is char character && char.IsSurrogate(character) && Compilation.Options.UseUnicodeScalarChar);
-            if (Compilation.Options.UseGraphemeChar)
-                valid &= System.Globalization.StringInfo.ParseCombiningCharacters(text).Length == 1;
-            if (!valid)
-            {
-                _diagnostics.ReportInvalidExpressionTerm(syntax.Token.Text, syntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-            }
-        }
-
-        var contextualTargetType = GetTargetType(syntax);
-        var underlying = value switch
-        {
-            byte => Compilation.GetSpecialType(SpecialType.System_Byte),
-            int => Compilation.GetSpecialType(SpecialType.System_Int32),
-            long => Compilation.GetSpecialType(SpecialType.System_Int64),
-            float => Compilation.GetSpecialType(SpecialType.System_Single),
-            double => Compilation.GetSpecialType(SpecialType.System_Double),
-            decimal => Compilation.GetSpecialType(SpecialType.System_Decimal),
-            bool => Compilation.GetSpecialType(SpecialType.System_Boolean),
-            char or System.Text.Rune or GraphemeLiteralValue => Compilation.GetSpecialType(SpecialType.System_Char),
-            string => Compilation.GetSpecialType(SpecialType.System_String),
-            _ => null
-        };
-
-        if (underlying is null)
-        {
-            _diagnostics.ReportInvalidExpressionTerm(syntax.Token.Text, syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        TypeSymbol type = underlying;
-
-        BoundLiteralExpressionKind? kind = syntax.Kind switch
-        {
-            SyntaxKind.NumericLiteralExpression => BoundLiteralExpressionKind.NumericLiteral,
-            SyntaxKind.StringLiteralExpression => BoundLiteralExpressionKind.StringLiteral,
-            SyntaxKind.CharacterLiteralExpression => BoundLiteralExpressionKind.CharLiteral,
-            SyntaxKind.TrueLiteralExpression => BoundLiteralExpressionKind.TrueLiteral,
-            SyntaxKind.FalseLiteralExpression => BoundLiteralExpressionKind.FalseLiteral,
-            SyntaxKind.NullLiteralExpression => BoundLiteralExpressionKind.NullLiteral,
-            _ => null
-        };
-
-        if (kind is null)
-        {
-            _diagnostics.ReportInvalidExpressionTerm(syntax.Token.Text, syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        return new BoundLiteralExpression(kind.Value, value, type);
-    }
-
-    private BoundExpression BindEncodedStringLiteral(
-        LiteralExpressionSyntax syntax,
-        EncodedStringLiteralValue encodedStringLiteral)
-    {
-        var byteType = Compilation.GetSpecialType(SpecialType.System_Byte);
-        var byteArrayType = Compilation.CreateArrayTypeSymbol(byteType);
-
-        if (encodedStringLiteral.ContainsInterpolation)
-        {
-            _diagnostics.Report(Diagnostic.Create(
-                CompilerDiagnostics.EncodedStringLiteralInterpolationNotSupported,
-                syntax.GetLocation()));
-            return ErrorExpression(byteArrayType, reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        byte[] bytes;
-        if (encodedStringLiteral.Encoding == EncodedStringLiteralEncoding.Utf8)
-        {
-            bytes = Encoding.UTF8.GetBytes(encodedStringLiteral.Text);
-        }
-        else
-        {
-            foreach (var rune in encodedStringLiteral.Text.EnumerateRunes())
-            {
-                if (rune.Value <= 0x7F)
-                    continue;
-
-                _diagnostics.Report(Diagnostic.Create(
-                    CompilerDiagnostics.EncodedStringLiteralAsciiOutOfRange,
-                    syntax.GetLocation(),
-                    rune.ToString()));
-                return ErrorExpression(byteArrayType, reason: BoundExpressionReason.TypeMismatch);
-            }
-
-            bytes = Encoding.ASCII.GetBytes(encodedStringLiteral.Text);
-        }
-
-        var elements = new BoundExpression[bytes.Length];
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            elements[i] = new BoundLiteralExpression(
-                BoundLiteralExpressionKind.NumericLiteral,
-                bytes[i],
-                byteType);
-        }
-
-        return new BoundCollectionExpression(byteArrayType, elements);
-    }
-
-    private static bool ShouldPreserveLiteralPrecision(TypeSymbol? targetType)
-    {
-        if (targetType is null)
-            return true;
-
-        return RequiresLiteralPrecision(targetType);
-    }
-
-    private static bool RequiresLiteralPrecision(TypeSymbol type)
-    {
-        type = UnwrapAlias(type);
-
-        if (type is LiteralTypeSymbol)
-            return true;
-
-        return false;
-    }
-
-    private BoundExpression BindDefaultExpression(DefaultExpressionSyntax syntax)
-    {
-        if (syntax.Type is TypeSyntax explicitType)
-        {
-            var type = ResolveTypeSyntaxOrError(explicitType);
-            type = EnsureTypeAccessible(type, explicitType.GetLocation());
-
-            return new BoundDefaultValueExpression(type.GetDefaultValueType());
-        }
-
-        var targetType = GetTargetType(syntax);
-
-        if (targetType is null)
-        {
-            _diagnostics.ReportDefaultLiteralRequiresTargetType(syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (targetType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        var expression = new BoundDefaultValueExpression(targetType.GetDefaultValueType());
-        if (syntax.Parent is ArrowExpressionClauseSyntax &&
-            ReportStructUnionReturnMayBeDefault(targetType, expression, syntax))
-        {
-            return new BoundErrorExpression(targetType, null, BoundExpressionReason.OtherError);
-        }
-
-        return expression;
-    }
-
-    private BoundExpression BindUnitExpression(UnitExpressionSyntax syntax)
-    {
-        return BoundFactory.UnitExpression();
-    }
+    bool LiteralBindingServices.InvalidDefaultReturn(TypeSymbol type, BoundExpression expression, DefaultExpressionSyntax syntax) =>
+        ReportStructUnionReturnMayBeDefault(type, expression, syntax);
 
     BoundExpression PipelineServices.Ordinary(ExpressionSyntax expression) => expression switch
     {
