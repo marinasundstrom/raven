@@ -3152,77 +3152,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     }
 
     private BoundExpression ApplyConditionalCallPolicy(BoundExpression expression, SyntaxNode syntax)
-    {
-        if (expression is BoundConditionalAccessExpression access)
-            return access.Update(access.Receiver, ApplyConditionalCallPolicy(access.WhenNotNull, syntax), access.Type!);
-        if (expression is BoundInvocationExpression call &&
-            ConditionalAttributeFacts.IsOmitted(call.Method, (syntax.SyntaxTree ?? SemanticModel.SyntaxTree).Options.PreprocessorSymbolNames))
-        {
-            return new BoundInvocationExpression(call.Method, call.Arguments, call.Receiver,
-                call.ExtensionReceiver, call.RequiresReceiverAddress, isConditionallyOmitted: true);
-        }
-        return expression is BoundInvocationExpression invocation
-            ? InterpolationHandlerBinding.PrepareReceiver(GuardInterpolatedCall(invocation, syntax))
-            : expression;
-    }
-
-    private BoundExpression GuardInterpolatedCall(BoundInvocationExpression call, SyntaxNode syntax)
-    {
-        var parameters = call.Method.Parameters;
-        if (call.Method.ExtensionMemberKind == ExtensionMemberKind.None || parameters.Length < 3 ||
-            !Compilation.IsInterpolationCapture(parameters[^1].Type) ||
-            call.Method.ReturnType.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit))
-            return call;
-
-        var attribute = call.Method.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass.ToFullyQualifiedMetadataName() == "System.Runtime.CompilerServices.InterpolationGuardAttribute" &&
-            SymbolEqualityComparer.Default.Equals(a.AttributeClass.ContainingAssembly, parameters[^1].Type.ContainingAssembly));
-        if (attribute?.ConstructorArguments is not [{ Value: string guardName }, { Value: string parameterName }])
-            return call;
-
-        // Both extension syntax and an explicit static invocation use the same parameter order.
-        var arguments = (call.ExtensionReceiver is { } receiver
-            ? call.Arguments.Prepend(receiver) : call.Arguments).ToArray();
-        if (arguments.Length != parameters.Length || parameters.Any(p => p.RefKind != RefKind.None))
-            return call;
-        var index = Array.FindIndex(parameters.ToArray(), p => p.Name == parameterName);
-        if (index <= 0 || index >= parameters.Length - 1 || parameters[0].Type is not NamedTypeSymbol receiverType)
-        {
-            _diagnostics.ReportInvalidConditionalUsage($"Interpolation guard argument '{parameterName}' must precede the capture parameter", syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-        }
-        var guard = receiverType.GetMembers(guardName).OfType<MethodSymbol>().FirstOrDefault(m =>
-            !m.IsStatic && m.Arity == 0 && m.DeclaredAccessibility == Accessibility.Public &&
-            m.ReturnType.SpecialType == SpecialType.System_Boolean &&
-            m.Parameters is [{ RefKind: RefKind.None } parameter] &&
-            SymbolEqualityComparer.Default.Equals(parameter.Type, parameters[index].Type));
-        if (guard is null)
-        {
-            _diagnostics.ReportInvalidConditionalUsage($"Interpolation guard '{guardName}' requires a public Boolean predicate on '{receiverType.Name}' accepting '{parameterName}'", syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-        }
-
-        // Ordinary arguments retain their evaluation semantics, including a factory that
-        // returns an already-built message. Only a direct interpolation enters the branch.
-        var messageSyntax = syntax is InvocationExpressionSyntax invocation
-            ? invocation.ArgumentList.Arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == parameters[^1].Name)
-                ?? invocation.ArgumentList.Arguments.LastOrDefault(a => a.NameColon is null)
-            : null;
-        var direct = BoundArgument.GetDirectInterpolation(messageSyntax) is not null;
-        var eagerCount = direct ? arguments.Length - 1 : arguments.Length;
-        var statements = new List<BoundStatement>();
-        for (var n = 0; n < eagerCount; n++)
-        {
-            var local = CreateTempLocal("interpolationGuard", parameters[n].Type, syntax);
-            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, arguments[n])]));
-            arguments[n] = new BoundLocalAccess(local);
-        }
-
-        var enabled = new BoundInvocationExpression(guard, [arguments[index]], arguments[0]);
-        var write = new BoundInvocationExpression(call.Method, arguments);
-        statements.Add(new BoundIfStatement(enabled, new BoundExpressionStatement(write)));
-        return new BoundBlockExpression(statements, Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
+        => ConditionalCallBinding.Apply(this, expression, syntax);
 
     BoundExpression UnionInvocationServices.FieldValue(ExpressionSyntax expression, TypeSymbol? target)
         => ((ObjectInitializerServices)this).Right(expression, target);

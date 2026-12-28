@@ -16,6 +16,43 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind conditional calls and guarded interpolation (2026-12-28)
+
+`ConditionalCallBinding.Apply` handles conditional access, caller-defined
+symbols and omitted invocations before preparing handler receivers. The
+block binder uses the same policy for ordinary calls, pipelines and
+conditional access. Raven invokes `SymbolExtensions.GetExtensionMemberKind`
+directly because the component build does not expose the C# extension
+property.
+
+The runtime contract selects capture types. For a neoCLR guarded extension
+the binder matches the guard attribute to the capture assembly, validates
+a public Boolean predicate and evaluates the receiver and ordinary arguments
+once. A direct interpolation stays inside the enabled branch. An expression
+returning an existing message still runs when the guard is false. Both
+sources scan the parameters without copying them and look for the named
+message and positional fallback in one pass.
+
+The .NET regression covers a conditional receiver and a named,
+parenthesized `FormattableString` argument with a side effect. An omitted
+call evaluates neither the receiver nor the hole.
+
+The .NET C# reference and both hybrid generations passed the same 347
+focused tests and 7,698 parity tests. Both Raven generations passed IL
+verification. Call checks confirmed dispatch from the block binder to
+Raven conditional binding and from there to Raven receiver preparation.
+Existing RAV0403 warnings remain in `AddressBinding` and `InvocationDispatch`.
+
+A focused .NET 11 driver built from the port's neoCLR backend and
+`NeoClrCommand` compiled neoCLR's `samples/structured-logging` and a
+variant with a named, parenthesized interpolation and a named message
+factory. The original C# compiler, updated C# reference and both hybrid
+generations produced programs that passed the sample's evaluation-order
+checks and printed `Status [  07]` on both interpreter and JIT. The JIT
+reported the same DAM2004 warning about reflection in dynamically
+dispatched bodies in every run. These checks cover native output from
+.NET hosts. They do not exercise a compiler hosted on neoCLR.
+
 ## Bind .NET interpolation handlers (2026-12-28)
 
 `InterpolationHandlerBinding` selects the constructor and append methods,
