@@ -179,7 +179,7 @@ internal static class InvocationArgumentEmission
                 host.EmitAddressOfExpression(address);
                 break;
             case BoundLocalAccess local:
-                VariableAccessEmission.EmitLocal(host, local.Local, address: true);
+                VariableAccessEmission.EmitLocal(host, local.Local, address: local.Type is not AddressTypeSymbol);
                 break;
             case BoundParameterAccess parameter:
                 VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter);

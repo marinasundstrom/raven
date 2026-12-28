@@ -30,7 +30,7 @@ internal static class PropertyAccessEmission
     {
         var property = assignment.Property;
         var constraint = EmitReceiver(host, assignment.Receiver, property, false);
-        EmitValue(host, property, assignment.Right);
+        EmitValue(host, property, assignment.Right, assignment.Receiver, constraint);
         EmitAccessorCall(host, property, Setter(property), assignment.Receiver, constraint);
     }
 
@@ -43,12 +43,44 @@ internal static class PropertyAccessEmission
             host.EmitRequiredValue(argument);
 
         if (value is not null)
-            EmitValue(host, property, value);
+            EmitValue(host, property, value, access.Receiver, constraint);
 
         EmitAccessorCall(host, property, value is null ? Getter(property) : Setter(property), access.Receiver, constraint);
     }
 
-    private static void EmitValue(ExpressionGenerator host, PropertySymbol property, BoundExpression value)
+    private static void EmitValue(ExpressionGenerator host, PropertySymbol property, BoundExpression value,
+        BoundExpression? receiver, Type? constraint)
+    {
+        if (!CollectionEvaluation.MayEnumerate(value) || (property.IsStatic && !property.IsExtensionProperty && !property.IsIndexer))
+        {
+            EmitConvertedValue(host, property, value);
+            return;
+        }
+
+        var parameters = property.Parameters;
+        var indices = new IILocal[parameters.Length];
+        for (var i = indices.Length - 1; i >= 0; i--)
+            indices[i] = AssignmentEmission.Save(host, host.ResolveClrType(parameters[i].Type));
+
+        IILocal? owner = null;
+        if (property.IsExtensionProperty)
+            owner = AssignmentEmission.Save(host, host.ResolveClrType(receiver!.Type!));
+        else if (!property.IsStatic)
+        {
+            var type = constraint ?? host.ResolveClrType(property.ContainingType!);
+            owner = AssignmentEmission.Save(host, constraint is not null || property.ContainingType!.IsValueType ? type.MakeByRefType() : type);
+        }
+
+        EmitConvertedValue(host, property, value);
+        var result = AssignmentEmission.Save(host, host.ResolveClrType(property.Type));
+        if (owner is not null)
+            host.ILGenerator.Emit(OpCodes.Ldloc, owner);
+        foreach (var index in indices)
+            host.ILGenerator.Emit(OpCodes.Ldloc, index);
+        host.ILGenerator.Emit(OpCodes.Ldloc, result);
+    }
+
+    private static void EmitConvertedValue(ExpressionGenerator host, PropertySymbol property, BoundExpression value)
     {
         host.EmitRequiredValue(value);
         if (value.Type is { } type && ValueConversionEmission.ShouldBoxForReferenceTarget(type, property.Type))

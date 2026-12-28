@@ -34,7 +34,25 @@ internal static class ArrayAccessEmission {
 
     internal static func Assign(host: ExpressionGenerator, access: BoundArrayAccessExpression, value: BoundExpression) {
         let type = EmitOperands(host, access, false)
-        host.EmitRequiredValue(value)
+        if CollectionEvaluation.MayEnumerate(value) {
+            let indices = IILocal[](type.Rank)
+            var i = indices.Length
+            while i > 0 {
+                i -= 1
+                indices[i] = AssignmentEmission.Save(host, typeof(int))
+            }
+            let array = AssignmentEmission.Save(host, host.ResolveClrType(type))
+            host.EmitRequiredValue(value)
+            let result = AssignmentEmission.Save(host, host.ResolveClrType(type.ElementType))
+            host.ILGenerator.Emit(OpCodes.Ldloc, array)
+            for index in indices {
+                host.ILGenerator.Emit(OpCodes.Ldloc, index)
+            }
+            host.ILGenerator.Emit(OpCodes.Ldloc, result)
+        } else {
+            host.EmitRequiredValue(value)
+        }
+
         if type.IsSZArray {
             Store(host, type.ElementType)
         } else {

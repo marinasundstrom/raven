@@ -46,6 +46,17 @@ public sealed class CollectionDisposalTests
     [InlineData("return Read(1, [...items])", "")]
     [InlineData("let values: int[][] = [[...items]]; return values[0][0]", "")]
     [InlineData("let values: List<int[]> = [[...items]]; return values[0][0]", "")]
+    [InlineData("let values: Dictionary<int, int[]> = [1: [...items]]; return values[1][0]", "")]
+    [InlineData("let values = [for x in 1..2 => x: [...items]]; return values[1][0]", "")]
+    [InlineData("let values = [for x in 1..2 => [...items]]; return values[0][0]", "")]
+    [InlineData("let holder = Holder(0, [...items]); return holder.Values[0]", "")]
+    [InlineData("let holder = Holder(0, []); holder.Values = [...items]; return holder.Values[0]", "")]
+    [InlineData("let holder = Holder(0, []); holder.Data = [...items]; return holder.Data[0]", "")]
+    [InlineData("let values: int[][] = [[]]; values[0] = [...items]; return values[0][0]", "")]
+    [InlineData("var n = 0; Assign(ref n, [...items]); return n", "")]
+    [InlineData("let values = Dictionary<int, int[]>(); values[1] = [...items]; return values[1][0]", "")]
+    [InlineData("var n = 0; let values: int[][] = [[]]; values[Next(ref n)] = [...items]; return values[0][0] + n - 1", "")]
+    [InlineData("let values: Dictionary<int[], int> = [[...items]: 42]; return values.Count + 41", "")]
     public void DotNetDisposesAcquiredEnumerator(string body, string failure)
     {
         var source = new Source<int>(42, failure);
@@ -78,7 +89,25 @@ public sealed class CollectionDisposalTests
             import System.*
             import System.Collections.Generic.*
 
+            class Holder {
+                var Values: int[] = []
+                public field Data: int[] = []
+
+                init(offset: int, values: int[]) {
+                    Values = values
+                }
+            }
+
             class Probe {
+                static func Next(ref n: int) -> int {
+                    n += 1
+                    return n - 1
+                }
+
+                static func Assign(ref n: int, values: int[]) {
+                    n = values[0]
+                }
+
                 static func Fail(x: int) -> int => throw InvalidOperationException()
                 static func Read(offset: int, values: int[]) -> int => values[0]
                 static func Run(items: IEnumerable<{{element}}>) -> int {

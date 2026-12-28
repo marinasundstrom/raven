@@ -6,6 +6,12 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class AssignmentEmission {
+    internal static func Save(host: ExpressionGenerator, type: Type) -> IILocal {
+        let local = host.ILGenerator.DeclareLocal(type)
+        host.ILGenerator.Emit(OpCodes.Stloc, local)
+        return local
+    }
+
     internal static func Emit(host: ExpressionGenerator, node: BoundAssignmentExpression, preserveResult: bool) {
         let result = preserveResult && node.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) }
         match node {
@@ -79,7 +85,7 @@ internal static class AssignmentEmission {
         let il = host.ILGenerator
         var address: IILocal? = null
         // Evaluate the destination once, but enter a branching RHS with an empty stack.
-        if BoundNodeFacts.ContainsControlTransfer(value) {
+        if BoundNodeFacts.ContainsControlTransfer(value) || CollectionEvaluation.MayEnumerate(value) {
             let slot = il.DeclareLocal(host.ResolveClrType(element).MakeByRefType())
             il.Emit(OpCodes.Stloc, slot)
             address = slot

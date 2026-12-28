@@ -172,23 +172,45 @@ internal readonly struct CollectionInsertion(ExpressionGenerator host, IILocal l
             return;
         }
 
-        if (CollectionEvaluation.MayEnumerate(item) && item.Type is { } type)
+        EmitEntry(null, null, null, item);
+    }
+
+    internal void EmitEntry(Scope? scope, BoundExpression? key, TypeSymbol? keyType, BoundExpression value)
+    {
+        // An enumerator's finally must run with no receiver or earlier key on the stack.
+        if (CollectionEvaluation.MayEnumerate(value) || (key is not null && CollectionEvaluation.MayEnumerate(key)))
         {
-            var temp = host.ILGenerator.DeclareLocal(host.ResolveClrType(type));
-            host.EmitExpression(item);
-            host.ILGenerator.Emit(OpCodes.Stloc, temp);
+            IILocal? savedKey = null;
+            if (key is not null)
+            {
+                EmitValue(scope, key, keyType!);
+                savedKey = AssignmentEmission.Save(host, host.ResolveClrType(keyType!));
+            }
+            EmitValue(scope, value, element);
+            var savedValue = AssignmentEmission.Save(host, host.ResolveClrType(element));
             Receiver();
-            host.ILGenerator.Emit(OpCodes.Ldloc, temp);
+            if (savedKey is not null)
+                host.ILGenerator.Emit(OpCodes.Ldloc, savedKey);
+            host.ILGenerator.Emit(OpCodes.Ldloc, savedValue);
         }
         else
         {
             Receiver();
-            host.EmitExpression(item);
+            if (key is not null)
+                EmitValue(scope, key, keyType!);
+            EmitValue(scope, value, element);
         }
-
-        if (item.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, element))
-            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source));
         Add();
+    }
+
+    private void EmitValue(Scope? scope, BoundExpression value, TypeSymbol destination)
+    {
+        if (scope is null)
+            host.EmitExpression(value);
+        else
+            new ExpressionGenerator(scope, value, EmitContext.Value).Emit2();
+        if (value.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, destination))
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source));
     }
 
     internal void Receiver()

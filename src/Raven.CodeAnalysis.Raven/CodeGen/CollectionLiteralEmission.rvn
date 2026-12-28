@@ -188,21 +188,43 @@ internal readonly struct CollectionInsertion(private val host: ExpressionGenerat
             return
         }
 
-        if CollectionEvaluation.MayEnumerate(item) && item.Type is TypeSymbol type {
-            let temp = host.ILGenerator.DeclareLocal(host.ResolveClrType(type))
-            host.EmitExpression(item)
-            host.ILGenerator.Emit(OpCodes.Stloc, temp)
+        EmitEntry(null, null, null, item)
+    }
+
+    internal func EmitEntry(scope: Scope?, key: BoundExpression?, keyType: TypeSymbol?, value: BoundExpression) {
+        // An enumerator's finally must run with no receiver or earlier key on the stack.
+        if CollectionEvaluation.MayEnumerate(value) || (key is not null && CollectionEvaluation.MayEnumerate(key!)) {
+            var savedKey: IILocal? = null
+            if let entryKey: BoundExpression = key {
+                EmitValue(scope, entryKey, keyType!)
+                savedKey = AssignmentEmission.Save(host, host.ResolveClrType(keyType!))
+            }
+            EmitValue(scope, value, element)
+            let savedValue = AssignmentEmission.Save(host, host.ResolveClrType(element))
             Receiver()
-            host.ILGenerator.Emit(OpCodes.Ldloc, temp)
+            if let slot: IILocal = savedKey {
+                host.ILGenerator.Emit(OpCodes.Ldloc, slot)
+            }
+            host.ILGenerator.Emit(OpCodes.Ldloc, savedValue)
         } else {
             Receiver()
-            host.EmitExpression(item)
-        }
-
-        if item.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, element) {
-            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+            if let entryKey: BoundExpression = key {
+                EmitValue(scope, entryKey, keyType!)
+            }
+            EmitValue(scope, value, element)
         }
         Add()
+    }
+
+    private func EmitValue(scope: Scope?, value: BoundExpression, destination: TypeSymbol) {
+        if let nested: Scope = scope {
+            ExpressionGenerator(nested, value, EmitContext.Value).Emit2()
+        } else {
+            host.EmitExpression(value)
+        }
+        if value.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, destination) {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
     }
 
     internal func Receiver() {

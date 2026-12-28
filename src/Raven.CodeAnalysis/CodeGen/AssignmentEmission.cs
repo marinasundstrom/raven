@@ -7,6 +7,13 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal static class AssignmentEmission
 {
+    internal static IILocal Save(ExpressionGenerator host, Type type)
+    {
+        var local = host.ILGenerator.DeclareLocal(type);
+        host.ILGenerator.Emit(OpCodes.Stloc, local);
+        return local;
+    }
+
     internal static void Emit(ExpressionGenerator host, BoundAssignmentExpression node, bool preserveResult)
     {
         var result = preserveResult && node.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) };
@@ -91,7 +98,7 @@ internal static class AssignmentEmission
         var il = host.ILGenerator;
         IILocal? address = null;
         // Evaluate the destination once, but enter a branching RHS with an empty stack.
-        if (BoundNodeFacts.ContainsControlTransfer(value))
+        if (BoundNodeFacts.ContainsControlTransfer(value) || CollectionEvaluation.MayEnumerate(value))
         {
             address = il.DeclareLocal(host.ResolveClrType(element).MakeByRefType());
             il.Emit(OpCodes.Stloc, address);

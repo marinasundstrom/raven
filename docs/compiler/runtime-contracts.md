@@ -1428,6 +1428,13 @@ or exception. A contract that disables exception handling does not
 introduce a finally block. Range comprehensions and direct array copies
 do not acquire an enumerator.
 
+When a nested collection starts a protected region, the .NET emitter
+saves previously evaluated assignment receivers and indices, or a
+dictionary key, before entering the region. It restores them in order
+after computing the value. Value-type destinations retain their address.
+A hoisted address used as a by-reference argument already points to
+the caller’s storage, so the emitter loads that address directly.
+
 The .NET emitter boxes generic sources as needed for non-generic
 enumeration and recovers generic elements from Current for both value
 and reference instantiations. This changes neither the runtime contract

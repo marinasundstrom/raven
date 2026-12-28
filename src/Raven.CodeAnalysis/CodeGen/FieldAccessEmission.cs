@@ -45,7 +45,7 @@ internal static class FieldAccessEmission
             var owner = field.ContainingType ?? throw new InvalidOperationException($"Field '{field.Name}' has no owner.");
             var stable = receiver is null or BoundSelfExpression or BoundBaseExpression;
             // A resume label can bypass earlier local stores. Reload self after the value.
-            var spill = result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right);
+            var spill = result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right) || CollectionEvaluation.MayEnumerate(right);
             if (!spill || !stable)
             {
                 EmitOwner(host, receiver, field, alreadyLoaded: false, direct: false);

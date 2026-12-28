@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve destinations across nested enumeration (2026-12-28)
+
+Ten new .NET executions failed with invalid IL and one failed to update
+the caller’s variable. Both sources now stage constructor arguments and
+preserve field, property, indexer and array destinations across the
+enumerator’s protected region. Dictionary entries and comprehension
+selectors share the insertion path, evaluating keys before values.
+The .NET argument emitter now loads an already saved managed address
+directly, matching the portable reference emitter.
+
+The 24 disposal tests include the eleven regressions and an index
+expression that must execute exactly once. On .NET 11 the C# reference,
+Raven hybrid and rebuilt hybrid matched 510 distinct focused tests and
+7,673 parity tests by name. Both Raven assemblies passed IL verification.
+Native neoCLR was not run.
+
 ## Dispose enumerators in .NET spreads and comprehensions (2026-12-28)
 
 `EnumeratorCleanup` now resolves the disposal contract and emits the
@@ -33,9 +49,7 @@ along with nested array, list and argument expressions.
 The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 450
 distinct focused and 7,673 parity tests by name. Both hybrids passed
 IL verification and used Raven cleanup from both enumeration paths.
-Native neoCLR was not run. Further nesting to check includes dictionary
-values, assignment destinations, constructors and calls mixing a
-by-reference argument with a spread.
+Native neoCLR was not run.
 
 ## Port .NET dictionary literals and comprehensions (2026-12-28)
 

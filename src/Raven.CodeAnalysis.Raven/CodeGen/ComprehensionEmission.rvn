@@ -7,7 +7,7 @@ import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal readonly struct ComprehensionEmission(private val host: ExpressionGenerator, private val insertion: CollectionInsertion,
-    private val condition: BoundExpression?, private val selector: BoundExpression, private val element: TypeSymbol,
+    private val condition: BoundExpression?, private val selector: BoundExpression,
     private val dictionary: DictionaryComprehensionBinding?) {
     internal static func Emit(host: ExpressionGenerator, node: BoundCollectionComprehensionExpression) {
         let definition = host.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")
@@ -19,7 +19,7 @@ internal readonly struct ComprehensionEmission(private val host: ExpressionGener
         il.Emit(OpCodes.Stloc, local)
         let add = list.GetMembers("Add").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1)
         let append = CollectionInsertion(host, local, list, node.ElementType, host.GetMethodInfo(add), OpCodes.Callvirt, null)
-        let emission = ComprehensionEmission(host, append, node.Condition, node.Selector, node.ElementType, null)
+        let emission = ComprehensionEmission(host, append, node.Condition, node.Selector, null)
         emission.Loop(node.Source, node.IterationLocal)
         il.Emit(OpCodes.Ldloc, local)
         let toArray = list.GetMembers("ToArray").OfType<MethodSymbol>().First(m => m.Parameters.IsEmpty)
@@ -27,7 +27,7 @@ internal readonly struct ComprehensionEmission(private val host: ExpressionGener
     }
 
     internal static func EmitDictionary(host: ExpressionGenerator, insertion: CollectionInsertion, node: DictionaryComprehensionBinding) {
-        let emission = ComprehensionEmission(host, insertion, node.Condition, node.ValueSelector, node.ValueType, node)
+        let emission = ComprehensionEmission(host, insertion, node.Condition, node.ValueSelector, node)
         emission.Loop(node.Source, node.IterationLocal)
     }
 
@@ -56,19 +56,7 @@ internal readonly struct ComprehensionEmission(private val host: ExpressionGener
             host.ILGenerator.Emit(OpCodes.Brfalse, next)
         }
 
-        insertion.Receiver()
-        if let keyed: DictionaryComprehensionBinding = dictionary {
-            Select(scope, keyed.KeySelector, keyed.KeyType)
-        }
-        Select(scope, selector, element)
-        insertion.Add()
-    }
-
-    private func Select(scope: Scope, value: BoundExpression, target: TypeSymbol) {
-        ExpressionGenerator(scope, value, EmitContext.Value).Emit2()
-        if value.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, target) {
-            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
-        }
+        insertion.EmitEntry(scope, dictionary?.KeySelector, dictionary?.KeyType, selector)
     }
 
     private func Range(scope: Scope, local: IILocal, type: TypeSymbol, range: BoundRangeExpression) {

@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Symbols;
 namespace Raven.CodeAnalysis.CodeGen;
 
 internal readonly struct ComprehensionEmission(ExpressionGenerator host, CollectionInsertion insertion,
-    BoundExpression? condition, BoundExpression selector, TypeSymbol element, DictionaryComprehensionBinding? dictionary)
+    BoundExpression? condition, BoundExpression selector, DictionaryComprehensionBinding? dictionary)
 {
     internal static void Emit(ExpressionGenerator host, BoundCollectionComprehensionExpression node)
     {
@@ -20,7 +20,7 @@ internal readonly struct ComprehensionEmission(ExpressionGenerator host, Collect
         il.Emit(OpCodes.Stloc, local);
         var add = list.GetMembers("Add").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1);
         var append = new CollectionInsertion(host, local, list, node.ElementType, host.GetMethodInfo(add), OpCodes.Callvirt, null);
-        var emission = new ComprehensionEmission(host, append, node.Condition, node.Selector, node.ElementType, null);
+        var emission = new ComprehensionEmission(host, append, node.Condition, node.Selector, null);
         emission.Loop(node.Source, node.IterationLocal);
         il.Emit(OpCodes.Ldloc, local);
         var toArray = list.GetMembers("ToArray").OfType<MethodSymbol>().First(m => m.Parameters.IsEmpty);
@@ -29,7 +29,7 @@ internal readonly struct ComprehensionEmission(ExpressionGenerator host, Collect
 
     internal static void EmitDictionary(ExpressionGenerator host, CollectionInsertion insertion, DictionaryComprehensionBinding node)
     {
-        var emission = new ComprehensionEmission(host, insertion, node.Condition, node.ValueSelector, node.ValueType, node);
+        var emission = new ComprehensionEmission(host, insertion, node.Condition, node.ValueSelector, node);
         emission.Loop(node.Source, node.IterationLocal);
     }
 
@@ -61,18 +61,7 @@ internal readonly struct ComprehensionEmission(ExpressionGenerator host, Collect
             host.ILGenerator.Emit(OpCodes.Brfalse, next);
         }
 
-        insertion.Receiver();
-        if (dictionary is not null)
-            Select(scope, dictionary.KeySelector, dictionary.KeyType);
-        Select(scope, selector, element);
-        insertion.Add();
-    }
-
-    private void Select(Scope scope, BoundExpression value, TypeSymbol target)
-    {
-        new ExpressionGenerator(scope, value, EmitContext.Value).Emit2();
-        if (value.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, target))
-            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source));
+        insertion.EmitEntry(scope, dictionary?.KeySelector, dictionary?.KeyType, selector);
     }
 
     private void Range(Scope scope, IILocal local, TypeSymbol type, BoundRangeExpression range)

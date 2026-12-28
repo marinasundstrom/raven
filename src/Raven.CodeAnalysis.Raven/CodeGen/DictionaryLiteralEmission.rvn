@@ -39,10 +39,7 @@ internal static class DictionaryLiteralEmission {
         for item in node.Elements {
             match item {
                 DictionaryEntryBinding entry => {
-                    insertion.Receiver()
-                    host.EmitExpression(entry.Key)
-                    host.EmitExpression(entry.Value)
-                    insertion.Add()
+                    insertion.EmitEntry(null, entry.Key, add.Parameters[0].Type, entry.Value)
                 }
                 DictionarySpreadBinding spread => Spread(host, insertion, spread.Expression, add)
                 DictionaryComprehensionBinding comprehension => ComprehensionEmission.EmitDictionary(host, insertion, comprehension)

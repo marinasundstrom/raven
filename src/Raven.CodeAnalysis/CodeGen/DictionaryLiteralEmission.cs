@@ -41,10 +41,7 @@ internal static class DictionaryLiteralEmission
             switch (item)
             {
                 case DictionaryEntryBinding entry:
-                    insertion.Receiver();
-                    host.EmitExpression(entry.Key);
-                    host.EmitExpression(entry.Value);
-                    insertion.Add();
+                    insertion.EmitEntry(null, entry.Key, add.Parameters[0].Type, entry.Value);
                     break;
                 case DictionarySpreadBinding spread:
                     Spread(host, insertion, spread.Expression, add);

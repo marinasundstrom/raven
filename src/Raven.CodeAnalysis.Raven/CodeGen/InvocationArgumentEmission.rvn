@@ -189,7 +189,7 @@ internal static class InvocationArgumentEmission {
                 host.EmitAddressOfExpression(address)
             }
             BoundLocalAccess local => {
-                VariableAccessEmission.EmitLocal(host, local.Local, address: true)
+                VariableAccessEmission.EmitLocal(host, local.Local, address: local.Type is not AddressTypeSymbol)
             }
             BoundParameterAccess parameter => {
                 VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter)

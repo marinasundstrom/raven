@@ -37,7 +37,24 @@ internal static class ArrayAccessEmission
     internal static void Assign(ExpressionGenerator host, BoundArrayAccessExpression access, BoundExpression value)
     {
         var type = EmitOperands(host, access, false);
-        host.EmitRequiredValue(value);
+        if (CollectionEvaluation.MayEnumerate(value))
+        {
+            var indices = new IILocal[type.Rank];
+            for (var i = indices.Length - 1; i >= 0; i--)
+                indices[i] = AssignmentEmission.Save(host, typeof(int));
+            var array = AssignmentEmission.Save(host, host.ResolveClrType(type));
+            host.EmitRequiredValue(value);
+            var result = AssignmentEmission.Save(host, host.ResolveClrType(type.ElementType));
+            host.ILGenerator.Emit(OpCodes.Ldloc, array);
+            foreach (var index in indices)
+                host.ILGenerator.Emit(OpCodes.Ldloc, index);
+            host.ILGenerator.Emit(OpCodes.Ldloc, result);
+        }
+        else
+        {
+            host.EmitRequiredValue(value);
+        }
+
         if (type.IsSZArray)
             Store(host, type.ElementType);
         else

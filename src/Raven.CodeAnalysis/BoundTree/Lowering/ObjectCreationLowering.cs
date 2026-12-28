@@ -59,7 +59,7 @@ internal readonly struct ObjectCreationLowering(
         var receiver = visitor.VisitExpression(node.Receiver);
         // VisitList is lazy. Own the rewritten arguments before inspecting or replacing them.
         var arguments = visitor.VisitList(node.Arguments).ToArray();
-        if (receiver is BoundBlockExpression || arguments.Any(static a => a is BoundBlockExpression))
+        if (receiver is BoundBlockExpression || arguments.Any(static a => a is BoundBlockExpression || CollectionEvaluation.MayEnumerate(a)))
         {
             statements ??= new List<BoundStatement>(arguments.Length + 3);
             if (receiver is not null)

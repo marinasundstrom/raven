@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when nested spreads run in constructors,
+  dictionary entries, comprehension selectors and assignment values.
+  Calls with a spread now preserve writes to earlier `ref` arguments.
+
 - Fixed .NET spreads and comprehensions that left disposable enumerators
   open after completion or an exception.
 
