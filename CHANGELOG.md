@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed overloaded `==` and `!=` on nullable value types. Operators that
+  explicitly accept nullable operands now receive nulls directly.
+
 - Fixed .NET pointer addition evaluating the pointer first in
   `offset + pointer`. Binary expressions also preserve the left operand
   when a spread or comprehension on the right needs enumerator cleanup,

@@ -101,6 +101,12 @@ internal static class UserDefinedOperatorBinding {
         return if underlying.IsValueType then underlying else null
     }
 
+    private static func AcceptsNullable(method: MethodSymbol) -> bool {
+        let parameters = method.Parameters
+        return parameters.Length == 2 && (Underlying(parameters[0].Type) is not null ||
+            Underlying(parameters[1].Type) is not null)
+    }
+
     private static func Lift(host: UserDefinedOperatorServices, kind: SyntaxKind, name: string,
         left: BoundExpression, right: BoundExpression, leftType: TypeSymbol, rightType: TypeSymbol,
         location: Location?, leftSyntax: ExpressionSyntax?, rightSyntax: ExpressionSyntax?, syntax: SyntaxNode?) -> BoundExpression? {
@@ -117,6 +123,21 @@ internal static class UserDefinedOperatorBinding {
             return null
         }
 
+        // An explicitly nullable operator must see the original operands, including null.
+        let liftable = methods.RemoveAll(AcceptsNullable)
+        if liftable.Length != methods.Length {
+            let original: BoundArgument[] = [
+                BoundArgument(left, RefKind.None, null, leftSyntax),
+                BoundArgument(right, RefKind.None, null, rightSyntax)
+            ]
+            if let direct: BoundExpression = Invoke(host, kind, methods, [], original, leftType, rightType, location, syntax) {
+                return direct
+            }
+            if liftable.IsDefaultOrEmpty {
+                return null
+            }
+        }
+
         // Both operands run, in source order, before either null test.
         let a = BoundLocalAccess(host.Temporary("equalityLeft", leftType, leftSyntax ?? syntax))
         let b = BoundLocalAccess(host.Temporary("equalityRight", rightType, rightSyntax ?? syntax))
@@ -126,7 +147,7 @@ internal static class UserDefinedOperatorBinding {
             BoundArgument(x, RefKind.None, null, leftSyntax),
             BoundArgument(y, RefKind.None, null, rightSyntax)
         ]
-        let call = Invoke(host, kind, methods, [], arguments, first, second, location, syntax)
+        let call = Invoke(host, kind, liftable, [], arguments, first, second, location, syntax)
         let invocation: BoundInvocationExpression = call else {
             return call
         }

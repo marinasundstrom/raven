@@ -58,6 +58,16 @@ Assignments associate from right to left. Other binary operators associate from
 left to right unless their feature article states otherwise. Use parentheses
 when they make the intended grouping clearer to a reader.
 
+## Nullable value equality
+
+When an applicable `==` or `!=` overload explicitly accepts nullable
+value operands, it receives those operands, including nulls. Otherwise,
+Raven can lift an operator declared on the underlying value types.
+Both operands are evaluated once, left to right. When both values are
+present the lifted comparison calls the corresponding operator. Two
+absent values compare equal, and one absent value compares unequal,
+without calling the underlying operator.
+
 ## Nullable numeric comparisons
 
 With .NET nullable value types, `<`, `>`, `<=`, and `>=` produce `bool`, including

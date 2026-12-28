@@ -74,6 +74,13 @@ internal static class UserDefinedOperatorBinding
     private static TypeSymbol? Underlying(TypeSymbol type) =>
         type is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullable ? nullable.UnderlyingType : null;
 
+    private static bool AcceptsNullable(MethodSymbol method)
+    {
+        var parameters = method.Parameters;
+        return parameters.Length == 2 && (Underlying(parameters[0].Type) is not null ||
+            Underlying(parameters[1].Type) is not null);
+    }
+
     private static BoundExpression? Lift(UserDefinedOperatorServices host, SyntaxKind kind, string name,
         BoundExpression left, BoundExpression right, TypeSymbol leftType, TypeSymbol rightType,
         Location? location, ExpressionSyntax? leftSyntax, ExpressionSyntax? rightSyntax, SyntaxNode? syntax)
@@ -89,6 +96,20 @@ internal static class UserDefinedOperatorBinding
         if (methods.IsDefaultOrEmpty)
             return null;
 
+        // An explicitly nullable operator must see the original operands, including null.
+        var liftable = methods.RemoveAll(AcceptsNullable);
+        if (liftable.Length != methods.Length)
+        {
+            BoundArgument[] original = [
+                new(left, RefKind.None, null, leftSyntax),
+                new(right, RefKind.None, null, rightSyntax)
+            ];
+            if (Invoke(host, kind, methods, [], original, leftType, rightType, location, syntax) is { } direct)
+                return direct;
+            if (liftable.IsDefaultOrEmpty)
+                return null;
+        }
+
         // Both operands run, in source order, before either null test.
         var a = new BoundLocalAccess(host.Temporary("equalityLeft", leftType, leftSyntax ?? syntax));
         var b = new BoundLocalAccess(host.Temporary("equalityRight", rightType, rightSyntax ?? syntax));
@@ -96,7 +117,7 @@ internal static class UserDefinedOperatorBinding
             new(leftValue is null ? a : new BoundNullableValueExpression(a, first), RefKind.None, null, leftSyntax),
             new(rightValue is null ? b : new BoundNullableValueExpression(b, second), RefKind.None, null, rightSyntax)
         ];
-        var call = Invoke(host, kind, methods, [], arguments, first, second, location, syntax);
+        var call = Invoke(host, kind, liftable, [], arguments, first, second, location, syntax);
         if (call is not BoundInvocationExpression)
             return call;
 

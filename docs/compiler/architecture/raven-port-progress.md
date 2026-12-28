@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve explicitly nullable equality operators (2026-12-28)
+
+During the binary emission port, two runtime cases showed that binding
+inserted null tests before operators declared on nullable value parameters.
+Both binders now resolve applicable overloads on the original arguments
+before considering lifting and exclude explicitly nullable signatures from
+the lifted candidates. The shared binder owns this distinction. Four
+additional cases verify which underlying operator runs when one or both
+operands are nullable.
+
+The .NET 11 reference, Raven binder hybrid and rebuilt hybrid matched
+99 focused and 7,673 parity tests by name. Both Raven assemblies passed
+IL verification. Native neoCLR was not run.
+
 ## Port .NET binary operand evaluation (2026-12-28)
 
 `BinaryExpressionEmission` handles evaluation order, conversions recorded
