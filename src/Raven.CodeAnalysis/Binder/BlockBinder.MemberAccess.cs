@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -520,328 +520,31 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         BoundExpression? receiver = null,
         TypeSymbol? pipeReceiverType = null,
         ImmutableArray<TypeSymbol> explicitTypeArguments = default)
+        => InvocationArgumentBinding.Bind(this, methods, arguments, out hasErrors, receiver, pipeReceiverType, explicitTypeArguments);
+
+    Binder InvocationArgumentServices.Scope => this;
+
+    TypeSymbol InvocationArgumentServices.NormalizeTarget(TypeSymbol type) => UnwrapAlias(UnwrapTaskLikeTargetType(type));
+
+    bool InvocationArgumentServices.IsNaturalValue(ExpressionSyntax expression)
     {
-        // Bind invocation arguments while supplying a best-effort target type.
-        // This is important for target-typed member bindings inside argument position,
-        // e.g. `format(.Ok(42))`, where `.Ok(42)` needs the parameter type to resolve.
-        //
-        // pipeReceiverType: when non-null, the method candidates are being called via the pipe
-        // operator and `pipeReceiverType` is the type of the left-hand side of the pipe.  For
-        // non-extension pipe methods parameter[0] is the implicit pipe source, so each explicit
-        // argument at index i maps to parameter[i+1].
-        //
-        // Generic type inference (C#-style phase 1 + phase 2):
-        // Before binding any argument with a target type we run a pre-inference pass that binds
-        // every non-lambda argument naturally (no target type). The resulting types are unified
-        // against the matching parameter types to build a preliminary {T -> int, U -> string, ...}
-        // substitution map. Those substitutions are then applied to every target type before use,
-        // so that lambdas see concrete types (int -> bool) instead of open generics (T -> bool).
-
-        // A type qualifier names a static container; it is not an implicit
-        // first argument when an extension method is called in static form.
-        if (receiver is BoundTypeExpression)
-            receiver = null;
-
-        hasErrors = false;
-
-        // Pre-inference pass: infer type parameters from non-lambda arguments.
-        var preInferredSubstitutions = InvocationArgumentInference.Infer(this, methods, arguments, receiver, pipeReceiverType, explicitTypeArguments);
-
-        // Collect all method type parameters so we can detect unresolved ones.
-        var allMethodTypeParams = CollectDistinctMethodTypeParameters(methods);
-
-        var boundArguments = new BoundArgument[arguments.Count];
-
-        for (int i = 0; i < arguments.Count; i++)
-        {
-            var arg = arguments[i];
-            if (arg is null || arg.Expression is null)
-            {
-                hasErrors = true;
-                boundArguments[i] = new BoundArgument(
-                    new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.ArgumentBindingFailed),
-                    RefKind.None,
-                    null,
-                    arg,
-                    arg?.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken);
-                continue;
-            }
-
-            var targetType = InvocationTargetHints.Common(methods, arg, i, arguments.Count, receiver, pipeReceiverType, out var argumentRefKind);
-            var syntaxRefKind = arg.RefKindKeyword.Kind switch
-            {
-                SyntaxKind.RefKeyword => RefKind.Ref,
-                SyntaxKind.OutKeyword => RefKind.Out,
-                SyntaxKind.InKeyword => RefKind.In,
-                _ => RefKind.None,
-            };
-
-            if (targetType is null &&
-                TryGetTargetTypedUnionCaseName(arg.Expression, out var unionCaseName))
-            {
-                targetType = TryGetFirstUnionCaseParameterType(methods, i, receiver, pipeReceiverType, arg, unionCaseName);
-            }
-
-            BoundExpression? preboundExpression = null;
-            if (targetType is null &&
-                arg.Expression is IdentifierNameSyntax or MemberAccessExpressionSyntax or GenericNameSyntax)
-            {
-                BoundExpression naturalBoundExpression;
-                using (_diagnostics.CreateNonReportingScope())
-                    naturalBoundExpression = BindExpression(arg.Expression);
-
-                RemoveCachedBoundNode(arg.Expression);
-
-                if (naturalBoundExpression is not BoundMethodGroupExpression &&
-                    !HasExpressionErrors(naturalBoundExpression))
-                {
-                    preboundExpression = BindInvocationArgumentExpression(arg, targetType: null, syntaxRefKind);
-                }
-            }
-
-            if (targetType is null &&
-                preboundExpression is null &&
-                arg.Expression is FunctionExpressionSyntax or IdentifierNameSyntax or MemberAccessExpressionSyntax or GenericNameSyntax)
-            {
-                targetType = InvocationTargetHints.Callback(methods, arg, i, arguments.Count, receiver, pipeReceiverType);
-            }
-
-            if (targetType is null &&
-                arg.Expression is CollectionExpressionSyntax or ArrayExpressionSyntax)
-            {
-                // Keep the natural element types when a generic enumerable overload can
-                // infer from them. Choosing the first array target here can widen elements
-                // before overload resolution (for example, Task<T> to Task in Task.WhenAll).
-                if (!HasGenericEnumerableCollectionCandidate(methods, arg, i, receiver, pipeReceiverType))
-                    targetType = TryGetFirstCollectionParameterType(methods, arg, i, receiver, pipeReceiverType);
-            }
-
-            targetType = InvocationTargetHints.Resolve(targetType, arg.Expression, methods.Length == 1,
-                allMethodTypeParams, preInferredSubstitutions);
-
-            if (targetType is null)
-                RecordLambdaTargetsForArgument(i, arg.Expression);
-
-            var boundExpr = preboundExpression ?? BindInvocationArgumentExpression(arg, targetType, syntaxRefKind);
-
-            if (targetType is not null && HasExpressionErrors(boundExpr))
-            {
-                // Target-typed binding can fail for otherwise-valid expressions (e.g., nested union
-                // case construction or method-group conversion). Retry without the target type
-                // before treating it as an error.
-                RemoveCachedBoundNode(arg.Expression);
-                var naturalBoundExpr = BindInvocationArgumentExpression(arg, targetType: null, syntaxRefKind);
-                if (!HasExpressionErrors(naturalBoundExpr))
-                    boundExpr = naturalBoundExpr;
-            }
-
-            if (HasExpressionErrors(boundExpr) && boundExpr is not BoundMethodGroupExpression)
-                hasErrors = true;
-
-            var name = arg.NameColon?.Name.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name))
-                name = null;
-
-            var isSpread = arg.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments[i] = new BoundArgument(boundExpr, syntaxRefKind != RefKind.None ? syntaxRefKind : argumentRefKind, name, arg, isSpread);
-        }
-
-
-        return boundArguments;
-        void RecordLambdaTargetsForArgument(int argumentIndex, ExpressionSyntax expression)
-        {
-            if (expression is not FunctionExpressionSyntax)
-                return;
-
-            var receiverTypeForLambda = pipeReceiverType ?? receiver?.Type;
-            var extensionReceiverImplicit = receiver is not null && methods.All(static method => method.IsExtensionMethod);
-            var pipeReceiverImplicit = pipeReceiverType is not null && methods.All(static method => !method.IsExtensionMethod);
-            var callSiteArgumentCount = pipeReceiverImplicit ? arguments.Count + 1 : arguments.Count;
-
-            var parameterIndex = pipeReceiverImplicit ? argumentIndex + 1 : argumentIndex;
-            var lambdaMethods = LambdaCandidates.Filter(this,
-                methods,
-                parameterIndex,
-                expression,
-                extensionReceiverImplicit,
-                callSiteArgumentCount);
-
-            if (lambdaMethods.IsDefaultOrEmpty)
-                return;
-
-            // Lambda shape filtering can leave one generic overload even when
-            // the original method group was ambiguous (for example Zip's tuple
-            // and result-selector overloads). Infer its inputs from the ordinary
-            // arguments before binding the lambda body.
-            var lambdaSubstitutions = lambdaMethods.Length == 1
-                ? InvocationArgumentInference.Infer(this, lambdaMethods, arguments, receiver, pipeReceiverType, explicitTypeArguments)
-                : preInferredSubstitutions;
-            RecordLambdaTargets(
-                expression,
-                lambdaMethods,
-                parameterIndex,
-                extensionReceiverImplicit,
-                receiverTypeForLambda,
-                pipeReceiverImplicit,
-                lambdaSubstitutions);
-        }
-
-        static ImmutableArray<TypeParameterSymbol> CollectDistinctMethodTypeParameters(ImmutableArray<MethodSymbol> candidates)
-        {
-            if (candidates.IsDefaultOrEmpty)
-                return ImmutableArray<TypeParameterSymbol>.Empty;
-
-            var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>();
-            foreach (var method in candidates)
-            {
-                if (method is null)
-                    continue;
-
-                var typeParameters = method.TypeParameters;
-                if (typeParameters.IsDefaultOrEmpty)
-                    continue;
-
-                foreach (var typeParameter in typeParameters)
-                {
-                    var exists = builder.Any(existing => SymbolEqualityComparer.Default.Equals(existing, typeParameter));
-                    if (!exists)
-                        builder.Add(typeParameter);
-                }
-            }
-
-            return builder.ToImmutable();
-        }
-
-        TypeSymbol? TryGetFirstUnionCaseParameterType(
-            ImmutableArray<MethodSymbol> methods,
-            int argumentIndex,
-            BoundExpression? invocationReceiver,
-            TypeSymbol? pipeSourceType,
-            ArgumentSyntax argument,
-            string caseName)
-        {
-            if (methods.IsDefaultOrEmpty)
-                return null;
-
-            foreach (var method in methods)
-            {
-                if (method is null)
-                    continue;
-
-                var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, invocationReceiver, pipeSourceType);
-                if (parameterIndex < 0)
-                    continue;
-
-                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver, pipeSourceType);
-                var targetType = type.UnwrapLiteralType() ?? type;
-                targetType = UnwrapAlias(UnwrapTaskLikeTargetType(targetType));
-
-                // A concrete case parameter can target only that case, not every
-                // sibling in its carrier. Otherwise the first overload can bind
-                // None() with a Some<T> target before overload resolution begins.
-                if ((targetType as NamedTypeSymbol)?.TryGetUnionCase() is { } targetCase)
-                {
-                    if (targetCase.Name == caseName)
-                        return type;
-                    continue;
-                }
-
-                var union = (targetType as NamedTypeSymbol)?.TryGetUnion();
-                if (union is not null && union.Variants.Any(@case => @case.Name == caseName))
-                    return type;
-            }
-
-            return null;
-        }
+        BoundExpression value;
+        using (_diagnostics.CreateNonReportingScope())
+            value = BindExpression(expression);
+        RemoveCachedBoundNode(expression);
+        return value is not BoundMethodGroupExpression && !HasExpressionErrors(value);
     }
 
-    private static bool TryGetTargetTypedUnionCaseName(ExpressionSyntax expression, out string caseName)
-    {
-        switch (expression)
-        {
-            case IdentifierNameSyntax identifier:
-                caseName = identifier.Identifier.ValueText;
-                return !string.IsNullOrEmpty(caseName);
-            case MemberBindingExpressionSyntax memberBinding:
-                caseName = memberBinding.Name.Identifier.ValueText;
-                return !string.IsNullOrEmpty(caseName);
-            case InvocationExpressionSyntax { Expression: IdentifierNameSyntax identifier }:
-                caseName = identifier.Identifier.ValueText;
-                return !string.IsNullOrEmpty(caseName);
-            case InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax memberBinding }:
-                caseName = memberBinding.Name.Identifier.ValueText;
-                return !string.IsNullOrEmpty(caseName);
-            default:
-                caseName = string.Empty;
-                return false;
-        }
-    }
+    BoundExpression InvocationArgumentServices.BindArgument(ArgumentSyntax argument, TypeSymbol? target, RefKind kind) =>
+        BindInvocationArgumentExpression(argument, target, kind);
 
-    private TypeSymbol? TryGetFirstCollectionParameterType(
-        ImmutableArray<MethodSymbol> methods,
-        ArgumentSyntax argument,
-        int argumentIndex,
-        BoundExpression? receiver,
-        TypeSymbol? pipeReceiverType)
-    {
-        foreach (var method in methods)
-        {
-            if (method is null)
-                continue;
+    bool InvocationArgumentServices.HasErrors(BoundExpression expression) => HasExpressionErrors(expression);
 
-            var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, receiver, pipeReceiverType);
-            if (parameterIndex < 0)
-                continue;
+    void InvocationArgumentServices.Forget(ExpressionSyntax expression) => RemoveCachedBoundNode(expression);
 
-            var type = InvocationTypeInference.ParameterType(method, parameterIndex, receiver, pipeReceiverType);
-            var plainType = type.GetNonNullableType();
-
-            if (plainType is ArrayTypeSymbol { IsSZArray: true })
-                return plainType;
-
-            if (plainType is NamedTypeSymbol namedType &&
-                (DictionaryExpressionBinding.IsCandidate(namedType) ||
-                 CollectionBuilderDiscovery.Find(this, namedType) is not null))
-            {
-                return type;
-            }
-        }
-
-        return null;
-    }
-
-    private bool HasGenericEnumerableCollectionCandidate(
-        ImmutableArray<MethodSymbol> methods,
-        ArgumentSyntax argument,
-        int argumentIndex,
-        BoundExpression? receiver,
-        TypeSymbol? pipeReceiverType)
-    {
-        foreach (var method in methods)
-        {
-            if (method is null || method.TypeParameters.IsDefaultOrEmpty)
-                continue;
-
-            var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, receiver, pipeReceiverType);
-            if (parameterIndex < 0)
-                continue;
-
-            var parameterType = InvocationTypeInference.ParameterType(
-                method,
-                parameterIndex,
-                receiver,
-                pipeReceiverType);
-
-            if (parameterType.GetNonNullableType() is NamedTypeSymbol namedType &&
-                TryGetIEnumerableElementType(namedType, out var elementType) &&
-                InvocationArgumentInference.ContainsAnyTypeParameter(elementType, method.TypeParameters))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    void InvocationArgumentServices.RecordTargets(FunctionExpressionSyntax lambda, ImmutableArray<MethodSymbol> methods,
+        int index, bool extension, TypeSymbol? receiver, bool pipe, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
+        RecordLambdaTargets(lambda, methods, index, extension, receiver, pipe, substitutions);
 
     private BoundExpression BindConstructorInvocation(
         NamedTypeSymbol typeSymbol,

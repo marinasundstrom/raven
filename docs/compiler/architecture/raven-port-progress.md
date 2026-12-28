@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation argument binding (2026-12-28)
+
+`InvocationArgumentBinding` now drives the argument loop from receiver
+normalization and first-phase inference through contextual typing,
+lambda candidate recording, natural retries and final `BoundArgument`
+construction. The block binder supplies diagnostics, cache invalidation,
+expression binding and target storage through `InvocationArgumentServices`.
+
+Empty calls skip inference. A single generic candidate supplies its own
+type parameter array, and filtering a single candidate no longer repeats
+inference. Collection lookup keeps the first usable target while checking
+later overloads for generic enumerables that require natural element
+types. A concrete union case still cannot contextualize a sibling.
+
+IL verification exposed an invalid comparison between a nullable
+`CollectionFactory` and a null literal. Four .NET runtime tests reproduced
+the wrong result with `TextSpan?` in both operand orders. Both emitters
+now evaluate the nullable operand once and test its presence. The binder
+keeps the original null comparison.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+1,679 focused and 7,679 parity cases. Both Raven images passed IL
+verification. Host call checks confirmed that the Raven implementations
+handled argument binding and lifted comparisons. This included compiling
+the binder again with the Raven emitter. No native neoCLR execution ran.
+
 ## Port invocation target hints (2026-12-28)
 
 `InvocationTargetHints` resolves named and positional arguments, including

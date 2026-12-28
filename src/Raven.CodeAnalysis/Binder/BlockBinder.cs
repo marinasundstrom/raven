@@ -3144,7 +3144,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (node.Parent is ArgumentSyntax argument &&
             ReferenceEquals(argument.Expression, node) &&
             node is ExpressionSyntax argumentExpression &&
-            TryGetTargetTypedUnionCaseName(argumentExpression, out _) &&
+            InvocationArgumentBinding.CaseName(argumentExpression) is not null &&
             argument.Parent is ArgumentListSyntax argumentList &&
             argumentList.Parent is InvocationExpressionSyntax argumentInvocation &&
             argumentInvocation.Expression is TypeSyntax constructorTypeSyntax)
