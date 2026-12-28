@@ -98,6 +98,38 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
     }
 
     [Fact]
+    public void NeverOnlyListsExtensionsDeclaredForItsReceiver()
+    {
+        const string source = """
+            namespace Raven
+            public sealed class Never { }
+            public class Receiver { }
+            public extension ReceiverExtras for Receiver {
+                public func ReadReceiver() -> int => 1
+            }
+            public extension NeverExtras for Never {
+                public func ReadNever() -> int => 2
+            }
+            """;
+        var reference = TestMetadataFactory.CreateFileReferenceFromSource(source, "Raven.Core");
+        var compilation = Compilation.Create("DocumentationHost", options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default).AddReferences(reference);
+        _ = compilation.GetDiagnostics();
+        var assembly = (AssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!;
+        var output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            DocumentationGenerator.ProcessAssembly(compilation, assembly, output,
+                new DocumentationSiteOptions([], ExtensionNamespaces: ["Raven"]));
+            var never = File.ReadAllText(Path.Combine(output, "Raven/Never/index.html"));
+            never.ShouldNotContain("method_ReadReceiver.html");
+            never.ShouldContain("method_ReadNever.html");
+            File.ReadAllText(Path.Combine(output, "Raven/Receiver/index.html")).ShouldContain("method_ReadReceiver.html");
+        }
+        finally { if (Directory.Exists(output)) Directory.Delete(output, true); }
+    }
+
+    [Fact]
     public void ExternalSubclassContractsIncludeProtectedMembers()
     {
         var root = Path.Combine(Path.GetTempPath(), "ravendoc-tests", Guid.NewGuid().ToString("N"));
@@ -1061,9 +1093,7 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             typePage.ShouldContain("The unresolved {{futureValue}} remains visible.");
             typePage.ShouldNotContain("{{ productVersion }}");
             typePage.ShouldContain("method_GetTitle.html");
-            typePage.ShouldContain("language-raven");
-            typePage.ShouldContain("class Widget");
-            typePage.ShouldNotContain("public class Widget");
+            typePage.ShouldContain("<code class=\"language-raven\">public class Widget</code>");
             typePage.ShouldContain("val PublicInit: string { init; }");
             typePage.ShouldContain("val PrivateSet: string");
             typePage.ShouldNotContain("private set;");

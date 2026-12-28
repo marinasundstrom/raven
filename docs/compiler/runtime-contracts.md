@@ -1,3 +1,10 @@
+**Bottom type identity.** The public `NeverTypeFacts.IsNever(TypeSymbol?)`
+extension recognizes the top-level, non-generic `Raven.Never` in
+`Raven.Core` and `System.Never` in `System.Runtime`. It returns false for
+null and for lookalikes in other assemblies. Use it to check the identity
+of a declared receiver. Conversion alone cannot identify that receiver
+because the bottom type converts to every type.
+
 > **Caller information.** For omitted arguments, select the highest-priority
 > caller attribute once, retaining the first attribute on a tie. Use only a
 > standard implicit conversion to the parameter type. A call node detached

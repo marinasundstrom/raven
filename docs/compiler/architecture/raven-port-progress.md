@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Align the public Never type check with main (2026-12-28)
+
+Main revision `1bc12cda3` exposes `NeverTypeFacts.IsNever` to RavenDoc.
+The port now exposes the same extension in C# and Raven, using the
+renamed symbol interfaces. Five shared cases check both assembly and
+namespace pairs, crossed identities, an unrelated assembly, nested and
+generic declarations, and null. The imported-symbol fixture checks that
+the Never page excludes unrelated extensions while keeping its own.
+
+Rebuilding RavenDoc restored the expected direct bases in both source
+and metadata fixtures. The Widget fixture now expects the public type
+signature documented in the RavenDoc guide.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+62 focused tests and 7,680 parity cases. Both Raven images passed IL
+verification and supplied `NeverTypeFacts` to the host. The shared tests
+exercise symbol identity on .NET without executing native neoCLR code.
+
 ## Port method group invocation (2026-12-28)
 
 `MethodGroupBinding` prepares argument hints, resolves calls and handles

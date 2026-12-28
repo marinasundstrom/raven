@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- RavenDoc lists extensions on the canonical Never type only when they declare it as their receiver.
+
 - 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
 
 - Method-group binding reuses candidate identities across its two caches.

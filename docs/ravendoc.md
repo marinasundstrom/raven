@@ -1088,6 +1088,9 @@ extension containers are implementation details and are excluded, including from
 specialized generic receiver lists. This applies equally to source, .NET metadata
 and native metadata input.
 
+The `Never` page lists only extensions declared for `Never`. Its conversion
+to every type does not make extensions for other receivers part of its API.
+
 ## Externally accessible subclass contracts
 
 API pages include public, protected and protected-internal members, including

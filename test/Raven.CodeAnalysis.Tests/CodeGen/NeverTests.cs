@@ -105,3 +105,34 @@ public class NeverTests
         Assert.Contains(compilation.GetDiagnostics(), d => d.Id is "RAV1503" or "RAV0175");
     }
 }
+
+[Trait("Target", "Shared")]
+public sealed class NeverTypeFactsTests
+{
+    [Theory]
+    [InlineData("System.Runtime", "System", true)]
+    [InlineData("Raven.Core", "Raven", true)]
+    [InlineData("System.Runtime", "Raven", false)]
+    [InlineData("Raven.Core", "System", false)]
+    [InlineData("Other", "Raven", false)]
+    public void OnlyCanonicalMarkersAreBottomTypes(string assembly, string ns, bool expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            namespace {{ns}}
+            public class Never { }
+            public class Never<T> { }
+            public class Outer {
+                public class Never { }
+            }
+            """);
+        var compilation = Compilation.Create(assembly, [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var types = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Select(declaration => Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration))).ToArray();
+        Assert.Equal(4, types.Length);
+        Assert.Equal(expected, types[0].IsNever());
+        Assert.All(types.Skip(1), type => Assert.False(type.IsNever()));
+        Assert.False(NeverTypeFacts.IsNever(null));
+    }
+}
