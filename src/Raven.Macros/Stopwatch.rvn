@@ -20,27 +20,27 @@ import Raven.CodeAnalysis.Text.*
 /// ```raven
 /// import Raven.Macros.*
 ///
-/// timer! {
+/// stopwatch! {
 ///     let index = LoadIndex()
 ///     Rebuild(index)
 ///     Save(index)
 /// }
 ///
 /// let operation = "Index rebuild"
-/// timer! "$operation succeeded in {time}" {
+/// stopwatch! "$operation succeeded in {time}" {
 ///     RebuildIndex()
 /// }
 /// ```
-[MacroAlias("timer")]
+[MacroAlias("stopwatch")]
 [MacroCarrier(
     MacroCarrierKinds.TokenTree | MacroCarrierKinds.ExpressionHeader,
     MacroBodyRequirement.Required)]
-public macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
-    fragments by GetTimerFragments
+public macro Stopwatch(context: TokenTreeMacroContext) -> StatementSyntax
+    fragments by GetStopwatchFragments
 {
     let bodyResult = context.ParseBlockResult()
     let stopwatchName = context.CreateUniqueName("stopwatch")
-    let messageName = context.CreateUniqueName("timerMessage")
+    let messageName = context.CreateUniqueName("stopwatchMessage")
     let stopwatchDeclaration = ParseStatement(
         "let $stopwatchName = System.Diagnostics.Stopwatch.StartNew()")
     let bodyPlaceholder = ParseStatement("{}")
@@ -54,7 +54,7 @@ public macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
             ParseStatement(
                 "System.Console.WriteLine($messageName.Replace(\"{time}\", $stopwatchName.Elapsed.ToString()))")
         } else {
-            ParseStatement("System.Console.WriteLine($stopwatchName.Elapsed)")
+            ParseStatement("System.Console.WriteLine($stopwatchName.Elapsed.ToString())")
         }
     let tryStatement = TryStatement(
         Token(SyntaxKind.TryKeyword),
@@ -85,10 +85,10 @@ public macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
     let macroDiagnostics: ImmutableArray<MacroExpansionDiagnostic> =
         if context.Compilation.Options.OptimizationLevel == OptimizationLevel.Release {
             [context.CreateDiagnostic(
-                "The timer macro is present in release code.",
+                "The stopwatch macro is present in release code.",
                 DiagnosticSeverity.Warning,
                 context.Name,
-                "TIMER002")]
+                "STOPWATCH002")]
         } else {
             []
         }
@@ -100,7 +100,7 @@ public macro Timer(context: TokenTreeMacroContext) -> StatementSyntax
     }
 }
 
-func GetTimerFragments(context: TokenTreeMacroContext) -> ImmutableArray<MacroFragmentRegion> {
+func GetStopwatchFragments(context: TokenTreeMacroContext) -> ImmutableArray<MacroFragmentRegion> {
     [context.CreateFragmentRegion(
         MacroFragmentKind.Block,
         TextSpan(0, context.BodySpan.Length))]

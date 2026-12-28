@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-28: Renamed the standard `timer!` macro to `stopwatch!`, including its release diagnostic (`STOPWATCH002`). Update existing invocations.
+
 - neoCLR string map literals now select public constructors and the typed
   `Add` overload by signature. Unrelated overloads no longer capture entries.
 

@@ -3,7 +3,7 @@ import Raven.Macros.*
 
 func Main() -> unit {
     let indexName = "products"
-    timer! "$indexName index rebuilt in {time}" {
+    stopwatch! "$indexName index rebuilt in {time}" {
         RebuildIndex(indexName)
         WriteLine("Index saved")
     }

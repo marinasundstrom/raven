@@ -439,14 +439,14 @@ func Main() {
     }
 
     [Fact]
-    public void TimerMacroBlockHover_UsesOrdinaryRavenSymbolPresentation()
+    public void StopwatchMacroBlockHover_UsesOrdinaryRavenSymbolPresentation()
     {
         const string code = """
 import Raven.Macros.*
 
 func Main() {
     let message = "Rebuilding"
-    timer! {
+    stopwatch! {
         System.Console.WriteLine(message)
     }
 }

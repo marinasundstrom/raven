@@ -25880,3 +25880,11 @@ without a base list. On .NET the same declaration receives the target
 diagnostic only. `NativeSelfContractTests` checks both diagnostic paths
 and the mapping of qualified and unqualified names in reverse order.
 These checks exercise compiler semantics on a .NET host.
+
+### Stopwatch macro expansion
+
+The neoCLR stopwatch demo references the framework's host macro project.
+The compiler executes it on .NET and binds its expanded calls against neoCLR's
+System.Runtime. The standard .NET macro uses the .NET Stopwatch and a finally
+block. The neoCLR demo reports on normal fall-through because its emitter
+does not yet lower general try/finally statements.
