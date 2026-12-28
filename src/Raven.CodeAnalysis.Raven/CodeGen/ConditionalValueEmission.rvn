@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ConditionalValueEmission {
+    internal static func BranchFalse(scope: Scope, condition: BoundExpression, target: ILLabel) {
+        var test = condition
+        while let parenthesized: BoundParenthesizedExpression = test {
+            test = parenthesized.Expression
+        }
+
+        match test {
+            BoundLiteralExpression { Kind: BoundLiteralExpressionKind.TrueLiteral } => {
+                return
+            }
+            BoundLiteralExpression { Kind: BoundLiteralExpressionKind.FalseLiteral } => scope.ILGenerator.Emit(OpCodes.Br, target)
+            _ => {
+                // Ordinary expression emission owns short-circuiting and operator semantics.
+                ExpressionGenerator(scope, test).Emit()
+                scope.ILGenerator.Emit(OpCodes.Brfalse, target)
+            }
+        }
+    }
+
+    internal static func Choose(host: ExpressionGenerator, node: BoundIfExpression) {
+        let il = host.ILGenerator
+        let otherwise = il.DefineLabel()
+        // Pattern bindings in the condition belong to the successful arm.
+        let scope = Scope(host)
+        BranchFalse(scope, node.Condition, otherwise)
+
+        let type: Type? = if let resultType: TypeSymbol = node.Type {
+            host.ResolveClrType(resultType)
+        } else {
+            null
+        }
+        // A stack join can erase the selected interface to object.
+        let result: IILocal? = if node.ElseBranch is not null && type is Type { IsInterface: true } contract {
+            il.DeclareLocal(contract)
+        } else {
+            null
+        }
+
+        Arm(scope, node.ThenBranch, type, result)
+        let alternative: BoundExpression = node.ElseBranch else {
+            il.MarkLabel(otherwise)
+            return
+        }
+
+        let end = il.DefineLabel()
+        il.Emit(OpCodes.Br, end)
+        il.MarkLabel(otherwise)
+        Arm(Scope(host), alternative, type, result)
+        il.MarkLabel(end)
+        if let slot: IILocal = result {
+            il.Emit(OpCodes.Ldloc, slot)
+        }
+    }
+
+    private static func Arm(scope: Scope, branch: BoundExpression, type: Type?, result: IILocal?) {
+        ExpressionGenerator(scope, branch).Emit()
+        if result is not null && BoundNodeFacts.IsAbruptExpression(branch) {
+            return
+        }
+
+        if type is Type { IsValueType: false } && branch.Type is TypeSymbol { IsValueType: true } valueType {
+            scope.ILGenerator.Emit(OpCodes.Box, scope.ResolveClrType(valueType))
+        }
+
+        if let slot: IILocal = result {
+            scope.ILGenerator.Emit(OpCodes.Stloc, slot)
+        }
+    }
+
+    internal static func Coalesce(host: ExpressionGenerator, node: BoundNullCoalesceExpression) {
+        let il = host.ILGenerator
+        let resultType = node.Type!
+        let leftType = node.Left.Type ?? resultType
+        let leftClrType = host.ResolveClrType(leftType)
+        let resultClrType = host.ResolveClrType(resultType)
+
+        if leftClrType.IsValueType && leftClrType.IsGenericType && leftClrType.GetGenericTypeDefinition() == typeof(System.Nullable<>) {
+            let leftLocal = il.DeclareLocal(leftClrType)
+            host.EmitExpression(node.Left)
+            il.Emit(OpCodes.Stloc, leftLocal)
+
+            let loadRight = il.DefineLabel()
+            let end = il.DefineLabel()
+            il.Emit(OpCodes.Ldloca, leftLocal)
+            il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableHasValueGetter(leftClrType))
+            il.Emit(OpCodes.Brfalse, loadRight)
+
+            // Reflection.Emit can construct distinct Type objects for the same
+            // Nullable<T> when T is still being built in this compilation.
+            if leftClrType == resultClrType ||
+                (resultClrType.IsGenericType && resultClrType.GetGenericTypeDefinition() == typeof(System.Nullable<>) &&
+                    SymbolEqualityComparer.Default.Equals(leftType, resultType)) {
+                il.Emit(OpCodes.Ldloc, leftLocal)
+            } else {
+                il.Emit(OpCodes.Ldloca, leftLocal)
+                il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableValueGetter(leftClrType))
+                if !resultClrType.IsValueType {
+                    il.Emit(OpCodes.Box, leftClrType.GenericTypeArguments[0])
+                }
+            }
+
+            il.Emit(OpCodes.Br, end)
+            il.MarkLabel(loadRight)
+            host.EmitExpression(node.Right)
+            il.MarkLabel(end)
+            return
+        }
+
+        // Preserve the selected interface when the operands have several common bases.
+        if resultClrType.IsInterface {
+            let result = il.DeclareLocal(resultClrType)
+            let end = il.DefineLabel()
+            host.EmitExpression(node.Left)
+            il.Emit(OpCodes.Stloc, result)
+            il.Emit(OpCodes.Ldloc, result)
+            il.Emit(OpCodes.Brtrue, end)
+            host.EmitExpression(node.Right)
+            if !BoundNodeFacts.IsAbruptExpression(node.Right) {
+                il.Emit(OpCodes.Stloc, result)
+            }
+            il.MarkLabel(end)
+            il.Emit(OpCodes.Ldloc, result)
+            return
+        }
+
+        host.EmitExpression(node.Left)
+        let endLabel = il.DefineLabel()
+        // Keep T for the result. The null test needs an object reference.
+        il.Emit(OpCodes.Dup)
+        if leftClrType.IsGenericParameter {
+            il.Emit(OpCodes.Box, leftClrType)
+        }
+        il.Emit(OpCodes.Brtrue, endLabel)
+        il.Emit(OpCodes.Pop)
+        host.EmitExpression(node.Right)
+        il.MarkLabel(endLabel)
+    }
+}

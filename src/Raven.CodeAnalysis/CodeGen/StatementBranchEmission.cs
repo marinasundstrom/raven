@@ -18,7 +18,7 @@ internal static class StatementBranchEmission
         var end = il.DefineLabel();
         var otherwise = alternative is null ? end : il.DefineLabel();
 
-        new ExpressionGenerator(scope, statement.Condition).EmitBranchOpForCondition(statement.Condition, otherwise);
+        ConditionalValueEmission.BranchFalse(scope, statement.Condition, otherwise);
         new StatementGenerator(scope, statement.ThenNode).Emit();
 
         if (alternative is not null)

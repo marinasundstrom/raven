@@ -37,12 +37,8 @@ internal partial class ExpressionGenerator : Generator
     public ExpressionGenerator(Generator parent, BoundExpression expression, bool preserveResult = true)
         : this(parent, expression, preserveResult ? EmitContext.Value : EmitContext.None)
     {
-        _expression = expression;
-        _preserveResult = preserveResult;
     }
 
-
-    // New preferred ctor
     public ExpressionGenerator(Generator parent, BoundExpression expression, EmitContext context) : base(parent)
     {
         _expression = expression;
@@ -209,11 +205,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundIfExpression ifStatement:
-                EmitIfExpression(ifStatement);
+                ConditionalValueEmission.Choose(this, ifStatement);
                 break;
 
             case BoundBlockExpression block:
-                EmitBlock(block);
+                BlockValueEmission.Emit(this, block, _preserveResult);
                 break;
 
             case BoundTupleExpression tupleExpression:
@@ -314,7 +310,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundNullCoalesceExpression nullCoalesceExpression:
-                EmitNullCoalesceExpression(nullCoalesceExpression);
+                ConditionalValueEmission.Coalesce(this, nullCoalesceExpression);
                 break;
 
             case BoundNullableValueExpression nullableValueExpression:
@@ -5717,178 +5713,6 @@ internal partial class ExpressionGenerator : Generator
 
     internal void EmitDecimalConstant(decimal value) => LiteralEmission.EmitDecimal(ILGenerator, value);
 
-    private void EmitIfExpression(BoundIfExpression ifStatement)
-    {
-        var elseLabel = ILGenerator.DefineLabel();
-
-        // Create a scope upfront so any pattern variables introduced in the
-        // condition are available within the "then" branch.
-        var scope = new Scope(this);
-        new ExpressionGenerator(scope, ifStatement.Condition)
-            .EmitBranchOpForCondition(ifStatement.Condition, elseLabel);
-
-        var resultClrType = ifStatement.Type is not null
-            ? ResolveClrType(ifStatement.Type)
-            : null;
-
-        // A stack join of different implementations can erase the selected
-        // interface to object. Store each reachable arm before joining.
-        var result = ifStatement.ElseBranch is not null && resultClrType is { IsInterface: true }
-            ? ILGenerator.DeclareLocal(resultClrType)
-            : null;
-
-        void EmitArm(Scope branchScope, BoundExpression branch)
-        {
-            new ExpressionGenerator(branchScope, branch).Emit();
-            if (result is not null && BoundNodeFacts.IsAbruptExpression(branch))
-                return;
-
-            if (resultClrType is { IsValueType: false } && branch.Type is { IsValueType: true } valueType)
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(valueType));
-
-            if (result is not null)
-                ILGenerator.Emit(OpCodes.Stloc, result);
-        }
-
-        EmitArm(scope, ifStatement.ThenBranch);
-        if (ifStatement.ElseBranch is not { } alternative)
-        {
-            ILGenerator.MarkLabel(elseLabel);
-            return;
-        }
-
-        var endIfLabel = ILGenerator.DefineLabel();
-        ILGenerator.Emit(OpCodes.Br, endIfLabel);
-        ILGenerator.MarkLabel(elseLabel);
-        EmitArm(new Scope(this), alternative);
-        ILGenerator.MarkLabel(endIfLabel);
-        if (result is not null)
-            ILGenerator.Emit(OpCodes.Ldloc, result);
-    }
-
-    internal void EmitBranchOpForCondition(BoundExpression expression, ILLabel end)
-    {
-        if (expression is BoundParenthesizedExpression parenthesizedExpression)
-        {
-            EmitBranchOpForCondition(parenthesizedExpression.Expression, end);
-            return;
-        }
-
-        if (expression is BoundBinaryExpression binaryExpression)
-        {
-            // Use ordinary expression emission so short-circuiting and operator
-            // semantics stay identical in conditions and value expressions.
-            EmitExpression(binaryExpression);
-            ILGenerator.Emit(OpCodes.Brfalse, end);
-        }
-        else if (expression is BoundLiteralExpression literalExpression)
-        {
-            if (literalExpression.Kind == BoundLiteralExpressionKind.TrueLiteral)
-            {
-                // If true, do nothing; execution continues
-            }
-            else if (literalExpression.Kind == BoundLiteralExpressionKind.FalseLiteral)
-            {
-                ILGenerator.Emit(OpCodes.Br, end);
-            }
-        }
-        else
-        {
-            // Other kinds of expressions... member access etc.
-
-            EmitExpression(expression);
-            ILGenerator.Emit(OpCodes.Brfalse, end);
-        }
-    }
-
-    private void EmitBlock(BoundBlockExpression block)
-    {
-        var scope = new Scope(this, block.LocalsToDispose);
-        var statements = block.Statements.ToArray();
-        var emitILScope = block.IntroduceILScope && !IsInsideExceptionHandler;
-
-        if (emitILScope)
-            ILGenerator.BeginScope();
-        try
-        {
-            if (statements.Length > 0)
-                MethodBodyGenerator.DeclareLocals(scope, statements);
-
-            BoundExpression? resultExpression = null;
-            var count = statements.Length;
-
-            if (count > 0 &&
-                statements[^1] is BoundExpressionStatement exprStmt &&
-                exprStmt.Expression.Type?.SpecialType is not SpecialType.System_Void)
-            {
-                resultExpression = exprStmt.Expression;
-                count--;
-            }
-
-            for (int i = 0; i < count; i++)
-            {
-                var statement = statements[i];
-                EmitStatement(statement, scope);
-            }
-
-            IILocal? resultTemp = null;
-            IILocal? resultLocal = null;
-            var resultIsNull = false;
-            if (resultExpression is not null)
-            {
-                // Captured locals live in closure fields; their local slots are not authoritative.
-                if (resultExpression is BoundLocalAccess localAccess &&
-                    resultExpression.Type?.TypeKind != TypeKind.Null &&
-                    MethodBodyGenerator.GetCapturedField(localAccess.Local) is null &&
-                    !block.LocalsToDispose.Any(local => SymbolEqualityComparer.Default.Equals(local, localAccess.Local)) &&
-                    scope.GetLocal(localAccess.Local) is { } existingLocal)
-                {
-                    resultLocal = existingLocal;
-                }
-                else
-                {
-                    new ExpressionGenerator(scope, resultExpression).Emit();
-                    if (BoundNodeFacts.IsAbruptExpression(resultExpression))
-                        return;
-
-                    var resultType = resultExpression.Type;
-                    if (resultType?.TypeKind == TypeKind.Null)
-                    {
-                        // Preserve the verifier's null stack type across cleanup instead
-                        // of widening it through an object-typed temporary.
-                        ILGenerator.Emit(OpCodes.Pop);
-                        resultIsNull = true;
-                    }
-                    else if (resultType is not null)
-                    {
-                        var clrType = ResolveClrType(resultType);
-                        resultTemp = ILGenerator.DeclareLocal(clrType);
-                        ILGenerator.Emit(OpCodes.Stloc, resultTemp);
-                    }
-                }
-            }
-
-            DisposalEmission.EmitLocals(scope, block.LocalsToDispose);
-
-            if (_preserveResult)
-            {
-                if (resultTemp is not null)
-                    ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-                else if (resultLocal is not null)
-                    ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
-                else if (resultIsNull)
-                    ILGenerator.Emit(OpCodes.Ldnull);
-                else if (block.Type.SpecialType == SpecialType.System_Unit)
-                    EmitUnitValue();
-            }
-        }
-        finally
-        {
-            if (emitILScope)
-                ILGenerator.EndScope();
-        }
-    }
-
     private void EmitTryExpression(BoundTryExpression tryExpression)
     {
         var resultType = tryExpression.Type ?? Compilation.ErrorTypeSymbol;
@@ -6081,104 +5905,5 @@ internal partial class ExpressionGenerator : Generator
 
         if (resultTemp is not null)
             ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
-    }
-
-    private void EmitStatement(BoundStatement statement, Scope scope)
-    {
-        new StatementGenerator(scope, statement).Emit();
-    }
-
-    private void EmitStatement(BoundStatement statement)
-    {
-        new StatementGenerator(this, statement).Emit();
-    }
-
-    private void EmitNullCoalesceExpression(BoundNullCoalesceExpression node)
-    {
-        // Semantics: evaluate Left; if it's non-null (or HasValue for Nullable<T>), yield it; otherwise evaluate Right.
-        var leftType = node.Left.Type ?? node.Type;
-        var leftClrType = ResolveClrType(leftType);
-        var resultClrType = ResolveClrType(node.Type);
-
-        // Nullable<T> value-type path
-        if (leftClrType.IsValueType && leftClrType.IsGenericType && leftClrType.GetGenericTypeDefinition() == typeof(Nullable<>))
-        {
-            // Evaluate once into a temp local
-            var leftLocal = ILGenerator.DeclareLocal(leftClrType);
-            EmitExpression(node.Left);
-            ILGenerator.Emit(OpCodes.Stloc, leftLocal);
-
-            var loadRight = ILGenerator.DefineLabel();
-            var end = ILGenerator.DefineLabel();
-
-            // if (!left.HasValue) goto loadRight;
-            ILGenerator.Emit(OpCodes.Ldloca, leftLocal);
-            var hasValueGetter = GetNullableHasValueGetter(leftClrType);
-            ILGenerator.Emit(OpCodes.Call, hasValueGetter);
-            ILGenerator.Emit(OpCodes.Brfalse, loadRight);
-
-            // Reflection.Emit can construct distinct Type objects for the same
-            // Nullable<T> when T is still being built in this compilation.
-            if (leftClrType == resultClrType ||
-                (resultClrType.IsGenericType && resultClrType.GetGenericTypeDefinition() == typeof(Nullable<>) &&
-                 SymbolEqualityComparer.Default.Equals(leftType, node.Type)))
-            {
-                // Both branches must leave a Nullable<T> on the stack.
-                ILGenerator.Emit(OpCodes.Ldloc, leftLocal);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Ldloca, leftLocal);
-                ILGenerator.Emit(OpCodes.Call, GetNullableValueGetter(leftClrType));
-                if (!resultClrType.IsValueType)
-                    ILGenerator.Emit(OpCodes.Box, leftClrType.GenericTypeArguments[0]);
-            }
-
-            ILGenerator.Emit(OpCodes.Br, end);
-
-            // right
-            ILGenerator.MarkLabel(loadRight);
-            EmitExpression(node.Right);
-
-            ILGenerator.MarkLabel(end);
-            return;
-        }
-
-        // An interface result needs a typed join: distinct operand interfaces may
-        // share several bases, so the verifier's stack merge can choose another one.
-        if (resultClrType.IsInterface)
-        {
-            var result = ILGenerator.DeclareLocal(resultClrType);
-            var end = ILGenerator.DefineLabel();
-            EmitExpression(node.Left);
-            ILGenerator.Emit(OpCodes.Stloc, result);
-            ILGenerator.Emit(OpCodes.Ldloc, result);
-            ILGenerator.Emit(OpCodes.Brtrue, end);
-            EmitExpression(node.Right);
-            if (!BoundNodeFacts.IsAbruptExpression(node.Right))
-                ILGenerator.Emit(OpCodes.Stloc, result);
-            ILGenerator.MarkLabel(end);
-            ILGenerator.Emit(OpCodes.Ldloc, result);
-            return;
-        }
-
-        // Reference-type path (including nullable references):
-        // stack: left
-        EmitExpression(node.Left);
-
-        var endLabel = ILGenerator.DefineLabel();
-
-        // Keep T for the result. The null test needs an object reference
-        // even when a class constraint guarantees that T is a reference.
-        ILGenerator.Emit(OpCodes.Dup);
-        if (leftClrType.IsGenericParameter)
-            ILGenerator.Emit(OpCodes.Box, leftClrType);
-        ILGenerator.Emit(OpCodes.Brtrue, endLabel);
-
-        // It was null: pop the null and evaluate right
-        ILGenerator.Emit(OpCodes.Pop);
-        EmitExpression(node.Right);
-
-        ILGenerator.MarkLabel(endLabel);
     }
 }

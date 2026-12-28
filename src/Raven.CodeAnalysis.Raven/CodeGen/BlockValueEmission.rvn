@@ -1,0 +1,92 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class BlockValueEmission {
+    internal static func Emit(host: ExpressionGenerator, block: BoundBlockExpression, preserveResult: bool) {
+        let scope = Scope(host, block.LocalsToDispose)
+        let il = host.ILGenerator
+        let explicitScope = block.IntroduceILScope && !host.IsInsideExceptionHandler
+        if explicitScope {
+            il.BeginScope()
+        }
+        try {
+            // BoundBlockExpression already materializes its statements as an immutable array.
+            let statements = block.Statements.ToImmutableArray()
+            var count = statements.Length
+            if count > 0 {
+                host.MethodBodyGenerator.DeclareLocals(scope, block.Statements)
+            }
+
+            var result: BoundExpression? = null
+            if count > 0 && statements[count - 1] is BoundExpressionStatement trailing &&
+                trailing.Expression.Type?.SpecialType is not SpecialType.System_Void {
+                result = trailing.Expression
+                count--
+            }
+
+            for i in 0..count {
+                StatementGenerator(scope, statements[i]).Emit()
+            }
+
+            var slot: IILocal? = null
+            var reloadNull = false
+            if let value: BoundExpression = result {
+                slot = ReusableLocal(scope, block, value)
+                if slot is null {
+                    ExpressionGenerator(scope, value).Emit()
+                    if BoundNodeFacts.IsAbruptExpression(value) {
+                        return
+                    }
+
+                    if value.Type is TypeSymbol { TypeKind: TypeKind.Null } {
+                        // Keep the verifier's null type across cleanup.
+                        il.Emit(OpCodes.Pop)
+                        reloadNull = true
+                    } else if let type: TypeSymbol = value.Type {
+                        let temp = il.DeclareLocal(host.ResolveClrType(type))
+                        slot = temp
+                        il.Emit(OpCodes.Stloc, temp)
+                    }
+                }
+            }
+
+            DisposalEmission.EmitLocals(scope, block.LocalsToDispose)
+            if !preserveResult {
+                return
+            }
+
+            if let local: IILocal = slot {
+                il.Emit(OpCodes.Ldloc, local)
+            } else if reloadNull {
+                il.Emit(OpCodes.Ldnull)
+            } else if block.Type!.SpecialType == SpecialType.System_Unit {
+                host.EmitUnitValue()
+            }
+        } finally {
+            if explicitScope {
+                il.EndScope()
+            }
+        }
+    }
+
+    private static func ReusableLocal(scope: Scope, block: BoundBlockExpression, result: BoundExpression) -> IILocal? {
+        // Captures live in closure fields. A disposed local must be read before cleanup.
+        let access: BoundLocalAccess = result else {
+            return null
+        }
+        if result.Type?.TypeKind == TypeKind.Null || scope.MethodBodyGenerator.GetCapturedField(access.Local) is not null {
+            return null
+        }
+
+        for disposed in block.LocalsToDispose {
+            if SymbolEqualityComparer.Default.Equals(disposed, access.Local) {
+                return null
+            }
+        }
+        return scope.GetLocal(access.Local)
+    }
+}

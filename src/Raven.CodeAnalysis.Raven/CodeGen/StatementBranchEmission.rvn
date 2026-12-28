@@ -16,7 +16,7 @@ internal static class StatementBranchEmission {
         let end = il.DefineLabel()
         let otherwise = if alternative is null then end else il.DefineLabel()
 
-        ExpressionGenerator(scope, statement.Condition).EmitBranchOpForCondition(statement.Condition, otherwise)
+        ConditionalValueEmission.BranchFalse(scope, statement.Condition, otherwise)
         StatementGenerator(scope, statement.ThenNode).Emit()
 
         if let branch: BoundStatement = alternative {

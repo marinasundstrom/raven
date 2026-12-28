@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET conditional and block values (2026-12-28)
+
+ConditionalValueEmission handles `if` expressions and `??` in C# and Raven.
+Statement conditions and exception pattern filters use the same false
+branch helper. It peels parentheses iteratively and avoids creating an
+expression generator for Boolean literals. The successful arm shares the
+condition's pattern scope. Interface joins retain their declared type and
+nullable values are tested once before evaluating a fallback.
+
+BlockValueEmission reuses the bound block's immutable statement array
+and checks disposal membership without a capturing predicate. A captured
+local must still be read from its closure. The shared C# regression
+exercises nested parentheses, a skipped condition operand, a present zero
+and a missing value, recording the order of reads, fallback and disposal.
+It also passed on the original compiler.
+
+The .NET 11 C# host and both Raven hybrids matched 438 focused and
+adjacent cases and 7,666 parity cases by name. The hybrids used Raven
+conditional, block and statement branch emission. Adding the Raven
+statement generator to both hybrids exercised the exception filter call
+site and matched 47 focused C# cases. All four Raven images passed IL
+verification. The three primary hosts also compiled a neoCLR smoke test
+for a short-circuited condition, branch values and reference coalescing.
+The interpreter and JIT returned 42. The smoke test does not cover native
+resource disposal or exception filters.
+
 ## Port pattern operands and runtime type checks (2026-12-28)
 
 PatternOperandEmission handles typed and boxed operands and projected

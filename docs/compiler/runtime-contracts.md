@@ -8667,6 +8667,21 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Conditional and block values (.NET only)
+
+ConditionalValueEmission shares the false branch operation across
+conditional expressions, statements and exception pattern filters.
+The successful arm can see pattern bindings from the condition. A typed
+local preserves an interface result when the CLI stack merge could
+otherwise lose the selected interface. Coalescing tests the left operand
+once and evaluates the fallback only when the left operand is absent.
+
+BlockValueEmission preserves the trailing value across disposal. It can
+reload an ordinary local after cleanup. Captured values come from closure
+storage, and the emitter saves a value from a disposable local before
+cleanup. A null literal is reloaded as null to retain its verifier type.
+Portable lowering continues to use LinearConditionalValues.
+
 ## Native integer constant patterns
 
 Binding validates integral constants against the non-nullable subject

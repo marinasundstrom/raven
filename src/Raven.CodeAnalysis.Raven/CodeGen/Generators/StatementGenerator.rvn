@@ -150,7 +150,7 @@ internal class StatementGenerator(parent: Generator, statement: BoundStatement,
             scope.AddLocal(symbol, raw)
             let test = BoundIsPatternExpression(BoundLocalAccess(symbol), pattern,
                 Compilation.GetSpecialType(SpecialType.System_Boolean))
-            ExpressionGenerator(scope, test).EmitBranchOpForCondition(test, reject)
+            ConditionalValueEmission.BranchFalse(scope, test, reject)
         } else {
             il.Emit(OpCodes.Brfalse, reject)
         }

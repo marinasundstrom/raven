@@ -205,7 +205,7 @@ internal sealed class StatementGenerator(Generator parent, BoundStatement statem
             scope.AddLocal(symbol, raw);
             var test = new BoundIsPatternExpression(new BoundLocalAccess(symbol), pattern,
                 Compilation.GetSpecialType(SpecialType.System_Boolean));
-            new ExpressionGenerator(scope, test).EmitBranchOpForCondition(test, reject);
+            ConditionalValueEmission.BranchFalse(scope, test, reject);
         }
         else
         {
