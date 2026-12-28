@@ -155,6 +155,8 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
                 return typeTests.SafeCast(ref this, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary);
             case BoundIsPatternExpression test:
                 return typeTests.Pattern(ref this, test, patterns.Receiver, Syntax(expression), atStatementBoundary);
+            case BoundNameOfExpression name:
+                return LinearConstants.TryScalar(name.Name, name.StringType, capabilities, instructions, Syntax(expression));
             case BoundTypeOfExpression typeOf:
                 return typeTests.RuntimeType(ref this, typeOf, model.Compilation, Syntax(expression));
             case BoundLiteralExpression { Value: (char or System.Text.Rune or GraphemeLiteralValue) and var characterValue } when

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed native neoCLR emission rejecting `nameof` in method bodies with
+  NEOMETA001. Portable lowering now emits the resolved string constant.
+
 - Fixed `nameof` accepting incomplete member chains such as
   `nameof(Console.WriteLine.Missing)`. Constant queries now return the
   resolved name for valid operands.

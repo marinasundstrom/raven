@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lower name queries as portable constants (2026-12-29)
+
+Both versions of `LinearBodyLowering` pass the resolved name to
+`LinearConstants.TryScalar`. Before the fix, two new portable lowering
+tests failed for an overloaded method and an instance property. The tests
+limit the available operations to returning a string constant and check
+the result on .NET.
+
+On .NET 11 the C# reference and both Raven hybrids passed the same 270
+focused tests and 7,709 parity tests. Verified both assemblies and calls
+into Raven for binding, constant queries and portable body lowering.
+
+All three hosts compiled the same native neoCLR probe that previously
+reported NEOMETA001. The interpreter and JIT printed `WriteLine` and 6
+for the name and a type identity check. The JIT issued DAM2004 for the
+combined example. An isolated `nameof` probe from the C# host passed on
+both engines without that warning.
+
 ## Port type and name queries (2026-12-29)
 
 `TypeQueryBinding` binds `typeof`, `sizeof` and `nameof`. Dotted name

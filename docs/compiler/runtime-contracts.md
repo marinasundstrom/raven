@@ -1,7 +1,9 @@
 **Compile-time queries.** The binder resolves `nameof` in lexical scope
 before considering type and macro names. The fallback that searches
 `System` requires the entire chain to resolve. A bound name supplies
-its string value to semantic constant queries. The `typeof` result still
+its string value to semantic constant queries. Portable lowering passes
+that same value through the target's ordinary string constant path.
+The receiver and member require no runtime access. The `typeof` result still
 uses the configured runtime contract or the default system type, and
 `sizeof` retains its integer result.
 

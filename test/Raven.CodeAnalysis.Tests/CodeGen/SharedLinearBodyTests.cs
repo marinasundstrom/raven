@@ -7,6 +7,30 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class SharedLinearBodyTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("System.Console.WriteLine", "WriteLine")]
+    [InlineData("string.Length", "Length")]
+    public void DotNet_NameOfLowersWithoutEvaluatingTheMember(string operand, string expected)
+    {
+        var compilation = Create($$"""
+            public static class Names {
+                public static func Run() -> string {
+                    return nameof({{operand}})
+                }
+            }
+            """, OptimizationLevel.Release);
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(method));
+        var capabilities = new EmissionCapabilities([EmissionPrimitiveType.String],
+            [LinearInstructionKind.String, LinearInstructionKind.Return]);
+        Assert.True(LinearMethodBody.TryLower(symbol, model, method.Body!, _ => false,
+            out _, out var failure, capabilities), failure?.Detail);
+        Assert.Equal(expected, Emit(compilation).GetType("Names")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Fact]
     public void LogicalValuePreservesPatternAssignmentAndShortCircuit()
     {

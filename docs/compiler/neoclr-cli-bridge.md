@@ -1,3 +1,13 @@
+> **Native name constants, 2026-12-29.** The binder resolves `nameof`
+> to the source name. Portable lowering now emits an ordinary string
+> constant, as the .NET emitter already does. No runtime reflection,
+> member invocation or additional CLI encoding is needed. A native
+> method printing `nameof(Console.WriteLine)` produced `WriteLine` on
+> the interpreter and JIT. A separate `typeof` comparison in the same
+> method exercised the existing runtime type contract. The JIT warned
+> with DAM2004 about reflection in dynamically dispatched methods for
+> the combined probe. The isolated name query ran without that warning.
+
 > **Function elements in native tuples, 2026-12-28.** Raven binds a method
 > reference against its tuple slot on both targets. The native neoCLR
 > metadata writer currently excludes structural function signatures as

@@ -118,6 +118,8 @@ internal partial struct LinearBodyLowering {
                 return typeTests.SafeCast(ref self, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary)
             BoundIsPatternExpression test =>
                 return typeTests.Pattern(ref self, test, patterns.Receiver, Syntax(expression), atStatementBoundary)
+            BoundNameOfExpression name =>
+                return LinearConstants.TryScalar(name.Name, name.StringType, capabilities, instructions, Syntax(expression))
             BoundTypeOfExpression typeOf =>
                 return typeTests.RuntimeType(ref self, typeOf, model.Compilation, Syntax(expression))
             BoundLiteralExpression literal => {
