@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block lookup and static capture rules (2026-12-28)
+
+`BlockLookup` selects the first visible symbol, preferring the nongeneric
+spelling only within the same type family and preserving alias precedence.
+Scoped type lookup checks local types before lambda, method and enclosing
+type parameters. The sealed hierarchy case boundary still delegates to
+`TypeParameterScope`. Direct loops replace captured predicates over type
+parameters, syntax references and modifiers.
+
+Both lookup paths share static capture checks. Declaration lookup checks
+function declarations, while ordinary lookup checks block owners without
+binding a function declaration. Static siblings remain callable outside the
+capture boundary. The C# iterators still enumerate candidates lazily.
+Function and block binding now share the namespace function test.
+
+The .NET baseline, updated C# reference and both Raven hybrids passed the
+same 528 focused and 121 adjacent cases (646 distinct cases). All three
+updated builds passed 7,698 parity cases and ran the list pattern program.
+Both hybrid generations passed IL verification and call checks covering
+all seven lookup entry points and Raven's type parameter boundary check.
+The hybrids retained the C# binder classes. A separate compilation of
+Raven's `FunctionBinder` and an isolated copy of the local type accessor
+also passed IL verification. No native neoCLR execution was tested here.
+
 ## Port block symbol queries (2026-12-28)
 
 `BlockSymbolBinding` handles declaration and reference dispatch, pattern

@@ -21,6 +21,9 @@ internal abstract partial class BlockDeclarationBinder {
         field FunctionCounts: Dictionary<string, int>?
     }
 
+    internal func LocalTypeNamed(name: string) -> TypeSymbol? =>
+        if _localTypes.TryGetValue(name, out let local) then local.Symbol else null
+
     protected abstract func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol
 
     private func EnterBlockScope() -> BlockScope {

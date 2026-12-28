@@ -89,63 +89,10 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         => SemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
 
     public override Symbol? LookupSymbol(string name)
-    {
-        // Preserve lexical and alias precedence while choosing the nongeneric
-        // spelling from a same-scope type family independently of metadata order.
-        using var candidates = LookupSymbols(name).GetEnumerator();
-        if (!candidates.MoveNext())
-            return null;
-
-        var first = candidates.Current;
-        if (first is not NamedTypeSymbol { Arity: > 0 } || first.IsAlias)
-            return first;
-
-        while (candidates.MoveNext())
-        {
-            if (candidates.Current is NamedTypeSymbol { Arity: 0 } candidate &&
-                SymbolEqualityComparer.Default.Equals(candidate.ContainingSymbol, first.ContainingSymbol))
-            {
-                return candidate;
-            }
-        }
-
-        return first;
-    }
+        => BlockLookup.Preferred(LookupSymbols(name));
 
     public override TypeSymbol? LookupType(string name)
-    {
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            if (current is BlockBinder block && block._localTypes.TryGetValue(name, out var localType))
-                return localType.Symbol;
-
-            if (current is FunctionExpressionBinder functionExpressionBinder &&
-                functionExpressionBinder.ContainingSymbol is MethodSymbol lambdaMethod)
-            {
-                var methodTypeParameter = lambdaMethod.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-                if (methodTypeParameter is not null)
-                    return methodTypeParameter;
-            }
-
-            if (current is MethodBinder methodBinder)
-            {
-                var methodTypeParameter = methodBinder.GetMethodSymbol().TypeParameters.FirstOrDefault(tp => tp.Name == name);
-                if (methodTypeParameter is not null)
-                    return methodTypeParameter;
-            }
-
-            if (current is TypeDeclarationBinder typeDeclarationBinder)
-            {
-                var typeParameter = typeDeclarationBinder.ContainingSymbol.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-                if (typeParameter is not null)
-                    return typeParameter;
-                if (TypeParameterScope.BlocksContainingParameters(typeDeclarationBinder.ContainingSymbol))
-                    break;
-            }
-        }
-
-        return base.LookupType(name);
-    }
+        => BlockLookup.ScopedType(this, name) ?? base.LookupType(name);
 
     protected override TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location)
         => EnsureTypeValidForStorageLocation(ResolveTypeSyntaxOrError(syntax), location);
@@ -189,34 +136,13 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         // Local declaration binding restores binder-owned state. It must not walk
         // imports or the global namespace, because semantic queries for method bodies
         // should not force source declaration completion.
-        var restrict = IsStaticFunctionBody;
-        var boundarySymbol = restrict ? _containingSymbol : null;
+        var boundary = BlockLookup.CaptureBoundary(this, _containingSymbol);
         var pastBoundary = false;
 
         while (current is not null)
         {
-            if (restrict && !pastBoundary)
-            {
-                if (current is MethodBinder mb &&
-                         !SymbolEqualityComparer.Default.Equals(mb.GetMethodSymbol(), boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is FunctionBinder fb &&
-                         !SymbolEqualityComparer.Default.Equals(fb.GetMethodSymbol(), boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is MacroBinder boundaryMacroBinder &&
-                         !SymbolEqualityComparer.Default.Equals(boundaryMacroBinder.GetMacroSymbol(), boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is TopLevelBinder or FunctionExpressionBinder)
-                {
-                    pastBoundary = true;
-                }
-            }
+            if (!pastBoundary && boundary is not null)
+                pastBoundary = BlockLookup.LeavesBody(current, boundary, declarations: true);
 
             var allowLocalsAndParams = !pastBoundary;
 
@@ -3543,31 +3469,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return inferred is not null;
     }
 
-    private bool IsStaticFunctionBody
-    {
-        get
-        {
-            if (_containingSymbol is MacroDeclarationSymbol)
-                return true;
-
-            if (_containingSymbol is not MethodSymbol method)
-                return false;
-
-            if (method.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                return false;
-
-            return method.DeclaringSyntaxReferences
-                .Select(r => r.GetSyntax())
-                .OfType<FunctionStatementSyntax>()
-                .Any(f => f.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword) || IsNamespaceLevelFunctionMember(f));
-        }
-    }
-
-    private bool IsNamespaceLevelFunctionMember(FunctionStatementSyntax function)
-        => function.Parent is GlobalStatementSyntax globalStatement &&
-            Compilation.IsTopLevelFunctionMember(globalStatement) &&
-            !Compilation.IsFileScopeLocalFunction(globalStatement);
-
     public override IEnumerable<Symbol> LookupSymbols(string name)
         => LookupSymbolsCore(name, includeLexicalType: true);
 
@@ -3579,36 +3480,13 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         static string GetLookupKey(Symbol symbol) => symbol.GetLookupIdentityKey();
 
         // static func bodies do not close over enclosing locals/parameters.
-        var restrict = IsStaticFunctionBody;
-        var boundarySymbol = restrict ? _containingSymbol : null;
+        var boundary = BlockLookup.CaptureBoundary(this, _containingSymbol);
         var pastBoundary = false;
 
         while (current is not null)
         {
-            if (restrict && !pastBoundary)
-            {
-                // Once we encounter a binder that belongs to a different containing symbol,
-                // we've left the function body scope. After that we must not see locals/params.
-                if (current is BlockBinder bb &&
-                    !SymbolEqualityComparer.Default.Equals(bb.ContainingSymbol, boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is MethodBinder mb &&
-                         !SymbolEqualityComparer.Default.Equals(mb.GetMethodSymbol(), boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is MacroBinder boundaryMacroBinder &&
-                         !SymbolEqualityComparer.Default.Equals(boundaryMacroBinder.GetMacroSymbol(), boundarySymbol))
-                {
-                    pastBoundary = true;
-                }
-                else if (current is TopLevelBinder or FunctionExpressionBinder)
-                {
-                    pastBoundary = true;
-                }
-            }
+            if (!pastBoundary && boundary is not null)
+                pastBoundary = BlockLookup.LeavesBody(current, boundary, declarations: false);
 
             var allowLocalsAndParams = !pastBoundary;
 
@@ -3633,9 +3511,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                 {
                     foreach (var function in functions)
                     {
-                        var accessible = allowLocalsAndParams || function.DeclaringSyntaxReferences.Any(reference =>
-                            reference.GetSyntax() is FunctionStatementSyntax declaration &&
-                            declaration.Modifiers.Any(modifier => modifier.Kind == SyntaxKind.StaticKeyword));
+                        var accessible = allowLocalsAndParams || BlockLookup.IsStaticLocal(function);
                         if (accessible && seen.Add(GetLookupKey(function)))
                             yield return function;
                     }
@@ -3711,7 +3587,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                     var hasMembers = false;
                     foreach (var member in EnumerateTypeAndBaseMembers(containingType, name))
                     {
-                        if (IsLexicallyScopedFunctionSymbol(member))
+                        if (BlockLookup.IsLexicalFunction(this, member))
                             continue;
                         hasMembers = true;
                         if (seen.Add(GetLookupKey(member)))
@@ -3724,7 +3600,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                     {
                         foreach (var member in EnumerateTypeAndBaseMembers(outer, name))
                         {
-                            if (!member.IsStatic || IsLexicallyScopedFunctionSymbol(member))
+                            if (!member.IsStatic || BlockLookup.IsLexicalFunction(this, member))
                                 continue;
                             hasMembers = true;
                             if (seen.Add(GetLookupKey(member)))
@@ -3737,14 +3613,14 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             if (current is ImportBinder importBinder)
             {
                 foreach (var symbol in importBinder.LookupSymbols(name))
-                    if (!IsLexicallyScopedFunctionSymbol(symbol) && seen.Add(GetLookupKey(symbol)))
+                    if (!BlockLookup.IsLexicalFunction(this, symbol) && seen.Add(GetLookupKey(symbol)))
                         yield return symbol;
             }
 
             if (current is NamespaceBinder namespaceBinder)
             {
                 foreach (var symbol in namespaceBinder.LookupSymbols(name))
-                    if (!IsLexicallyScopedFunctionSymbol(symbol) && seen.Add(GetLookupKey(symbol)))
+                    if (!BlockLookup.IsLexicalFunction(this, symbol) && seen.Add(GetLookupKey(symbol)))
                         yield return symbol;
             }
 
@@ -3754,7 +3630,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         if (CurrentNamespace is { } currentNamespace)
         {
             foreach (var member in Compilation.GetNamespaceMembers(currentNamespace, name, ShouldIncludeNamespaceMembers()))
-                if (!IsLexicallyScopedFunctionSymbol(member) && seen.Add(GetLookupKey(member)))
+                if (!BlockLookup.IsLexicalFunction(this, member) && seen.Add(GetLookupKey(member)))
                     yield return member;
         }
 
@@ -3764,17 +3640,12 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             yield return lexicalType;
 
         foreach (var member in Compilation.SymbolLookup.GetGlobalMembersSourceFirst(name))
-            if (!IsLexicallyScopedFunctionSymbol(member) && seen.Add(GetLookupKey(member)))
+            if (!BlockLookup.IsLexicalFunction(this, member) && seen.Add(GetLookupKey(member)))
                 yield return member;
 
         foreach (var member in Compilation.GetNamespaceMembers(Compilation.SourceGlobalNamespace, name, ShouldIncludeNamespaceMembers()))
-            if (!IsLexicallyScopedFunctionSymbol(member) && seen.Add(GetLookupKey(member)))
+            if (!BlockLookup.IsLexicalFunction(this, member) && seen.Add(GetLookupKey(member)))
                 yield return member;
-
-        bool IsLexicallyScopedFunctionSymbol(Symbol symbol)
-            => symbol is MethodSymbol && symbol.DeclaringSyntaxReferences.Any(reference =>
-                reference.GetSyntax() is FunctionStatementSyntax function &&
-                !IsNamespaceLevelFunctionMember(function));
 
         bool ShouldIncludeNamespaceMembers()
             => Compilation.Options.AllowNamespaceMembers &&

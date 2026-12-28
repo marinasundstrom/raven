@@ -22,6 +22,9 @@ internal abstract partial class BlockDeclarationBinder
         public Dictionary<string, int>? FunctionCounts;
     }
 
+    internal TypeSymbol? LocalTypeNamed(string name)
+        => _localTypes.TryGetValue(name, out var local) ? local.Symbol : null;
+
     protected abstract SourceNamedTypeSymbol ResolveLocalType(TypeDeclarationStatementSyntax statement);
 
     private BlockScope EnterBlockScope()

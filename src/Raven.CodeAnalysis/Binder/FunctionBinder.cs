@@ -49,7 +49,7 @@ internal sealed class FunctionBinder(Binder parent, FunctionStatementSyntax synt
             return _methodSymbol;
         }
 
-        var isNamespaceMember = IsNamespaceLevelFunctionMember(_syntax);
+        var isNamespaceMember = BlockLookup.IsNamespaceMember(this, _syntax);
         var modifiers = _syntax.Modifiers;
         var isAsync = false;
         var isExtern = false;
@@ -238,7 +238,7 @@ internal sealed class FunctionBinder(Binder parent, FunctionStatementSyntax synt
 
     private void ValidateNamespaceFunctionAccessibility(SourceMethodSymbol method)
     {
-        if (!IsNamespaceLevelFunctionMember(_syntax) || method.IsSignatureSkeleton)
+        if (!BlockLookup.IsNamespaceMember(this, _syntax) || method.IsSignatureSkeleton)
             return;
 
         EnsureTypeParameterConstraintTypesResolved(method.TypeParameters);
@@ -307,7 +307,7 @@ internal sealed class FunctionBinder(Binder parent, FunctionStatementSyntax synt
 
     private NamedTypeSymbol? TryResolveNamespaceMembersContainer()
     {
-        if (!IsNamespaceLevelFunctionMember(_syntax))
+        if (!BlockLookup.IsNamespaceMember(this, _syntax))
             return null;
 
         var targetNamespace = ResolveNamespaceMemberNamespace(_syntax);
@@ -358,11 +358,6 @@ internal sealed class FunctionBinder(Binder parent, FunctionStatementSyntax synt
             ? Compilation.SourceGlobalNamespace
             : Compilation.GetOrCreateNamespaceSymbol(namespaceName)?.AsSourceNamespace();
     }
-
-    private bool IsNamespaceLevelFunctionMember(FunctionStatementSyntax syntax)
-        => syntax.Parent is GlobalStatementSyntax globalStatement &&
-            Compilation.IsTopLevelFunctionMember(globalStatement) &&
-            !Compilation.IsFileScopeLocalFunction(globalStatement);
 
     private static Binder CreateParentBinder(Binder parent, FunctionStatementSyntax syntax)
     {
