@@ -58,7 +58,7 @@ internal partial class ExpressionGenerator : Generator
 
         if (!_preserveResult && _expression is BoundAssignmentExpression assignmentExpression)
         {
-            EmitAssignmentExpression(assignmentExpression, preserveResult: false);
+            AssignmentEmission.Emit(this, assignmentExpression, preserveResult: false);
             return EmitInfo.None;
         }
 
@@ -217,7 +217,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundAssignmentExpression assignmentExpression:
-                EmitAssignmentExpression(assignmentExpression);
+                AssignmentEmission.Emit(this, assignmentExpression, preserveResult: true);
                 break;
 
             case BoundObjectCreationExpression objectCreationExpression:
@@ -494,26 +494,6 @@ internal partial class ExpressionGenerator : Generator
     {
         var returnStatement = new BoundReturnStatement(returnExpression.Expression);
         new StatementGenerator(this, returnStatement).Emit();
-    }
-
-    private bool TryEmitCapturedAssignment(Symbol symbol, BoundExpression value)
-    {
-        if (MethodBodyGenerator.GetCapturedField(symbol) is not { } capture)
-            return false;
-
-        MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-        EmitExpression(value);
-
-        if (symbol is LocalSymbol localSymbol &&
-            value.Type is { IsValueType: true } &&
-            localSymbol.Type is not null &&
-            localSymbol.Type.SpecialType is SpecialType.System_Object)
-        {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(value.Type));
-        }
-
-        ILGenerator.Emit(OpCodes.Stfld, capture.Field);
-        return true;
     }
 
     private void EmitUnitExpression(BoundUnitExpression unitExpression)
@@ -2711,215 +2691,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private void EmitAssignmentExpression(BoundAssignmentExpression node)
-        => EmitAssignmentExpression(node, preserveResult: true);
-
-    private void EmitAssignmentExpression(BoundAssignmentExpression assignmentExpression, bool preserveResult)
-    {
-        // Fast-path: pointer member field assignment `x->A = value`.
-        // Must store through the field address, not mutate a spilled struct copy.
-        if (assignmentExpression.Left is BoundPointerMemberAccessExpression pma &&
-            pma.Member is FieldSymbol field)
-        {
-            // Push address of the field (will go through TryEmitAddress)
-            EmitExpression(pma, emitAddress: true);
-
-            // Push RHS value
-            EmitExpression(assignmentExpression.Right);
-
-            // If assignment returns a value, keep a copy on the stack
-            if (_preserveResult)
-                ILGenerator.Emit(OpCodes.Dup);
-
-            // Store through the address (stind.* / stobj)
-            IndirectAccessEmission.Store(this, field.Type);
-            return;
-        }
-
-        switch (assignmentExpression)
-        {
-            case BoundLocalAssignmentExpression localAssignmentExpression:
-                if (localAssignmentExpression.Local is SubmissionResultSymbol submissionResult)
-                {
-                    EmitRequiredValue(localAssignmentExpression.Right);
-                    _ = SubmissionCodeGenerator.TryEmitResultStore(
-                        this,
-                        submissionResult,
-                        submissionResult.Type);
-                    break;
-                }
-
-                if (localAssignmentExpression.Local is SubmissionVariableSymbol submissionVariable)
-                {
-                    EmitSubmissionVariableAssignment(submissionVariable, localAssignmentExpression.Right, preserveResult);
-                    break;
-                }
-
-                if (TryEmitCapturedAssignment(localAssignmentExpression.Local, localAssignmentExpression.Right))
-                    break;
-
-                var localBuilder = GetLocal(localAssignmentExpression.Local);
-                if (localBuilder is null)
-                    throw new InvalidOperationException($"Missing local builder for '{localAssignmentExpression.Local.Name}'");
-
-                var rightExpression = localAssignmentExpression.Right;
-                EmitRequiredValue(rightExpression);
-
-                var resultType = assignmentExpression.Type;
-                var needsResult = preserveResult
-                    && resultType is not null
-                    && resultType.SpecialType is not SpecialType.System_Unit
-                    and not SpecialType.System_Void;
-
-                var needsBox = rightExpression.Type is { IsValueType: true }
-                    && resultType?.SpecialType == SpecialType.System_Object;
-
-                if (needsBox)
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(rightExpression.Type));
-
-                if (needsResult)
-                    ILGenerator.Emit(OpCodes.Dup);
-
-                ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-
-                _ = SubmissionCodeGenerator.TryEmitCurrentVariableStore(
-                    this,
-                    localAssignmentExpression.Local,
-                    localBuilder);
-                break;
-
-            case BoundParameterAssignmentExpression parameterAssignmentExpression:
-                EmitParameterAssignmentExpression(parameterAssignmentExpression, preserveResult);
-                break;
-
-            case BoundByRefAssignmentExpression refTypeAssignmentExpression:
-                EmitByRefAssignmentExpression(refTypeAssignmentExpression, preserveResult);
-                break;
-
-            case BoundFieldAssignmentExpression fieldAssignment:
-                FieldAccessEmission.Write(this, fieldAssignment, preserveResult);
-                break;
-
-            case BoundPropertyAssignmentExpression propertyAssignmentExpression:
-                PropertyAccessEmission.Write(this, propertyAssignmentExpression);
-                break;
-
-            case BoundArrayAssignmentExpression array:
-                ArrayAccessEmission.Assign(this, array.Left, array.Right);
-                break;
-
-            case BoundIndexerAssignmentExpression indexer:
-                PropertyAccessEmission.EmitIndexer(this, indexer.Left, indexer.Right, receiverAlreadyLoaded: false);
-                break;
-
-            case BoundPatternAssignmentExpression patternAssignmentExpression:
-                EmitPatternAssignmentExpression(patternAssignmentExpression);
-                break;
-
-            default:
-                throw new NotSupportedException($"Unknown BoundAssignmentExpression: {assignmentExpression.GetType().Name}");
-        }
-
-        if (preserveResult && assignmentExpression.Type?.SpecialType == SpecialType.System_Unit)
-            EmitUnitValue();
-    }
-
-    private void EmitSubmissionVariableAssignment(
-        SubmissionVariableSymbol variable,
-        BoundExpression value,
-        bool preserveResult)
-    {
-        EmitRequiredValue(value);
-
-        if (value.Type is not null &&
-            !SymbolEqualityComparer.Default.Equals(value.Type, variable.Type))
-        {
-            var conversion = Compilation.ClassifyConversion(value.Type, variable.Type);
-            if (conversion.Exists && !conversion.IsIdentity)
-                EmitConversion(value.Type, variable.Type, conversion);
-        }
-
-        var temporary = ILGenerator.DeclareLocal(ResolveClrType(variable.Type));
-        ILGenerator.Emit(OpCodes.Stloc, temporary);
-        SubmissionCodeGenerator.EmitVariableStore(this, variable, temporary);
-
-        if (preserveResult &&
-            variable.Type.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void))
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, temporary);
-        }
-    }
-
-    private void EmitParameterAssignmentExpression(BoundParameterAssignmentExpression node, bool preserveResult)
-    {
-        var rightExpression = node.Right;
-        EmitRequiredValue(rightExpression);
-
-        var resultType = node.Type;
-        var needsResult = preserveResult
-            && resultType is not null
-            && resultType.SpecialType is not SpecialType.System_Unit
-            and not SpecialType.System_Void;
-
-        var needsBox = rightExpression.Type is { IsValueType: true }
-            && resultType?.SpecialType == SpecialType.System_Object;
-
-        if (needsBox)
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(rightExpression.Type));
-
-        if (needsResult)
-            ILGenerator.Emit(OpCodes.Dup);
-
-        var parameterBuilder = MethodGenerator.GetParameterBuilder(node.Parameter);
-        var argumentIndex = parameterBuilder.Position;
-        if (MethodSymbol.IsStatic)
-            argumentIndex -= 1;
-
-        ILGenerator.Emit(OpCodes.Starg, (short)argumentIndex);
-    }
-
-    private void EmitByRefAssignmentExpression(BoundByRefAssignmentExpression node, bool preserveResult)
-    {
-        var reference = node.Reference;
-        var rightExpression = node.Right;
-        var elementType = node.ElementType;
-        var resultType = node.Type;
-
-        var needsResult = preserveResult
-            && resultType is not null
-            && resultType.SpecialType is not SpecialType.System_Unit
-            and not SpecialType.System_Void;
-
-        var needsBox = rightExpression.Type is { IsValueType: true }
-            && resultType?.SpecialType == SpecialType.System_Object;
-
-        EmitExpression(reference, emitAddress: reference is BoundParameterAccess);
-        EmitRequiredValue(rightExpression);
-
-        IILocal? tempLocal = null;
-        TypeSymbol? tempStorageType = null;
-
-        if (needsResult)
-        {
-            tempStorageType = rightExpression.Type ?? elementType;
-            var tempClrType = ResolveClrType(tempStorageType);
-            tempLocal = ILGenerator.DeclareLocal(tempClrType);
-            ILGenerator.Emit(OpCodes.Dup);
-            ILGenerator.Emit(OpCodes.Stloc, tempLocal);
-        }
-
-        IndirectAccessEmission.Store(this, elementType);
-
-        if (needsResult && tempLocal is not null)
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, tempLocal);
-
-            if (needsBox && tempStorageType is not null)
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(tempStorageType));
-        }
-    }
-
-    private void EmitPatternAssignmentExpression(BoundPatternAssignmentExpression node)
+    internal void EmitPatternAssignmentExpression(BoundPatternAssignmentExpression node)
     {
         var pattern = node.Pattern;
 

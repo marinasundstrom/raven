@@ -71,7 +71,7 @@ internal static class VariableAccessEmission
         host.ILGenerator.Emit(parameter.IsByRefParameter ? OpCodes.Ldarg : OpCodes.Ldarga, ArgumentIndex(host, parameter));
     }
 
-    private static int ArgumentIndex(Generator host, ParameterSymbol parameter) =>
+    internal static int ArgumentIndex(Generator host, ParameterSymbol parameter) =>
         host.MethodGenerator.GetParameterBuilder(parameter).Position - (host.MethodSymbol.IsStatic ? 1 : 0);
 
     private static bool Matches(ParameterSymbol candidate, ParameterSymbol parameter) =>

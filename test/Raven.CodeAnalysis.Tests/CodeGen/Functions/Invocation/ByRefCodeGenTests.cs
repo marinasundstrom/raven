@@ -12,6 +12,48 @@ public class ByRefCodeGenTests
 {
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData(true, OptimizationLevel.Debug)]
+    [InlineData(false, OptimizationLevel.Debug)]
+    [InlineData(true, OptimizationLevel.Release)]
+    [InlineData(false, OptimizationLevel.Release)]
+    public void DotNet_ReferenceAssignmentEvaluatesAddressBeforeConditionalReturn(bool stop, OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static field Calls: int
+                static field Values: int[] = [5, 6]
+
+                static func Slot() -> &int {
+                    Calls += 1
+                    return &Values[Calls - 1]
+                }
+
+                static func Run(stop: bool) -> int {
+                    *Slot() = {
+                        if stop {
+                            return 7
+                        }
+                        42
+                    }
+                    return Values[0]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("IndirectAssignment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        Assert.Equal(stop ? 7 : 42, probe.GetMethod("Run")!.Invoke(null, [stop]));
+        Assert.Equal(1, probe.GetField("Calls")!.GetValue(null));
+        Assert.Equal(new[] { stop ? 5 : 42, 6 }, (int[])probe.GetField("Values")!.GetValue(null)!);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("return values[Replace(ref values)]", 42)]
     [InlineData("values[Replace(ref values)] = 99; return original[1]", 99)]
     [InlineData("let slot = &values[Replace(ref values)]; slot = 77; return original[1]", 77)]

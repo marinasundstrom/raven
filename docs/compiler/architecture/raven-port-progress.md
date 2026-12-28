@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET assignment dispatch and variable writes (2026-12-28)
+
+`AssignmentEmission` dispatches assignments and handles local, parameter,
+submission and indirect writes. Parameter reads and writes share argument
+index calculation. Captured locals use the existing address lookup.
+Pattern assignment still calls the host. A reference-returning call
+followed by a conditional return in the assigned value previously
+produced invalid IL in all four Debug and Release cases.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched all
+262 focused and 7,669 parity tests by name. Both hybrids passed IL
+verification. Forwarding checks covered assignment dispatch, parameter
+index lookup, indirect stores and calls to the existing member emitters.
+
+Portable lowering evaluates the address first but still rejects an
+enclosing-method exit with an earlier operand on the stack. Follow up
+in `LinearAssignments.Indirect` with managed-reference local capability
+checks and native execution before claiming neoCLR parity for this case.
+
 ## Reconcile union associated types (2026-12-28)
 
 Integrated main `eb5ac702c` and published port `b0988e1df`. The port

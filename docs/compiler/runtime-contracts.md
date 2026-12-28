@@ -8691,6 +8691,15 @@ call still returns a value when a generic return parameter is instantiated
 with unit, including an imported runtime representation of unit. Discarding
 that value and synthesizing unit after a void call are separate operations.
 
+### Indirect assignment and early returns (.NET only)
+
+For `*Slot() = expression`, the CLI emitter evaluates `Slot()` once.
+If the expression can transfer control, save the address in a local
+before evaluating the value. This leaves an empty stack for an early
+return. On normal completion, restore the address and value for the
+store. An early return preserves the effects of obtaining the address
+and skips the write.
+
 ### Field assignment order (.NET only)
 
 For `Receiver().Item.Value = expression`, where `Item` is a struct

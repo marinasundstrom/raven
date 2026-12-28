@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET `InvalidProgramException` when assigning through a
+  reference and the right-hand side can return from the method. The
+  destination is evaluated once, including on the early-return path.
+
 - Fixed .NET assignments to nested struct fields. The receiver runs once
   before the right-hand side, even when the latter returns early or
   replaces the object containing the struct.
