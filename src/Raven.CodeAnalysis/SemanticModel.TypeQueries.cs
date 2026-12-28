@@ -21,6 +21,10 @@ public partial class SemanticModel
         using var semanticQueryBinding = EnterSemanticQueryBinding();
         Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoQuery();
 
+        if (expr is FreestandingMacroExpressionSyntax invocation &&
+            GetMacroExpansion(invocation)?.Statement is not null)
+            return new TypeInfo(null, null);
+
         EnsureContainingFreestandingMacroReplacementSyntax(expr);
         if (TryGetMacroReplacementSyntax(expr, out var macroReplacement) &&
             macroReplacement is ExpressionSyntax replacementExpression &&

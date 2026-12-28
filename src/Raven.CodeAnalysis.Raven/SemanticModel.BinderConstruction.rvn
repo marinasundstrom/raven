@@ -27,6 +27,13 @@ public open partial class SemanticModel {
     private func GetOrCreateBinder(node: SyntaxNode, parentBinder: Binder?, ensureSourceDeclarations: bool) -> Binder {
         let existing = GetCachedBinder(node, requireCompatible: true)
         if let cached: Binder = existing {
+            if node is ForStatementSyntax && parentBinder is Binder loopScope &&
+                !object.ReferenceEquals(cached, loopScope) && !object.ReferenceEquals(cached.ParentBinder, loopScope) {
+                let loopBinder = CreateNodeBinder(node, loopScope)
+                CacheBinder(node, loopBinder)
+                return loopBinder
+            }
+
             // Rebinding a function in a different scope must not reuse its old parameters.
             if parentBinder is Binder scope && !object.ReferenceEquals(cached.ParentBinder, scope) &&
                 (node is FunctionStatementSyntax || IsFunctionExpressionBodyBinder(scope)) {
