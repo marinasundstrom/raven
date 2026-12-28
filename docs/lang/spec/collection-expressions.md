@@ -289,13 +289,20 @@ elements are supported.
 
 ### Collection targets
 
-A non-array target must have an accessible parameterless constructor and an
-instance `Add` method. Raven constructs the target and calls `Add` for each
-element. The method's parameter type determines element conversions.
+For construction through `Add`, the concrete target needs an accessible
+parameterless constructor and an accessible instance `Add` method. Raven
+constructs the target and calls `Add` for each element. The selected
+method's parameter type determines element conversions. Inaccessible
+overloads do not supply a contextual type.
 
-A dictionary target uses the same builder model but requires an accessible
+A dictionary constructed this way requires an accessible
 `Add(key, value)` method. Keys and values are converted to its two parameter
-types.
+types. Collection builders and array conversions use their own construction
+rules.
+
+**.NET only.** An `ImmutableDictionary<TKey, TValue>` literal uses
+`ImmutableDictionary.CreateRange` after collecting the entries. It does
+not need a public constructor on the immutable type.
 
 ### Inference without a target
 

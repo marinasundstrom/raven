@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Collection literals now ignore inaccessible `Add` overloads when typing
+  entries. Direct dictionary construction now checks access to the
+  parameterless constructor. The .NET immutable dictionary factory still works.
+
 - 2026-12-28: Renamed the standard `timer!` macro to `stopwatch!`, including its release diagnostic (`STOPWATCH002`). Update existing invocations.
 
 - neoCLR string map literals now select public constructors and the typed

@@ -137,16 +137,6 @@ public sealed class CollectionExpressionBindingTests
         var services = new Services { UseBuilder = useBuilder };
         var target = services.Provider;
         Set(target, "get_IsUnion", false);
-        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "item");
-        Set(parameter, "get_Type", services.Item);
-        Set(services.AddMethod, "get_IsStatic", false);
-        Set(services.AddMethod, "get_Parameters", ImmutableArray.Create(parameter));
-        Set(target, "GetMembers", ImmutableArray.Create<Symbol>(services.AddMethod));
-        var ctor = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
-        Set(ctor, "get_IsStatic", false);
-        Set(ctor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
-        Set(target, "get_Constructors", ImmutableArray.Create(ctor));
-
         TypeSymbol expected = target;
         if (union)
         {
@@ -161,6 +151,7 @@ public sealed class CollectionExpressionBindingTests
 
         var result = Bind(services, empty ? "" : "first, second", expected);
         Assert.Equal(1, services.BuilderLookups);
+        Assert.Equal(empty ? 0 : 1, services.AddLookups);
         if (useBuilder)
         {
             Assert.Same(services.FactoryMethod, services.Invoked);
@@ -195,6 +186,7 @@ public sealed class CollectionExpressionBindingTests
         var result = Bind(services, "first, ...more", expected);
         Assert.Same(target, result.Type);
         Assert.Equal(1, services.Classifications);
+        Assert.Equal(1, services.AddLookups);
         Assert.Equal([(services.Key, services.Item)], services.CheckedSpread);
         Assert.Empty(services.Diagnostics.AsEnumerable());
     }
@@ -207,6 +199,18 @@ public sealed class CollectionExpressionBindingTests
         var services = new Services { HasAdd = false, ArrayConversion = exists ? new Conversion(isImplicit: false, isReference: true) : Conversion.None };
         Assert.Null(CollectionExpressionBinding.UniqueTarget(services, [services.EnumerableTarget()], false));
         Assert.Equal(1, services.Classifications);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void UnionRequiresAConstructibleItemTarget(bool accessible, bool abstractType)
+    {
+        var services = new Services { Accessible = accessible };
+        Set(services.Provider, "get_IsAbstract", abstractType);
+        Set(services.Provider, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        Assert.Null(CollectionExpressionBinding.UniqueTarget(services, [services.Provider], false));
+        Assert.Equal(0, services.AddLookups);
     }
 
     [Fact]
@@ -283,7 +287,7 @@ public sealed class CollectionExpressionBindingTests
         Assert.Equal(["Provider"], services.Lookups);
         Assert.Same(services.Provider, services.ConversionTarget);
         Assert.Same(services.AddMethod, Assert.IsType<BoundCollectionExpression>(result).CollectionSymbol);
-        Assert.Equal(1, services.AddArity);
+        Assert.Equal(1, services.AddLookups);
     }
 
     [Fact]

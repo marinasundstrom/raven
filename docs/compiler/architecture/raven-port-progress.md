@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port collection insertion selection (2026-12-28)
+
+`CollectionDefaultBinding.FindInsertion` checks construction and selects
+an accessible instance `Add` for item and dictionary literals. The host
+provides member lookup and access checks. Item binding uses the selected
+parameter type for context and keeps the method for insertion. An exact
+union member reuses that lookup, including a miss before an enumerable
+conversion.
+
+The original compiler accepted private dictionary constructors and
+private insertion methods. An inaccessible string overload could also
+cause a conversion error for integer entries even when a public integer
+overload existed. Shared C# tests cover both rejection and execution.
+The wider suite caught a regression in the first constructor check.
+The .NET runtime contract now identifies the `ImmutableDictionary`
+factory for both binding and emission. The neoCLR contract declines it.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+349 focused tests and 7,694 parity cases. Both hybrid images included
+the Raven dictionary emitter, passed IL verification and called Raven
+insertion selection from both binders. The neoCLR checks exercised
+target contracts on .NET without native execution.
+
+Selection still uses the first accessible method of the required arity.
+Revisit overload ranking separately for multiple accessible candidates.
+Dictionary shape probes used before binding still need to account for
+specialized map construction when refining union candidates.
+
 ## Port enumerable collection binding (2026-12-28)
 
 `CollectionExpressionBinding` now resolves the enumerable element,

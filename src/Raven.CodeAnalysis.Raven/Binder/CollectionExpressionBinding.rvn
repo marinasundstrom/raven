@@ -35,7 +35,7 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
 
 internal readonly record struct EnumerableConversion(Item: TypeSymbol, Array: TypeSymbol, Conversion: Conversion)
 
-internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?, Enumerable: EnumerableConversion?)
+internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?, Insertion: MethodSymbol?, Enumerable: EnumerableConversion?)
 
 internal static class CollectionExpressionBinding {
     internal static func Bind(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
@@ -83,6 +83,7 @@ internal static class CollectionExpressionBinding {
                 continue
             }
             var factory: CollectionFactory? = null
+            var insertion: MethodSymbol? = null
             var enumerable: EnumerableConversion? = null
             if dictionary {
                 let keyed: NamedTypeSymbol = type else {
@@ -93,7 +94,10 @@ internal static class CollectionExpressionBinding {
                 }
             } else if let named: NamedTypeSymbol = type {
                 factory = services.FindBuilder(named)
-                if factory is null && (FindItem(named) is null || !HasConstructor(named)) {
+                if factory is null {
+                    insertion = CollectionDefaultBinding.FindInsertion(services, named, 1)
+                }
+                if factory is null && insertion is null {
                     enumerable = ResolveEnumerable(services, named)
                     if enumerable is null {
                         continue
@@ -108,7 +112,7 @@ internal static class CollectionExpressionBinding {
                     return null
                 }
             } else {
-                selected = CollectionTarget(type, factory, enumerable)
+                selected = CollectionTarget(type, factory, insertion, enumerable)
             }
         }
         return selected
@@ -122,24 +126,6 @@ internal static class CollectionExpressionBinding {
         let array = services.ArrayType(item)
         let conversion = services.ClassifyArray(array, target)
         return if conversion.Exists && conversion.IsImplicit then EnumerableConversion(item, array, conversion) else null
-    }
-
-    private static func FindItem(type: NamedTypeSymbol) -> TypeSymbol? {
-        for member in type.GetMembers("Add") {
-            if let MethodSymbol { IsStatic: false, Parameters.Length: 1 } method = member {
-                return method.Parameters[0].Type
-            }
-        }
-        return null
-    }
-
-    private static func HasConstructor(type: NamedTypeSymbol) -> bool {
-        for ctor in type.Constructors {
-            if !ctor.IsStatic && ctor.Parameters.IsEmpty {
-                return true
-            }
-        }
-        return false
     }
 
     private static func BindCore(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
@@ -167,10 +153,18 @@ internal static class CollectionExpressionBinding {
         }
 
         let span: TypeSymbol? = if target is ArrayTypeSymbol then null else services.SpanItem(target)
+        let insertion: MethodSymbol? = if span is null && target is NamedTypeSymbol named {
+            if selected is {} choice && choice.Factory is null && object.ReferenceEquals(choice.Type, named) {
+                choice.Insertion
+            } else {
+                CollectionDefaultBinding.FindInsertion(services, named, 1)
+            }
+        } else {
+            null
+        }
         let item: TypeSymbol? = target match {
             ArrayTypeSymbol vector => vector.ElementType
-            NamedTypeSymbol named => span ?? FindItem(named)
-            _ => span
+            _ => span ?? insertion?.Parameters[0].Type
         }
         let expressions = List<BoundExpression>(elements.Count)
         let nodes = List<SyntaxNode>(elements.Count)
@@ -229,7 +223,7 @@ internal static class CollectionExpressionBinding {
                 return built
             }
             if let collection: NamedTypeSymbol = destination {
-                if services.LookupAdd(collection, 1) is MethodSymbol add && HasConstructor(collection) {
+                if let add: MethodSymbol = insertion {
                     return BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add)
                 }
                 let cached: EnumerableConversion? = if object.ReferenceEquals(selected?.Type, collection) then selected?.Enumerable else null

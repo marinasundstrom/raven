@@ -14,7 +14,7 @@ internal static class DictionaryLiteralEmission {
         var target = named
         var method = node.CollectionSymbol as MethodSymbol
         var factory: MethodSymbol? = null
-        if target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2" {
+        if host.Compilation.UsesDictionaryFactory(target) {
             let definition = host.Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")
                 ?? throw NotSupportedException("Missing Dictionary<TKey, TValue>.")
             let key = target.TypeArguments[0]

@@ -41,15 +41,11 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
 
     bool CollectionDefaultServices.CanAccessProviderMember(MethodSymbol member) => IsSymbolAccessible(member);
 
-    MethodSymbol? CollectionDefaultServices.LookupAdd(NamedTypeSymbol target, int parameterCount)
-    {
-        foreach (var member in new SymbolQuery("Add", target, IsStatic: false).Lookup(this))
-        {
-            if (member is MethodSymbol method && method.Parameters.Length == parameterCount && IsSymbolAccessible(method))
-                return method;
-        }
-        return null;
-    }
+    bool CollectionDefaultServices.UsesDictionaryFactory(NamedTypeSymbol target)
+        => Compilation.UsesDictionaryFactory(target);
+
+    IEnumerable<Symbol> CollectionDefaultServices.LookupAddMembers(NamedTypeSymbol target)
+        => new SymbolQuery("Add", target, IsStatic: false).Lookup(this);
 
     void CollectionDefaultServices.ReportInvalidProvider(SyntaxNode syntax, string destination)
         => ReportCannotConvertFromTypeToType("collection literal", destination, syntax.GetLocation());

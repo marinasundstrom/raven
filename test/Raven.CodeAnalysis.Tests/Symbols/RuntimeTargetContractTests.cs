@@ -71,6 +71,8 @@ public sealed class RuntimeTargetContractTests
     public void DotNetDefaultsKeepClrRepresentationsAndCapabilities()
     {
         var contract = new DotNetRuntimeContract(CompilationOptions.DotNet);
+        Assert.True(contract.UsesDictionaryFactory(Named("System.Collections.Immutable", "System.Collections.Immutable.ImmutableDictionary`2")));
+        Assert.False(contract.UsesDictionaryFactory(Named("A", "Example.ImmutableDictionary`2")));
         Assert.Equal(("System.Collections.Generic.List`1", "System.Collections.Generic.List`1"), contract.DefaultItemCollectionTypes);
         Assert.Equal(("System.Collections.Generic.Dictionary`2", "System.Collections.Generic.Dictionary`2"), contract.DefaultKeyedCollectionTypes);
         Assert.Null(contract.GetConfigurationError());
@@ -95,6 +97,7 @@ public sealed class RuntimeTargetContractTests
     public void NeoClrProfileKeepsExplicitStructuralPolicyAndSelfSelection()
     {
         var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR);
+        Assert.False(contract.UsesDictionaryFactory(Named("System.Collections.Immutable", "System.Collections.Immutable.ImmutableDictionary`2")));
         Assert.Equal(("System.Collections.List`1", "System.Collections.ArrayList`1"), contract.DefaultItemCollectionTypes);
         Assert.Equal(("System.Collections.Map`2", "System.Collections.HashMap`2"), contract.DefaultKeyedCollectionTypes);
         Assert.Null(contract.GetConfigurationError());

@@ -4,6 +4,9 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class DotNetRuntimeContract(CompilationOptions options) : CliRuntimeContract(options)
 {
+    internal override bool UsesDictionaryFactory(NamedTypeSymbol target) =>
+        target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2";
+
     internal override bool IsFormattableInterpolationTarget(TypeSymbol? type) =>
         type?.GetNonNullableType() is NamedTypeSymbol { Name: "FormattableString" or "IFormattable", Arity: 0 } named &&
         named.ToFullyQualifiedMetadataName() is "System.FormattableString" or "System.IFormattable";

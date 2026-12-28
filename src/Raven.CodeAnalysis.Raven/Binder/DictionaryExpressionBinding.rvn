@@ -60,7 +60,7 @@ internal static class DictionaryExpressionBinding {
 
     private static func BindTarget(services: DictionaryExpressionServices, diagnostics: DiagnosticBag,
         syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: NamedTypeSymbol, insertion: MethodSymbol? = null) -> BoundExpression {
-        let add: MethodSymbol = insertion ?? FindAdd(target) else {
+        let add: MethodSymbol = insertion ?? CollectionDefaultBinding.FindInsertion(services, target, 2) else {
             return services.InvalidDictionary(syntax, target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
         }
 

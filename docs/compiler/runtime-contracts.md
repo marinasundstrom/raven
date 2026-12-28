@@ -76,6 +76,20 @@ because the bottom type converts to every type.
 > builder when the type supports construction and `Add`. Only accessible
 > static factory methods participate in overload resolution.
 
+> **Collection insertion.** For construction through `Add`, the binder
+> checks that the implementation is concrete and its parameterless
+> constructor is accessible. It selects an accessible instance method
+> taking one argument for items or two for dictionary entries. The same
+> method supplies the contextual types and the bound insertion symbol.
+> The host supplies member lookup and access checks. Target contracts
+> continue to supply default providers and specialized map construction.
+
+> **Immutable dictionary factory (.NET only).** Binding and emission
+> consult `UsesDictionaryFactory` for `ImmutableDictionary<TKey, TValue>`.
+> Its accessible `Add` supplies the key and value types. The emitter
+> fills a mutable dictionary and passes it to `CreateRange`, so the
+> immutable target does not need an accessible parameterless constructor.
+
 > **Enumerable collection targets.** For a nonempty item literal,
 > try the factory and constructor with `Add` before the enumerable
 > fallback. The fallback needs an element type and an implicit

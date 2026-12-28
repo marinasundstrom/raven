@@ -7,6 +7,9 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class DotNetRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    internal override func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool =>
+        target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2"
+
     internal override func IsFormattableInterpolationTarget(type: TypeSymbol?) -> bool =>
         type?.GetNonNullableType() is NamedTypeSymbol named && named.Arity == 0 &&
         (named.Name == "FormattableString" || named.Name == "IFormattable") &&

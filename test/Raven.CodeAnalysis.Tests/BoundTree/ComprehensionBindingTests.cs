@@ -52,7 +52,7 @@ public sealed class ComprehensionBindingTests
                 Assert.Same(services.Key, arguments[0]);
                 Assert.Same(services.Value, arguments[1]);
             });
-            Assert.Equal(2, services.AddArity);
+            Assert.Equal(1, services.AddLookups);
         }
         else
         {
@@ -85,7 +85,7 @@ public sealed class ComprehensionBindingTests
         Assert.Null(CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [services.Key, services.Value]));
         Assert.Single(services.Constructions);
         Assert.Equal("Provider", Assert.Single(services.Events));
-        Assert.Equal(accessible && concrete ? 2 : 0, services.AddArity);
+        Assert.Equal(accessible && concrete ? 1 : 0, services.AddLookups);
     }
 
     [Fact]
@@ -551,7 +551,7 @@ public sealed class ComprehensionBindingTests
         public (string Exposed, string Implementation) KeyedDefaults => ("Contract", "Provider");
         public List<string> Lookups { get; } = [];
         public List<TypeSymbol[]> Constructions { get; } = [];
-        public int AddArity { get; private set; }
+        public int AddLookups { get; private set; }
         public string? Missing { get; init; }
         public bool Accessible { get; init; } = true;
         public bool HasAdd { get; init; } = true;
@@ -563,6 +563,11 @@ public sealed class ComprehensionBindingTests
             Set(constructor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
             Set(Provider, "get_Constructors", ImmutableArray.Create(constructor));
             Set(Provider, "get_IsAbstract", false);
+            var item = Make<ParameterSymbol>(SymbolKind.Parameter, "item");
+            Set(item, "get_Type", Item);
+            Set(AddMethod, "get_IsStatic", false);
+            Set(AddMethod, "get_Parameters", ImmutableArray.Create(item));
+            Set(Provider, "GetMembers", ImmutableArray.Create<Symbol>(AddMethod));
         }
 
         public NamedTypeSymbol? LookupProvider(string metadataName)
@@ -581,11 +586,13 @@ public sealed class ComprehensionBindingTests
 
         public bool CanAccessProviderMember(MethodSymbol member) => Accessible;
 
-        public MethodSymbol? LookupAdd(NamedTypeSymbol target, int parameterCount)
+        public bool UsesDictionaryFactory(NamedTypeSymbol target) => false;
+
+        public IEnumerable<Symbol> LookupAddMembers(NamedTypeSymbol target)
         {
             Assert.Same(Provider, target);
-            AddArity = parameterCount;
-            return HasAdd ? AddMethod : null;
+            AddLookups++;
+            return HasAdd ? target.GetMembers("Add") : [];
         }
 
         public void ReportInvalidProvider(SyntaxNode syntax, string destination) => Events.Add(destination);

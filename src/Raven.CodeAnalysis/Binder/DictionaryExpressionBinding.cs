@@ -55,7 +55,7 @@ internal static class DictionaryExpressionBinding
     private static BoundExpression BindTarget(DictionaryExpressionServices services, DiagnosticBag diagnostics,
         SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, NamedTypeSymbol target, MethodSymbol? insertion = null)
     {
-        if ((insertion ?? FindAdd(target)) is not { } add)
+        if ((insertion ?? CollectionDefaultBinding.FindInsertion(services, target, 2)) is not { } add)
             return services.InvalidDictionary(syntax, target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
 
         var parameters = add.Parameters;

@@ -39,6 +39,8 @@ public open partial class Compilation : BinderRuntime {
     internal func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? =>
         _target.RuntimeContract.PatternCollection(input, keyed)
 
+    internal func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool => _target.RuntimeContract.UsesDictionaryFactory(target)
+
     internal func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
         _target.RuntimeContract.ResolveMapLiteral(target)
 

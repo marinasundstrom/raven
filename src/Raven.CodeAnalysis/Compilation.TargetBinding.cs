@@ -32,6 +32,8 @@ public partial class Compilation : BinderRuntime
     internal bool IsInterpolationCapture(TypeSymbol? target) => _target.RuntimeContract.IsInterpolationCapture(target);
     internal NamedTypeSymbol? InterpolationWriter => _target.RuntimeContract.InterpolationWriter(this);
     internal NamedTypeSymbol? PatternCollection(NamedTypeSymbol input, bool keyed) => _target.RuntimeContract.PatternCollection(input, keyed);
+    internal bool UsesDictionaryFactory(NamedTypeSymbol target) => _target.RuntimeContract.UsesDictionaryFactory(target);
+
     internal Targets.MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target) => _target.RuntimeContract.ResolveMapLiteral(target);
 
     private Targets.LockMethods? _lockMethods;

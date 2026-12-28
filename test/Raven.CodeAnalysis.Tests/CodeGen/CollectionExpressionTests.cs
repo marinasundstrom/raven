@@ -11,6 +11,57 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CollectionExpressionTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[42]", "value: int", "value")]
+    [InlineData("[4: 2]", "key: int, value: int", "key * 10 + value")]
+    public void DotNetCollectionLiteralSkipsInaccessibleAdd(string literal, string parameters, string result)
+    {
+        var code = $$"""
+            class Digits {
+                var Value: int = 0
+
+                private func Add(value: string) {}
+                private func Add(key: string, value: string) {}
+
+                func Add({{parameters}}) {
+                    Value = {{result}}
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let digits: Digits = {{literal}}
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunComprehension(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("private init() {}", "func Add(key: int, value: int) {}")]
+    [InlineData("init() {}", "private func Add(key: int, value: int) {}")]
+    public void DotNetDictionaryLiteralRequiresAccessibleConstructionAndInsertion(string constructor, string method)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Digits {
+                {{constructor}}
+                {{method}}
+            }
+
+            class Foo {
+                static func Read() -> Digits {
+                    return [4: 2]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("DictionaryAccess", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV1503" && d.GetMessage().Contains("dictionary entry"));
+    }
+
     [Fact]
     public void DictionaryExpression_InConstructorArgument_UsesDictionaryParameterTargetType()
     {

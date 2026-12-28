@@ -13,7 +13,7 @@ internal static class DictionaryLiteralEmission
 
         var add = node.CollectionSymbol as MethodSymbol;
         MethodSymbol? factory = null;
-        if (target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2")
+        if (host.Compilation.UsesDictionaryFactory(target))
         {
             var definition = host.Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2")
                 ?? throw new NotSupportedException("Missing Dictionary<TKey, TValue>.");

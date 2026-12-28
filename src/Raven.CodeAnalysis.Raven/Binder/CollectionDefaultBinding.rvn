@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Generic.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface CollectionDefaultServices {
@@ -11,7 +12,9 @@ internal interface CollectionDefaultServices {
 
     func CanAccessProviderMember(member: MethodSymbol) -> bool
 
-    func LookupAdd(target: NamedTypeSymbol, parameterCount: int) -> MethodSymbol?
+    func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool
+
+    func LookupAddMembers(target: NamedTypeSymbol) -> IEnumerable<Symbol>
 
     func ReportInvalidProvider(syntax: SyntaxNode, destination: string) -> unit
 }
@@ -33,14 +36,30 @@ internal static class CollectionDefaultBinding {
         }
 
         let provider = (NamedTypeSymbol)definition.Construct(arguments)
-        if provider.IsAbstract || !CanConstruct(services, provider) ||
-            services.LookupAdd(provider, arguments.Length) is not MethodSymbol add {
+        let add: MethodSymbol = FindInsertion(services, provider, arguments.Length) else {
             services.ReportInvalidProvider(syntax, names.Implementation)
             return null
         }
 
         let exposed = if object.ReferenceEquals(contract, definition) then provider else (NamedTypeSymbol)contract.Construct(arguments)
         return CollectionProvider(provider, exposed, add)
+    }
+
+    internal static func FindInsertion(services: CollectionDefaultServices, target: NamedTypeSymbol, parameterCount: int) -> MethodSymbol? {
+        if target.IsAbstract || (!CanConstruct(services, target) &&
+            (parameterCount != 2 || !services.UsesDictionaryFactory(target))) {
+            return null
+        }
+
+        for member in services.LookupAddMembers(target) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !method.IsStatic && method.Parameters.Length == parameterCount && services.CanAccessProviderMember(method) {
+                return method
+            }
+        }
+        return null
     }
 
     private static func CanConstruct(services: CollectionDefaultServices, provider: NamedTypeSymbol) -> bool {
