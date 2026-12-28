@@ -117,6 +117,14 @@
 > the portable adapter selects original, lowered or synthesized nodes
 > through the semantic model. The model itself has no emission interface.
 
+> **Lambda parameter passing.** As for named functions, store the element
+> type in the parameter symbol and the passing mode in `RefKind`. An explicit
+> `ref`, `in` or `out` takes precedence over an inferred mode. During overload
+> replay, reject a conflicting mode before binding the body. Compare element
+> types directly. For a lambda with by-reference parameters and no matching
+> target, use the method reference delegate factory so the inferred `Invoke`
+> signature retains each passing mode.
+
 > **Named function expressions.** The function expression binder keeps
 > the recursive source name alongside its own parameters. Lookup by name
 > inside the body resolves to the lambda method during initial binding,

@@ -29,7 +29,7 @@ internal static class TypeParameterInitializer
 
     public static void InitializeLambdaTypeParameters(SourceLambdaSymbol lambdaSymbol, NamedTypeSymbol containingType,
         TypeParameterListSyntax? typeParameterList, SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree, DiagnosticBag? diagnostics = null)
+        SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null)
     {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
         if (typeParameterList is { Parameters.Count: > 0 })

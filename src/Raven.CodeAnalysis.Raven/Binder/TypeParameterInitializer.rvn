@@ -32,7 +32,7 @@ internal static class TypeParameterInitializer {
 
     static func InitializeLambdaTypeParameters(lambdaSymbol: SourceLambdaSymbol, containingType: NamedTypeSymbol,
         typeParameterList: TypeParameterListSyntax?, constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>,
-        syntaxTree: SyntaxTree, diagnostics: DiagnosticBag? = null) -> () {
+        syntaxTree: SyntaxTree?, diagnostics: DiagnosticBag? = null) -> () {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics)
         if typeParameterList is { Parameters: { Count: > 0 } } {
             lambdaSymbol.SetTypeParameters(Create(lambdaSymbol, containingType, typeParameterList, constraintClauses, syntaxTree))

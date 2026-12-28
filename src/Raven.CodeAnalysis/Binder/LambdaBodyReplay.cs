@@ -10,7 +10,7 @@ internal interface LambdaBodyServices
     Symbol Owner { get; }
     AsyncReturnTypeServices Returns { get; }
     SyntaxReference[] References(SyntaxNode syntax);
-    TypeSymbol Resolve(TypeSyntax syntax, RefKind kind);
+    TypeSymbol Resolve(TypeSyntax syntax);
     Binder Parent { get; }
     TypeSymbol UnwrapTarget(TypeSymbol target);
     BoundExpression? ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax);
@@ -51,11 +51,12 @@ internal static class LambdaBodyReplay
             var parameter = parameters[i];
             var kind = parameter.RefKind;
             var type = parameter.Type;
+            var explicitKind = ParameterSyntaxUtilities.GetRefKind(input);
+            if (explicitKind != RefKind.None && explicitKind != kind)
+                return null;
             if (input.TypeAnnotation?.Type is { } annotation)
             {
-                if (annotation is ByRefTypeSyntax && ByRefKind(input) != kind)
-                    return null;
-                var declared = host.Resolve(annotation, kind);
+                var declared = host.Resolve(annotation is ByRefTypeSyntax byRef ? byRef.ElementType : annotation);
                 if (!Matches(declared, type))
                     return null;
                 type = declared;
@@ -71,7 +72,7 @@ internal static class LambdaBodyReplay
         var bodySyntax = BodyExpression(syntax);
         var binder = new FunctionExpressionBinder(symbol, host.Parent, syntax);
         var body = LambdaBodyBinding.BindReplay(host, binder, symbol, inputs, bodySyntax);
-        if (ReturnAnnotation(syntax) is { } annotationType && !Matches(host.Resolve(annotationType, RefKind.None), resultType))
+        if (ReturnAnnotation(syntax) is { } annotationType && !Matches(host.Resolve(annotationType), resultType))
             return null;
 
         var returns = host.Returns;
@@ -131,13 +132,6 @@ internal static class LambdaBodyReplay
     private static bool Matches(TypeSymbol declared, TypeSymbol target) =>
         declared.TypeKind == TypeKind.Error || target.TypeKind == TypeKind.Error ||
         SymbolEqualityComparer.Default.Equals(declared, target);
-
-    internal static RefKind ByRefKind(ParameterSyntax input) => input.RefKindKeyword.Kind switch
-    {
-        SyntaxKind.OutKeyword => RefKind.Out,
-        SyntaxKind.InKeyword => RefKind.In,
-        _ => RefKind.Ref
-    };
 
     internal static string ParameterName(ParameterSyntax input, int index)
     {

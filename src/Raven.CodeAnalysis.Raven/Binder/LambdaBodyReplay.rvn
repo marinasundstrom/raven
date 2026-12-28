@@ -13,7 +13,7 @@ internal interface LambdaBodyServices {
 
     func References(syntax: SyntaxNode) -> SyntaxReference[]
 
-    func Resolve(syntax: TypeSyntax, kind: RefKind) -> TypeSymbol
+    func Resolve(syntax: TypeSyntax) -> TypeSymbol
 
     val Parent: Binder { get; }
 
@@ -59,11 +59,13 @@ internal static class LambdaBodyReplay {
             let parameter = parameters[i]
             let kind = parameter.RefKind
             var type = parameter.Type
+            let explicitKind = ParameterSyntaxUtilities.GetRefKind(input)
+            if explicitKind != RefKind.None && explicitKind != kind {
+                return null
+            }
             if let annotation: TypeSyntax = input.TypeAnnotation?.Type {
-                if annotation is ByRefTypeSyntax && ByRefKind(input) != kind {
-                    return null
-                }
-                let declared = host.Resolve(annotation, kind)
+                let element = if let byRef: ByRefTypeSyntax = annotation then byRef.ElementType else annotation
+                let declared = host.Resolve(element)
                 if !Matches(declared, type) {
                     return null
                 }
@@ -80,7 +82,7 @@ internal static class LambdaBodyReplay {
         let bodySyntax = BodyExpression(syntax)
         let binder = FunctionExpressionBinder(symbol, host.Parent, syntax)
         var body = LambdaBodyBinding.BindReplay(host, binder, symbol, inputs, bodySyntax)
-        if ReturnAnnotation(syntax) is TypeSyntax annotationType && !Matches(host.Resolve(annotationType, RefKind.None), resultType) {
+        if ReturnAnnotation(syntax) is TypeSyntax annotationType && !Matches(host.Resolve(annotationType), resultType) {
             return null
         }
 
@@ -145,12 +147,6 @@ internal static class LambdaBodyReplay {
     private static func Matches(declared: TypeSymbol, target: TypeSymbol) -> bool =>
         declared.TypeKind == TypeKind.Error || target.TypeKind == TypeKind.Error ||
             SymbolEqualityComparer.Default.Equals(declared, target)
-
-    internal static func ByRefKind(input: ParameterSyntax) -> RefKind => input.RefKindKeyword.Kind match {
-        SyntaxKind.OutKeyword => RefKind.Out
-        SyntaxKind.InKeyword => RefKind.In
-        _ => RefKind.Ref
-    }
 
     internal static func ParameterName(input: ParameterSyntax, index: int) -> string {
         let name = input.Identifier.ValueText

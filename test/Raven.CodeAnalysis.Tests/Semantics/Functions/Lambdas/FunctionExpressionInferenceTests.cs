@@ -744,6 +744,57 @@ class Container {
         Assert.StartsWith("delegate MyHandler(", handlerLocal.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("ref", RefKind.Ref)]
+    [InlineData("in", RefKind.In)]
+    [InlineData("out", RefKind.Out)]
+    public void ExplicitLambdaModifierPreservesPassingMode(string modifier, RefKind expected)
+    {
+        var body = modifier == "out" ? "{ x = 1 }" : "x";
+        var (compilation, tree) = CreateCompilation($$"""
+            class Container {
+                func Provide() -> unit {
+                    let f = ({{modifier}} x: int) => {{body}}
+                }
+            }
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        var parameter = Assert.Single(lambda.Parameters);
+        Assert.Equal(expected, parameter.RefKind);
+        var callable = Assert.IsAssignableFrom<NamedTypeSymbol>(lambda.DelegateType);
+        Assert.Equal(expected, Assert.Single(callable.GetDelegateInvokeMethod()!.Parameters).RefKind);
+        Assert.Equal(SpecialType.System_Int32, parameter.Type.SpecialType);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ExplicitLambdaModifierReplayRequiresMatchingDelegate()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            delegate ByValue(x: int) -> int
+            delegate ByReference(ref x: int) -> int
+            class Container {
+                func Provide() -> unit {
+                    let f = (ref x: int) => x
+                }
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics());
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(syntax));
+        var host = Assert.IsAssignableFrom<LambdaBodyServices>(model.GetBinder(syntax));
+        var unbound = Assert.IsType<BoundUnboundFunctionExpression>(lambda.Unbound);
+        Assert.Null(LambdaBodyReplay.Bind(host, unbound, compilation.GetTypeByMetadataName("ByValue")!));
+        var replay = LambdaBodyReplay.Bind(host, unbound, compilation.GetTypeByMetadataName("ByReference")!);
+        Assert.NotNull(replay);
+        Assert.Equal(RefKind.Ref, Assert.Single(replay.Parameters).RefKind);
+    }
+
     [Fact]
     public void Lambda_ParameterWithDefaultValue_BindsAsOptionalParameter()
     {

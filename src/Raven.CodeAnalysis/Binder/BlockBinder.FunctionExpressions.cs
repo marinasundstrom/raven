@@ -73,8 +73,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
             candidateDelegates = ImmutableArray<NamedTypeSymbol>.Empty;
         }
 
-        ImmutableArray<SuppressedLambdaDiagnostic>.Builder? suppressedDiagnostics = null;
-
         NamedTypeSymbol? targetDelegate = targetType as NamedTypeSymbol;
         if (targetDelegate?.TypeKind != TypeKind.Delegate)
             targetDelegate = null;
@@ -102,18 +100,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         NamedTypeSymbol? primaryDelegate = targetDelegate;
         var targetSignature = primaryDelegate?.GetDelegateInvokeMethod();
 
-        TypeParameterListSyntax? lambdaTypeParameterList = syntax switch
-        {
-            ParenthesizedFunctionExpressionSyntax p => p.TypeParameterList,
-            _ => null
-        };
-
-        var lambdaConstraintClauses = syntax switch
-        {
-            ParenthesizedFunctionExpressionSyntax p => p.ConstraintClauses,
-            _ => SyntaxList<TypeParameterConstraintClauseSyntax>.Empty
-        };
-
         var initialReturnType = targetSignature?.ReturnType ?? Compilation.ErrorTypeSymbol;
         var lambdaSymbol = new SourceLambdaSymbol(
             parameters: [],
@@ -126,133 +112,9 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
             isAsync: isAsyncLambda);
         var lambdaBinder = new FunctionExpressionBinder(lambdaSymbol, this, syntax);
 
-        if (lambdaTypeParameterList is not null && lambdaTypeParameterList.Parameters.Count > 0)
-        {
-            var containingType = _containingSymbol as NamedTypeSymbol ?? _containingSymbol.ContainingType as NamedTypeSymbol
-                ?? Compilation.GetSpecialType(SpecialType.System_Object) as NamedTypeSymbol;
-
-            if (containingType is not null)
-            {
-                TypeParameterInitializer.InitializeLambdaTypeParameters(
-                    lambdaSymbol,
-                    containingType,
-                    lambdaTypeParameterList,
-                    lambdaConstraintClauses,
-                    syntax.SyntaxTree,
-                    _diagnostics);
-
-                lambdaBinder.EnsureTypeParameterConstraintTypesResolved(lambdaSymbol.TypeParameters);
-            }
-        }
-
-        var parameterSymbols = new List<ParameterSymbol>(parameterSyntaxes.Length);
-        var seenOptionalParameter = false;
-        for (int index = 0; index < parameterSyntaxes.Length; index++)
-        {
-            var parameterSyntax = parameterSyntaxes[index];
-            var annotation = parameterSyntax.TypeAnnotation;
-            var typeSyntax = annotation?.Type;
-            var refKind = RefKind.None;
-            var refKindTokenKind = parameterSyntax.RefKindKeyword.Kind;
-
-            if (typeSyntax is ByRefTypeSyntax &&
-                refKindTokenKind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword)
-            {
-                _diagnostics.ReportParameterModifierCannotBeCombinedWithByRefType(
-                    GetLambdaParameterNameForDiagnostics(parameterSyntax, index),
-                    parameterSyntax.RefKindKeyword.Text,
-                    typeSyntax.GetLocation());
-            }
-
-            if (typeSyntax is ByRefTypeSyntax)
-            {
-                refKind = LambdaBodyReplay.ByRefKind(parameterSyntax);
-            }
-
-            var targetParam = targetSignature is { } invoke && invoke.Parameters.Length > index
-                ? invoke.Parameters[index]
-                : null;
-
-            TypeSymbol parameterType;
-            if (typeSyntax is not null)
-            {
-                var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
-                    ? byRefType.ElementType
-                    : typeSyntax;
-                parameterType = lambdaBinder.ResolveTypeSyntaxOrError(boundTypeSyntax);
-            }
-            else if (targetParam is not null)
-            {
-                parameterType = targetParam.Type;
-                if (parameterType is TypeParameterSymbol targetTypeParameter)
-                    lambdaBinder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create(targetTypeParameter));
-                if (refKind == RefKind.None)
-                    refKind = targetParam.RefKind;
-            }
-            else
-            {
-                parameterType = TryInferLambdaParameterType(candidateDelegates, index, out var inferredRefKind)
-                    ?? Compilation.ErrorTypeSymbol;
-
-                if (refKind == RefKind.None && inferredRefKind is not null)
-                    refKind = inferredRefKind.Value;
-
-                if (parameterType.TypeKind == TypeKind.Error)
-                {
-                    var diagnosticParameterName = GetLambdaParameterNameForDiagnostics(parameterSyntax, index);
-                    var diagnosticParameterLocation = LambdaBodyReplay.ParameterLocation(parameterSyntax);
-
-                    if (candidateDelegates.IsDefaultOrEmpty)
-                    {
-                        _diagnostics.ReportLambdaParameterTypeCannotBeInferred(
-                            diagnosticParameterName,
-                            diagnosticParameterLocation);
-                    }
-                    else
-                    {
-                        suppressedDiagnostics ??= ImmutableArray.CreateBuilder<SuppressedLambdaDiagnostic>();
-                        suppressedDiagnostics.Add(new SuppressedLambdaDiagnostic(diagnosticParameterName, diagnosticParameterLocation));
-                    }
-                }
-            }
-
-            var isMutable = refKind is RefKind.Ref or RefKind.Out;
-
-            var defaults = default(ParameterDefaults.Evaluation);
-            if (parameterSyntax.DefaultValue is not null)
-            {
-                defaults = ParameterDefaults.Process(parameterSyntax, parameterType,
-                    GetLambdaParameterNameForDiagnostics(parameterSyntax, index), _diagnostics, ref seenOptionalParameter, lambdaBinder);
-            }
-            else if (seenOptionalParameter)
-            {
-                _diagnostics.ReportOptionalParameterMustBeTrailing(
-                    GetLambdaParameterNameForDiagnostics(parameterSyntax, index),
-                    LambdaBodyReplay.ParameterLocation(parameterSyntax));
-            }
-
-            var parameterName = LambdaBodyReplay.ParameterName(parameterSyntax, index);
-            var parameterLocation = LambdaBodyReplay.ParameterLocation(parameterSyntax);
-
-            var symbol = new SourceParameterSymbol(
-                parameterName,
-                parameterType,
-                lambdaSymbol,
-                lambdaSymbol.ContainingType,
-                lambdaSymbol.ContainingNamespace,
-                [parameterLocation],
-                GetDeclaringSyntaxReferences(parameterSyntax),
-                refKind,
-                defaults.HasExplicitDefaultValue,
-                defaults.ExplicitDefaultValue,
-                isMutable: isMutable,
-                scopedKind: ParameterSyntaxUtilities.GetScopedKind(parameterSyntax, parameterType, _diagnostics)
-            );
-
-            parameterSymbols.Add(symbol);
-        }
-
-        lambdaSymbol.SetParameters(parameterSymbols);
+        var suppressedDiagnostics = LambdaParameterBinding.Bind(this, _diagnostics, lambdaBinder, lambdaSymbol,
+            syntax, parameterSyntaxes, targetSignature, candidateDelegates);
+        var parameterSymbols = lambdaSymbol.Parameters;
 
         var returnTypeSyntax = LambdaBodyReplay.ReturnAnnotation(syntax);
 
@@ -674,24 +536,20 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
 
         var lambdaHasBodyErrors = HasExpressionErrors(bodyExpr);
 
+        lambdaSymbol.SetReturnType(returnType);
         var delegateType = primaryDelegate is not null &&
             targetSignature is not null &&
-            targetSignature.Parameters.Length == parameterSymbols.Count &&
             (hasInvalidAsyncReturnType || SymbolEqualityComparer.Default.Equals(returnType, targetSignature.ReturnType)) &&
-            parameterSymbols
-                .Zip(targetSignature.Parameters, (parameter, target) =>
-                    SymbolEqualityComparer.Default.Equals(parameter.Type, target.Type) && parameter.RefKind == target.RefKind)
-                .All(match => match)
+            LambdaParameterBinding.Matches(parameterSymbols, targetSignature.Parameters)
             ? primaryDelegate
-            : Compilation.CreateFunctionTypeSymbol(
-                parameterSymbols.Select(p => p.Type).ToArray(),
-                returnType
-            );
+            : parameterSymbols.Any(static parameter => parameter.RefKind != RefKind.None)
+                ? Compilation.GetMethodReferenceDelegate(lambdaSymbol)
+                : Compilation.CreateFunctionTypeSymbol(parameterSymbols.Select(p => p.Type).ToArray(), returnType);
 
         if (!lambdaHasBodyErrors &&
             targetDelegate is not null &&
             targetSignature is not null &&
-            targetSignature.Parameters.Length != parameterSymbols.Count)
+            targetSignature.Parameters.Length != parameterSymbols.Length)
         {
             ReportCannotConvertFromTypeToType(
                 delegateType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -699,11 +557,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
                 syntax.GetLocation());
         }
 
-        if (lambdaSymbol is SourceLambdaSymbol mutable)
-        {
-            mutable.SetReturnType(returnType);
-            mutable.SetDelegateType(delegateType);
-        }
+        lambdaSymbol.SetDelegateType(delegateType);
 
         if (isAsyncLambda && lambdaSymbol is SourceLambdaSymbol asyncLambda)
         {
@@ -729,7 +583,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         var boundLambda = new BoundFunctionExpression(parameterSymbols, returnType, bodyExpr, lambdaSymbol, delegateType, capturedVariables, candidateDelegates);
 
         boundLambda.AttachUnbound(new BoundUnboundFunctionExpression(lambdaSymbol, syntax, parameterSyntaxes,
-            candidateDelegates, suppressedDiagnostics?.ToImmutable() ?? []));
+            candidateDelegates, suppressedDiagnostics));
 
         // This bind can be provisional while overload resolution is still exploring delegate candidates.
         // Avoid leaking stale body-node bindings (e.g. x: Error) into the semantic cache; selected replay
@@ -1108,40 +962,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         }
     }
 
-    private TypeSymbol? TryInferLambdaParameterType(ImmutableArray<NamedTypeSymbol> candidateDelegates, int parameterIndex, out RefKind? inferredRefKind)
-    {
-        inferredRefKind = null;
-
-        if (candidateDelegates.IsDefaultOrEmpty)
-            return null;
-
-        TypeSymbol? inferredType = null;
-
-        foreach (var delegateType in candidateDelegates)
-        {
-            var invoke = delegateType.GetDelegateInvokeMethod();
-            if (invoke is null || invoke.Parameters.Length <= parameterIndex)
-                continue;
-
-            var parameter = invoke.Parameters[parameterIndex];
-
-            if (inferredType is null)
-            {
-                inferredType = parameter.Type;
-                inferredRefKind = parameter.RefKind;
-                continue;
-            }
-
-            if (!SymbolEqualityComparer.Default.Equals(inferredType, parameter.Type))
-                return null;
-
-            if (inferredRefKind != parameter.RefKind)
-                return null;
-        }
-
-        return inferredType;
-    }
-
     /// <summary>
     /// For generic extension methods, infer type parameters from the receiver type
     /// by matching the method's first parameter type against the concrete receiver type.
@@ -1454,7 +1274,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
     Symbol LambdaBodyServices.Owner => _containingSymbol;
     AsyncReturnTypeServices LambdaBodyServices.Returns => Compilation;
     SyntaxReference[] LambdaBodyServices.References(SyntaxNode syntax) => GetDeclaringSyntaxReferences(syntax);
-    TypeSymbol LambdaBodyServices.Resolve(TypeSyntax syntax, RefKind kind) => ResolveTypeSyntaxOrError(syntax, kind);
+    TypeSymbol LambdaBodyServices.Resolve(TypeSyntax syntax) => ResolveTypeSyntaxOrError(syntax);
 
     Binder LambdaBodyServices.Parent => this;
     TypeSymbol LambdaBodyServices.UnwrapTarget(TypeSymbol target) => UnwrapTaskLikeTargetType(UnwrapAlias(target));
@@ -1498,12 +1318,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         return new BoundBlockExpression(
             [new BoundExpressionStatement(body)],
             Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
-
-    private static string GetLambdaParameterNameForDiagnostics(ParameterSyntax parameterSyntax, int index)
-    {
-        var name = parameterSyntax.Identifier.ValueText;
-        return string.IsNullOrEmpty(name) ? $"parameter{index + 1}" : name;
     }
 
     private static Location GetLambdaBodyConversionDiagnosticLocation(

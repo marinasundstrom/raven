@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port initial lambda parameter binding (2026-12-28)
+
+`LambdaParameterBinding` initializes generic parameters and constraints,
+binds annotations, infers missing types from delegate candidates and
+checks defaults in declaration order. It retains deferred diagnostics
+for overload resolution. Initial binding now builds one immutable parameter
+array and compares signatures by index. The block binder still selects the
+target, binds return annotations and finalizes conversions.
+
+The original binder silently dropped `ref` and `in` on typed parameters
+and rejected writes to `out` parameters. Three shared tests reproduced
+those failures on the C# seed. Both implementations now use the same
+passing modes as named functions. Replay compares the element type
+separately and rejects a conflicting mode before binding the body.
+A fourth test checks both rejection and successful replay. The generic
+parameter initializer accepts a missing syntax tree, as its location
+lookup already falls back to the parameter itself.
+
+On .NET 11 the C# reference, hybrid and rebuilt hybrid matched by name
+on 7,679 parity cases and 927 distinct tests across the focused (425),
+overload (565) and async/iterator (100) suites. Both Raven images passed
+IL verification and both hosts called the Raven parameter binder.
+Concurrent runs exposed a shared temporary DLL in the optional parameter
+tests. With a private file per test, all 24 cases passed concurrently
+on all three builds. Native neoCLR execution remains unverified.
+
 ## Port scoped lambda body binding and capture collection (2026-12-28)
 
 `LambdaBodyBinding` declares parameters, binds destructuring assignments,
