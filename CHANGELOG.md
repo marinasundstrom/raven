@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Exhaustive matches can omit cases with a required Never payload on .NET and neoCLR. Native core contracts accept `Panic(string) -> !`, including calls in getter tails.
+
 - RavenDoc lists extensions on the canonical Never type only when they declare it as their receiver.
 
 - 2026-12-28: On neoCLR, unions can implement interfaces using named associated-type bindings in the union body, including interfaces imported from another assembly.

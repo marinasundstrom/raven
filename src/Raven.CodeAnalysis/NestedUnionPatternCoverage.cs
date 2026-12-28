@@ -7,6 +7,9 @@ namespace Raven.CodeAnalysis;
 
 internal static class NestedUnionPatternCoverage
 {
+    internal static bool RequiresNeverPayload(UnionCaseTypeSymbol caseType) =>
+        caseType.ConstructorParameters.Any(parameter => parameter.Type.IsNever());
+
     public static bool TryAreFiniteValuesCovered(
         TypeSymbol type,
         IEnumerable<BoundPattern> patterns,
@@ -342,6 +345,8 @@ internal static class NestedUnionPatternCoverage
         foreach (var caseSymbol in union.DeclaredCaseTypes)
         {
             var parameters = caseSymbol.ConstructorParameters;
+            if (RequiresNeverPayload(caseSymbol))
+                continue;
             if (parameters.Length == 0)
             {
                 builder.Add(new UnionCaseFiniteValue(caseSymbol, []));
@@ -428,6 +433,7 @@ internal static class NestedUnionPatternCoverage
 
         foreach (var nestedCase in union.DeclaredCaseTypes)
         {
+            if (RequiresNeverPayload(nestedCase)) continue;
             var matchingPatterns = patterns
                 .OfType<BoundCasePattern>()
                 .Where(pattern =>

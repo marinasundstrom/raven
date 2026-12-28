@@ -350,7 +350,7 @@ internal sealed partial class MatchExhaustivenessEvaluator
             return ImmutableArray<string>.Empty;
         }
 
-        var remaining = new HashSet<UnionCaseTypeSymbol>(union.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
+        var remaining = CreateUnionCaseDomain(union);
         var casePatterns = new Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>(SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
         foreach (var arm in arms)
         {
@@ -484,6 +484,7 @@ internal sealed partial class MatchExhaustivenessEvaluator
             return false;
         }
         var remainingPayloads = allPayloads
+            .Where(type => type.TryGetUnionCase() is not { } nested || !NestedUnionPatternCoverage.RequiresNeverPayload(nested))
             .Where(payload => !patterns.Any(pattern =>
                 PatternCoversPayloadType(payload, pattern)))
             .ToImmutableArray();
@@ -1375,7 +1376,8 @@ internal sealed partial class MatchExhaustivenessEvaluator
     }
 
     private static HashSet<UnionCaseTypeSymbol> CreateUnionCaseDomain(UnionSymbol union)
-        => new(union.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
+        => new(union.DeclaredCaseTypes.Where(c => !NestedUnionPatternCoverage.RequiresNeverPayload(c)),
+            SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
 
     private static IEnumerable<FieldSymbol> GetEnumMembers(NamedTypeSymbol enumType)
     {

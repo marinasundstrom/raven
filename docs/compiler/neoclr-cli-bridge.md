@@ -25572,6 +25572,12 @@ The .NET projection emits a direct method return as `[DoesNotReturn] void` and
 uses `Raven.Never` in generic arguments. Both targets retain their existing
 terminal mechanisms.
 
+Raven recognizes terminal calls by the return type. The named runtime failure
+contract selects the function used for generated faults and recognizes calls
+into older unit-returning cores. Native implicit getter returns use the same
+bottom conversion as explicit returns. Exhaustiveness uses the constructed
+case payload types on both targets.
+
 The bootstrap binder resolves a declared string
 range indexer when the runtime contract supplies no string slicing helper.
 The .NET projection continues to use its slicing helper. This clears the six
