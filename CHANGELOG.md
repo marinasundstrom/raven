@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
+
 - 2026-12-28: On neoCLR, unions can implement interfaces using named associated-type bindings in the union body, including interfaces imported from another assembly.
 
 - Macro expansion preview headings use the invocation syntax shown in the editor, including freestanding macros such as `html! { ... }`.
