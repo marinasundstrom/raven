@@ -698,8 +698,7 @@ internal static class MacroExpansionService
 
     private static bool IsStatementPosition(FreestandingMacroExpressionSyntax expression)
         => expression.TokenTree is not null &&
-           expression.Parent is ExpressionStatementSyntax statement &&
-           ReferenceEquals(statement.Expression, expression);
+           expression.Parent is ExpressionStatementSyntax;
 
     private static bool IsNamespaceMemberPosition(FreestandingMacroExpressionSyntax expression)
         => GetNamespaceMemberCarrier(expression) is not null;
@@ -707,7 +706,6 @@ internal static class MacroExpansionService
     private static GlobalStatementSyntax? GetNamespaceMemberCarrier(
         FreestandingMacroExpressionSyntax expression)
         => expression.Parent is ExpressionStatementSyntax statement &&
-           ReferenceEquals(statement.Expression, expression) &&
            statement.Parent is GlobalStatementSyntax globalStatement &&
            globalStatement.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax
             ? globalStatement

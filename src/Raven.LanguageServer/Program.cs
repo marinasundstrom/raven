@@ -17,6 +17,7 @@ internal static class Program
 #if NEOCLR_METADATA
         return new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: true,
             requestedConfiguration: null, requestedTargetFramework: null,
+            compilerSupportReferencePaths: [typeof(Compilation).Assembly.Location],
             metadataProvider: new Raven.CodeAnalysis.NeoClr.NeoClrProjectMetadataProvider());
 #else
         return new MsBuildProjectSystemService();

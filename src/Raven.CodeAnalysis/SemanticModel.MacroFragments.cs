@@ -96,6 +96,7 @@ public partial class SemanticModel
         if (regions.IsDefaultOrEmpty)
             return ImmutableArray<MacroFragmentInferredTypeAnnotation>.Empty;
 
+        var declarations = new System.Collections.Generic.HashSet<Raven.CodeAnalysis.Text.TextSpan>();
         var annotations = ImmutableArray.CreateBuilder<MacroFragmentInferredTypeAnnotation>();
         var context = CreateTokenTreeMacroContext(syntax, cancellationToken);
         var parentBinder = GetBinder(syntax);
@@ -105,6 +106,12 @@ public partial class SemanticModel
         foreach (var region in regions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (var local in region.Locals)
+            {
+                if (local.DeclarationSpan is { } span && declarations.Add(span))
+                    annotations.Add(new MacroFragmentInferredTypeAnnotation(span, local.Type));
+            }
 
             SyntaxNode? fragment = region.Kind switch
             {
