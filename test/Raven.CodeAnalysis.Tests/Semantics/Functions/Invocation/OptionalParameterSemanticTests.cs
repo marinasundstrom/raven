@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
-public sealed class OptionalParameterSemanticTests : CompilationTestBase
+public sealed class OptionalParameterSemanticTests : CompilationTestBase, IDisposable
 {
     [Theory, Trait("Target", "Shared")]
     [InlineData("func Read(value: State = .Ready) -> State { value }")]
@@ -650,13 +650,19 @@ class C {
         Assert.Equal(123, parameter.ExplicitDefaultValue);
     }
 
-    private static MetadataReference CreateFileReferenceFromImage(byte[] image)
+    private string? _fixturePath;
+
+    private MetadataReference CreateFileReferenceFromImage(byte[] image)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "raven-metadata-fixtures");
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, "DefaultParameterValueAttributeFixture.dll");
-        File.WriteAllBytes(path, image);
-        return MetadataReference.CreateFromFile(path);
+        // Valid and mismatched images share an assembly name. Keep each test's file private.
+        _fixturePath = Path.Combine(Path.GetTempPath(), $"raven-optional-{Guid.NewGuid():N}.dll");
+        return MetadataReference.CreateFromImage(image, _fixturePath);
+    }
+
+    public void Dispose()
+    {
+        if (_fixturePath is not null)
+            File.Delete(_fixturePath);
     }
 
     private static byte[] CreateDefaultParameterValueAttributeFixture()
