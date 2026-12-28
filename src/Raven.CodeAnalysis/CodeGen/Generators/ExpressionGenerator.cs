@@ -233,7 +233,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundCollectionExpression collectionExpression:
-                EmitCollectionExpression(collectionExpression);
+                CollectionLiteralEmission.Emit(this, collectionExpression);
                 break;
 
             case BoundDictionaryExpression dictionaryExpression:
@@ -241,7 +241,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundEmptyCollectionExpression emptyCollectionExpression:
-                EmitEmptyCollectionExpression(emptyCollectionExpression);
+                CollectionLiteralEmission.Empty(this, emptyCollectionExpression);
                 break;
 
             case BoundCollectionComprehensionExpression comprehensionExpression:
@@ -1113,105 +1113,6 @@ internal partial class ExpressionGenerator : Generator
         IndirectAccessEmission.Load(this, dereference.ElementType);
     }
 
-    private void EmitCollectionExpression(BoundCollectionExpression collectionExpression)
-    {
-        var target = collectionExpression.Type.GetNonNullableType();
-
-        if (TryGetSpanCollectionElementType(target, out var spanElementType))
-        {
-            var arrayType = Compilation.CreateArrayTypeSymbol(spanElementType);
-            ArrayLiteralEmission.Emit(this, spanElementType, collectionExpression.Elements);
-
-            var conversion = Compilation.ClassifyConversion(arrayType, target);
-            if (!conversion.Exists || !conversion.IsImplicit)
-                throw new InvalidOperationException(
-                    $"Missing implicit array-to-span conversion from '{arrayType}' to '{target}'.");
-
-            EmitConversion(arrayType, target, conversion);
-            return;
-        }
-
-        if (target is ArrayTypeSymbol arrayTypeSymbol)
-        {
-            if (!arrayTypeSymbol.IsSZArray)
-                throw new NotSupportedException("Collection expressions do not support multidimensional array emission.");
-
-            ArrayLiteralEmission.Emit(this, arrayTypeSymbol.ElementType, collectionExpression.Elements);
-        }
-        else if (target is NamedTypeSymbol namedType)
-        {
-            if (TryEmitCollectionExpressionViaImmutableList(namedType, collectionExpression))
-                return;
-
-            if (TryEmitCollectionExpressionViaBuilderAttribute(namedType, collectionExpression))
-                return;
-
-            // Special-case: target is IEnumerable<T>. We can materialize an array T[] (arrays implement IEnumerable<T>)
-            // and leave it on the stack.
-            var ienumerableDef = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1");
-            if (ienumerableDef is not null &&
-                SymbolEqualityComparer.Default.Equals(namedType.OriginalDefinition, ienumerableDef))
-            {
-                var elementType = namedType.TypeArguments[0];
-
-                ArrayLiteralEmission.Emit(this, elementType, collectionExpression.Elements);
-                return;
-            }
-
-            if (namedType.TypeKind == TypeKind.Interface &&
-                TryEmitCollectionExpressionViaList(namedType, collectionExpression))
-            {
-                return;
-            }
-
-            var ctor = namedType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0);
-            if (ctor is null)
-                throw new NotSupportedException("Collection type requires a parameterless constructor");
-
-            var ctorInfo = GetConstructorInfo(ctor);
-
-            ILGenerator.Emit(OpCodes.Newobj, ctorInfo);
-            var collectionLocal = ILGenerator.DeclareLocal(ResolveClrType(namedType));
-            ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
-
-            var addMethod = collectionExpression.CollectionSymbol as MethodSymbol;
-
-            if (addMethod is not null)
-            {
-                var paramType = addMethod.Parameters[0].Type;
-                foreach (var element in collectionExpression.Elements)
-                {
-                    if (element is BoundSpreadElement spread)
-                    {
-                        EmitSpreadElement(collectionLocal, spread, paramType, addMethod, namedType);
-                    }
-                    else
-                    {
-                        ILGenerator.Emit(OpCodes.Ldloc, collectionLocal);
-                        EmitExpression(element);
-
-                        if (element.Type is { } elementRuntimeType &&
-                            ShouldBoxForReferenceTarget(elementRuntimeType, paramType))
-                        {
-                            ILGenerator.Emit(OpCodes.Box, ResolveClrType(elementRuntimeType));
-                        }
-
-                        var isInterfaceCall = addMethod.ContainingType?.TypeKind == TypeKind.Interface;
-
-                        if (!addMethod.ContainingType!.IsValueType && (addMethod.IsVirtual || isInterfaceCall))
-                            ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(addMethod));
-                        else
-                            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(addMethod));
-
-                        EmitCollectionAddResult(collectionLocal, namedType, addMethod.ReturnType);
-                    }
-                }
-            }
-
-            ILGenerator.Emit(OpCodes.Ldloc, collectionLocal);
-        }
-    }
-
     private void EmitDictionaryExpression(BoundDictionaryExpression dictionaryExpression)
     {
         if (dictionaryExpression.Type is not NamedTypeSymbol namedType)
@@ -1311,41 +1212,7 @@ internal partial class ExpressionGenerator : Generator
         return true;
     }
 
-    private static bool TryGetSpanCollectionElementType(
-        TypeSymbol type,
-        out TypeSymbol elementType)
-    {
-        elementType = null!;
-
-        if (type is not NamedTypeSymbol named ||
-            named.TypeArguments.Length != 1 ||
-            named.ContainingNamespace?.ToDisplayString() != "System" ||
-            named.Name is not ("Span" or "ReadOnlySpan"))
-        {
-            return false;
-        }
-
-        elementType = named.TypeArguments[0];
-        return true;
-    }
-
-    private bool TryEmitCollectionExpressionViaImmutableList(NamedTypeSymbol targetType, BoundCollectionExpression collectionExpression)
-    {
-        if (!string.Equals(targetType.OriginalDefinition.ToFullyQualifiedMetadataName(), "System.Collections.Immutable.ImmutableList`1", StringComparison.Ordinal))
-            return false;
-
-        var elementType = targetType.TypeArguments[0];
-        var createRangeDefinition = SequenceConversionEmission.FindCreateRange(Compilation, "System.Collections.Immutable.ImmutableList");
-        if (createRangeDefinition is null)
-            return false;
-
-        var createRange = createRangeDefinition.Construct(elementType);
-        ArrayLiteralEmission.Emit(this, elementType, collectionExpression.Elements);
-        ILGenerator.Emit(OpCodes.Call, GetMethodInfo(createRange));
-        return true;
-    }
-
-    private bool TryEmitCollectionExpressionViaBuilderAttribute(NamedTypeSymbol targetType, BoundCollectionExpression collectionExpression)
+    internal bool TryEmitCollectionExpressionViaBuilderAttribute(NamedTypeSymbol targetType, BoundCollectionExpression collectionExpression)
     {
         Type targetClrType;
         try
@@ -1682,25 +1549,6 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Stelem, elementType);
     }
 
-    private bool TryEmitCollectionExpressionViaList(NamedTypeSymbol targetType, BoundCollectionExpression collectionExpression)
-    {
-        if (targetType.Arity != 1)
-            return false;
-
-        var listTypeDef = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
-        if (listTypeDef is null)
-            return false;
-
-        var elementType = targetType.TypeArguments[0];
-        var listType = (NamedTypeSymbol)listTypeDef.Construct(elementType);
-        var conversion = Compilation.ClassifyConversion(listType, targetType, includeUserDefined: false);
-        if (!conversion.Exists)
-            return false;
-
-        ArrayLiteralEmission.EmitList(this, listType, elementType, collectionExpression.Elements);
-        return true;
-    }
-
     private void EmitDictionaryExpressionAsKeyValuePairSequence(
         TypeSymbol keyType,
         TypeSymbol valueType,
@@ -2011,120 +1859,6 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(sourceType));
     }
 
-    private void EmitSpreadElement(
-        IILocal collectionLocal,
-        BoundSpreadElement spread,
-        TypeSymbol elementType,
-        MethodSymbol addMethod,
-        TypeSymbol collectionType)
-    {
-        var enumerable = EmitNonGenericEnumerable(spread.Expression);
-        var getEnumerator = enumerable
-            .GetMembers(nameof(IEnumerable.GetEnumerator))
-            .OfType<MethodSymbol>()
-            .First();
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(getEnumerator));
-        var enumeratorType = getEnumerator.ReturnType;
-        var enumeratorLocal = ILGenerator.DeclareLocal(ResolveClrType(enumeratorType));
-        ILGenerator.Emit(OpCodes.Stloc, enumeratorLocal);
-
-        var loopStart = ILGenerator.DefineLabel();
-        var loopEnd = ILGenerator.DefineLabel();
-
-        ILGenerator.MarkLabel(loopStart);
-        var moveNext = enumeratorType.GetMembers(nameof(IEnumerator.MoveNext))!.OfType<MethodSymbol>().First();
-        ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(moveNext));
-        ILGenerator.Emit(OpCodes.Brfalse, loopEnd);
-
-        ILGenerator.Emit(OpCodes.Ldloc, collectionLocal);
-        var currentProp = enumeratorType
-            .GetMembers(nameof(IEnumerator.Current))
-            .OfType<PropertySymbol>()
-            .First()
-            .GetMethod!;
-        ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
-
-        var clrElement = EmitEnumerableItemConversion(elementType);
-
-        var paramType = addMethod.Parameters[0].Type;
-        if (ShouldBoxForReferenceTarget(elementType, paramType))
-            ILGenerator.Emit(OpCodes.Box, clrElement);
-
-        var isInterfaceCall = addMethod.ContainingType?.TypeKind == TypeKind.Interface;
-
-        if (!addMethod.ContainingType!.IsValueType && (addMethod.IsVirtual || isInterfaceCall))
-            ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(addMethod));
-        else
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(addMethod));
-
-        EmitCollectionAddResult(collectionLocal, collectionType, addMethod.ReturnType);
-
-        ILGenerator.Emit(OpCodes.Br, loopStart);
-        ILGenerator.MarkLabel(loopEnd);
-    }
-
-    private void EmitCollectionAddResult(IILocal collectionLocal, TypeSymbol collectionType, TypeSymbol returnType)
-    {
-        if (returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-            return;
-
-        if (SymbolEqualityComparer.Default.Equals(returnType, collectionType))
-        {
-            ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
-            return;
-        }
-
-        var conversion = Compilation.ClassifyConversion(returnType, collectionType, includeUserDefined: false);
-        if (conversion.Exists && conversion.IsReference)
-        {
-            EmitConversion(returnType, collectionType, conversion);
-            ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
-            return;
-        }
-
-        ILGenerator.Emit(OpCodes.Pop);
-    }
-
-    internal void EmitSpreadElement(IILocal collectionLocal, BoundSpreadElement spread, TypeSymbol elementType, MethodInfo addMethodInfo)
-    {
-        var enumerable = EmitNonGenericEnumerable(spread.Expression);
-        var getEnumerator = enumerable
-            .GetMembers(nameof(IEnumerable.GetEnumerator))
-            .OfType<MethodSymbol>()
-            .First();
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(getEnumerator));
-        var enumeratorType = getEnumerator.ReturnType;
-        var enumeratorLocal = ILGenerator.DeclareLocal(ResolveClrType(enumeratorType));
-        ILGenerator.Emit(OpCodes.Stloc, enumeratorLocal);
-
-        var loopStart = ILGenerator.DefineLabel();
-        var loopEnd = ILGenerator.DefineLabel();
-
-        ILGenerator.MarkLabel(loopStart);
-        var moveNext = enumeratorType.GetMembers(nameof(IEnumerator.MoveNext))!.OfType<MethodSymbol>().First();
-        ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(moveNext));
-        ILGenerator.Emit(OpCodes.Brfalse, loopEnd);
-
-        ILGenerator.Emit(OpCodes.Ldloc, collectionLocal);
-        var currentProp = enumeratorType
-            .GetMembers(nameof(IEnumerator.Current))
-            .OfType<PropertySymbol>()
-            .First()
-            .GetMethod!;
-        ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
-        ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
-
-        EmitEnumerableItemConversion(elementType);
-
-        ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
-
-        ILGenerator.Emit(OpCodes.Br, loopStart);
-        ILGenerator.MarkLabel(loopEnd);
-    }
-
     private void EmitCollectionComprehensionExpression(BoundCollectionComprehensionExpression comprehension)
     {
         var elementType = comprehension.ElementType;
@@ -2207,7 +1941,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(toArrayMethod));
     }
 
-    private Type EmitEnumerableItemConversion(TypeSymbol itemType)
+    internal Type EmitEnumerableItemConversion(TypeSymbol itemType)
     {
         // IEnumerator.Current returns object even for generic value-type elements.
         var opcode = itemType is TypeParameterSymbol || itemType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass;
@@ -2216,7 +1950,7 @@ internal partial class ExpressionGenerator : Generator
         return runtimeType;
     }
 
-    private NamedTypeSymbol EmitNonGenericEnumerable(BoundExpression sourceExpression)
+    internal NamedTypeSymbol EmitNonGenericEnumerable(BoundExpression sourceExpression)
     {
         EmitExpression(sourceExpression);
 
@@ -2315,100 +2049,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private void EmitEmptyCollectionExpression(BoundEmptyCollectionExpression emptyCollectionExpression)
-    {
-        var target = emptyCollectionExpression.Type;
-
-        if (TryGetSpanCollectionElementType(target, out _))
-        {
-            EmitDefaultValue(target);
-            return;
-        }
-
-        // If target is IEnumerable<T>, default to emitting an empty T[] since arrays implement IEnumerable<T>
-        var ienumerableDef = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1");
-        if (ienumerableDef is not null &&
-            target is NamedTypeSymbol named &&
-            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, ienumerableDef))
-        {
-            var elementType = named.TypeArguments[0];
-            EmitEmptyArray(elementType);
-            return;
-        }
-
-        if (target is ArrayTypeSymbol arrayTypeSymbol)
-        {
-            EmitEmptyArray(arrayTypeSymbol.ElementType);
-        }
-        else if (target is NamedTypeSymbol namedType)
-        {
-            if (TryEmitEmptyCollectionExpressionViaImmutableList(namedType))
-                return;
-
-            if (TryEmitEmptyCollectionExpressionViaBuilderAttribute(namedType))
-                return;
-
-            if (namedType.TypeKind == TypeKind.Interface &&
-                TryEmitEmptyCollectionExpressionViaList(namedType))
-            {
-                return;
-            }
-
-            var ctor = namedType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0);
-            if (ctor is null)
-                throw new NotSupportedException("Collection type requires a parameterless constructor");
-
-            var ctorInfo = GetConstructorInfo(ctor);
-
-            ILGenerator.Emit(OpCodes.Newobj, ctorInfo);
-        }
-    }
-
-    private void EmitEmptyArray(TypeSymbol elementType)
-    {
-        var factory = Compilation.GetTypeByMetadataName("System.Array")?
-            .GetMembers("Empty").OfType<MethodSymbol>().FirstOrDefault(method =>
-                method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
-                method.TypeParameters.Length == 1 && method.Parameters.Length == 0 &&
-                method.TypeParameters[0].ConstraintKind == TypeParameterConstraintKind.None &&
-                method.TypeParameters[0].ConstraintTypes.IsEmpty &&
-                method.ReturnType is ArrayTypeSymbol { IsSZArray: true } array &&
-                SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[0]));
-        if (factory is not null)
-        {
-            ILGenerator.Emit(OpCodes.Call, GetMethodInfo(factory.Construct(elementType)));
-            return;
-        }
-
-        // Empty collection syntax must also work on targets without the optional factory.
-        ILGenerator.Emit(OpCodes.Ldc_I4_0);
-        ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(elementType));
-    }
-
-    private bool TryEmitEmptyCollectionExpressionViaImmutableList(NamedTypeSymbol targetType)
-    {
-        if (!string.Equals(targetType.OriginalDefinition.ToFullyQualifiedMetadataName(), "System.Collections.Immutable.ImmutableList`1", StringComparison.Ordinal))
-            return false;
-
-        var immutableListHelpers = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList");
-        if (immutableListHelpers is null)
-            return false;
-
-        var elementType = targetType.TypeArguments[0];
-        var createDefinition = immutableListHelpers
-            .GetMembers("Create")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(static method => method.IsStatic && method.TypeParameters.Length == 1 && method.Parameters.Length == 0);
-
-        if (createDefinition is null)
-            return false;
-
-        var createMethod = createDefinition.Construct(elementType);
-        ILGenerator.Emit(OpCodes.Call, GetMethodInfo(createMethod));
-        return true;
-    }
-
-    private bool TryEmitEmptyCollectionExpressionViaBuilderAttribute(NamedTypeSymbol targetType)
+    internal bool TryEmitEmptyCollectionExpressionViaBuilderAttribute(NamedTypeSymbol targetType)
     {
         Type targetClrType;
         try
@@ -2478,28 +2119,6 @@ internal partial class ExpressionGenerator : Generator
             return false;
 
         ILGenerator.Emit(OpCodes.Call, method);
-        return true;
-    }
-
-    private bool TryEmitEmptyCollectionExpressionViaList(NamedTypeSymbol targetType)
-    {
-        if (targetType.Arity != 1)
-            return false;
-
-        var listTypeDef = (NamedTypeSymbol?)Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1");
-        if (listTypeDef is null)
-            return false;
-
-        var elementType = targetType.TypeArguments[0];
-        var listType = (NamedTypeSymbol)listTypeDef.Construct(elementType);
-        var conversion = Compilation.ClassifyConversion(listType, targetType, includeUserDefined: false);
-        if (!conversion.Exists)
-            return false;
-
-        var ctor = listType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0)
-            ?? throw new NotSupportedException("Collection type requires a parameterless constructor");
-        var ctorInfo = GetConstructorInfo(ctor);
-        ILGenerator.Emit(OpCodes.Newobj, ctorInfo);
         return true;
     }
 

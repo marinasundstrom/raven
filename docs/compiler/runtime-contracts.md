@@ -1,3 +1,9 @@
+> **Collection literal receivers (.NET only).** A struct collection
+> receives each instance `Add` through the address of the same local,
+> including items read from spreads. Reference collections receive the
+> object reference. An `Add` result that replaces the collection must
+> update that local before the next item.
+
 > **Sequence slices (.NET only).** The emitter materializes a list slice
 > using `List<T>(IEnumerable<T>)`. Immutable list and immutable array
 > slices use the corresponding `CreateRange<T>(IEnumerable<T>)` factory.

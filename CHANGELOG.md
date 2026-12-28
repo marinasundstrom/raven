@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET runtime crash when a collection literal called a
+  mutating `Add` method on a struct, including through a spread.
+
 - The .NET emitter now checks the `IEnumerable<T>` parameter when
   selecting `CreateRange` for immutable sequence slices and immutable
   list literals.

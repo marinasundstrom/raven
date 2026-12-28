@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET collection literal dispatch and insertion (2026-12-28)
+
+`CollectionLiteralEmission` handles empty and populated literals for
+arrays, spans, immutable lists, enumerable and list interfaces, and
+constructible collections. Attribute-based builders still call the C#
+host. Dictionary dispatch and comprehension loops remain separate.
+
+`CollectionInsertion` resolves the call once per literal and shares
+ordinary items and spread iteration with array-backed list construction.
+The previous emitter loaded a struct by value for an instance `Add`.
+The original .NET 11 runtime probe crashed with `AccessViolationException`
+in `Probe.Read`. Passing the same local by address preserves mutations
+for direct, spread-only and mixed literals. Each regression builds the
+number 42 from the digits 4 and 2. Portable lowering restricts this
+constructor-and-insertion path to reference types in both sources.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 368
+distinct focused and 7,673 parity tests by name. Both hybrids passed
+IL verification. Forwarding checks covered empty and nonempty literal
+dispatch and the immutable factory lookup. Native neoCLR was not run.
+
 ## Port .NET sequence slice conversion (2026-12-28)
 
 `SequenceConversionEmission` selects the declared slice type, loads

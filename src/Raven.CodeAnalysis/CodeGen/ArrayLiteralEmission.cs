@@ -165,6 +165,7 @@ internal static class ArrayLiteralEmission
         var local = il.DeclareLocal(host.ResolveClrType(list));
         il.Emit(OpCodes.Stloc, local);
         var add = host.GetMethodInfo(list.GetMembers("Add").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1));
+        var insertion = new CollectionInsertion(host, local, list, elementType, add, OpCodes.Callvirt, null);
         var range = capacity == items.Count ? null : list.GetMembers("AddRange").OfType<MethodSymbol>()
             .FirstOrDefault(m => !m.IsStatic && m.Parameters is [{ Type: NamedTypeSymbol parameter }] &&
                 parameter.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Generic.IEnumerable`1");
@@ -172,25 +173,15 @@ internal static class ArrayLiteralEmission
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            if (item is BoundSpreadElement spread)
+            if (item is BoundSpreadElement spread && addRange is not null && IsMatchingArray(spread, elementType))
             {
-                if (addRange is null || !IsMatchingArray(spread, elementType))
-                {
-                    host.EmitSpreadElement(local, spread, elementType, add);
-                    continue;
-                }
-
                 il.Emit(OpCodes.Ldloc, local);
                 host.EmitExpression(spread.Expression);
                 il.Emit(OpCodes.Callvirt, addRange);
             }
             else
             {
-                il.Emit(OpCodes.Ldloc, local);
-                host.EmitExpression(item);
-                if (item.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, elementType))
-                    il.Emit(OpCodes.Box, host.ResolveClrType(source));
-                il.Emit(OpCodes.Callvirt, add);
+                insertion.Emit(item);
             }
         }
         il.Emit(OpCodes.Ldloc, local);

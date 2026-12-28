@@ -155,6 +155,7 @@ internal static class ArrayLiteralEmission {
         let local = il.DeclareLocal(host.ResolveClrType(list))
         il.Emit(OpCodes.Stloc, local)
         let add = host.GetMethodInfo(list.GetMembers("Add").OfType<MethodSymbol>().First(m => m.Parameters.Length == 1))
+        let insertion = CollectionInsertion(host, local, list, elementType, add, OpCodes.Callvirt, null)
         let range: MethodSymbol? = if capacity == items.Count {
             null
         } else {
@@ -165,22 +166,12 @@ internal static class ArrayLiteralEmission {
         let addRange: MethodInfo? = if let method: MethodSymbol = range then host.GetMethodInfo(method) else null
         for i in 0..items.Count {
             let item = items[i]
-            if let spread: BoundSpreadElement = item {
-                if addRange is not MethodInfo append || !IsMatchingArray(spread, elementType) {
-                    host.EmitSpreadElement(local, spread, elementType, add)
-                    continue
-                }
-
+            if item is BoundSpreadElement spread && addRange is MethodInfo append && IsMatchingArray(spread, elementType) {
                 il.Emit(OpCodes.Ldloc, local)
                 host.EmitExpression(spread.Expression)
                 il.Emit(OpCodes.Callvirt, append)
             } else {
-                il.Emit(OpCodes.Ldloc, local)
-                host.EmitExpression(item)
-                if item.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, elementType) {
-                    il.Emit(OpCodes.Box, host.ResolveClrType(source))
-                }
-                il.Emit(OpCodes.Callvirt, add)
+                insertion.Emit(item)
             }
         }
         il.Emit(OpCodes.Ldloc, local)

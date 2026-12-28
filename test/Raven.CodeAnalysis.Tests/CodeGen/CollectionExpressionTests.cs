@@ -241,6 +241,41 @@ class Foo {
         Assert.Equal(2, (int)roundTripMethod!.Invoke(null, null)!);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[4, 2]")]
+    [InlineData("[...digits]")]
+    [InlineData("[4, ...tail]")]
+    public void DotNetStructCollectionMutatesTheSameReceiverForEachItem(string literal)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public struct Number {
+                public field Value: int
+
+                func Add(digit: int) {
+                    Value = Value * 10 + digit
+                }
+            }
+
+            public class Probe {
+                static func Read() -> int {
+                    let digits: int[] = [4, 2]
+                    let tail: int[] = [2]
+                    let number: Number = {{literal}}
+                    return number.Value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("StructCollection", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        CollectionExpressionTestHelpers.AssertSuccess(result);
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var read = loaded.Assembly.GetType("Probe")!.GetMethod("Read")!;
+        Assert.Equal(42, read.Invoke(null, null));
+    }
+
     [Fact]
     public void ListCollectionExpressions_AreInitializedCorrectly()
     {
