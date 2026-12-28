@@ -207,8 +207,8 @@ hover, completion, navigation, and diagnostics therefore own splice positions,
 while an embedded-language service can own the surrounding data syntax. The
 macros validate the masked literal with the platform JSON/XML parser during
 compilation, so malformed escapes, entities, delimiters, and nesting are
-reported at the authored body. A binding error inside a JSON splice points to the
-expression in the literal.
+reported at the authored body. An unknown identifier in a JSON or XML splice is highlighted
+where you wrote it, including inside an XML attribute or nested element.
 
 `xml!` resolves names against literal `xmlns` declarations on the element and
 its ancestors. The default namespace applies to unprefixed element names.
