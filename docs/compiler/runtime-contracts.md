@@ -8667,6 +8667,20 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Invocation target selection (.NET only)
+
+Binding selects the overload. When a static qualifier closes a generic
+owner or an async builder receiver supplies a more specific type, the CLI
+emitter looks up the same method definition on that receiver. It checks
+extension status and parameter count and preserves the bound method type
+arguments. If no corresponding member exists it keeps the bound method.
+
+The emitter reads indexed arguments directly and materializes other
+sequences once. Receiver handling precedes ordinary arguments. The CLI
+call still returns a value when a generic return parameter is instantiated
+with unit, including an imported runtime representation of unit. Discarding
+that value and synthesizing unit after a void call are separate operations.
+
 ## Semantic queries during macro editing
 
 A statement expansion occupies a statement position even when invoked

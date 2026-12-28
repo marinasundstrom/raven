@@ -4710,7 +4710,7 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        if (InvocationReturnsGenericUnitValue(invocationExpression))
+        if (InvocationFacts.ReturnsGenericUnit(Compilation, invocationExpression))
         {
             if (!_preserveResult)
                 ILGenerator.Emit(OpCodes.Pop);
@@ -4720,16 +4720,6 @@ internal partial class ExpressionGenerator : Generator
             EmitUnitValue();
         }
     }
-
-    // A generic return remains a value-bearing CLI signature when instantiated
-    // with unit. Imported signatures can expose the configured representation
-    // rather than the source Unit symbol (including an inhabited System.Void).
-    // Only an actual no-result call needs a synthesized unit value.
-    private bool InvocationReturnsGenericUnitValue(BoundInvocationExpression invocation)
-        => (invocation.Type.SpecialType == SpecialType.System_Unit
-                || Compilation.Options.RuntimeUnitContract is not null
-                    && SymbolEqualityComparer.Default.Equals(invocation.Type, Compilation.UnitTypeSymbol))
-            && (invocation.Method.OriginalDefinition ?? invocation.Method).ReturnType is TypeParameterSymbol;
 
     /// <summary>
     /// Emit a value required for call: always preserve result (for receivers and normal arguments).
@@ -4752,7 +4742,7 @@ internal partial class ExpressionGenerator : Generator
 
     public void EmitInvocationExpressionBase(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
     {
-        var target = GetInvocationTarget(invocationExpression);
+        var target = InvocationFacts.Target(invocationExpression);
         var receiver = invocationExpression.Receiver;
 
         if (target is SourceLambdaSymbol { IsStatic: false } lambdaTarget)
@@ -4767,33 +4757,24 @@ internal partial class ExpressionGenerator : Generator
             }
         }
 
-        var isExtensionCall =
-            target.IsStatic &&
-            target is MethodSymbol m &&
-            m.IsExtensionMethod &&
-            target.Parameters.Length > 0;
-
-        if (isExtensionCall)
+        var paramSymbols = target.Parameters;
+        if (target.IsStatic && target.IsExtensionMethod && paramSymbols.Length > 0)
         {
-            var parameters = target.Parameters.ToArray();
-            var args2 = invocationExpression.Arguments.ToArray();
+            var extensionArgs = InvocationFacts.Arguments(invocationExpression);
             var hasExplicitStaticQualifier =
                 invocationExpression.ExtensionReceiver is null &&
                 invocationExpression.Receiver is BoundTypeExpression;
             var loweredReceiverInArguments =
                 invocationExpression.ExtensionReceiver is null &&
                 invocationExpression.Receiver is null &&
-                args2.Length == parameters.Length &&
-                parameters.Length > 0;
+                extensionArgs.Count == paramSymbols.Length;
             var loweredStaticQualifierInArguments =
                 invocationExpression.ExtensionReceiver is null &&
                 (invocationExpression.Receiver is null || hasExplicitStaticQualifier) &&
-                args2.Length == parameters.Length + 1 &&
-                parameters.Length > 0;
+                extensionArgs.Count == paramSymbols.Length + 1;
             var staticQualifiedExtensionCall =
                 hasExplicitStaticQualifier &&
-                args2.Length == parameters.Length &&
-                parameters.Length > 0;
+                extensionArgs.Count == paramSymbols.Length;
 
             var argumentStartIndex = 0;
             var parameterStartIndex = 1;
@@ -4812,7 +4793,7 @@ internal partial class ExpressionGenerator : Generator
             {
                 var receiverArgument =
                     loweredReceiverInArguments
-                        ? args2[0]
+                        ? extensionArgs[0]
                         : invocationExpression.ExtensionReceiver ?? invocationExpression.Receiver;
 
                 if (receiverArgument is null)
@@ -4821,7 +4802,7 @@ internal partial class ExpressionGenerator : Generator
                         $"Extension invocation '{target}' did not provide a receiver during emission.");
                 }
 
-                EmitArgument(receiverArgument, parameters[0]);
+                EmitArgument(receiverArgument, paramSymbols[0]);
 
                 if (loweredReceiverInArguments)
                 {
@@ -4833,16 +4814,16 @@ internal partial class ExpressionGenerator : Generator
                 argumentStartIndex = 1;
             }
 
-            var remainingArgumentCount = args2.Length - argumentStartIndex;
-            var remainingParameterCount = parameters.Length - parameterStartIndex;
+            var remainingArgumentCount = extensionArgs.Count - argumentStartIndex;
+            var remainingParameterCount = paramSymbols.Length - parameterStartIndex;
             if (remainingArgumentCount != remainingParameterCount)
             {
                 var argumentDebug = string.Join(
                     ", ",
-                    args2.Select(static argument => $"{argument.GetType().Name}:{argument.Type}"));
+                    extensionArgs.Select(static argument => $"{argument.GetType().Name}:{argument.Type}"));
                 throw new InvalidOperationException(
                     $"Extension invocation '{target}' argument count mismatch during emission. " +
-                    $"Arguments={args2.Length}, Parameters={parameters.Length}, " +
+                    $"Arguments={extensionArgs.Count}, Parameters={paramSymbols.Length}, " +
                     $"HasExplicitStaticQualifier={hasExplicitStaticQualifier}, StaticQualifiedExtensionCall={staticQualifiedExtensionCall}, " +
                     $"LoweredReceiverInArguments={loweredReceiverInArguments}, LoweredStaticQualifierInArguments={loweredStaticQualifierInArguments}, ReceiverAlreadyLoaded={receiverAlreadyLoaded}, " +
                     $"ReceiverShape={invocationExpression.Receiver?.GetType().Name}:{invocationExpression.Receiver?.Type}, " +
@@ -4851,10 +4832,10 @@ internal partial class ExpressionGenerator : Generator
             }
 
             for (int argumentIndex = argumentStartIndex, parameterIndex = parameterStartIndex;
-                 argumentIndex < args2.Length;
+                 argumentIndex < extensionArgs.Count;
                  argumentIndex++, parameterIndex++)
             {
-                EmitArgument(args2[argumentIndex], parameters[parameterIndex]);
+                EmitArgument(extensionArgs[argumentIndex], paramSymbols[parameterIndex]);
             }
 
             ILGenerator.Emit(OpCodes.Call, GetMethodInfo(target));
@@ -4866,10 +4847,7 @@ internal partial class ExpressionGenerator : Generator
             LambdaEmission.EmitClosure(this, targetClosure, targetClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen));
 
         var receiverType = receiver?.Type?.UnwrapLiteralType() ?? receiver?.Type;
-        var useConstrainedCall = !target.IsStatic &&
-            (receiverType is TypeParameterSymbol typeParameterSymbol &&
-                (typeParameterSymbol.ConstraintKind & TypeParameterConstraintKind.ReferenceType) == 0 ||
-             receiverType?.IsValueType == true && target.ContainingType?.TypeKind == TypeKind.Interface);
+        var useConstrainedCall = InvocationFacts.RequiresConstrainedCall(target, receiverType);
 
         // Emit receiver (for instance methods)
         if (!target.IsStatic)
@@ -4927,17 +4905,7 @@ internal partial class ExpressionGenerator : Generator
             else if (effectiveReceiverType?.IsValueType == true)
             {
                 var clrType = Generator.InstantiateType(ResolveClrType(effectiveReceiverType));
-                var methodDeclaringType = target.ContainingType;
-                var canUseReceiverAddress =
-                    SymbolEqualityComparer.Default.Equals(effectiveReceiverType, methodDeclaringType) ||
-                    HaveEquivalentValueTypeReceiverShape(effectiveReceiverType, methodDeclaringType);
-
-                if (methodDeclaringType.SpecialType == SpecialType.System_Object ||
-                    methodDeclaringType.TypeKind == TypeKind.Interface)
-                {
-                    ILGenerator.Emit(OpCodes.Box, clrType);
-                }
-                else if (!canUseReceiverAddress)
+                if (!InvocationFacts.CanUseReceiverAddress(effectiveReceiverType, target.ContainingType))
                 {
                     ILGenerator.Emit(OpCodes.Box, clrType);
                 }
@@ -4952,10 +4920,9 @@ internal partial class ExpressionGenerator : Generator
         }
 
         // Emit arguments (in left-to-right order)
-        var paramSymbols = target.Parameters.ToArray();
-        var args = invocationExpression.Arguments.ToArray();
+        var args = InvocationFacts.Arguments(invocationExpression);
         var omittedImplicitUnitArgument =
-            args.Length == 0 &&
+            args.Count == 0 &&
             paramSymbols.Length == 1 &&
             paramSymbols[0].RefKind == RefKind.None &&
             paramSymbols[0].Type.SpecialType == SpecialType.System_Unit;
@@ -4966,25 +4933,25 @@ internal partial class ExpressionGenerator : Generator
         var hasExpandedParamsArguments =
             paramSymbols.Length > 0 &&
             paramSymbols[^1].IsVarParams &&
-            args.Length > paramSymbols.Length;
+            args.Count > paramSymbols.Length;
 
         if (!hasExpandedParamsArguments &&
             !omittedImplicitUnitArgument &&
-            args.Length != paramSymbols.Length)
+            args.Count != paramSymbols.Length)
         {
             var argumentDebug = string.Join(
                 ", ",
                 args.Select(static argument => $"{argument.GetType().Name}:{argument.Type}"));
             throw new InvalidOperationException(
                 $"Invocation '{target}' argument count mismatch during emission. " +
-                $"Arguments={args.Length}, Parameters={paramSymbols.Length}, " +
+                $"Arguments={args.Count}, Parameters={paramSymbols.Length}, " +
                 $"Receiver={receiver}, ExtensionReceiver={invocationExpression.ExtensionReceiver}, " +
                 $"ArgumentShapes=[{argumentDebug}].");
         }
 
         var regularArgumentCount = hasExpandedParamsArguments
             ? paramSymbols.Length - 1
-            : args.Length;
+            : args.Count;
 
         for (int i = 0; i < regularArgumentCount; i++)
         {
@@ -5082,10 +5049,10 @@ internal partial class ExpressionGenerator : Generator
         if (hasExpandedParamsArguments)
         {
             var paramsParam = paramSymbols[^1];
-            if (!TryGetVarParamsElementType(paramsParam.Type, out var elementType))
-                throw new NotSupportedException("Expanded varargs emission requires a collection-typed params parameter.");
+            var elementType = InvocationFacts.ParamsElement(paramsParam.Type)
+                ?? throw new NotSupportedException("Expanded varargs emission requires a collection-typed params parameter.");
 
-            var extraCount = args.Length - regularArgumentCount;
+            var extraCount = args.Count - regularArgumentCount;
             var emittedArrayType = Compilation.CreateArrayTypeSymbol(elementType);
 
             ILGenerator.Emit(OpCodes.Ldc_I4, extraCount);
@@ -5153,57 +5120,6 @@ internal partial class ExpressionGenerator : Generator
             }
         }
 
-    }
-
-    private static bool HaveEquivalentValueTypeReceiverShape(TypeSymbol receiverType, TypeSymbol methodDeclaringType)
-    {
-        if (receiverType is NullableTypeSymbol { AbiProjection: NullableAbiProjection.NullableValueType } nullable &&
-            methodDeclaringType is NamedTypeSymbol { SpecialType: SpecialType.System_Nullable_T, TypeArguments.Length: 1 } nullableRuntime)
-        {
-            return SymbolEqualityComparer.Default.Equals(nullable.UnderlyingType, nullableRuntime.TypeArguments[0]);
-        }
-
-        if (receiverType is NamedTypeSymbol receiverNamed &&
-            methodDeclaringType is NamedTypeSymbol declaringNamed)
-        {
-            return SymbolEqualityComparer.Default.Equals(receiverNamed.OriginalDefinition, declaringNamed.OriginalDefinition);
-        }
-
-        return false;
-    }
-
-    private bool TryGetVarParamsElementType(TypeSymbol paramsType, out TypeSymbol elementType)
-    {
-        paramsType = paramsType.GetNonNullableType();
-
-        if (paramsType is ArrayTypeSymbol { IsSZArray: true } arrayType)
-        {
-            elementType = arrayType.ElementType;
-            return true;
-        }
-
-        if (paramsType is NamedTypeSymbol namedType)
-        {
-            if (namedType.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T &&
-                namedType.TypeArguments.Length == 1)
-            {
-                elementType = namedType.TypeArguments[0];
-                return true;
-            }
-
-            foreach (var iface in namedType.AllInterfaces)
-            {
-                if (iface.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T &&
-                    iface.TypeArguments.Length == 1)
-                {
-                    elementType = iface.TypeArguments[0];
-                    return true;
-                }
-            }
-        }
-
-        elementType = null!;
-        return false;
     }
 
     private void EmitHandlerAddress(BoundBlockExpression handler)
@@ -5284,163 +5200,6 @@ internal partial class ExpressionGenerator : Generator
         {
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
         }
-    }
-
-    private MethodSymbol GetInvocationTarget(BoundInvocationExpression invocationExpression)
-    {
-        if (TryGetSpecializedAsyncBuilderMethod(invocationExpression, out var specialized))
-            return specialized;
-
-        if (TryGetSpecializedStaticContainingTypeMethod(invocationExpression, out specialized))
-            return specialized;
-
-        return invocationExpression.Method;
-    }
-
-    private bool TryGetSpecializedAsyncBuilderMethod(BoundInvocationExpression invocationExpression, out MethodSymbol specialized)
-    {
-        var original = invocationExpression.Method;
-        specialized = original;
-
-        if (original.ContainingType is not NamedTypeSymbol containingType)
-            return false;
-
-        if (!IsAsyncTaskBuilderType(containingType))
-            return false;
-
-        var receiverType = GetAsyncBuilderReceiverType(invocationExpression);
-        if (receiverType is null)
-            return false;
-
-        if (!IsAsyncTaskBuilderType(receiverType))
-            return false;
-
-        if (SymbolEqualityComparer.Default.Equals(receiverType, containingType))
-            return false;
-
-        var originalDefinition = original.OriginalDefinition ?? original;
-
-        foreach (var candidate in receiverType.GetMembers(original.Name).OfType<MethodSymbol>())
-        {
-            if (!SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, originalDefinition))
-                continue;
-
-            if (candidate.IsExtensionMethod != original.IsExtensionMethod)
-                continue;
-
-            if (candidate.Parameters.Length != original.Parameters.Length)
-                continue;
-
-            var aligned = AlignMethodTypeArguments(candidate, original);
-            specialized = aligned;
-            return !SymbolEqualityComparer.Default.Equals(aligned, original);
-        }
-
-        return false;
-    }
-
-    private static NamedTypeSymbol? GetAsyncBuilderReceiverType(BoundInvocationExpression invocationExpression)
-    {
-        if (invocationExpression.Method.IsStatic)
-            return null;
-
-        var receiver = invocationExpression.Receiver;
-
-        if (receiver?.Type is NamedTypeSymbol receiverType)
-            return receiverType;
-
-        if (receiver is BoundMemberAccessExpression memberAccess)
-        {
-            if (memberAccess.Member is FieldSymbol field && field.Type is NamedTypeSymbol fieldType)
-                return fieldType;
-        }
-
-        return null;
-    }
-
-    private bool TryGetSpecializedStaticContainingTypeMethod(BoundInvocationExpression invocationExpression, out MethodSymbol specialized)
-    {
-        var original = invocationExpression.Method;
-        specialized = original;
-
-        if (!original.IsStatic ||
-            invocationExpression.Receiver is not BoundTypeExpression { Type: NamedTypeSymbol receiverType } ||
-            original.ContainingType is not NamedTypeSymbol containingType)
-        {
-            return false;
-        }
-
-        var receiverDefinition = receiverType.OriginalDefinition as NamedTypeSymbol ?? receiverType;
-        var containingDefinition = containingType.OriginalDefinition as NamedTypeSymbol ?? containingType;
-        if (!SymbolEqualityComparer.Default.Equals(receiverDefinition, containingDefinition))
-            return false;
-
-        if (SymbolEqualityComparer.Default.Equals(receiverType, containingType))
-            return false;
-
-        var originalDefinition = original.OriginalDefinition ?? original;
-        foreach (var candidate in receiverType.GetMembers(original.Name).OfType<MethodSymbol>())
-        {
-            if (!SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, originalDefinition))
-                continue;
-
-            if (candidate.IsExtensionMethod != original.IsExtensionMethod)
-                continue;
-
-            if (candidate.Parameters.Length != original.Parameters.Length)
-                continue;
-
-            var aligned = AlignMethodTypeArguments(candidate, original);
-            specialized = aligned;
-            return !SymbolEqualityComparer.Default.Equals(aligned, original);
-        }
-
-        return false;
-    }
-
-    private static MethodSymbol AlignMethodTypeArguments(MethodSymbol candidate, MethodSymbol original)
-    {
-        if (!original.IsGenericMethod)
-            return candidate;
-
-        var originalArgs = original.TypeArguments;
-        if (originalArgs.IsDefaultOrEmpty)
-            return candidate;
-
-        if (!candidate.IsGenericMethod)
-            return candidate;
-
-        if (candidate.TypeArguments.Length == originalArgs.Length)
-        {
-            bool matches = true;
-            for (var i = 0; i < originalArgs.Length; i++)
-            {
-                if (!SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[i], originalArgs[i]))
-                {
-                    matches = false;
-                    break;
-                }
-            }
-
-            if (matches)
-                return candidate;
-        }
-
-        return candidate.Construct(originalArgs.ToArray());
-    }
-
-    private static bool IsAsyncTaskBuilderType(NamedTypeSymbol type)
-    {
-        var definition = type.ConstructedFrom as NamedTypeSymbol ?? type;
-
-        if (definition.SpecialType is SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder
-            or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T)
-        {
-            return true;
-        }
-
-        return definition.MetadataName is "AsyncValueTaskMethodBuilder" or "AsyncValueTaskMethodBuilder`1" &&
-            definition.ContainingNamespace?.ToDisplayString() == "System.Runtime.CompilerServices";
     }
 
     private bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)

@@ -1,0 +1,188 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class InvocationFacts {
+    internal static func Target(invocation: BoundInvocationExpression) -> MethodSymbol {
+        let original = invocation.Method
+        let owner: NamedTypeSymbol = original.ContainingType else {
+            return original
+        }
+        let receiver: NamedTypeSymbol = SpecializedReceiver(invocation, owner) else {
+            return original
+        }
+        if SymbolEqualityComparer.Default.Equals(receiver, owner) {
+            return original
+        }
+
+        let definition = original.OriginalDefinition ?? original
+        for member in receiver.GetMembers(original.Name) {
+            let candidate: MethodSymbol = member else {
+                continue
+            }
+            if !SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, definition) ||
+                candidate.IsExtensionMethod != original.IsExtensionMethod ||
+                candidate.Parameters.Length != original.Parameters.Length {
+                continue
+            }
+
+            let aligned = Align(candidate, original)
+            return if SymbolEqualityComparer.Default.Equals(aligned, original) {
+                original
+            } else {
+                aligned
+            }
+        }
+
+        return original
+    }
+
+    private static func SpecializedReceiver(invocation: BoundInvocationExpression, owner: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if invocation.Method.IsStatic {
+            let expression: BoundTypeExpression = invocation.Receiver else {
+                return null
+            }
+            let qualifier: NamedTypeSymbol = expression.Type else {
+                return null
+            }
+            let receiverDefinition = qualifier.OriginalDefinition as NamedTypeSymbol ?? qualifier
+            let ownerDefinition = owner.OriginalDefinition as NamedTypeSymbol ?? owner
+            if SymbolEqualityComparer.Default.Equals(receiverDefinition, ownerDefinition) {
+                return qualifier
+            }
+            return null
+        }
+
+        if !IsAsyncTaskBuilderType(owner) {
+            return null
+        }
+
+        let receiver = invocation.Receiver
+        var type = receiver?.Type as NamedTypeSymbol
+        if type is null && receiver is BoundMemberAccessExpression { Member: FieldSymbol builderField } {
+            type = builderField.Type as NamedTypeSymbol
+        }
+
+        let builder: NamedTypeSymbol = type else {
+            return null
+        }
+        if IsAsyncTaskBuilderType(builder) {
+            return builder
+        }
+        return null
+    }
+
+    private static func Align(candidate: MethodSymbol, original: MethodSymbol) -> MethodSymbol {
+        if !original.IsGenericMethod || !candidate.IsGenericMethod {
+            return candidate
+        }
+
+        let arguments = original.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return candidate
+        }
+
+        let current = candidate.TypeArguments
+        if current.Length == arguments.Length {
+            for i in 0..arguments.Length {
+                if !SymbolEqualityComparer.Default.Equals(current[i], arguments[i]) {
+                    return candidate.Construct(arguments.ToArray())
+                }
+            }
+            return candidate
+        }
+
+        return candidate.Construct(arguments.ToArray())
+    }
+
+    private static func IsAsyncTaskBuilderType(type: NamedTypeSymbol) -> bool {
+        let definition = type.ConstructedFrom as NamedTypeSymbol ?? type
+        if definition.SpecialType is SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder
+            or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T {
+            return true
+        }
+
+        return (definition.MetadataName is "AsyncValueTaskMethodBuilder" or "AsyncValueTaskMethodBuilder`1") &&
+            definition.ContainingNamespace?.ToDisplayString() == "System.Runtime.CompilerServices"
+    }
+
+    internal static func Arguments(invocation: BoundInvocationExpression) -> IReadOnlyList<BoundExpression> {
+        let arguments = invocation.Arguments
+        return arguments as IReadOnlyList<BoundExpression> ?? arguments.ToArray()
+    }
+
+    internal static func RequiresConstrainedCall(target: MethodSymbol, receiver: TypeSymbol?) -> bool {
+        return !target.IsStatic &&
+            (receiver is TypeParameterSymbol parameter &&
+                (parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) == 0 ||
+            receiver?.IsValueType == true && target.ContainingType?.TypeKind == TypeKind.Interface)
+    }
+
+    internal static func CanUseReceiverAddress(receiver: TypeSymbol, owner: TypeSymbol?) -> bool {
+        let declaringType: TypeSymbol = owner else {
+            return false
+        }
+        if declaringType.SpecialType == SpecialType.System_Object ||
+            declaringType.TypeKind == TypeKind.Interface {
+            return false
+        }
+
+        if SymbolEqualityComparer.Default.Equals(receiver, declaringType) {
+            return true
+        }
+
+        if receiver is NullableTypeSymbol { AbiProjection: NullableAbiProjection.NullableValueType } nullable &&
+            declaringType is NamedTypeSymbol { SpecialType: SpecialType.System_Nullable_T } runtime &&
+            runtime.TypeArguments.Length == 1 {
+            return SymbolEqualityComparer.Default.Equals(nullable.UnderlyingType, runtime.TypeArguments[0])
+        }
+
+        return receiver is NamedTypeSymbol source && declaringType is NamedTypeSymbol destination &&
+            SymbolEqualityComparer.Default.Equals(source.OriginalDefinition, destination.OriginalDefinition)
+    }
+
+    internal static func ParamsElement(paramsType: TypeSymbol) -> TypeSymbol? {
+        let type = paramsType.GetNonNullableType()
+        if type is ArrayTypeSymbol { IsSZArray: true } array {
+            return array.ElementType
+        }
+
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        if let element: TypeSymbol = EnumerableElement(named) {
+            return element
+        }
+        for iface in named.AllInterfaces {
+            if let item: TypeSymbol = EnumerableElement(iface) {
+                return item
+            }
+        }
+
+        return null
+    }
+
+    private static func EnumerableElement(type: NamedTypeSymbol) -> TypeSymbol? {
+        if type.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T && type.TypeArguments.Length == 1 {
+            return type.TypeArguments[0]
+        }
+        return null
+    }
+
+    // A generic CLI return still carries a value when instantiated with unit.
+    // Imports can expose the configured representation instead of the source symbol.
+    internal static func ReturnsGenericUnit(compilation: Compilation, invocation: BoundInvocationExpression) -> bool {
+        let result: TypeSymbol = invocation.Type else {
+            return false
+        }
+        return (result.SpecialType == SpecialType.System_Unit ||
+                compilation.Options.RuntimeUnitContract is not null &&
+                    SymbolEqualityComparer.Default.Equals(result, compilation.UnitTypeSymbol)) &&
+            (invocation.Method.OriginalDefinition ?? invocation.Method).ReturnType is TypeParameterSymbol
+    }
+}

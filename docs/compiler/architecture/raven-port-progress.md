@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET invocation target selection (2026-12-28)
+
+The C# and Raven versions of `InvocationFacts` share one method lookup
+path for static calls on closed generic types and calls on async builders.
+They also decide when to constrain a call, use a receiver address, expand
+a params collection or preserve a generic unit result. The emitter reuses
+immutable parameter storage and indexed arguments. Other argument
+sequences are materialized once.
+
+A shared Debug and Release regression checks that changing the closed
+owner preserves the selected overload and method type argument, with
+each argument evaluated once from left to right. The .NET 11 reference
+host and two hybrids matched all 258 focused and 7,669 parity tests
+by name. Both hybrids used
+the IL-verified Raven helper for all six entry points. The second used
+the helper rebuilt by the first hybrid. The surrounding emitter remains
+in C#. Native neoCLR execution was outside this CLI-specific slice.
+
 ## Keep macro parameter spans available without extra hints (2026-12-28)
 
 A declaration header already supplies its parameter types. Both versions
