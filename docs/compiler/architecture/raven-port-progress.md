@@ -30,6 +30,32 @@ matched 248 focused and 7,673 parity tests by name. All three rejected
 the original initializer at emission with two missing-expression errors.
 Both Raven assemblies passed IL verification. Native neoCLR was not run.
 
+## Port .NET collection builder emission (2026-12-28)
+
+Expanded `params` collections can reach emission without a bound factory
+invocation. Both implementations now use `CollectionBuilderDiscovery`,
+specialize accessible static factory symbols and reuse array and span
+emission. This removes the separate empty, ordinary and spread reflection
+searches from `ExpressionGenerator`. An already selected instance `Add`
+keeps the constructor and insertion path.
+
+Before the change, a single argument for Roslyn’s span builder produced
+invalid IL, two arguments disappeared, and three source-element cases
+threw when accessing a default immutable array. Two more cases packed
+an entire spread as one `object`. Tests exercise the resulting counts and
+element order, including empty and mixed argument lists.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 497
+distinct focused and 7,673 parity tests by name, including all 14 new
+cases. Both Raven assemblies passed IL verification and the call from
+collection literal emission to the Raven builder was verified. Native
+neoCLR was not run.
+
+The portable backend has separate collection lowering. The .NET fallback
+relies on the host’s span and factory contracts. Future work should move
+remaining expanded factory selection into binding, then measure how
+often repeated metadata discovery still occurs before adding caching.
+
 ## Preserve destinations across nested enumeration (2026-12-28)
 
 Ten new .NET executions failed with invalid IL and one failed to update
@@ -92,8 +118,8 @@ to Raven. Native neoCLR was not run.
 
 `CollectionLiteralEmission` handles empty and populated literals for
 arrays, spans, immutable lists, enumerable and list interfaces, and
-constructible collections. Attribute-based builders still call the C#
-host. Dictionary dispatch and comprehension loops remain separate.
+constructible collections. Later slices port the attribute-based builder,
+dictionary dispatch and comprehension loops separately.
 
 `CollectionInsertion` resolves the call once per literal and shares
 ordinary items and spread iteration with array-backed list construction.

@@ -49,7 +49,7 @@ internal static class CollectionLiteralEmission {
         }
     }
 
-    private static func SpanElement(type: TypeSymbol) -> TypeSymbol? {
+    internal static func SpanElement(type: TypeSymbol) -> TypeSymbol? {
         if type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
             named.ContainingNamespace?.ToDisplayString() == "System" {
             return named.TypeArguments[0]
@@ -73,12 +73,7 @@ internal static class CollectionLiteralEmission {
             return
         }
 
-        let built = if let items: BoundCollectionExpression = node {
-            host.TryEmitCollectionExpressionViaBuilderAttribute(target, items)
-        } else {
-            host.TryEmitEmptyCollectionExpressionViaBuilderAttribute(target)
-        }
-        if built {
+        if CollectionBuilderEmission.TryEmit(host, target, node) {
             return
         }
 

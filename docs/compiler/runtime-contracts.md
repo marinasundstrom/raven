@@ -1,3 +1,11 @@
+> **Expanded collection builders (.NET only).** Ordinary literals normally
+> bind to a factory call. For expanded `params` collections that reach
+> emission without a factory call, use compiler symbols to discover the
+> builder and specialize accessible static methods. This works while
+> source element types are still being emitted. A `ReadOnlySpan<T>`
+> parameter receives one span backed by the collected elements. A scalar
+> `object` parameter must never consume the array of spread elements.
+
 > **Collection literal receivers (.NET only).** A struct collection
 > receives each instance `Add` through the address of the same local,
 > including items read from spreads. Reference collections receive the

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed expanded .NET `params` collections that lost elements or produced
+  invalid code with span factories and source-defined element types.
+  Spreads into `ImmutableArray<object>` now insert each element.
+
 - Dictionary entries, keyed spreads and dictionary comprehensions now
   report `RAV1000` for a missing key or value. Previously, `[:]` could
   compile into an invalid call to `Add`.

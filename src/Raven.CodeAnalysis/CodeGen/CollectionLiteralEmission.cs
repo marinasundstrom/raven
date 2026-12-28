@@ -50,7 +50,7 @@ internal static class CollectionLiteralEmission
             Named(host, named, null);
     }
 
-    private static TypeSymbol? SpanElement(TypeSymbol type)
+    internal static TypeSymbol? SpanElement(TypeSymbol type)
         => type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
             named.ContainingNamespace?.ToDisplayString() == "System" ? named.TypeArguments[0] : null;
 
@@ -69,8 +69,7 @@ internal static class CollectionLiteralEmission
         if (TryImmutableList(host, target, node))
             return;
 
-        if (node is null ? host.TryEmitEmptyCollectionExpressionViaBuilderAttribute(target)
-            : host.TryEmitCollectionExpressionViaBuilderAttribute(target, node))
+        if (CollectionBuilderEmission.TryEmit(host, target, node))
             return;
 
         if (target.TypeKind == TypeKind.Interface && target.Arity == 1 &&

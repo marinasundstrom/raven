@@ -102,6 +102,13 @@ same span argument, including when `T` is a source-declared class or interface.
 An explicitly supplied span is a normal argument even when the factory parameter
 is marked `params`; it is not expanded into individual elements.
 
+On .NET, a `params` parameter whose type uses a collection builder also
+accepts individual arguments and spreads. For example, with
+`params items: ImmutableArray<object>`, the call `Collect(1, ...more)`
+places `1` first, followed by each item in `more`. Passing an existing
+`ImmutableArray<object>` as the sole argument uses the normal parameter
+form.
+
 This framework interop path is validated on .NET. Other targets require the
 corresponding metadata, collection and span contracts; the annotation alone does
 not establish runtime support.
