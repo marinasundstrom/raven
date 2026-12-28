@@ -2038,6 +2038,7 @@ func Main() {
     [Fact]
     public void GetCompilerPluginRebuildInputs_IncludeReferencedProjectOutputs()
     {
+        MsBuildLocatorRegistration.EnsureRegistered();
         var root = CreateTempDirectory();
         try
         {
