@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-28: The experimental native emitter accepts associated type bindings on positional records.
+
 - 2026-12-28: The neoCLR native emitter supports computed getters and binary operators on positional record structs.
 
 - 2026-12-28: RavenDoc resolves C# types, overloads and bodyless interface members in .NET assemblies to GitHub declaration lines using matching portable PDBs, Source Link and checksum-verified source.

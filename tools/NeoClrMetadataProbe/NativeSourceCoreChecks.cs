@@ -43,7 +43,13 @@ internal static class NativeSourceCoreChecks
                 func Equals(other: WrongSelf) -> bool => true
                 func GetHashCode() -> int => 7
             }
-            public record struct NativeKey(Value: int) {
+            public interface Measured {
+                type Unit
+                func Read(unit: Self::Unit) -> int
+            }
+            public record struct NativeKey(Value: int) : Measured {
+                type Unit = int
+                func Read(unit: int) -> int => Value + unit
                 val Doubled: int => Value + Value
                 static func +(left: NativeKey, right: NativeKey) -> NativeKey => NativeKey(left.Value + right.Value)
             }
