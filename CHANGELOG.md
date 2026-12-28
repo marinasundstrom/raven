@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed overload diagnostics being hidden by errors at matching offsets in
+  other syntax trees. Lambda argument checks now detect errors nested inside
+  return expressions.
+
 - Fixed the bound type of lambda bodies that discard an expression result
   for a completion-only callback. The body now yields `unit` while semantic
   queries on the expression retain its original type.

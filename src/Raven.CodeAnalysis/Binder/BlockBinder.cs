@@ -2692,8 +2692,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     bool InvocationResolutionServices.ConstraintFailure(OverloadResolutionResult result, Location location) =>
         ReportTypeArgumentConstraintFailureIfPresent(result, location);
 
-    void InvocationResolutionServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
-
     private BoundInvocationExpression CreateStringConcatInvocation(
         MethodSymbol method, BoundExpression left, BoundExpression right, SyntaxNode? syntax)
     {
@@ -2900,44 +2898,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         => expression is BoundErrorExpression;
 
     private static bool HasExpressionErrors(BoundExpression expression)
-    {
-        if (expression is BoundAddressOfExpression { IsTypeInferredOutArgument: true })
-            return false;
-
-        if (IsErrorExpression(expression))
-            return true;
-
-        if (expression is BoundFunctionExpression function)
-            return HasFunctionExpressionErrors(function);
-
-        return expression.Type?.ContainsErrorType() == true;
-    }
-
-    private static bool HasFunctionExpressionErrors(BoundFunctionExpression function)
-    {
-        var finder = new BoundErrorExpressionFinder();
-        finder.Visit(function.Body);
-        return finder.Found;
-    }
-
-    private sealed class BoundErrorExpressionFinder : BoundTreeWalker
-    {
-        public bool Found { get; private set; }
-
-        public override void Visit(BoundNode node)
-        {
-            if (Found || node is null)
-                return;
-
-            if (node is BoundErrorExpression)
-            {
-                Found = true;
-                return;
-            }
-
-            base.Visit(node);
-        }
-    }
+        => ArgumentDiagnostics.HasExpressionErrors(expression);
 
     private BoundErrorExpression AsErrorExpression(BoundExpression expression)
     {

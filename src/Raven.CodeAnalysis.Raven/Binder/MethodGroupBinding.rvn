@@ -15,15 +15,12 @@ internal interface InvocationResolutionServices : InvocationArgumentServices {
 
     func ConstraintFailure(result: OverloadResolutionResult, location: Location) -> bool
 
-    func ReportSuppressed(arguments: BoundArgument[]) -> ()
 }
 
 internal interface MethodGroupServices : InvocationResolutionServices {
     func Target(syntax: InvocationExpressionSyntax) -> TypeSymbol?
 
     func TypeArgument(syntax: TypeSyntax) -> TypeSymbol
-
-    func ArgumentErrors(bound: BoundArgument[], arguments: SeparatedSyntaxList<ArgumentSyntax>) -> bool
 
     func Construct(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression
 
@@ -114,8 +111,8 @@ internal class MethodGroupBinding(host: MethodGroupServices) {
     }
 
     private func ReportFailure(diagnostics: DiagnosticBag, syntax: InvocationExpressionSyntax, arguments: BoundArgument[], name: string) -> () {
-        host.ReportSuppressed(arguments)
-        if !host.ArgumentErrors(arguments, syntax.ArgumentList.Arguments) {
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        if !ArgumentDiagnostics.HasErrors(diagnostics, arguments, syntax.ArgumentList.Arguments) {
             DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, syntax.GetLocation())
         }
     }

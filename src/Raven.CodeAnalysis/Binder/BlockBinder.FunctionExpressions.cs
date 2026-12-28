@@ -77,7 +77,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
 
     FunctionExpressionServices LambdaBindingServices.Functions => Compilation;
     LambdaReplayInstrumentation LambdaBindingServices.Counters => Compilation.PerformanceInstrumentation.LambdaReplay;
-    bool LambdaBindingServices.HasErrors(BoundFunctionExpression lambda) => HasFunctionExpressionErrors(lambda);
+    bool LambdaBindingServices.HasErrors(BoundFunctionExpression lambda) => HasExpressionErrors(lambda);
     bool LambdaBindingServices.HasBinding(SyntaxNode syntax) => TryGetCachedBoundNode(syntax) is not null;
 
     BoundFunctionExpression? LambdaBindingServices.BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol delegateType) =>
@@ -98,50 +98,5 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
     {
         DelegateTargets.Set(syntax, result.CandidateDelegates);
         CacheBoundNode(syntax, result);
-    }
-
-    private void ReportSuppressedLambdaDiagnostics(IEnumerable<BoundArgument> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            if (argument.Expression is BoundFunctionExpression { Unbound: { } unbound })
-                unbound.ReportSuppressedDiagnostics(_diagnostics);
-        }
-    }
-
-    private static bool HasArgumentBindingErrors(IEnumerable<BoundArgument> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            if (HasExpressionErrors(argument.Expression))
-                return true;
-        }
-
-        return false;
-    }
-
-    private bool HasExistingArgumentErrors(SeparatedSyntaxList<ArgumentSyntax> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            var expression = argument.Expression;
-            if (expression is null)
-                continue;
-
-            var span = expression.Span;
-            foreach (var diagnostic in _diagnostics.AsEnumerable())
-            {
-                if (diagnostic.Severity != DiagnosticSeverity.Error ||
-                    diagnostic.Location is null)
-                {
-                    continue;
-                }
-
-                if (diagnostic.Location.SourceSpan.IntersectsWith(span))
-                    return true;
-            }
-        }
-
-        return false;
     }
 }

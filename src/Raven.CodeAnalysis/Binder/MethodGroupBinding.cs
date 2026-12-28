@@ -13,14 +13,12 @@ internal interface InvocationResolutionServices : InvocationArgumentServices
     bool Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda);
     void ReportUse(MethodSymbol method, Location location);
     bool ConstraintFailure(OverloadResolutionResult result, Location location);
-    void ReportSuppressed(BoundArgument[] arguments);
 }
 
 internal interface MethodGroupServices : InvocationResolutionServices
 {
     TypeSymbol? Target(InvocationExpressionSyntax syntax);
     TypeSymbol TypeArgument(TypeSyntax syntax);
-    bool ArgumentErrors(BoundArgument[] bound, SeparatedSyntaxList<ArgumentSyntax> arguments);
     BoundExpression Construct(NamedTypeSymbol type, InvocationExpressionSyntax syntax);
     BoundInvocationExpression Invoke(MethodSymbol method, BoundArgument[] arguments, BoundExpression? receiver,
         BoundExpression? extension, SyntaxNode receiverSyntax, InvocationExpressionSyntax syntax);
@@ -100,8 +98,8 @@ internal sealed class MethodGroupBinding(MethodGroupServices host)
 
     private void ReportFailure(DiagnosticBag diagnostics, InvocationExpressionSyntax syntax, BoundArgument[] arguments, string name)
     {
-        host.ReportSuppressed(arguments);
-        if (!host.ArgumentErrors(arguments, syntax.ArgumentList.Arguments))
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments);
+        if (!ArgumentDiagnostics.HasErrors(diagnostics, arguments, syntax.ArgumentList.Arguments))
             diagnostics.ReportNoOverloadForMethod("method", name, arguments.Length, syntax.GetLocation());
     }
 

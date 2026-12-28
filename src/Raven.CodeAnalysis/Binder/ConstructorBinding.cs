@@ -16,7 +16,6 @@ internal interface ConstructorServices : InvocationArgumentServices, Constructor
     void ReportUse(MethodSymbol constructor, Location location);
     BoundExpression[] Convert(MethodSymbol constructor, BoundArgument[] arguments, SyntaxNode call);
     BoundObjectInitializer Initialize(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax);
-    void ReportSuppressed(BoundArgument[] arguments);
     void ClearLambdas(InvocationExpressionSyntax invocation);
 }
 
@@ -110,7 +109,7 @@ internal static class ConstructorBinding
             !SymbolEqualityComparer.Default.Equals(alternative, type))
             return Rebind(host, alternative, arguments, call, receiverSyntax, receiver);
 
-        host.ReportSuppressed(arguments);
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments);
         diagnostics.ReportNoOverloadForMethod("constructor for type", type.Name, arguments.Length, call.GetLocation());
         return new BoundErrorExpression(type, null, BoundExpressionReason.OverloadResolutionFailed);
     }

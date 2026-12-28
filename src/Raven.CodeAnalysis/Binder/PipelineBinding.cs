@@ -218,7 +218,7 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
 
     private BoundExpression NoMatch(string name, BoundArgument[] arguments)
     {
-        host.ReportSuppressed(arguments);
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments);
         diagnostics.ReportNoOverloadForMethod("method", name, arguments.Length, syntax.Right.GetLocation());
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
     }

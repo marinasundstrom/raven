@@ -1,3 +1,10 @@
+**Argument diagnostics.** On both targets, an existing diagnostic can
+suppress a redundant overload error only when it is an error in the same
+syntax tree and overlaps an argument expression. Bound argument errors
+also count, including errors inside lambda returns. An inferred out
+argument can still await its parameter type during overload resolution.
+These checks run before emission and require no runtime support.
+
 **Discarded lambda results.** Initial binding and overload replay both
 preserve the type of the original expression for semantic queries. When
 a value-producing body is converted to a completion-only callback, the

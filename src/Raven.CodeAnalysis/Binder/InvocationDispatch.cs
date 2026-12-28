@@ -93,8 +93,8 @@ internal static class InvocationDispatch
         if (receiver is null or BoundTypeExpression && FindType(scope, receiver, name) is { } fallback)
             return host.ConstructOn(fallback, syntax, receiver);
 
-        host.ReportSuppressed(arguments);
-        if (!host.ArgumentErrors(arguments, inputs) && !host.ConstraintFailure(result, call))
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments);
+        if (!ArgumentDiagnostics.HasErrors(diagnostics, arguments, inputs) && !host.ConstraintFailure(result, call))
             diagnostics.ReportNoOverloadForMethod("method", name, arguments.Length, call);
         return new BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed);
     }
@@ -116,8 +116,8 @@ internal static class InvocationDispatch
         var call = syntax.GetLocation();
         if (!OverloadArgumentMapper.Accepts(invoke, receiver, arguments))
         {
-            host.ReportSuppressed(arguments);
-            if (!host.ArgumentErrors(arguments, inputs))
+            ArgumentDiagnostics.ReportSuppressed(scope.Diagnostics, arguments);
+            if (!ArgumentDiagnostics.HasErrors(scope.Diagnostics, arguments, inputs))
                 scope.Diagnostics.ReportNoOverloadForMethod("method", "Invoke", arguments.Length, call);
             return new BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed);
         }

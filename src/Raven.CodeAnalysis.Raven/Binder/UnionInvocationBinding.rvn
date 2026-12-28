@@ -115,7 +115,7 @@ internal static class UnionInvocationBinding {
         var failed = false
         for i in 0..inputs.Count {
             let argument = InvocationOperandBinding.BindSelected(host, diagnostics, inputs[i], constructor, i, extension: false)
-            if host.HasErrors(argument.Expression) {
+            if ArgumentDiagnostics.HasExpressionErrors(argument.Expression) {
                 failed = true
             }
             if let name: string = argument.Name {
@@ -141,7 +141,7 @@ internal static class UnionInvocationBinding {
 
             let index = OverloadArgumentMapper.FindParameterIndex(parameters, name)
             let value = host.FieldValue(assignment.Expression, if index < 0 then null else parameters[index].Type)
-            if host.HasErrors(value) {
+            if ArgumentDiagnostics.HasExpressionErrors(value) {
                 failed = true
             }
             arguments[inputs.Count + i] = BoundArgument(value, RefKind.None, name, assignment)

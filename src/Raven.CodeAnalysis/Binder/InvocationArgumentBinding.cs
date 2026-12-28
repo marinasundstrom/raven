@@ -13,7 +13,6 @@ internal interface InvocationArgumentServices : LambdaCandidateServices, Collect
     TypeSymbol NormalizeTarget(TypeSymbol type);
     bool IsNaturalValue(ExpressionSyntax expression);
     BoundExpression BindArgument(ArgumentSyntax argument, TypeSymbol? target, RefKind kind);
-    bool HasErrors(BoundExpression expression);
     void Forget(ExpressionSyntax expression);
     void RecordTargets(FunctionExpressionSyntax lambda, ImmutableArray<MethodSymbol> methods, int index,
         bool extension, TypeSymbol? receiver, bool pipe, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions);
@@ -67,13 +66,13 @@ internal static class InvocationArgumentBinding
                 Record(host, methods, arguments, i, lambda, receiver, pipe, explicitTypes, inferred);
 
             var bound = host.BindArgument(argument, target, kind);
-            var failed = host.HasErrors(bound);
+            var failed = ArgumentDiagnostics.HasExpressionErrors(bound);
             if (failed && target is not null)
             {
                 // A failed hint must not contaminate the natural retry.
                 host.Forget(expression);
                 var natural = host.BindArgument(argument, null, kind);
-                if (!host.HasErrors(natural))
+                if (!ArgumentDiagnostics.HasExpressionErrors(natural))
                 {
                     bound = natural;
                     failed = false;

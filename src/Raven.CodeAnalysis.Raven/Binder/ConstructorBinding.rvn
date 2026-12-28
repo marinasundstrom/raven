@@ -23,8 +23,6 @@ internal interface ConstructorServices : InvocationArgumentServices, Constructor
 
     func Initialize(type: NamedTypeSymbol, syntax: ObjectInitializerExpressionSyntax) -> BoundObjectInitializer
 
-    func ReportSuppressed(arguments: BoundArgument[]) -> ()
-
     func ClearLambdas(invocation: InvocationExpressionSyntax) -> ()
 }
 
@@ -119,7 +117,7 @@ internal static class ConstructorBinding {
             return Rebind(host, alternative, arguments, call, receiverSyntax, receiver)
         }
 
-        host.ReportSuppressed(arguments)
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
         DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "constructor for type", type.Name, arguments.Length, call.GetLocation())
         return BoundErrorExpression(type, null, BoundExpressionReason.OverloadResolutionFailed)
     }

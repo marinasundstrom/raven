@@ -97,8 +97,8 @@ internal static class InvocationDispatch {
             }
         }
 
-        host.ReportSuppressed(arguments)
-        if !host.ArgumentErrors(arguments, inputs) && !host.ConstraintFailure(result, call) {
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        if !ArgumentDiagnostics.HasErrors(diagnostics, arguments, inputs) && !host.ConstraintFailure(result, call) {
             DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, call)
         }
         return BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed)
@@ -121,8 +121,8 @@ internal static class InvocationDispatch {
 
         let call = syntax.GetLocation()
         if !OverloadArgumentMapper.Accepts(invoke, receiver, arguments) {
-            host.ReportSuppressed(arguments)
-            if !host.ArgumentErrors(arguments, inputs) {
+            ArgumentDiagnostics.ReportSuppressed(scope.Diagnostics, arguments)
+            if !ArgumentDiagnostics.HasErrors(scope.Diagnostics, arguments, inputs) {
                 DiagnosticBagExtensions.ReportNoOverloadForMethod(scope.Diagnostics, "method", "Invoke", arguments.Length, call)
             }
             return BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed)

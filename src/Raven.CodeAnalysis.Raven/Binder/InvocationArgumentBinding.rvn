@@ -16,8 +16,6 @@ internal interface InvocationArgumentServices : LambdaCandidateServices, Collect
 
     func BindArgument(argument: ArgumentSyntax, target: TypeSymbol?, kind: RefKind) -> BoundExpression
 
-    func HasErrors(expression: BoundExpression) -> bool
-
     func Forget(expression: ExpressionSyntax) -> ()
 
     func RecordTargets(lambda: FunctionExpressionSyntax, methods: ImmutableArray<MethodSymbol>, index: int,
@@ -70,12 +68,12 @@ internal static class InvocationArgumentBinding {
             }
 
             var bound = host.BindArgument(argument, target, kind)
-            var failed = host.HasErrors(bound)
+            var failed = ArgumentDiagnostics.HasExpressionErrors(bound)
             if failed && target != null {
                 // A failed hint must not contaminate the natural retry.
                 host.Forget(expression)
                 let natural = host.BindArgument(argument, null, kind)
-                if !host.HasErrors(natural) {
+                if !ArgumentDiagnostics.HasExpressionErrors(natural) {
                     bound = natural
                     failed = false
                 }

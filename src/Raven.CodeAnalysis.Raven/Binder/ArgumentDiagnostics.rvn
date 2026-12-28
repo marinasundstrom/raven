@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class ArgumentDiagnostics {
+    internal static func ReportSuppressed(diagnostics: DiagnosticBag, arguments: BoundArgument[]) {
+        for argument in arguments {
+            if let function: BoundFunctionExpression = argument.Expression {
+                function.Unbound?.ReportSuppressedDiagnostics(diagnostics)
+            }
+        }
+    }
+
+    internal static func HasErrors(diagnostics: DiagnosticBag, bound: BoundArgument[], arguments: SeparatedSyntaxList<ArgumentSyntax>) -> bool {
+        for argument in bound {
+            if HasExpressionErrors(argument.Expression) {
+                return true
+            }
+        }
+
+        if arguments.Count == 0 || diagnostics.IsEmpty {
+            return false
+        }
+
+        // Snapshot the bag once. Offsets are meaningful only within the same syntax tree.
+        let tree = arguments[0].SyntaxTree
+        for diagnostic in diagnostics.AsEnumerable() {
+            if diagnostic.Severity != DiagnosticSeverity.Error {
+                continue
+            }
+            let source: SyntaxTree = diagnostic.Location?.SourceTree else {
+                continue
+            }
+            if !ReferenceEquals(source, tree) {
+                continue
+            }
+
+            let span = diagnostic.Location.SourceSpan
+            for i in 0..arguments.Count {
+                if let expression: ExpressionSyntax = arguments[i].Expression {
+                    if span.IntersectsWith(expression.Span) {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    internal static func HasExpressionErrors(expression: BoundExpression) -> bool => match expression {
+        BoundAddressOfExpression { IsTypeInferredOutArgument: true } => false
+        BoundErrorExpression => true
+        BoundFunctionExpression function => HasBodyErrors(function.Body)
+        _ => expression.Type?.ContainsErrorType() == true
+    }
+
+    private static func HasBodyErrors(body: BoundExpression) -> bool {
+        let finder = ErrorFinder()
+        finder.VisitExpression(body)
+        return finder.Found
+    }
+
+    private class ErrorFinder : BoundTreeWalker {
+        internal val Found: bool { get; private set; }
+
+        override func VisitExpression(node: BoundExpression) {
+            if Found || node is null {
+                return
+            }
+
+            if node is BoundErrorExpression {
+                Found = true
+                return
+            }
+
+            base.VisitExpression(node)
+        }
+    }
+}

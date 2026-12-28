@@ -114,7 +114,7 @@ internal static class UnionInvocationBinding
         for (var i = 0; i < inputs.Count; i++)
         {
             var argument = InvocationOperandBinding.BindSelected(host, diagnostics, inputs[i], constructor, i, extension: false);
-            if (host.HasErrors(argument.Expression))
+            if (ArgumentDiagnostics.HasExpressionErrors(argument.Expression))
                 failed = true;
             if (argument.Name is { } name)
                 names?.Add(name);
@@ -137,7 +137,7 @@ internal static class UnionInvocationBinding
 
             var index = OverloadArgumentMapper.FindParameterIndex(parameters, name);
             var value = host.FieldValue(assignment.Expression, index < 0 ? null : parameters[index].Type);
-            if (host.HasErrors(value))
+            if (ArgumentDiagnostics.HasExpressionErrors(value))
                 failed = true;
             arguments[inputs.Count + i] = new BoundArgument(value, RefKind.None, name, assignment);
         }

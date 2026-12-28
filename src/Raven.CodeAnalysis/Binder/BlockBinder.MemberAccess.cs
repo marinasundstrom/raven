@@ -67,9 +67,6 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
     TypeSymbol MethodGroupServices.TypeArgument(TypeSyntax syntax) =>
         BindTypeSyntaxAsExpression(syntax).Type ?? Compilation.ErrorTypeSymbol;
 
-    bool MethodGroupServices.ArgumentErrors(BoundArgument[] bound, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
-        HasArgumentBindingErrors(bound) || HasExistingArgumentErrors(arguments);
-
     BoundExpression MethodGroupServices.Construct(NamedTypeSymbol type, InvocationExpressionSyntax syntax) =>
         BindConstructorInvocation(type, syntax, receiverSyntax: syntax.Expression, receiver: null);
 
@@ -110,8 +107,6 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
     BoundExpression InvocationArgumentServices.BindArgument(ArgumentSyntax argument, TypeSymbol? target, RefKind kind) =>
         InvocationOperandBinding.Bind(this, _diagnostics, argument, target, kind);
 
-    bool InvocationArgumentServices.HasErrors(BoundExpression expression) => HasExpressionErrors(expression);
-
     void InvocationArgumentServices.Forget(ExpressionSyntax expression) => RemoveCachedBoundNode(expression);
 
     void InvocationArgumentServices.RecordTargets(FunctionExpressionSyntax lambda, ImmutableArray<MethodSymbol> methods,
@@ -147,8 +142,6 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
 
     BoundObjectInitializer ConstructorServices.Initialize(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax) =>
         BindObjectInitializer(type, syntax);
-
-    void ConstructorServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
 
     void ConstructorServices.ClearLambdas(InvocationExpressionSyntax invocation) => InitialLambdaBinding.ClearBody(this, invocation);
 

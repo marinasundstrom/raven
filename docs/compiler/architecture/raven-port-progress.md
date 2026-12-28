@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port argument diagnostics (2026-12-28)
+
+Invocation, method group, constructor, pipeline and union binding now
+call the shared `ArgumentDiagnostics` implementation directly. It replays
+deferred lambda diagnostics and checks bound arguments without converting
+their arrays to enumerables. The existing diagnostic check snapshots the
+bag once per failed call and compares spans only within the call's syntax
+tree. Two parses of the same path can have identical offsets.
+
+The lambda walker now checks `VisitExpression`, which also handles return
+values reached directly from statement visitors. Regression tests cover
+valid and invalid lambda returns, separate parses, warnings, locationless
+errors and errors outside the argument list.
+
+The .NET 11 C# reference, Raven hybrid and rebuilt hybrid passed the
+same 264 focused, 948 adjacent and 7,698 parity cases. The filters overlap.
+Both Raven assemblies passed IL verification and call-site checks. Each
+compiler also compiled a callback fixture for native neoCLR that printed
+8 then 6 under both the interpreter and JIT. This checks successful calls,
+not native hosting or diagnostic presentation.
+
 ## Port lambda cache decisions and result conversion (2026-12-28)
 
 `InitialLambdaBinding` now decides when to cache a function expression and

@@ -243,7 +243,7 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
         host.Factory.ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed)
 
     private func NoMatch(name: string, arguments: BoundArgument[]) -> BoundExpression {
-        host.ReportSuppressed(arguments)
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
         DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, syntax.Right.GetLocation())
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
     }
