@@ -6,11 +6,20 @@ internal class TypeAnnotationClauseSyntaxParser : SyntaxParser
     {
     }
 
+    private TypeSyntax ParseSignatureType()
+    {
+        var type = new NameSyntaxParser(this).ParseTypeName();
+        if (type is PredefinedTypeSyntax && ConsumeToken(SyntaxKind.IsKeyword, out var keyword))
+            return SyntaxFactory.InlineRangeType(type, keyword,
+                new PatternSyntaxParser(this, allowWholePatternDesignation: false).ParsePattern());
+        return type;
+    }
+
     public TypeAnnotationClauseSyntax? ParseTypeAnnotation()
     {
         if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
         {
-            TypeSyntax type = new NameSyntaxParser(this).ParseTypeName();
+            TypeSyntax type = ParseSignatureType();
             if (type.IsMissing)
             {
                 AddDiagnostic(
@@ -31,7 +40,7 @@ internal class TypeAnnotationClauseSyntaxParser : SyntaxParser
         {
             var attributeLists = AttributeDeclarationParser.ParseAttributeLists(this);
 
-            TypeSyntax type = new NameSyntaxParser(this).ParseTypeName();
+            TypeSyntax type = ParseSignatureType();
             if (type.IsMissing)
             {
                 AddDiagnostic(

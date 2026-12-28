@@ -25,3 +25,25 @@ Build the native compiler with `NeoClrMetadataProject` pointing to neoCLR’s
 from this directory. The corresponding neoCLR
 `docs/experiments/range-refinements/verify.py` fixture runs separate compilation,
 semantic import, negative diagnostics, interpreter and JIT checks.
+
+## Named and inline method signatures
+
+On the experiment branch, a native project build can set
+`RAVEN_EXPERIMENT_RANGE_SIGNATURES=1` and reference the experiment's
+`RangeMetadata` assembly. Raven checks the source using the range proof pass,
+then emits by-value method parameters and results as Int32. For example,
+the storage signature for `Named(value: Percentage) -> Percentage` is
+equivalent to:
+
+```raven
+[return: Raven.Experimental.Int32Range(0, 100, typeof(Percentage))]
+static func Named([Raven.Experimental.Int32Range(0, 100, typeof(Percentage))] value: int) -> int => value
+```
+
+Writing `int is 0..=100` inline uses the two-argument attribute on that
+slot. Importers recover the range with `Compilation.GetSignatureRange` on
+the parameter or return attributes. The optional declaration is a type
+identity. A plain Int32 use has neither attribute. This experimental
+encoding supports inclusive Int32 intervals containing zero. Local storage,
+generic arguments, refinement-based overloads and the .NET target are
+outside this signature experiment.

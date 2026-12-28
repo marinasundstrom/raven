@@ -60,6 +60,14 @@ internal static class NeoClrCommand
             var config = provider.GetConfiguration(projectPath);
             var compilation = workspace.GetCompilation(id);
             config.Validate(compilation);
+            if (Environment.GetEnvironmentVariable("RAVEN_EXPERIMENT_RANGE_SIGNATURES") == "1")
+            {
+                var (logical, storage) = compilation.PrepareRangeSignatures();
+                var errors = logical.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+                foreach (var error in errors) ReportDiagnostic(error);
+                if (errors.Length != 0) return 1;
+                compilation = storage();
+            }
             // Bind complete method bodies before analyzers inspect individual operations.
             var diagnostics = compilation.GetDiagnostics();
             var unusedResults = new UnusedExpressionResultAnalyzer();

@@ -4,7 +4,29 @@ using Raven.CodeAnalysis.Syntax;
 
 var workspace = RavenWorkspace.Create(projectSystemService: new MsBuildProjectSystemService(
     RavenProjectConventions.Default, false, null, null, metadataProvider: new NeoClrProjectMetadataProvider()));
-var compilation = workspace.GetCompilation(workspace.OpenProject(args.Single()));
+var compilation = workspace.GetCompilation(workspace.OpenProject(args[0]));
+if (args.Skip(1).Contains("--signature-ranges"))
+{
+    var owner = compilation.GetTypeByMetadataName("Demo.Progress.Progress")!;
+    var declaration = compilation.GetTypeByMetadataName("Demo.Progress.Percentage")!;
+    foreach (var name in new[] { "Named", "Inline" })
+    {
+        var member = owner.GetMembers(name).OfType<MethodSymbol>().Single();
+        if (member.ReturnType.SpecialType != SpecialType.System_Int32 ||
+            member.Parameters.Single().Type.SpecialType != SpecialType.System_Int32)
+            throw new Exception($"Expected two Int32 slots on {member}");
+        foreach (var attributes in new[] { member.GetReturnTypeAttributes(), member.Parameters[0].GetAttributes() })
+        {
+            var contract = Compilation.GetSignatureRange(attributes);
+            if (contract?.Range != new Int32RangeRefinement(0, 100) ||
+                (name == "Named" ? !SymbolEqualityComparer.Default.Equals(contract.Value.Declaration, declaration) : contract.Value.Declaration != null) ||
+                attributes.Single().ConstructorArguments.Length != (name == "Named" ? 3 : 2))
+                throw new Exception($"Incorrect imported refinement on {name}: {contract}, arguments={attributes.Single().ConstructorArguments.Length}");
+        }
+    }
+    Console.WriteLine("Named and inline parameter and return slots verified from the imported library.");
+    return;
+}
 var tree = compilation.SyntaxTrees.Single(t => Path.GetFileName(t.FilePath) == "Consumer.rvn");
 var model = compilation.GetSemanticModel(tree);
 var annotation = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()

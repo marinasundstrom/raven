@@ -2,12 +2,17 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal interface RefinementServices
+{
+    void CheckImportedRange(Symbol slot, TypeSymbol type, BoundExpression value, SyntaxNode? site);
+}
+
 partial class BlockBinder
 {
     bool ConversionExpressionServices.RejectUnprovenRange(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? site)
         => RejectUnprovenRange(expression, targetType, conversion, site);
 
-    private bool RejectUnprovenRange(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? site)
+    protected bool RejectUnprovenRange(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? site)
     {
         if (!conversion.IsUserDefined || Compilation.Options.TargetPlatform != TargetPlatform.NeoCLR ||
             Compilation.GetInt32RangeRefinement(targetType) is not { } range ||
@@ -17,8 +22,27 @@ partial class BlockBinder
         return true;
     }
 
+    void RefinementServices.CheckImportedRange(Symbol slot, TypeSymbol type, BoundExpression value, SyntaxNode? site)
+    {
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
+            type.SpecialType == SpecialType.System_Int32 &&
+            !SymbolEqualityComparer.Default.Equals(slot.ContainingAssembly, Compilation.Assembly) &&
+            Compilation.GetSignatureRange(slot.GetAttributes()) is { } contract &&
+            !EstablishesRange(value, site, contract.Range))
+        {
+            _diagnostics.Report(Diagnostic.Create(Compilation.UnprovenRefinement,
+                site?.GetLocation() ?? Location.None, contract.Range.Minimum,
+                contract.Range.Maximum, contract.Declaration?.Name ?? "int"));
+        }
+    }
+
     private bool EstablishesRange(BoundExpression expression, SyntaxNode? site, Int32RangeRefinement target)
     {
+        var declared = expression is BoundInvocationExpression call
+            ? Compilation.GetSignatureRange(call.Method.GetReturnTypeAttributes())?.Range
+            : Compilation.GetInt32RangeRefinement(expression.Type);
+        if (declared is not null && declared.Minimum >= target.Minimum && declared.Maximum <= target.Maximum)
+            return true;
         if (site is ArgumentSyntax argument) site = argument.Expression;
         if (site is ExpressionSyntax value && Compilation.TryReadInteger(value, out var number))
             return number >= target.Minimum && number <= target.Maximum;

@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ArgumentConversionServices : ParamsArgumentServices, CallerInfoBindingServices
+internal interface ArgumentConversionServices : ParamsArgumentServices, CallerInfoBindingServices, RefinementServices
 {
     BoundExpression Optional(ParameterSymbol parameter, SyntaxNode? callSyntax);
     BoundExpression Interpolate(InterpolatedStringExpressionSyntax syntax, BoundExpression value,
@@ -85,6 +85,7 @@ internal static class ArgumentConversion
     internal static BoundExpression Single(ArgumentConversionServices host, DiagnosticBag diagnostics,
         BoundExpression value, ParameterSymbol parameter, SyntaxNode? syntax, bool ordinary)
     {
+        host.CheckImportedRange(parameter, parameter.Type, value, syntax);
         ReportNullable(diagnostics, parameter, value, syntax);
         if (parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
             return value;

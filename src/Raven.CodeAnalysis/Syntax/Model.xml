@@ -481,6 +481,11 @@
     <Slot Name="NameColon" Type="NameColon" IsNullable="true" />
     <Slot Name="Type" Type="Type" />
   </Node>
+  <Node Name="InlineRangeType" Inherits="Type">
+    <Slot Name="Underlying" Type="Type" />
+    <Slot Name="IsKeyword" Type="Token" DefaultToken="IsKeyword" />
+    <Slot Name="Pattern" Type="Pattern" />
+  </Node>
   <Node Name="PredefinedType" Inherits="Type">
     <Slot Name="Keyword" Type="Token" />
   </Node>

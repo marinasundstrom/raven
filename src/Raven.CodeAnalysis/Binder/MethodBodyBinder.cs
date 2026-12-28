@@ -120,6 +120,10 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
                         clause.Expression.GetLocation());
                     convertedExpression = new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
                 }
+                else if (RejectUnprovenRange(expression, targetType, conversion, clause.Expression))
+                {
+                    convertedExpression = new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
+                }
                 else if (!SymbolEqualityComparer.Default.Equals(sourceType, targetType))
                 {
                     convertedExpression = new BoundConversionExpression(convertedExpression, targetType, conversion);
@@ -186,6 +190,11 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
                     target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                     exprLocation);
             }
+            if (bodySyntax is BlockStatementSyntax body &&
+                body.Statements.LastOrDefault() is ExpressionStatementSyntax last &&
+                Compilation.GetInt32RangeRefinement(target) is not null &&
+                IsAssignable(target, trailing.Expression, out var conversion))
+                RejectUnprovenRange(trailing.Expression, target, conversion, last.Expression);
         }
 
         if (_methodSymbol is SourceMethodSymbol { IsAsync: true } asyncMethod)
