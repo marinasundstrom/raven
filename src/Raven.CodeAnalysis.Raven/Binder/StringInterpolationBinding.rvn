@@ -7,9 +7,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal interface StringInterpolationServices : BinaryExpressionServices {
     func Target(syntax: InterpolatedStringExpressionSyntax) -> TypeSymbol?
 
-    func Formattable(syntax: InterpolatedStringExpressionSyntax) -> BoundExpression
-
-    func Tagged(syntax: InterpolatedStringExpressionSyntax, target: NamedTypeSymbol) -> BoundExpression
+    func CaptureValue(syntax: ExpressionSyntax, type: TypeSymbol) -> BoundExpression
 
     func StringMethod(left: BoundExpression, right: BoundExpression, name: string) -> MethodSymbol?
 
@@ -23,11 +21,11 @@ internal static class StringInterpolationBinding {
         let target = host.Target(syntax)
         let compilation = host.Compilation
         if compilation.IsFormattableInterpolationTarget(target) {
-            return host.Formattable(syntax)
+            return InterpolationCaptureBinding.Formattable(host, syntax)
         }
         let capture = compilation.IsInterpolationCapture(target)
         if capture && target is NamedTypeSymbol tag && tag.Name == "TaggedTemplate" {
-            return host.Tagged(syntax, tag)
+            return InterpolationCaptureBinding.Tagged(host, syntax, tag)
         }
 
         let writer = if capture then target as NamedTypeSymbol else compilation.InterpolationWriter

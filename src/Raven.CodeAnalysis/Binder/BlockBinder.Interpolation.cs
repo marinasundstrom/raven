@@ -7,11 +7,18 @@ partial class BlockBinder : StringInterpolationServices
     TypeSymbol? StringInterpolationServices.Target(InterpolatedStringExpressionSyntax syntax)
         => GetTargetType(syntax);
 
-    BoundExpression StringInterpolationServices.Formattable(InterpolatedStringExpressionSyntax syntax)
-        => BindFormattableInterpolation(syntax);
-
-    BoundExpression StringInterpolationServices.Tagged(InterpolatedStringExpressionSyntax syntax, NamedTypeSymbol target)
-        => BindTaggedTemplate(syntax, target);
+    BoundExpression StringInterpolationServices.CaptureValue(ExpressionSyntax syntax, TypeSymbol type)
+    {
+        var value = BindExpression(syntax);
+        if (value is BoundErrorExpression)
+            return value;
+        if (value.Type is NamedTypeSymbol { IsRefLikeType: true } || !IsAssignable(type, value, out var conversion))
+        {
+            ReportCannotConvertExpressionToType(value, type, syntax.GetLocation());
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+        }
+        return ApplyConversion(value, type, conversion, syntax);
+    }
 
     MethodSymbol? StringInterpolationServices.StringMethod(BoundExpression left, BoundExpression right, string name)
         => ResolveBinaryStringMethod(left, right, name);

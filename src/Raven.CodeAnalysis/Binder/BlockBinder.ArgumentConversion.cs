@@ -20,7 +20,7 @@ partial class BlockBinder : ArgumentConversionServices
             return BindHandlerArgument((NamedTypeSymbol)parameter.GetByRefElementType(), syntax, parameter, parameters, converted, index);
 
         if (Compilation.IsFormattableInterpolationTarget(type) && !Compilation.IsFormattableInterpolationTarget(value.Type))
-            value = BindFormattableInterpolation(syntax);
+            value = InterpolationCaptureBinding.Formattable(this, syntax);
 
         return Compilation.IsInterpolationCapture(type) && !SymbolEqualityComparer.IgnoringNullability.Equals(type, value.Type)
             ? BindExpressionWithTargetType(syntax, type)

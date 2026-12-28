@@ -8,8 +8,7 @@ namespace Raven.CodeAnalysis;
 internal interface StringInterpolationServices : BinaryExpressionServices
 {
     TypeSymbol? Target(InterpolatedStringExpressionSyntax syntax);
-    BoundExpression Formattable(InterpolatedStringExpressionSyntax syntax);
-    BoundExpression Tagged(InterpolatedStringExpressionSyntax syntax, NamedTypeSymbol target);
+    BoundExpression CaptureValue(ExpressionSyntax syntax, TypeSymbol type);
     MethodSymbol? StringMethod(BoundExpression left, BoundExpression right, string name);
     TypeSymbol Provider(NamedTypeSymbol receiver, string name);
     BoundExpression[] Arguments(MethodSymbol method, BoundArgument[] arguments, SyntaxNode syntax);
@@ -22,10 +21,10 @@ internal static class StringInterpolationBinding
         var target = host.Target(syntax);
         var compilation = host.Compilation;
         if (compilation.IsFormattableInterpolationTarget(target))
-            return host.Formattable(syntax);
+            return InterpolationCaptureBinding.Formattable(host, syntax);
         var capture = compilation.IsInterpolationCapture(target);
         if (capture && target is NamedTypeSymbol { Name: "TaggedTemplate" } tag)
-            return host.Tagged(syntax, tag);
+            return InterpolationCaptureBinding.Tagged(host, syntax, tag);
 
         var writer = capture ? target as NamedTypeSymbol : compilation.InterpolationWriter;
         var stringType = compilation.GetSpecialType(SpecialType.System_String);

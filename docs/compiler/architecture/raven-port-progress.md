@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind captured interpolations (2026-12-28)
+
+`InterpolationCaptureBinding` handles .NET deferred formatting and neoCLR
+tagged templates after the runtime contract selects a capture target.
+Both paths check public static factory signatures without LINQ iterators
+or captured predicates. A missing containing assembly follows the missing
+shape factory diagnostic path. The block binder supplies scoped value
+binding, ref-like rejection and conversion through `CaptureValue`.
+
+.NET captures escape braces and preserve alignment, format clauses and
+argument order for deferred formatting. Argument conversion uses the same
+entry point as direct binding. Tagged templates keep separate raw and
+cooked segments, including empty segments between holes and at the end.
+The C# site record now lives beside the other bound tree types, matching
+its existing Raven counterpart.
+
+The .NET C# reference and both generations of the hybrid passed the same
+221 focused tests and 7,698 parity tests. Both Raven generations passed
+IL verification and call checks for direct and argument capture. The
+driver compiled and ran a multiline `FormattableString` with alignment
+and numeric formatting. The tagged-template binding test uses a source
+stand-in for the selected provider. Native neoCLR was not run. Existing
+RAV0403 warnings remain in `AddressBinding` and `InvocationDispatch`.
+
 ## Bind interpolated strings and read multiline templates (2026-12-28)
 
 `StringInterpolationBinding` binds holes in source order, checks alignment

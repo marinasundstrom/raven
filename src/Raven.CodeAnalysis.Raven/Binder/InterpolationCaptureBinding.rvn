@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Globalization.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class InterpolationCaptureBinding {
+    internal static func Formattable(host: StringInterpolationServices, syntax: InterpolatedStringExpressionSyntax) -> BoundExpression {
+        let objectType = host.Compilation.GetSpecialType(SpecialType.System_Object)
+        let arrayType = host.Compilation.CreateArrayTypeSymbol(objectType)
+        let create: MethodSymbol = FormattableFactory(host.Compilation, arrayType) else {
+            host.Diagnostics.ReportNoOverloadForMethod("method", "FormattableStringFactory.Create", 2, syntax.GetLocation())
+            return Error(host)
+        }
+
+        let format = StringBuilder()
+        let values = List<BoundExpression>()
+        let argumentType = objectType.GetNullableType()
+        for part in InterpolationParts.Read(syntax) {
+            let hole: InterpolationSyntax = part.Content else {
+                _ = format.Append((part.Text ?? "").Replace("{", "{{").Replace("}", "}}"))
+                continue
+            }
+
+            _ = format.Append('{').Append(values.Count.ToString(CultureInfo.InvariantCulture))
+            if let width: ExpressionSyntax = hole.AlignmentExpression {
+                if host.Constant(host.Operand(width, null), width, out let constant) && constant is int alignment {
+                    _ = format.Append(',').Append(alignment.ToString(CultureInfo.InvariantCulture))
+                } else {
+                    host.Diagnostics.ReportInvalidExpressionTerm(width.ToString(), width.GetLocation())
+                    return Error(host)
+                }
+            }
+            let clause = hole.FormatClauseToken.Text
+            if clause.Length != 0 && (clause[0] != ':' || clause.Contains('{') || clause.Contains('}')) {
+                host.Diagnostics.ReportInvalidExpressionTerm(clause, hole.GetLocation())
+                return Error(host)
+            }
+            _ = format.Append(clause).Append('}')
+            let value = host.CaptureValue(hole.Expression, argumentType)
+            if value is BoundErrorExpression {
+                return value
+            }
+            values.Add(value)
+        }
+        return BoundInvocationExpression(create, [
+            BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, format.ToString(), create.Parameters[0].Type),
+            BoundCollectionExpression(arrayType, values)
+        ])
+    }
+
+    internal static func Tagged(host: StringInterpolationServices, syntax: InterpolatedStringExpressionSyntax, target: NamedTypeSymbol) -> BoundExpression {
+        let shapeType = target.ContainingAssembly?.GetTypeByMetadataName("System.Text.TemplateShape")
+        let factory: MethodSymbol = ShapeFactory(shapeType) else {
+            host.Diagnostics.ReportNoOverloadForMethod("method", "TemplateShape.Create", 2, syntax.GetLocation())
+            return Error(host)
+        }
+        let bind: MethodSymbol = TemplateFactory(target, shapeType) else {
+            host.Diagnostics.ReportNoOverloadForMethod("method", "TaggedTemplate.Bind", 2, syntax.GetLocation())
+            return Error(host)
+        }
+
+        let segments = ImmutableArray.CreateBuilder<string>()
+        let rawSegments = ImmutableArray.CreateBuilder<string>()
+        let literal = StringBuilder()
+        let rawLiteral = StringBuilder()
+        let values = List<BoundExpression>()
+        let array: ArrayTypeSymbol = bind.Parameters[1].Type else {
+            return Error(host)
+        }
+        let element = array.ElementType.GetNullableType()
+        for part in InterpolationParts.Read(syntax, includeEmptyText: true) {
+            let hole: InterpolationSyntax = part.Content else {
+                _ = literal.Append(part.Text)
+                if let text: InterpolatedStringTextSyntax = part.Content {
+                    _ = rawLiteral.Append(text.Token.Text)
+                }
+                continue
+            }
+
+            FinishSegment()
+            if let width: ExpressionSyntax = hole.AlignmentExpression {
+                if !host.Constant(host.Operand(width, null), width, out let constant) || constant is not int {
+                    host.Diagnostics.ReportInvalidExpressionTerm(width.ToString(), width.GetLocation())
+                    return Error(host)
+                }
+            }
+            let value = host.CaptureValue(hole.Expression, element)
+            if value is BoundErrorExpression {
+                return value
+            }
+            values.Add(value)
+        }
+        FinishSegment()
+        let site = TaggedTemplateSite(syntax, segments.ToImmutable(), rawSegments.ToImmutable(), factory)
+        return BoundInvocationExpression(bind, [
+            BoundLiteralExpression(BoundLiteralExpressionKind.TaggedTemplateShape, site, factory.ReturnType),
+            BoundCollectionExpression(array, values)
+        ])
+
+        func FinishSegment() {
+            segments.Add(literal.ToString())
+            rawSegments.Add(rawLiteral.ToString())
+            _ = literal.Clear()
+            _ = rawLiteral.Clear()
+        }
+    }
+
+    private static func IsFactory(method: MethodSymbol) -> bool =>
+        method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 2
+
+    private static func FormattableFactory(compilation: Compilation, arrayType: TypeSymbol) -> MethodSymbol? {
+        let factory: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.FormattableStringFactory") else {
+            return null
+        }
+        for member in factory.GetMembers("Create") {
+            if member is MethodSymbol method && IsFactory(method) &&
+                method.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                SymbolEqualityComparer.IgnoringNullability.Equals(method.Parameters[1].Type, arrayType) &&
+                compilation.IsFormattableInterpolationTarget(method.ReturnType) && method.ReturnType.TypeKind == TypeKind.Class {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func ShapeFactory(type: NamedTypeSymbol?) -> MethodSymbol? {
+        let factory: NamedTypeSymbol = type else {
+            return null
+        }
+        for member in factory.GetMembers("Create") {
+            if member is MethodSymbol method && IsFactory(method) &&
+                method.Parameters[0].Type is ArrayTypeSymbol first && first.ElementType.SpecialType == SpecialType.System_String &&
+                method.Parameters[1].Type is ArrayTypeSymbol second && second.ElementType.SpecialType == SpecialType.System_String &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, factory) {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func TemplateFactory(target: NamedTypeSymbol, shape: NamedTypeSymbol?) -> MethodSymbol? {
+        for member in target.GetMembers("Bind") {
+            if member is MethodSymbol method && IsFactory(method) &&
+                method.Parameters[1].Type is ArrayTypeSymbol array &&
+                array.ElementType.GetNonNullableType().SpecialType == SpecialType.System_Object &&
+                SymbolEqualityComparer.IgnoringNullability.Equals(method.Parameters[0].Type, shape) &&
+                SymbolEqualityComparer.IgnoringNullability.Equals(method.ReturnType, target) {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func Error(host: StringInterpolationServices) -> BoundErrorExpression =>
+        BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.ArgumentBindingFailed)
+}
