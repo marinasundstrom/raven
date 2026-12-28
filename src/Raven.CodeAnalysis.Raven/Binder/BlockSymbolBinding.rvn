@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface BlockSymbolServices {
+    val Scope: Binder { get; }
+
+    func EnsurePreceding(node: SyntaxNode)
+
+    func AllowsDiscard(declaration: VariableDeclarationSyntax) -> bool
+
+    func Local(variable: VariableDeclaratorSyntax) -> LocalSymbol
+
+    func BoundLocal(designation: SingleVariableDesignationSyntax) -> LocalSymbol?
+
+    func BindLocal(designation: SingleVariableDesignationSyntax) -> LocalSymbol?
+
+    func LocalType(declaration: BaseTypeDeclarationSyntax) -> Symbol
+
+    func Label(statement: LabeledStatementSyntax) -> LabelSymbol
+
+    func OtherDeclaration(node: SyntaxNode) -> Symbol?
+
+    func OtherReference(node: SyntaxNode) -> SymbolInfo
+}
+
+internal static class BlockSymbolBinding {
+    internal static func Declared(host: BlockSymbolServices, node: SyntaxNode) -> Symbol? => match node {
+        VariableDeclaratorSyntax { Identifier: { Text: "_", IsMissing: false }, Parent: VariableDeclarationSyntax declaration }
+            when host.AllowsDiscard(declaration) => null
+        VariableDeclaratorSyntax variable => host.Local(variable)
+        CompilationUnitSyntax unit => CompilationSymbol(host.Scope.Compilation, unit)
+        SingleVariableDesignationSyntax designation => PatternLocal(host, designation)
+        FunctionStatementSyntax function => host.Scope.BindFunction(function).Method
+        BaseTypeDeclarationSyntax { Parent: TypeDeclarationStatementSyntax } type => host.LocalType(type)
+        LabeledStatementSyntax label => host.Label(label)
+        _ => host.OtherDeclaration(node)
+    }
+
+    private static func CompilationSymbol(compilation: Compilation, unit: CompilationUnitSyntax) -> Symbol {
+        if compilation.GetEntryPoint() is MethodSymbol { IsImplicitlyDeclared: true } entry &&
+            entry.DeclaringSyntaxReferences.Length > 0 && entry.DeclaringSyntaxReferences[0].GetSyntax() == unit {
+            return entry
+        }
+
+        return compilation.SourceGlobalNamespace
+    }
+
+    private static func PatternLocal(host: BlockSymbolServices, designation: SingleVariableDesignationSyntax) -> LocalSymbol? {
+        if BlockDeclarationSyntax.IsExistingTarget(designation) {
+            return null
+        }
+
+        host.EnsurePreceding(designation)
+        if let local: LocalSymbol = host.BoundLocal(designation) {
+            return local
+        }
+
+        let owner: SyntaxNode = BlockDeclarationSyntax.GetBindingOwner(designation) else {
+            return host.BindLocal(designation)
+        }
+
+        host.Scope.GetOrBind(owner)
+        return host.BoundLocal(designation)
+    }
+
+    internal static func Referenced(host: BlockSymbolServices, node: SyntaxNode) -> SymbolInfo {
+        host.EnsurePreceding(node)
+        let scope = host.Scope
+        return node match {
+            IdentifierNameSyntax identifier => scope.BindIdentifierReference(identifier)
+            InvocationExpressionSyntax invocation => scope.BindInvocationReference(invocation)
+            MemberAccessExpressionSyntax access => scope.BindMemberAccessReference(access)
+            MemberBindingExpressionSyntax binding => scope.BindMemberBindingReference(binding)
+            ExpressionSyntax expression => scope.BindExpression(expression).GetSymbolInfo()
+            ExpressionStatementSyntax statement => scope.BindStatement(statement).GetSymbolInfo()
+            _ => host.OtherReference(node)
+        }
+    }
+
+    internal static func IsEventTarget(node: SyntaxNode) -> bool {
+        var current = node
+        while let parent: SyntaxNode = current.Parent {
+            match parent {
+                AssignmentStatementSyntax statement when IsTarget(current, statement.Left, statement.OperatorToken.Kind) => {
+                    return true
+                }
+                AssignmentExpressionSyntax expression when IsTarget(current, expression.Left, expression.OperatorToken.Kind) => {
+                    return true
+                }
+                _ => {}
+            }
+            current = parent
+        }
+        return false
+    }
+
+    private static func IsTarget(node: SyntaxNode, left: SyntaxNode, kind: SyntaxKind) -> bool =>
+        (kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken) &&
+        left.Kind == node.Kind && left.Span == node.Span && ReferenceEquals(left.SyntaxTree, node.SyntaxTree)
+}

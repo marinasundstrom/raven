@@ -74,50 +74,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
     }
 
-    public override Symbol? BindDeclaredSymbol(SyntaxNode node)
-    {
-        using var _ = EnterSemanticQueryScope();
-        return node switch
-        {
-            VariableDeclaratorSyntax
-            {
-                Identifier.Text: "_",
-                Identifier.IsMissing: false,
-                Parent: VariableDeclarationSyntax declaration
-            } when AllowsDiscard(declaration) => null,
-            VariableDeclaratorSyntax v => BindDeclaredLocalSymbol(v),
-            CompilationUnitSyntax unit => BindCompilationUnit(unit).Symbol,
-            SingleVariableDesignationSyntax singleVariableDesignation => BindDeclaredPatternLocal(singleVariableDesignation),
-            FunctionStatementSyntax functionStatement => BindFunction(functionStatement).Method,
-            BaseTypeDeclarationSyntax typeDeclaration when typeDeclaration.Parent is TypeDeclarationStatementSyntax
-                => SemanticModel.EnsureLocalTypeDeclarationBound(typeDeclaration, this),
-            LabeledStatementSyntax labeledStatement => DeclareLabelSymbol(labeledStatement),
-            _ => base.BindDeclaredSymbol(node)
-        };
-    }
-
-    private LocalSymbol? BindDeclaredPatternLocal(SingleVariableDesignationSyntax singleVariableDesignation)
-    {
-        if (BlockDeclarationSyntax.IsExistingTarget(singleVariableDesignation))
-            return null;
-
-        EnsurePrecedingStatementDeclarations(singleVariableDesignation);
-
-        if (TryGetCachedBoundNode(singleVariableDesignation) is BoundSingleVariableDesignator cachedDesignator)
-            return cachedDesignator.Local;
-
-        if (BlockDeclarationSyntax.GetBindingOwner(singleVariableDesignation) is { } owner)
-        {
-            BindPatternDeclarationOwner(owner);
-
-            return TryGetCachedBoundNode(singleVariableDesignation) is BoundSingleVariableDesignator reboundDesignator
-                ? reboundDesignator.Local
-                : null;
-        }
-
-        return BindSingleVariableDesignation(singleVariableDesignation)?.Local;
-    }
-
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
 
@@ -131,75 +87,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     protected override void DeclareLocalType(TypeDeclarationStatementSyntax statement)
         => SemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
-
-    private void BindPatternDeclarationOwner(SyntaxNode owner)
-    {
-        _ = GetOrBind(owner);
-    }
-
-    public override SymbolInfo BindReferencedSymbol(SyntaxNode node)
-    {
-        using var _ = EnterSemanticQueryScope();
-        EnsurePrecedingStatementDeclarations(node);
-
-        return node switch
-        {
-            IdentifierNameSyntax identifier => BindIdentifierReference(identifier),
-            InvocationExpressionSyntax invocation => BindInvocationReference(invocation),
-            MemberAccessExpressionSyntax memberAccess => BindMemberAccessReference(memberAccess),
-            MemberBindingExpressionSyntax memberBinding => BindMemberBindingReference(memberBinding),
-            ExpressionSyntax expr => BindExpression(expr).GetSymbolInfo(),
-            ExpressionStatementSyntax stmt => BindStatement(stmt).GetSymbolInfo(),
-            _ => base.BindReferencedSymbol(node)
-        };
-    }
-
-    internal override SymbolInfo BindIdentifierReference(IdentifierNameSyntax node)
-    {
-        return BindIdentifierName(node, allowEventAccess: IsEventAssignmentLeftHandSide(node)).GetSymbolInfo();
-    }
-
-    internal override SymbolInfo BindInvocationReference(InvocationExpressionSyntax node)
-    {
-        return BindInvocationExpressionCore(node).GetSymbolInfo();
-    }
-
-    internal override SymbolInfo BindMemberAccessReference(MemberAccessExpressionSyntax node)
-    {
-        return BindMemberAccessExpression(node, allowEventAccess: IsEventAssignmentLeftHandSide(node)).GetSymbolInfo();
-    }
-
-    internal override SymbolInfo BindMemberBindingReference(MemberBindingExpressionSyntax node)
-    {
-        return BindMemberBindingExpression(node, allowEventAccess: IsEventAssignmentLeftHandSide(node)).GetSymbolInfo();
-    }
-
-    private static bool IsEventAssignmentLeftHandSide(SyntaxNode node)
-    {
-        for (SyntaxNode? current = node; current is not null; current = current.Parent)
-        {
-            if (current.Parent is AssignmentStatementSyntax assignmentStatement &&
-                IsSameSyntaxNode(assignmentStatement.Left, current) &&
-                IsEventAssignmentOperator(assignmentStatement.OperatorToken.Kind))
-            {
-                return true;
-            }
-
-            if (current.Parent is AssignmentExpressionSyntax assignmentExpression &&
-                IsSameSyntaxNode(assignmentExpression.Left, current) &&
-                IsEventAssignmentOperator(assignmentExpression.OperatorToken.Kind))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsEventAssignmentOperator(SyntaxKind kind)
-    {
-        return kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken;
-    }
 
     public override Symbol? LookupSymbol(string name)
     {
@@ -258,19 +145,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
 
         return base.LookupType(name);
-    }
-
-    private SymbolInfo BindCompilationUnit(CompilationUnitSyntax compilationUnit)
-    {
-        var entryPoint = Compilation.GetEntryPoint();
-        if (entryPoint is not null && entryPoint.IsImplicitlyDeclared)
-        {
-            if (entryPoint.DeclaringSyntaxReferences.FirstOrDefault()!.GetSyntax() == compilationUnit)
-            {
-                return new SymbolInfo(entryPoint);
-            }
-        }
-        return new SymbolInfo(Compilation.SourceGlobalNamespace);
     }
 
     protected override TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location)
@@ -2947,13 +2821,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     private BoundExpression BindUnitExpression(UnitExpressionSyntax syntax)
     {
         return BoundFactory.UnitExpression();
-    }
-
-    private static bool IsSameSyntaxNode(SyntaxNode left, SyntaxNode right)
-    {
-        return left.Kind == right.Kind &&
-               left.Span == right.Span &&
-               ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
     }
 
     BoundExpression PipelineServices.Ordinary(ExpressionSyntax expression) => expression switch

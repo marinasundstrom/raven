@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block symbol queries (2026-12-28)
+
+`BlockSymbolBinding` handles declaration and reference dispatch, pattern
+owner binding and event subscription targets. The block binder keeps the
+semantic query scope and supplies access to local declarations, previously
+bound designations and base binder fallbacks. An existing assignment
+target never declares a new local. A pattern owned by another construct
+binds through that owner before looking for its local again.
+
+Compilation unit queries check the first syntax reference of an implicit
+entry point directly. If there is no corresponding reference, the unit
+resolves to the source global namespace. The event check reads each parent
+once and compares the left operand by tree, span and syntax kind.
+
+The pre-change .NET baseline, updated C# reference and both Raven hybrids
+passed 395 focused and 135 adjacent cases (528 distinct cases). The three
+updated builds also passed the same 7,698 parity cases and ran the list
+pattern program. Both hybrid generations passed IL verification. Call
+checks confirmed dispatch from the C# block binder into all three Raven
+methods and from there into Raven's `BlockDeclarationSyntax.GetBindingOwner`.
+This slice tested .NET hosting and output only.
+
 ## Port sequence pattern typing (2026-12-28)
 
 `SequencePatternTypes` now selects item and slice types in both sources.
