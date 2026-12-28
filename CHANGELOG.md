@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed synchronous local functions and lambdas inside async functions
+  accepting `await` and `await for`. Both now report RAV2700 at the nested
+  `await` keyword.
+
 - Native neoCLR emission now identifies unsupported function-valued tuple
   elements by name with NEOMETA001 instead of a generic metadata failure.
 

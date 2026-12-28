@@ -6,10 +6,9 @@ namespace Raven.CodeAnalysis;
 internal interface UnaryExpressionServices : AddressServices, UserDefinedOperatorServices, CarrierOperatorServices,
     IncrementServices, MutationBindingServices
 {
-    Compilation Compilation { get; }
+    Binder Scope { get; }
     BoundExpression Operand(ExpressionSyntax syntax, TypeSymbol? target = null);
     TypeSymbol? Expected(PostfixOperatorExpressionSyntax syntax);
-    BoundExpression BindAwait(PrefixOperatorExpressionSyntax syntax);
     BoundExpression? InstanceMutation(BoundExpression operand, ExpressionSyntax syntax, SyntaxKind kind, bool returnInvocation);
 }
 
@@ -18,7 +17,7 @@ internal static class UnaryExpressionBinding
     internal static BoundExpression Prefix(UnaryExpressionServices host, DiagnosticBag diagnostics, PrefixOperatorExpressionSyntax syntax)
     {
         if (syntax.Kind == SyntaxKind.AwaitExpression)
-            return host.BindAwait(syntax);
+            return AwaitExpressionBinding.Bind(host.Scope, diagnostics, syntax);
 
         var operand = host.Operand(syntax.Expression);
         if (operand is BoundErrorExpression)
@@ -44,7 +43,7 @@ internal static class UnaryExpressionBinding
         if (userDefined is not null)
             return userDefined;
 
-        var compilation = host.Compilation;
+        var compilation = host.Scope.Compilation;
         var type = operand.Type ?? compilation.ErrorTypeSymbol;
         if (BoundUnaryOperator.TryLookup(compilation, token.Kind, type, out var op))
             return new BoundUnaryExpression(CheckedBinding.Unary(op, syntax), operand);

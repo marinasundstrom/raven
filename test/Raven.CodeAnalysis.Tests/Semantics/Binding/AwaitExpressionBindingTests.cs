@@ -104,6 +104,53 @@ func outer() {
         Assert.Equal(CompilerDiagnostics.AwaitExpressionRequiresAsyncContext, diagnostic.Descriptor);
     }
 
+    [Theory]
+    [InlineData("func Inner() { await Task.CompletedTask }")]
+    [InlineData("let inner = () => { await Task.CompletedTask }")]
+    [InlineData("let inner = func () { await Task.CompletedTask }")]
+    [InlineData("func Inner() { await for item in values { _ = item } }")]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AwaitInNestedSynchronousFunction_RequiresItsOwnAsyncContext(string declaration)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.Collections.Generic.*
+            import System.Threading.Tasks.*
+
+            class Probe {
+                static async func Outer(values: IAsyncEnumerable<int>) -> Task {
+                    await Task.CompletedTask
+                    {{declaration}}
+                }
+            }
+            """);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.AwaitExpressionRequiresAsyncContext, diagnostic.Descriptor);
+        var nestedAwait = tree.GetRoot().DescendantTokens().Last(t => t.Kind == SyntaxKind.AwaitKeyword);
+        Assert.Equal(nestedAwait.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AwaitInNestedAsyncFunctionAndOrdinaryBlock_IsAllowed()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.Threading.Tasks.*
+
+            class Probe {
+                static async func Outer(flag: bool) -> Task {
+                    async func Inner() -> Task {
+                        await Task.CompletedTask
+                    }
+
+                    if flag {
+                        await Inner()
+                    }
+                }
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void AwaitExpression_NonAwaitable_ReportsDiagnostic()
     {

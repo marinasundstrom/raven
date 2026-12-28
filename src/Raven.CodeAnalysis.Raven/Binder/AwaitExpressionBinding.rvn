@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class AwaitExpressionBinding {
+    internal static func Allowed(scope: Binder) -> bool {
+        // Lambdas and local functions own their async context, even inside an async method.
+        var current: Binder? = scope
+        while let binder: Binder = current {
+            if let method: MethodSymbol = binder.ContainingSymbol {
+                return method.IsAsync
+            }
+            current = binder.ParentBinder
+        }
+
+        return false
+    }
+
+    internal static func Bind(scope: Binder, diagnostics: DiagnosticBag, syntax: PrefixOperatorExpressionSyntax) -> BoundExpression {
+        let compilation = scope.Compilation
+        if !Allowed(scope) {
+            DiagnosticBagExtensions.ReportAwaitExpressionRequiresAsyncContext(diagnostics, syntax.OperatorToken.GetLocation())
+            return Invalid(compilation)
+        }
+
+        let operand = scope.BindExpression(syntax.Expression)
+        if operand is BoundErrorExpression {
+            return operand
+        }
+
+        let operandType: TypeSymbol = operand.Type else {
+            return Invalid(compilation)
+        }
+        if operandType.TypeKind == TypeKind.Error {
+            return Invalid(compilation)
+        }
+
+        if !AwaitablePattern.TryFind(operandType, scope.IsSymbolAccessible, out let awaitable, out let failure, out let awaiterType) {
+            let location = syntax.Expression.GetLocation()
+            let format = SymbolDisplayFormat.MinimallyQualifiedFormat
+            match failure {
+                AwaitablePatternFailure.IsCompletedMissing => DiagnosticBagExtensions.ReportAwaiterMissingIsCompleted(
+                    diagnostics, (awaiterType ?? operandType).ToDisplayStringKeywordAware(format), location)
+                AwaitablePatternFailure.GetResultMissing => DiagnosticBagExtensions.ReportAwaiterMissingGetResult(
+                    diagnostics, (awaiterType ?? operandType).ToDisplayStringKeywordAware(format), location)
+                _ => DiagnosticBagExtensions.ReportExpressionIsNotAwaitable(
+                    diagnostics, operandType.ToDisplayStringKeywordAware(format), location)
+            }
+
+            return Invalid(compilation)
+        }
+
+        if compilation.Options.PropagateAsyncCancellation {
+            let cancellation = AsyncCancellationProtocol.FindIsCancelled(awaitable.AwaiterType)
+            if cancellation?.GetMethod is not MethodSymbol getter || !scope.IsSymbolAccessible(getter) {
+                DiagnosticBagExtensions.ReportMemberDoesNotContainDefinition(diagnostics,
+                    awaitable.AwaiterType.Name, "public bool IsCancelled { get; } (async cancellation protocol)",
+                    syntax.Expression.GetLocation())
+                return Invalid(compilation)
+            }
+
+            let builder = compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T)
+            if AsyncCancellationProtocol.FindSetCancelled(builder) is null {
+                DiagnosticBagExtensions.ReportMemberDoesNotContainDefinition(diagnostics,
+                    builder.Name, "public void SetCancelled() (async cancellation protocol)",
+                    syntax.Expression.GetLocation())
+                return Invalid(compilation)
+            }
+        }
+
+        let result = awaitable.GetResultMethod.ReturnType
+        let resultType = if result.SpecialType == SpecialType.System_Void {
+            compilation.GetSpecialType(SpecialType.System_Unit)
+        } else {
+            result
+        }
+
+        return BoundAwaitExpression(operand, resultType, awaitable.AwaiterType, awaitable.GetAwaiterMethod,
+            awaitable.GetResultMethod, awaitable.IsCompletedProperty)
+    }
+
+    private static func Invalid(compilation: Compilation) -> BoundErrorExpression =>
+        compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+}

@@ -16,11 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port await binding (2026-12-28)
+
+`AwaitExpressionBinding` checks the enclosing function, binds the operand,
+validates the accessible awaiter and optional cancellation protocol, and
+maps a void result to `unit`. Both `await` and `await for` stop at the
+nearest function. Previously a synchronous local function or lambda
+could inherit an outer function's async context. Four new tests reproduced
+the missing RAV2700 before the fix. A fifth covers allowed awaits in a
+nested async function and an ordinary block.
+
+The C# reference and both Raven hybrids passed the same 516 focused
+and 7,709 parity cases on .NET 11. The rebuilt hybrid needed a rerun
+after a test process crashed. IL verification of the generated examples
+exposed invalid awaitless `ValueTask<unit>` returns in lowering.
+Verified both Raven assemblies and calls into Raven for prefix dispatch,
+await binding and the shared context check. All three hosts compiled
+`await Task.Run(() => 8)` for native neoCLR. The interpreter and JIT
+printed 8 then 6. Each host rejected a synchronous local function
+awaiting a task inside async `Main` with RAV2700 at the inner `await`.
+
 ## Port prefix and postfix binding (2026-12-28)
 
 `UnaryExpressionBinding` dispatches address operations, user-defined and
-built-in operators, mutations and postfix suppression. Await dispatch
-still calls the host. A nullable operand loses its nullable layer before
+built-in operators, mutations and postfix suppression. At this stage,
+await dispatch still called the host. A nullable operand loses its nullable layer before
 a later `!` can extract a carrier payload. Both carrier operators now use
 the same alias lookup. The two new tests exercise `Optional<int>?` and
 `Result<int, string>?` and check exactly which expression warns.

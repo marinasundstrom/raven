@@ -133,7 +133,11 @@ Awaiting a `Task` that does not produce a value results in `unit`:
 await Task.Delay(1000)
 ```
 
-`await` can only be used in an async context.
+Within a function, the nearest enclosing function determines whether
+`await` and `await for` are permitted. Ordinary blocks inherit that context.
+A local function or lambda inside an async function needs its own `async`
+modifier to use either form. Otherwise the compiler reports `RAV2700` at
+the nested `await` keyword.
 
 ## Top-level await
 

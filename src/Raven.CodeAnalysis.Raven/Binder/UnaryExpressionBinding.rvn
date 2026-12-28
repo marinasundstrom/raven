@@ -5,13 +5,11 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal interface UnaryExpressionServices : AddressServices, UserDefinedOperatorServices, CarrierOperatorServices,
     IncrementServices, MutationBindingServices {
-    val Compilation: Compilation { get; }
+    val Scope: Binder { get; }
 
     func Operand(syntax: ExpressionSyntax, target: TypeSymbol? = null) -> BoundExpression
 
     func Expected(syntax: PostfixOperatorExpressionSyntax) -> TypeSymbol?
-
-    func BindAwait(syntax: PrefixOperatorExpressionSyntax) -> BoundExpression
 
     func InstanceMutation(operand: BoundExpression, syntax: ExpressionSyntax, kind: SyntaxKind, returnInvocation: bool) -> BoundExpression?
 }
@@ -20,7 +18,7 @@ internal static class UnaryExpressionBinding {
     internal static func Prefix(host: UnaryExpressionServices, diagnostics: DiagnosticBag,
         syntax: PrefixOperatorExpressionSyntax) -> BoundExpression {
         if syntax.Kind == SyntaxKind.AwaitExpression {
-            return host.BindAwait(syntax)
+            return AwaitExpressionBinding.Bind(host.Scope, diagnostics, syntax)
         }
 
         let operand = host.Operand(syntax.Expression)
@@ -47,7 +45,7 @@ internal static class UnaryExpressionBinding {
             return userDefined
         }
 
-        let compilation = host.Compilation
+        let compilation = host.Scope.Compilation
         let type = operand.Type ?? compilation.ErrorTypeSymbol
         if BoundUnaryOperator.TryLookup(compilation, token.Kind, type, out let op) {
             return BoundUnaryExpression(CheckedBinding.Unary(op, syntax), operand)

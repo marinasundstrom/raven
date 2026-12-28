@@ -667,7 +667,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return value;
     }
 
-    Compilation UnaryExpressionServices.Compilation => Compilation;
+    Binder UnaryExpressionServices.Scope => this;
 
     BoundExpression UnaryExpressionServices.Operand(ExpressionSyntax syntax, TypeSymbol? target) =>
         target is null ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, target);
@@ -783,105 +783,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 
-    BoundExpression UnaryExpressionServices.BindAwait(PrefixOperatorExpressionSyntax awaitExpression)
-    {
-        if (!IsAwaitExpressionAllowed())
-        {
-            _diagnostics.ReportAwaitExpressionRequiresAsyncContext(awaitExpression.OperatorToken.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var operand = BindExpression(awaitExpression.Expression);
-
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        var operandType = operand.Type;
-
-        if (operandType is null || operandType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-
-        if (!AwaitablePattern.TryFind(operandType, IsSymbolAccessible, out var awaitable, out var failure, out var awaiterType))
-        {
-            switch (failure)
-            {
-                case AwaitablePatternFailure.IsCompletedMissing:
-                    _diagnostics.ReportAwaiterMissingIsCompleted(
-                        (awaiterType ?? operandType).ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        awaitExpression.Expression.GetLocation());
-                    break;
-                case AwaitablePatternFailure.GetResultMissing:
-                    _diagnostics.ReportAwaiterMissingGetResult(
-                        (awaiterType ?? operandType).ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        awaitExpression.Expression.GetLocation());
-                    break;
-                default:
-                    _diagnostics.ReportExpressionIsNotAwaitable(
-                        operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        awaitExpression.Expression.GetLocation());
-                    break;
-            }
-
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        if (Compilation.Options.PropagateAsyncCancellation)
-        {
-            var cancellation = AsyncCancellationProtocol.FindIsCancelled(awaitable.AwaiterType);
-            if (cancellation is null || !IsSymbolAccessible(cancellation.GetMethod!))
-            {
-                _diagnostics.ReportMemberDoesNotContainDefinition(
-                    awaitable.AwaiterType.Name, "public bool IsCancelled { get; } (async cancellation protocol)",
-                    awaitExpression.Expression.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-            }
-
-            var builder = Compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T);
-            if (AsyncCancellationProtocol.FindSetCancelled(builder) is null)
-            {
-                _diagnostics.ReportMemberDoesNotContainDefinition(
-                    builder.Name, "public void SetCancelled() (async cancellation protocol)",
-                    awaitExpression.Expression.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-            }
-        }
-
-        var resultType = awaitable.GetResultMethod.ReturnType;
-        if (resultType.SpecialType == SpecialType.System_Void)
-            resultType = Compilation.GetSpecialType(SpecialType.System_Unit);
-
-        return new BoundAwaitExpression(
-            operand,
-            resultType,
-            awaitable.AwaiterType,
-            awaitable.GetAwaiterMethod,
-            awaitable.GetResultMethod,
-            awaitable.IsCompletedProperty);
-    }
-
-    protected override bool IsAwaitExpressionAllowed()
-    {
-        static bool IsAsyncSymbol(Symbol? symbol)
-        {
-            return symbol switch
-            {
-                LambdaSymbol lambda => lambda.IsAsync,
-                MethodSymbol method => method.IsAsync,
-                _ => false,
-            };
-        }
-
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            if (IsAsyncSymbol(current.ContainingSymbol))
-                return true;
-
-            if (current is BlockBinder block && IsAsyncSymbol(block.ContainingSymbol))
-                return true;
-        }
-
-        return false;
-    }
+    protected override bool IsAwaitExpressionAllowed() => AwaitExpressionBinding.Allowed(this);
 
     private BoundExpression BindMissingExpression(ExpressionSyntax.Missing missing)
     {

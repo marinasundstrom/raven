@@ -1,3 +1,10 @@
+**Await binding.** On .NET and neoCLR, the binder checks the nearest
+enclosing method, local function or lambda for both `await` and `await for`.
+A synchronous function ends the search and produces RAV2700 even inside
+an async function. For valid `await` expressions, the binder checks the
+accessible awaiter pattern and any enabled cancellation protocol against
+the compilation's runtime symbols. A void `GetResult` yields Raven `unit`.
+
 **Tuple element conversions.** For matching tuple arity, the shared binder
 checks each expression against its target element before constructing the
 tuple. Integer constant conversions use the value of the expression.
