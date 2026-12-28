@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed spurious `RAV0305` errors for generic constructors when a named
+  argument differs in casing or the target uses a method type parameter.
+  Vector constructors also no longer infer element types from matrices.
 - Fixed incorrect results and invalid .NET IL when comparing a nullable
   struct with the null literal using `==` or `!=` in either order.
 - Fixed `RAV2200` for untyped lambdas passed to a `params` delegate

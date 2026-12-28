@@ -57,6 +57,19 @@ class Palette {
 }
 ```
 
+## Constructor type inference
+
+When a call omits a generic type's arguments, Raven first tries to infer
+them from the constructor arguments. Named arguments use the same
+case-insensitive label matching as overload resolution. Array inference
+requires matching ranks and distinguishes vectors from rectangular arrays.
+
+If the arguments alone do not close the type, the expected type can
+supply the missing context. For example, inside a generic method with
+type parameter `T`, the declaration `let box: Box<T> = Box()` uses the
+method's `T`, even when `Box` also declares a parameter named `T`.
+An expected union type can likewise supply type arguments for its cases.
+
 ## Generic overload specificity
 
 When generic overloads have equivalent constructed parameter types, ignoring

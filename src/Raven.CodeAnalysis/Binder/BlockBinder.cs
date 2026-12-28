@@ -6562,7 +6562,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
         foreach (var candidate in LookupNamedTypeCandidates(name))
         {
-            if (!candidate.IsGenericType || !IsUninstantiatedGenericType(candidate))
+            if (!candidate.IsGenericType || !ConstructorInference.IsOpen(candidate))
                 continue;
 
             var constructors = FilterInvocationCandidatesForArgumentBinding(
@@ -6580,7 +6580,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (hasErrors)
                 continue;
 
-            if (!TryInferConstructedTypeForConstructor(candidate, boundArguments, out var inferredType) ||
+            if (ConstructorInference.FromArguments(this, candidate, boundArguments) is not { } inferredType ||
                 SymbolEqualityComparer.Default.Equals(inferredType, candidate))
             {
                 continue;
@@ -6661,9 +6661,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         var constructor = creationExpr.Constructor;
         var arguments = creationExpr.Arguments.ToImmutableArray();
 
-        if (unionType.TryGetUnion() is not null &&
-            ProjectCaseTypeToUnionArguments(caseType, unionType) is NamedTypeSymbol projectedCaseType &&
-            !SymbolEqualityComparer.Default.Equals(projectedCaseType, caseType))
+        var projectedCaseType = unionType.TryGetUnion() is null ? caseType : ConstructorInference.ProjectCase(caseType, unionType);
+        if (!SymbolEqualityComparer.Default.Equals(projectedCaseType, caseType))
         {
             var projectedConstructor = projectedCaseType.Constructors.FirstOrDefault(candidate =>
             {
@@ -6731,13 +6730,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return false;
 
         var typeSymbol = unionCaseCallee.CaseType;
-        if (typeSymbol.IsGenericType && IsUninstantiatedGenericType(typeSymbol) &&
-            TryInferConstructedUnionCaseTypeFromTargetType(typeSymbol, syntax, out var targetTypedUnionCase))
+        if (ConstructorInference.IsOpen(typeSymbol) && GetTargetType(syntax) is { TypeKind: not TypeKind.Error } target &&
+            ConstructorInference.FromTarget(typeSymbol, UnwrapTaskLikeTargetType(UnwrapAlias(target))) is { } targetTypedUnionCase)
         {
             typeSymbol = targetTypedUnionCase;
         }
 
-        if (typeSymbol.IsGenericType && IsUninstantiatedGenericType(typeSymbol))
+        if (typeSymbol.IsGenericType && ConstructorInference.IsOpen(typeSymbol))
         {
             _diagnostics.ReportTypeRequiresTypeArguments(typeSymbol.Name, typeSymbol.Arity, syntax.Expression.GetLocation());
             boundExpression = new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
@@ -6858,9 +6857,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return unionCaseCallee;
         }
 
-        var projectedCaseType = ProjectCaseTypeToUnionArguments(unionCaseCallee.CaseType, targetUnion);
-        if (projectedCaseType is not NamedTypeSymbol projectedNamedCase)
-            return unionCaseCallee;
+        var projectedNamedCase = ConstructorInference.ProjectCase(unionCaseCallee.CaseType, targetUnion);
 
         if (SymbolEqualityComparer.Default.Equals(unionCaseCallee.UnionType, targetUnion) &&
             SymbolEqualityComparer.Default.Equals(unionCaseCallee.CaseType, projectedNamedCase))
@@ -6888,7 +6885,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (caseUnion is not null)
         {
             if (resolvedUnion is null ||
-                (IsUninstantiatedGenericType(resolvedUnion) && !IsUninstantiatedGenericType(caseUnion)))
+                (ConstructorInference.IsOpen(resolvedUnion) && !ConstructorInference.IsOpen(caseUnion)))
             {
                 resolvedUnion = caseUnion;
             }
@@ -6907,8 +6904,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
                 if (receiverUnion is not null &&
                     (resolvedUnion is null ||
-                     IsUninstantiatedGenericType(resolvedUnion) ||
-                     !IsUninstantiatedGenericType(receiverUnion)))
+                     ConstructorInference.IsOpen(resolvedUnion) ||
+                     !ConstructorInference.IsOpen(receiverUnion)))
                 {
                     resolvedUnion = receiverUnion;
                 }
@@ -6941,7 +6938,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
         static bool CanRefineResolvedUnionFromTarget(NamedTypeSymbol resolvedUnion, NamedTypeSymbol targetUnion)
         {
-            if (IsUninstantiatedGenericType(resolvedUnion))
+            if (ConstructorInference.IsOpen(resolvedUnion))
                 return true;
 
             if (resolvedUnion.TypeArguments.Length != targetUnion.TypeArguments.Length)

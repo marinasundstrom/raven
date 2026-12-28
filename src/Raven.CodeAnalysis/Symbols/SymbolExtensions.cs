@@ -120,7 +120,7 @@ public static partial class SymbolExtensions
         }
     }
 
-    private static bool HaveEquivalentTypeParameterIdentity(TypeParameterSymbol left, TypeParameterSymbol right)
+    internal static bool HaveEquivalentTypeParameterIdentity(TypeParameterSymbol left, TypeParameterSymbol right)
     {
         var leftDefinition = (TypeParameterSymbol)(left.OriginalDefinition ?? left);
         var rightDefinition = (TypeParameterSymbol)(right.OriginalDefinition ?? right);

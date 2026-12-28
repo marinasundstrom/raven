@@ -581,7 +581,7 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         var hasExplicitTypeArguments = callSyntax is InvocationExpressionSyntax invocation
             && (invocation.Expression is GenericNameSyntax
                 || invocation.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax });
-        var needsTypeArguments = !hasExplicitTypeArguments && IsUninstantiatedGenericType(typeSymbol);
+        var needsTypeArguments = !hasExplicitTypeArguments && ConstructorInference.IsOpen(typeSymbol);
 
         if (typeSymbol.TypeKind == TypeKind.Error)
             return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
@@ -607,54 +607,16 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
             return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
         }
 
-        // For uninstantiated generic types (TypeArguments empty), infer type arguments from the
-        // constructor arguments BEFORE attempting overload resolution on the open type.
-        // Without this, overload resolution can succeed with an unsubstituted constructor
-        // (e.g. Error<E_case>.init(data: E_case) matched against an argument of type E_method),
-        // because two unrelated type parameters are treated as freely compatible.  That produces a
-        // SourceMethodSymbol on the open generic, which codegen emits as `newobj Type`1::.ctor(!0)`
-        // (a type generic parameter) instead of the correct `newobj Type`1<!!E>::.ctor(!!E)`
-        // (a method generic parameter).
-        // For generic types whose type arguments are still open (either empty or all are the type's
-        // own type-level parameters), infer concrete type arguments from the constructor arguments
-        // BEFORE attempting overload resolution.  Without this, overload resolution can succeed with
-        // an unsubstituted constructor (e.g. Error<E_case>.init(data: E_case) matched against an
-        // argument of type E_method) because two unrelated type parameters are treated as freely
-        // compatible.  That produces a SourceMethodSymbol on the open/self-constructed generic, which
-        // codegen emits as `newobj Type`1::.ctor(!0)` instead of the correct
-        // `newobj Type`1<!!E>::.ctor(!!E)`.
-        if (typeSymbol.IsGenericType && needsTypeArguments
-            && TryInferConstructedTypeForConstructor(typeSymbol, boundArguments, out var earlyInferred)
-            && !SymbolEqualityComparer.Default.Equals(earlyInferred, typeSymbol))
+        // Close the type before overload resolution. An open constructor can
+        // otherwise capture the type's own placeholder instead of the caller's T.
+        if (needsTypeArguments)
         {
-            return RebindConstructorInvocationWithInferredType(earlyInferred, boundArguments, callSyntax, receiverSyntax, receiver);
-        }
+            var inferred = ConstructorInference.FromArguments(this, typeSymbol, boundArguments);
+            if (inferred is null && GetTargetType(callSyntax) is { TypeKind: not TypeKind.Error } target)
+                inferred = ConstructorInference.FromTarget(typeSymbol, UnwrapTaskLikeTargetType(UnwrapAlias(target)));
+            if (inferred is not null && !SymbolEqualityComparer.Default.Equals(inferred, typeSymbol))
+                return RebindConstructorInvocationWithInferredType(inferred, boundArguments, callSyntax, receiverSyntax, receiver);
 
-        // If constructor-argument inference cannot infer type arguments (for example on parameterless
-        // constructors), use target typing from the surrounding context, e.g. `val x: Box<int> = Box()`.
-        if (typeSymbol.IsGenericType && needsTypeArguments
-            && TryInferConstructedTypeFromTargetType(typeSymbol, callSyntax, out var targetTypedInferred)
-            && !SymbolEqualityComparer.Default.Equals(targetTypedInferred, typeSymbol))
-        {
-            return RebindConstructorInvocationWithInferredType(targetTypedInferred, boundArguments, callSyntax, receiverSyntax, receiver);
-        }
-
-        // Generic union case construction can also be target-typed from the enclosing union carrier,
-        // e.g. `val option: Optional<T> = Some(payload)`. That target does not match the case type
-        // directly, so regular target-typed constructor inference cannot see it.
-        if (typeSymbol.IsGenericType && needsTypeArguments
-            && TryInferConstructedUnionCaseTypeFromTargetType(typeSymbol, callSyntax, out var targetTypedUnionCase)
-            && !SymbolEqualityComparer.Default.Equals(targetTypedUnionCase, typeSymbol))
-        {
-            return RebindConstructorInvocationWithInferredType(targetTypedUnionCase, boundArguments, callSyntax, receiverSyntax, receiver);
-        }
-
-        // If the generic type is still open at this point, constructor-argument inference and
-        // target typing both failed to determine its type arguments. Do not allow overload
-        // resolution to proceed on the open constructors, because that would incorrectly accept
-        // calls like `MyResult(42)` for `union MyResult<T>(List<T> | int)`.
-        if (typeSymbol.IsGenericType && needsTypeArguments)
-        {
             _diagnostics.ReportTypeRequiresTypeArguments(typeSymbol.Name, typeSymbol.Arity, GetReceiverLocation());
             return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
         }
@@ -701,7 +663,7 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         }
 
         if (!hasExplicitTypeArguments &&
-            TryInferConstructedTypeForConstructor(typeSymbol, boundArguments, out var inferredType) &&
+            ConstructorInference.FromArguments(this, typeSymbol, boundArguments) is { } inferredType &&
             !SymbolEqualityComparer.Default.Equals(inferredType, typeSymbol))
         {
             return RebindConstructorInvocationWithInferredType(inferredType, boundArguments, callSyntax, receiverSyntax, receiver);
@@ -727,424 +689,6 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         }
 
         return BindConstructorInvocation(inferredType, boundArguments, callSyntax, receiverSyntax, receiver);
-    }
-
-    /// <summary>
-    /// Returns true when <paramref name="typeSymbol"/> is a generic type whose type arguments are
-    /// not yet concretely instantiated — either because the TypeArguments list is empty/default (the
-    /// open generic form used by source and PE original-definition symbols), or because every type
-    /// argument is still one of the type's OWN type-level type parameters (i.e. the type was
-    /// constructed with its own parameters as placeholders, which also represents an unresolved
-    /// open form).
-    /// </summary>
-    private static bool IsUninstantiatedGenericType(NamedTypeSymbol typeSymbol)
-    {
-        if (!typeSymbol.IsGenericType)
-            return false;
-
-        var typeArguments = typeSymbol.TypeArguments;
-        if (typeArguments.IsDefaultOrEmpty)
-            return true;
-
-        // If all type arguments are the type's own type-level parameters then the type is
-        // effectively uninstantiated (constructed with itself).
-        var typeParameters = typeSymbol.TypeParameters;
-        if (!typeParameters.IsDefaultOrEmpty && typeArguments.Length == typeParameters.Length)
-        {
-            for (int i = 0; i < typeArguments.Length; i++)
-            {
-                if (typeArguments[i] is not TypeParameterSymbol argumentTypeParameter)
-                    return false;
-
-                if (!AreSameTypeParameterIdentity(argumentTypeParameter, typeParameters[i]))
-                    return false;
-            }
-
-            return true;
-        }
-
-        return false;
-    }
-
-    private bool TryInferConstructedTypeFromTargetType(
-        NamedTypeSymbol typeSymbol,
-        SyntaxNode callSyntax,
-        out NamedTypeSymbol inferredType)
-    {
-        inferredType = typeSymbol;
-
-        if (!typeSymbol.IsGenericType || typeSymbol.TypeParameters.IsDefaultOrEmpty)
-            return false;
-
-        var targetType = GetTargetType(callSyntax);
-        if (targetType is null || targetType.TypeKind == TypeKind.Error)
-            return false;
-
-        targetType = UnwrapAlias(targetType);
-        targetType = UnwrapTaskLikeTargetType(targetType);
-
-        if (targetType is not NamedTypeSymbol targetNamedType)
-            return false;
-
-        var typeDefinition = (typeSymbol.OriginalDefinition as NamedTypeSymbol) ?? typeSymbol;
-        var targetDefinition = (targetNamedType.OriginalDefinition as NamedTypeSymbol) ?? targetNamedType;
-
-        if (!SymbolEqualityComparer.Default.Equals(typeDefinition, targetDefinition))
-            return false;
-
-        if (targetNamedType.TypeArguments.IsDefaultOrEmpty ||
-            targetNamedType.TypeArguments.Length != typeSymbol.TypeParameters.Length)
-        {
-            return false;
-        }
-
-        var currentTypeArguments = typeSymbol.TypeArguments;
-        if (currentTypeArguments.IsDefaultOrEmpty)
-            currentTypeArguments = typeSymbol.TypeParameters.Cast<TypeSymbol>().ToImmutableArray();
-
-        var projected = new TypeSymbol[typeSymbol.TypeParameters.Length];
-        var changed = false;
-        var hasConcreteTargetArgument = false;
-
-        for (var i = 0; i < projected.Length; i++)
-        {
-            var targetArgument = targetNamedType.TypeArguments[i];
-            if (targetArgument.TypeKind == TypeKind.Error)
-                return false;
-
-            projected[i] = targetArgument;
-
-            if (targetArgument is not TypeParameterSymbol)
-                hasConcreteTargetArgument = true;
-
-            if (!AreEquivalentGenericInstantiationArgument(projected[i], currentTypeArguments[i]))
-                changed = true;
-        }
-
-        if (!changed || !hasConcreteTargetArgument)
-            return false;
-
-        inferredType = (NamedTypeSymbol)typeDefinition.Construct(projected);
-        return true;
-    }
-
-    private bool TryInferConstructedUnionCaseTypeFromTargetType(
-        NamedTypeSymbol typeSymbol,
-        SyntaxNode callSyntax,
-        out NamedTypeSymbol inferredType)
-    {
-        inferredType = typeSymbol;
-
-        if (!typeSymbol.IsGenericType || typeSymbol.TypeParameters.IsDefaultOrEmpty)
-            return false;
-
-        if (typeSymbol.TryGetUnionCase() is not { } unionCase)
-            return false;
-
-        var targetType = GetTargetType(callSyntax);
-        if (targetType is null || targetType.TypeKind == TypeKind.Error)
-            return false;
-
-        targetType = UnwrapAlias(targetType);
-        targetType = UnwrapTaskLikeTargetType(targetType);
-
-        if (targetType is not NamedTypeSymbol targetNamedType)
-            return false;
-
-        var targetUnion = targetNamedType.TryGetUnion() as NamedTypeSymbol
-            ?? targetNamedType.TryGetUnionCase()?.Union as NamedTypeSymbol;
-        var caseUnion = unionCase.Union as NamedTypeSymbol;
-
-        if (targetUnion is null || caseUnion is null)
-            return false;
-
-        var caseUnionDefinition = (caseUnion.OriginalDefinition as NamedTypeSymbol) ?? caseUnion;
-        var targetUnionDefinition = (targetUnion.OriginalDefinition as NamedTypeSymbol) ?? targetUnion;
-        if (!SymbolEqualityComparer.Default.Equals(caseUnionDefinition, targetUnionDefinition))
-            return false;
-
-        var caseDefinition = (typeSymbol.OriginalDefinition as NamedTypeSymbol) ?? typeSymbol;
-        if (ProjectCaseTypeToUnionArguments(caseDefinition, targetUnion) is not NamedTypeSymbol projectedCaseType)
-            return false;
-
-        if (AreEquivalentGenericInstantiationArgument(projectedCaseType, typeSymbol))
-            return false;
-
-        inferredType = projectedCaseType;
-        return true;
-    }
-
-    private bool TryInferConstructedTypeForConstructor(
-        NamedTypeSymbol typeSymbol,
-        BoundArgument[] boundArguments,
-        out NamedTypeSymbol inferredType)
-    {
-        inferredType = typeSymbol;
-
-        if (!typeSymbol.IsGenericType || typeSymbol.TypeParameters.IsDefaultOrEmpty)
-            return false;
-
-        var typeParameters = typeSymbol.TypeParameters;
-
-        // PE generic type definitions have TypeArguments == [] (the open form uses TypeParameters
-        // as placeholders). Fall back to treating each type parameter as its own current argument
-        // so inference can still infer concrete types from constructor arguments.
-        var originalTypeArguments = typeSymbol.TypeArguments;
-        if (originalTypeArguments.IsDefaultOrEmpty)
-            originalTypeArguments = typeParameters.Cast<TypeSymbol>().ToImmutableArray();
-
-        // When typeSymbol is already constructed (e.g. Ok<Unit> from target-typed resolution),
-        // its constructors have substituted parameter types (Unit instead of T), which prevents
-        // inference. Use the original definition's unsubstituted constructors instead.
-        var definitionForInference = (typeSymbol.OriginalDefinition is NamedTypeSymbol origDef &&
-                                      !SymbolEqualityComparer.Default.Equals(origDef, typeSymbol))
-            ? origDef : typeSymbol;
-        var candidates = ConstructorCandidateLookup.ForBinding(this, definitionForInference.Constructors);
-        if (candidates.IsDefaultOrEmpty)
-            return false;
-
-        foreach (var constructor in candidates)
-        {
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (!TryInferConstructorTypeArguments(typeParameters, constructor, boundArguments, substitutions))
-                continue;
-
-            if (substitutions.Count == 0)
-                continue;
-
-            var changed = false;
-            var projected = new TypeSymbol[typeParameters.Length];
-
-            for (var i = 0; i < typeParameters.Length; i++)
-            {
-                var parameter = typeParameters[i];
-                var current = originalTypeArguments[i];
-
-                if (substitutions.TryGetValue(parameter, out var replacement))
-                {
-                    projected[i] = replacement;
-                    if (!AreEquivalentGenericInstantiationArgument(current, replacement))
-                        changed = true;
-                }
-                else
-                {
-                    projected[i] = current;
-                }
-            }
-
-            // Constructor-argument inference must resolve all of the constructed type's own
-            // type parameters. Otherwise open-generic invocations like `MyResult(42)` would
-            // incorrectly succeed by selecting only the non-generic constructor branch.
-            var fullyResolved = true;
-            for (var i = 0; i < projected.Length; i++)
-            {
-                if (projected[i] is TypeParameterSymbol projectedParameter &&
-                    AreSameTypeParameterIdentity(projectedParameter, typeParameters[i]))
-                {
-                    fullyResolved = false;
-                    break;
-                }
-            }
-
-            if (!fullyResolved)
-                continue;
-
-            if (!changed)
-                continue;
-
-            inferredType = (NamedTypeSymbol)definitionForInference.Construct(projected);
-            return true;
-        }
-
-        return false;
-    }
-
-    private bool TryInferConstructorTypeArguments(
-        ImmutableArray<TypeParameterSymbol> typeParameters,
-        MethodSymbol constructor,
-        BoundArgument[] boundArguments,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        if (boundArguments.Length == 0)
-            return false;
-
-        var parameters = constructor.Parameters;
-        if (parameters.IsDefaultOrEmpty)
-            return false;
-
-        for (var argumentIndex = 0; argumentIndex < boundArguments.Length; argumentIndex++)
-        {
-            var argument = boundArguments[argumentIndex];
-            var argumentType = argument.Expression.Type?.UnwrapLiteralType() ?? argument.Expression.Type;
-            if (argumentType is null || argumentType.TypeKind == TypeKind.Error)
-                continue;
-
-            ParameterSymbol? parameter = null;
-            if (!string.IsNullOrEmpty(argument.Name))
-                parameter = parameters.FirstOrDefault(p => string.Equals(p.Name, argument.Name, StringComparison.Ordinal));
-            else if (argumentIndex < parameters.Length)
-                parameter = parameters[argumentIndex];
-
-            if (parameter is null)
-                return false;
-
-            if (argument.Expression is BoundFunctionExpression lambda)
-            {
-                if (!TryUnifyConstructorFunctionArgument(typeParameters, parameter.Type, lambda, substitutions))
-                    return false;
-
-                continue;
-            }
-
-            if (!TryUnifyConstructorParameterType(typeParameters, parameter.Type, argumentType, substitutions))
-                return false;
-        }
-
-        return substitutions.Count > 0;
-    }
-
-    private bool TryUnifyConstructorFunctionArgument(
-        ImmutableArray<TypeParameterSymbol> typeParameters,
-        TypeSymbol parameterType,
-        BoundFunctionExpression lambda,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        parameterType = parameterType is NullableTypeSymbol nullableParameterType
-            ? nullableParameterType.UnderlyingType
-            : parameterType;
-
-        NamedTypeSymbol? delegateType = null;
-        if (parameterType is NamedTypeSymbol namedParameterType)
-        {
-            if (namedParameterType.TypeKind == TypeKind.Delegate)
-                delegateType = namedParameterType;
-            else if (TryGetExpressionTreeDelegateType(namedParameterType, out var expressionTreeDelegate))
-                delegateType = expressionTreeDelegate;
-        }
-
-        if (delegateType is null || delegateType.GetDelegateInvokeMethod() is not { } invoke)
-            return false;
-
-        var lambdaParameters = lambda.Parameters.ToImmutableArray();
-        if (invoke.Parameters.Length != lambdaParameters.Length)
-            return false;
-
-        for (var i = 0; i < lambdaParameters.Length; i++)
-        {
-            var lambdaParameterType = lambdaParameters[i].Type;
-            if (lambdaParameterType.TypeKind == TypeKind.Error)
-                continue;
-
-            if (!TryUnifyConstructorParameterType(typeParameters, invoke.Parameters[i].Type, lambdaParameterType, substitutions))
-                return false;
-        }
-
-        if (lambda.ReturnType.TypeKind != TypeKind.Error &&
-            !TryUnifyConstructorParameterType(typeParameters, invoke.ReturnType, lambda.ReturnType, substitutions))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool AreEquivalentGenericInstantiationArgument(TypeSymbol left, TypeSymbol right)
-    {
-        if (left is TypeParameterSymbol leftTypeParameter && right is TypeParameterSymbol rightTypeParameter)
-            return AreSameTypeParameterIdentity(leftTypeParameter, rightTypeParameter);
-
-        return SymbolEqualityComparer.Default.Equals(left, right);
-    }
-
-    private static bool AreSameTypeParameterIdentity(TypeParameterSymbol left, TypeParameterSymbol right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        left = (TypeParameterSymbol)(left.OriginalDefinition ?? left);
-        right = (TypeParameterSymbol)(right.OriginalDefinition ?? right);
-
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left.OwnerKind != right.OwnerKind || left.Ordinal != right.Ordinal)
-            return false;
-
-        if (!string.Equals(left.Name, right.Name, StringComparison.Ordinal))
-            return false;
-
-        if (left.OwnerKind == TypeParameterOwnerKind.Method)
-        {
-            var leftOwner = (MethodSymbol?)(left.DeclaringMethodParameterOwner?.OriginalDefinition ?? left.DeclaringMethodParameterOwner);
-            var rightOwner = (MethodSymbol?)(right.DeclaringMethodParameterOwner?.OriginalDefinition ?? right.DeclaringMethodParameterOwner);
-            return SymbolEqualityComparer.Default.Equals(leftOwner, rightOwner);
-        }
-
-        var leftTypeOwner = (NamedTypeSymbol?)(left.DeclaringTypeParameterOwner?.OriginalDefinition ?? left.DeclaringTypeParameterOwner);
-        var rightTypeOwner = (NamedTypeSymbol?)(right.DeclaringTypeParameterOwner?.OriginalDefinition ?? right.DeclaringTypeParameterOwner);
-        return SymbolEqualityComparer.Default.Equals(leftTypeOwner, rightTypeOwner);
-    }
-
-    private bool TryUnifyConstructorParameterType(
-        ImmutableArray<TypeParameterSymbol> typeParameters,
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        parameterType = parameterType.UnwrapLiteralType() ?? parameterType;
-        argumentType = argumentType.UnwrapLiteralType() ?? argumentType;
-
-        if (parameterType is TypeParameterSymbol typeParameter &&
-            typeParameters.Any(tp => SymbolEqualityComparer.Default.Equals(tp, typeParameter)))
-        {
-            if (substitutions.TryGetValue(typeParameter, out var existing))
-                return SymbolEqualityComparer.Default.Equals(existing, argumentType);
-
-            substitutions[typeParameter] = argumentType;
-            return true;
-        }
-
-        if (parameterType is NullableTypeSymbol parameterNullable)
-        {
-            if (argumentType is NullableTypeSymbol argumentNullable)
-                return TryUnifyConstructorParameterType(typeParameters, parameterNullable.UnderlyingType, argumentNullable.UnderlyingType, substitutions);
-
-            return TryUnifyConstructorParameterType(typeParameters, parameterNullable.UnderlyingType, argumentType, substitutions);
-        }
-
-        if (parameterType is RefTypeSymbol parameterRef && argumentType is RefTypeSymbol argumentRef)
-            return TryUnifyConstructorParameterType(typeParameters, parameterRef.ElementType, argumentRef.ElementType, substitutions);
-
-        if (parameterType is AddressTypeSymbol parameterAddress && argumentType is AddressTypeSymbol argumentAddress)
-            return TryUnifyConstructorParameterType(typeParameters, parameterAddress.ReferencedType, argumentAddress.ReferencedType, substitutions);
-
-        if (parameterType is ArrayTypeSymbol parameterArray && argumentType is ArrayTypeSymbol argumentArray)
-            return TryUnifyConstructorParameterType(typeParameters, parameterArray.ElementType, argumentArray.ElementType, substitutions);
-
-        if (parameterType is NamedTypeSymbol parameterNamed && argumentType is NamedTypeSymbol argumentNamed)
-        {
-            var parameterDefinition = parameterNamed.OriginalDefinition ?? parameterNamed;
-            var argumentDefinition = argumentNamed.OriginalDefinition ?? argumentNamed;
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition))
-                return true;
-
-            var parameterArguments = parameterNamed.TypeArguments;
-            var argumentArguments = argumentNamed.TypeArguments;
-
-            if (parameterArguments.IsDefaultOrEmpty || argumentArguments.IsDefaultOrEmpty || parameterArguments.Length != argumentArguments.Length)
-                return true;
-
-            for (var i = 0; i < parameterArguments.Length; i++)
-            {
-                if (!TryUnifyConstructorParameterType(typeParameters, parameterArguments[i], argumentArguments[i], substitutions))
-                    return false;
-            }
-
-            return true;
-        }
-
-        return true;
     }
 
     private void ValidateRequiredMembers(
@@ -2299,10 +1843,9 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         if (SymbolEqualityComparer.Default.Equals(unionCase.UnionType, targetUnion))
             return expression;
 
-        if (IsUninstantiatedGenericType(unionCase.UnionType) || !IsUninstantiatedGenericType(targetUnion))
+        if (ConstructorInference.IsOpen(unionCase.UnionType) || !ConstructorInference.IsOpen(targetUnion))
         {
-            var projectedCaseType = ProjectCaseTypeToUnionArguments(unionCase.CaseType, targetUnion) as NamedTypeSymbol
-                ?? unionCase.CaseType;
+            var projectedCaseType = ConstructorInference.ProjectCase(unionCase.CaseType, targetUnion);
             var projectedConstructor = unionCase.CaseConstructor;
             if (projectedConstructor is not null &&
                 !SymbolEqualityComparer.Default.Equals(projectedCaseType, unionCase.CaseType))
@@ -2678,50 +2221,6 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
             return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
 
         return new BoundTypeExpression(accessibleType);
-    }
-
-    private static TypeSymbol ProjectCaseTypeToUnionArguments(NamedTypeSymbol caseType, NamedTypeSymbol unionType)
-    {
-        if (!caseType.IsGenericType || caseType.TypeParameters.IsDefaultOrEmpty)
-            return caseType;
-
-        var unionDefinition = unionType.TryGetUnion() ?? unionType;
-        var unionTypeParameters = unionDefinition.TypeParameters;
-        var unionTypeArguments = unionType.TypeArguments;
-
-        if (unionTypeParameters.IsDefaultOrEmpty || unionTypeArguments.IsDefaultOrEmpty)
-            return caseType;
-
-        var projectedArguments = new TypeSymbol[caseType.TypeParameters.Length];
-        var changed = false;
-        var caseSymbol = caseType.TryGetUnionCase();
-        if (caseSymbol is null)
-            return caseType;
-
-        for (var i = 0; i < caseType.TypeParameters.Length; i++)
-        {
-            var parameter = caseType.TypeParameters[i];
-            if (UnionFacts.TryProjectCaseTypeParameterFromUnionArguments(
-                caseSymbol,
-                parameter,
-                unionTypeParameters,
-                unionTypeArguments,
-                out var mapped))
-            {
-                projectedArguments[i] = mapped;
-                if (!AreEquivalentGenericInstantiationArgument(mapped, parameter))
-                    changed = true;
-            }
-            else
-            {
-                projectedArguments[i] = parameter;
-            }
-        }
-
-        if (!changed)
-            return caseType;
-
-        return caseType.Construct(projectedArguments);
     }
 
     private TypeSymbol UnwrapTaskLikeTargetType(TypeSymbol type)

@@ -76,7 +76,7 @@ public static partial class SymbolExtensions {
         return false
     }
 
-    private static func HaveEquivalentTypeParameterIdentity(left: TypeParameterSymbol, right: TypeParameterSymbol) -> bool {
+    internal static func HaveEquivalentTypeParameterIdentity(left: TypeParameterSymbol, right: TypeParameterSymbol) -> bool {
         let leftDefinition = (TypeParameterSymbol)(left.OriginalDefinition ?? left)
         let rightDefinition = (TypeParameterSymbol)(right.OriginalDefinition ?? right)
         if ReferenceEquals(leftDefinition, rightDefinition) {

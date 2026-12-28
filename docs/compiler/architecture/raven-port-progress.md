@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructor inference (2026-12-28)
+
+`ConstructorInference` closes a generic declaring type from constructor
+arguments or the expected type before overload resolution. The binder
+also reuses its case projection for union calls and initializers. A single
+call to the binder supplies the expected type for both direct and union
+targets. Candidate matching clears and reuses the substitution map,
+reads lambda parameters without copying them and uses the existing
+type parameter identity comparison from the symbol layer.
+
+The C# reference reported `RAV0305` for `Box(value: 42)` when the
+parameter was named `Value`, and for `Box()` with an expected `Box<T>`
+where the caller declared `T`. Both versions now use the overload
+mapper's label comparison and distinguish the caller's type parameters
+from unbound placeholders. Array matching checks rank and vector shape
+before recording element types. A later overload retry could hide an
+incorrect match, so the shared tests cover inference directly as well
+as the final type reported by the semantic model.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+1,996 distinct focused cases (1,995 plus the direct array check) and
+7,679 parity cases. Both Raven images passed IL verification. The
+hybrids called Raven constructor inference, accessibility filtering
+and argument mapping. The symbol identity helper remained host-provided.
+No native neoCLR runtime ran.
+
 ## Port invocation argument binding (2026-12-28)
 
 `InvocationArgumentBinding` now drives the argument loop from receiver

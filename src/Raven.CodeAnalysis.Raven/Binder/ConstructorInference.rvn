@@ -1,0 +1,258 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ConstructorInference {
+    // An open definition can expose no arguments or its own parameters as placeholders.
+    internal static func IsOpen(type: NamedTypeSymbol) -> bool {
+        if !type.IsGenericType {
+            return false
+        }
+        let arguments = type.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return true
+        }
+        let parameters = type.TypeParameters
+        if parameters.IsDefaultOrEmpty || parameters.Length != arguments.Length {
+            return false
+        }
+        for i in 0..arguments.Length {
+            let argument: TypeParameterSymbol = arguments[i] else {
+                return false
+            }
+            if !SymbolExtensions.HaveEquivalentTypeParameterIdentity(argument, parameters[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func Definition(type: NamedTypeSymbol) -> NamedTypeSymbol =>
+        (type.OriginalDefinition as NamedTypeSymbol) ?? type
+
+    private static func Equivalent(left: TypeSymbol, right: TypeSymbol) -> bool {
+        if left is TypeParameterSymbol a && right is TypeParameterSymbol b {
+            return SymbolExtensions.HaveEquivalentTypeParameterIdentity(a, b)
+        }
+        return SymbolEqualityComparer.Default.Equals(left, right)
+    }
+
+    internal static func FromTarget(type: NamedTypeSymbol, target: TypeSymbol?) -> NamedTypeSymbol? {
+        if !type.IsGenericType || type.TypeParameters.IsDefaultOrEmpty {
+            return null
+        }
+        let named: NamedTypeSymbol = target else {
+            return null
+        }
+        if named.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let definition = Definition(type)
+        if SymbolEqualityComparer.Default.Equals(definition, Definition(named)) {
+            // A method's T is a valid substitution for Box<T>, even when the names coincide.
+            let arguments = named.TypeArguments
+            if arguments.IsDefaultOrEmpty || arguments.Length != type.TypeParameters.Length || IsOpen(named) {
+                return null
+            }
+            for argument in arguments {
+                if argument.TypeKind == TypeKind.Error {
+                    return null
+                }
+            }
+            return named
+        }
+
+        let owner: NamedTypeSymbol = type.TryGetUnionCase()?.Union else {
+            return null
+        }
+        let carrier: NamedTypeSymbol = named.TryGetUnion() ?? named.TryGetUnionCase()?.Union else {
+            return null
+        }
+        if !SymbolEqualityComparer.Default.Equals(Definition(owner), Definition(carrier)) {
+            return null
+        }
+        let projected = ProjectCase(definition, carrier)
+        return if Equivalent(projected, type) then null else projected
+    }
+
+    internal static func ProjectCase(type: NamedTypeSymbol, carrier: NamedTypeSymbol) -> NamedTypeSymbol {
+        if !type.IsGenericType || type.TypeParameters.IsDefaultOrEmpty {
+            return type
+        }
+        let variant: UnionCaseTypeSymbol = type.TryGetUnionCase() else {
+            return type
+        }
+        let slots = (carrier.TryGetUnion() ?? carrier).TypeParameters
+        let arguments = carrier.TypeArguments
+        if slots.IsDefaultOrEmpty || arguments.IsDefaultOrEmpty {
+            return type
+        }
+
+        let parameters = type.TypeParameters
+        let projected = TypeSymbol[](parameters.Length)
+        var changed = false
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            if UnionFacts.TryProjectCaseTypeParameterFromUnionArguments(variant, parameter, slots, arguments, out let mapped) {
+                projected[i] = mapped
+                if !Equivalent(mapped, parameter) {
+                    changed = true
+                }
+            } else {
+                projected[i] = parameter
+            }
+        }
+        return if changed then (NamedTypeSymbol)type.Construct(projected) else type
+    }
+
+    internal static func FromArguments(host: ConstructorAccessibility, type: NamedTypeSymbol, arguments: BoundArgument[]) -> NamedTypeSymbol? {
+        if arguments.Length == 0 || !type.IsGenericType || type.TypeParameters.IsDefaultOrEmpty {
+            return null
+        }
+        // Match unsubstituted signatures even when an earlier target supplied type arguments.
+        let definition = Definition(type)
+        let candidates = ConstructorCandidateLookup.ForBinding(host, definition.Constructors)
+        if candidates.IsDefaultOrEmpty {
+            return null
+        }
+
+        let parameters = type.TypeParameters
+        let current = type.TypeArguments
+        let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        for candidate in candidates {
+            map.Clear()
+            if !Match(parameters, candidate.Parameters, arguments, map) {
+                continue
+            }
+            let projected = TypeSymbol[](parameters.Length)
+            var changed = false
+            for i in 0..parameters.Length {
+                let parameter = parameters[i]
+                let original: TypeSymbol = if current.IsDefaultOrEmpty then parameter else current[i]
+                let value = if map.TryGetValue(parameter, out let replacement) then replacement else original
+                // Never resolve an overload against a partially inferred open constructor.
+                if value is TypeParameterSymbol placeholder && SymbolExtensions.HaveEquivalentTypeParameterIdentity(placeholder, parameter) {
+                    changed = false
+                    break
+                }
+                projected[i] = value
+                if !Equivalent(original, value) {
+                    changed = true
+                }
+            }
+            if changed {
+                return (NamedTypeSymbol)definition.Construct(projected)
+            }
+        }
+        return null
+    }
+
+    private static func Match(variables: ImmutableArray<TypeParameterSymbol>, parameters: ImmutableArray<ParameterSymbol>,
+        arguments: BoundArgument[], map: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        if parameters.IsDefaultOrEmpty {
+            return false
+        }
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            let type: TypeSymbol = argument.Type else {
+                continue
+            }
+            if type.TypeKind == TypeKind.Error {
+                continue
+            }
+            let index = if argument.Name is string name && name.Length > 0 then OverloadArgumentMapper.FindParameterIndex(parameters, name) else i
+            if index < 0 || index >= parameters.Length {
+                return false
+            }
+            let pattern = parameters[index].Type
+            if let lambda: BoundFunctionExpression = argument.Expression {
+                if !Function(variables, pattern, lambda, map) {
+                    return false
+                }
+            } else if !Unify(variables, pattern, type, map) {
+                return false
+            }
+        }
+        return map.Count > 0
+    }
+
+    private static func Function(variables: ImmutableArray<TypeParameterSymbol>, pattern: TypeSymbol,
+        lambda: BoundFunctionExpression, map: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let input = if let nullable: NullableTypeSymbol = pattern then nullable.UnderlyingType else pattern
+        let named: NamedTypeSymbol = input else {
+            return false
+        }
+        let target: NamedTypeSymbol? = if named.TypeKind == TypeKind.Delegate {
+            named
+        } else if ExpressionTreeTypes.TryGetDelegateType(named, out let inner) {
+            inner
+        } else {
+            null
+        }
+        let invoke: MethodSymbol = target?.GetDelegateInvokeMethod() else {
+            return false
+        }
+        let inputs = invoke.Parameters
+        var index = 0
+        for parameter in lambda.Parameters {
+            if index >= inputs.Length {
+                return false
+            }
+            if parameter.Type.TypeKind != TypeKind.Error && !Unify(variables, inputs[index].Type, parameter.Type, map) {
+                return false
+            }
+            index++
+        }
+        return index == inputs.Length &&
+            (lambda.ReturnType.TypeKind == TypeKind.Error || Unify(variables, invoke.ReturnType, lambda.ReturnType, map))
+    }
+
+    private static func Unify(variables: ImmutableArray<TypeParameterSymbol>, parameterType: TypeSymbol, argumentType: TypeSymbol,
+        map: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let pattern = parameterType.UnwrapLiteralType() ?? parameterType
+        let value = argumentType.UnwrapLiteralType() ?? argumentType
+        match pattern {
+            TypeParameterSymbol parameter when variables.Contains(parameter, SymbolEqualityComparer.Default) => {
+                if map.TryGetValue(parameter, out let previous) {
+                    return SymbolEqualityComparer.Default.Equals(previous, value)
+                }
+                map.Add(parameter, value)
+                return true
+            }
+            NullableTypeSymbol nullable => {
+                let item = if let wrapped: NullableTypeSymbol = value then wrapped.UnderlyingType else value
+                return Unify(variables, nullable.UnderlyingType, item, map)
+            }
+            RefTypeSymbol reference when value is RefTypeSymbol otherRef => {
+                return Unify(variables, reference.ElementType, otherRef.ElementType, map)
+            }
+            AddressTypeSymbol address when value is AddressTypeSymbol otherAddress => {
+                return Unify(variables, address.ReferencedType, otherAddress.ReferencedType, map)
+            }
+            ArrayTypeSymbol array when value is ArrayTypeSymbol otherArray => {
+                return array.Rank == otherArray.Rank && array.IsSZArray == otherArray.IsSZArray &&
+                    Unify(variables, array.ElementType, otherArray.ElementType, map)
+            }
+            NamedTypeSymbol named when value is NamedTypeSymbol actual &&
+                SymbolEqualityComparer.Default.Equals(Definition(named), Definition(actual)) => {
+                let expected = named.TypeArguments
+                let supplied = actual.TypeArguments
+                if !expected.IsDefaultOrEmpty && !supplied.IsDefaultOrEmpty && expected.Length == supplied.Length {
+                    for i in 0..expected.Length {
+                        if !Unify(variables, expected[i], supplied[i], map) {
+                            return false
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Conversion checking belongs to overload resolution.
+        return true
+    }
+}

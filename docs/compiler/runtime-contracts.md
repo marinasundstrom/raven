@@ -143,6 +143,15 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Constructor inference.** Close the declaring type before selecting
+> a constructor. Use the original constructor signatures for inference,
+> including delegate inputs and results. Match argument labels through
+> the overload mapper. Compare type parameters by their declaring owner,
+> position and name, so a method parameter can close a constructor even
+> when its name matches the declaring type's placeholder. When argument
+> inference fails, normalize the target once for direct or union case
+> projection. An unresolved open type still reports `RAV0305`.
+
 > **Invocation targets.** Resolve a named argument by its label and a
 > positional argument by its index after accounting for a pipe source or
 > extension receiver. Overloads can agree on the passing mode even if
