@@ -47,7 +47,7 @@ internal readonly record struct SymbolQuery(
         }
 
         if (arity.HasValue)
-            symbols = symbols.Where(s => s is MethodSymbol m && SupportsArgumentCount(m.Parameters, arity.Value));
+            symbols = symbols.Where(s => s is MethodSymbol m && OverloadArgumentMapper.SupportsArgumentCount(m.Parameters, arity.Value));
 
         // Indexers are accessed through element access, never by their metadata name.
         symbols = symbols.Where(static symbol =>
@@ -302,19 +302,5 @@ internal readonly record struct SymbolQuery(
         public int GetHashCode(Symbol symbol) => symbol is MethodSymbol method
             ? HashCode.Combine(method.Name, method.Arity, method.Parameters.Length)
             : HashCode.Combine(symbol.Kind, symbol.Name);
-    }
-
-    private static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int argumentCount)
-    {
-        var hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams;
-        if (!hasParamsParameter && argumentCount > parameters.Length)
-            return false;
-
-        var required = parameters.Length;
-        while (required > 0 &&
-               (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams))
-            required--;
-
-        return argumentCount >= required;
     }
 }

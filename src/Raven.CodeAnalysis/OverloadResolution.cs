@@ -60,7 +60,7 @@ internal static class OverloadResolution
             var treatAsExtension = method.IsExtensionMethod && receiver is not null;
             var providedCount = arguments.Length + (treatAsExtension ? 1 : 0);
 
-            if (!HasSufficientArguments(parameters, providedCount))
+            if (!OverloadArgumentMapper.SupportsArgumentCount(parameters, providedCount))
             {
                 candidateStatus = OverloadCandidateStatus.InsufficientArguments;
                 RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons);
@@ -181,25 +181,4 @@ internal static class OverloadResolution
             yield return method;
         }
     }
-
-    private static bool HasSufficientArguments(ImmutableArray<ParameterSymbol> parameters, int providedCount)
-    {
-        var hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams;
-        if (!hasParamsParameter && providedCount > parameters.Length)
-            return false;
-
-        var required = GetRequiredParameterCount(parameters);
-        return providedCount >= required;
-    }
-
-    private static int GetRequiredParameterCount(ImmutableArray<ParameterSymbol> parameters)
-    {
-        var required = parameters.Length;
-        while (required > 0 &&
-               (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams))
-            required--;
-
-        return required;
-    }
-
 }

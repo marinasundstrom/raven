@@ -6,6 +6,37 @@ import System.Collections.Immutable.*
 
 // Argument placement is independent of conversion classification and binding.
 internal static class OverloadArgumentMapper {
+    internal static func Accepts(method: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[]) -> bool {
+        let parameters = method.Parameters
+        let asExtension = method.IsExtensionMethod && IsExtensionReceiver(receiver)
+        let count = if asExtension then arguments.Length + 1 else arguments.Length
+        return SupportsArgumentCount(parameters, count) &&
+            TryMapArguments(parameters, arguments, asExtension, out _)
+    }
+
+    internal static func IsExtensionReceiver(receiver: BoundExpression?) -> bool =>
+        receiver is not null and not BoundTypeExpression and not BoundNamespaceExpression
+
+    internal static func SupportsArgumentCount(parameters: ImmutableArray<ParameterSymbol>, providedCount: int) -> bool {
+        if providedCount < 0 {
+            return false
+        }
+        if providedCount >= parameters.Length {
+            return providedCount == parameters.Length || !parameters.IsEmpty && parameters[^1].IsVarParams
+        }
+
+        // Only omitted slots can prevent a shorter call from matching.
+        var i = parameters.Length
+        while i > providedCount {
+            i--
+            let parameter = parameters[i]
+            if !parameter.HasExplicitDefaultValue && !parameter.IsVarParams {
+                return false
+            }
+        }
+        return true
+    }
+
     internal static func TryMapArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
         treatAsExtension: bool, out orderedArguments: BoundArgument?[]) -> bool {
         return TryMapArguments(parameters, arguments, treatAsExtension, out orderedArguments, out _, out _)
@@ -16,19 +47,20 @@ internal static class OverloadArgumentMapper {
         orderedArguments = BoundArgument?[](parameters.Length)
         paramsArguments = Array.Empty<BoundArgument>()
         paramsParameterIndex = -1
-        var nextPositional = if treatAsExtension {
-            1
-        } else {
-            0
-        }
+        let requiredStart = if treatAsExtension then 1 else 0
+        var nextPositional = requiredStart
         var maxNamedIndex = -1
-        var seenNamed = false
-        let paramsBuilder = List<BoundArgument>()
+        var collector = paramsArguments
+        var collected = 0
+
         let hasParamsParameter = parameters.Length > nextPositional && parameters[^1].IsVarParams
         if hasParamsParameter {
             paramsParameterIndex = parameters.Length - 1
         }
-        for argument in arguments {
+
+        let count = arguments.Count
+        for i in 0..count {
+            let argument = arguments[i]
             if let name: string = argument.Name {
                 let parameterIndex = FindParameterIndex(parameters, name)
                 if parameterIndex < 0 {
@@ -38,18 +70,18 @@ internal static class OverloadArgumentMapper {
                     return false
                 }
                 if parameterIndex == paramsParameterIndex {
-                    if orderedArguments[parameterIndex] is not null || paramsBuilder.Count > 0 {
+                    if collected != 0 {
                         return false
                     }
                     // Conversion classification chooses normal or expanded collector form.
-                    paramsBuilder.Add(argument)
+                    collector = [argument]
+                    collected = 1
                 } else {
                     if orderedArguments[parameterIndex] is not null || argument.IsSpread {
                         return false
                     }
                     orderedArguments[parameterIndex] = argument
                 }
-                seenNamed = true
                 if parameterIndex > maxNamedIndex {
                     maxNamedIndex = parameterIndex
                 }
@@ -58,25 +90,17 @@ internal static class OverloadArgumentMapper {
             while nextPositional < parameters.Length && nextPositional != paramsParameterIndex && orderedArguments[nextPositional] is not null {
                 nextPositional++
             }
-            if nextPositional >= parameters.Length {
-                if paramsParameterIndex >= 0 && orderedArguments[paramsParameterIndex] is null {
-                    paramsBuilder.Add(argument)
-                    continue
-                }
+            if nextPositional >= parameters.Length || nextPositional <= maxNamedIndex {
                 return false
             }
             if nextPositional == paramsParameterIndex {
-                if orderedArguments[paramsParameterIndex] is not null {
-                    return false
+                // All fixed slots are full. Only positional arguments can follow.
+                if collected == 0 {
+                    collector = BoundArgument[](count - i)
                 }
-                if seenNamed && nextPositional <= maxNamedIndex {
-                    return false
-                }
-                paramsBuilder.Add(argument)
+                collector[collected] = argument
+                collected++
                 continue
-            }
-            if seenNamed && nextPositional <= maxNamedIndex {
-                return false
             }
             if argument.IsSpread {
                 return false
@@ -84,11 +108,7 @@ internal static class OverloadArgumentMapper {
             orderedArguments[nextPositional] = argument
             nextPositional++
         }
-        let requiredStart = if treatAsExtension {
-            1
-        } else {
-            0
-        }
+
         for i in requiredStart..parameters.Length {
             if i == paramsParameterIndex {
                 continue
@@ -97,7 +117,7 @@ internal static class OverloadArgumentMapper {
                 return false
             }
         }
-        paramsArguments = paramsBuilder.ToArray()
+        paramsArguments = collector
         return true
     }
 

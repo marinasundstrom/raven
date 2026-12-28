@@ -57,7 +57,7 @@ internal static class OverloadResolution {
             } else {
                 0
             }))
-            if !HasSufficientArguments(parameters, providedCount) {
+            if !OverloadArgumentMapper.SupportsArgumentCount(parameters, providedCount) {
                 candidateStatus = OverloadCandidateStatus.InsufficientArguments
                 RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons)
                 continue
@@ -130,22 +130,5 @@ internal static class OverloadResolution {
             }
             yield method
         }
-    }
-
-    private static func HasSufficientArguments(parameters: ImmutableArray<ParameterSymbol>, providedCount: int) -> bool {
-        let hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams
-        if !hasParamsParameter && providedCount > parameters.Length {
-            return false
-        }
-        let required = GetRequiredParameterCount(parameters)
-        return providedCount >= required
-    }
-
-    private static func GetRequiredParameterCount(parameters: ImmutableArray<ParameterSymbol>) -> int {
-        var required = parameters.Length
-        while required > 0 && (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams) {
-            required -= 1
-        }
-        return required
     }
 }

@@ -7,6 +7,34 @@ namespace Raven.CodeAnalysis;
 // Argument placement is independent of conversion classification and binding.
 internal static class OverloadArgumentMapper
 {
+    internal static bool Accepts(MethodSymbol method, BoundExpression? receiver, BoundArgument[] arguments)
+    {
+        var parameters = method.Parameters;
+        var extension = method.IsExtensionMethod && IsExtensionReceiver(receiver);
+        return SupportsArgumentCount(parameters, arguments.Length + (extension ? 1 : 0)) &&
+            TryMapArguments(parameters, arguments, extension, out _);
+    }
+
+    internal static bool IsExtensionReceiver(BoundExpression? receiver) =>
+        receiver is not null and not BoundTypeExpression and not BoundNamespaceExpression;
+
+    internal static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int providedCount)
+    {
+        if (providedCount < 0)
+            return false;
+        if (providedCount >= parameters.Length)
+            return providedCount == parameters.Length || !parameters.IsEmpty && parameters[^1].IsVarParams;
+
+        // Only omitted slots can prevent a shorter call from matching.
+        for (var i = parameters.Length - 1; i >= providedCount; i--)
+        {
+            var parameter = parameters[i];
+            if (!parameter.HasExplicitDefaultValue && !parameter.IsVarParams)
+                return false;
+        }
+        return true;
+    }
+
     internal static bool TryMapArguments(
         ImmutableArray<ParameterSymbol> parameters,
         IReadOnlyList<BoundArgument> arguments,
@@ -30,15 +58,17 @@ internal static class OverloadArgumentMapper
 
         var nextPositional = treatAsExtension ? 1 : 0;
         var maxNamedIndex = -1;
-        var seenNamed = false;
-        var paramsBuilder = new List<BoundArgument>();
+        var collector = paramsArguments;
+        var collected = 0;
 
         var hasParamsParameter = parameters.Length > nextPositional && parameters[^1].IsVarParams;
         if (hasParamsParameter)
             paramsParameterIndex = parameters.Length - 1;
 
-        foreach (var argument in arguments)
+        var count = arguments.Count;
+        for (var i = 0; i < count; i++)
         {
+            var argument = arguments[i];
             if (argument.Name is { } name)
             {
                 var parameterIndex = FindParameterIndex(parameters, name);
@@ -50,12 +80,13 @@ internal static class OverloadArgumentMapper
 
                 if (parameterIndex == paramsParameterIndex)
                 {
-                    if (orderedArguments[parameterIndex] is not null || paramsBuilder.Count > 0)
+                    if (collected != 0)
                         return false;
 
                     // Named arguments can use normal or expanded collector form.
                     // Conversion classification chooses the collection or element.
-                    paramsBuilder.Add(argument);
+                    collector = [argument];
+                    collected = 1;
                 }
                 else
                 {
@@ -65,7 +96,6 @@ internal static class OverloadArgumentMapper
                     orderedArguments[parameterIndex] = argument;
                 }
 
-                seenNamed = true;
                 if (parameterIndex > maxNamedIndex)
                     maxNamedIndex = parameterIndex;
                 continue;
@@ -76,31 +106,17 @@ internal static class OverloadArgumentMapper
                    orderedArguments[nextPositional] is not null)
                 nextPositional++;
 
-            if (nextPositional >= parameters.Length)
-            {
-                if (paramsParameterIndex >= 0 && orderedArguments[paramsParameterIndex] is null)
-                {
-                    paramsBuilder.Add(argument);
-                    continue;
-                }
-
+            if (nextPositional >= parameters.Length || nextPositional <= maxNamedIndex)
                 return false;
-            }
 
             if (nextPositional == paramsParameterIndex)
             {
-                if (orderedArguments[paramsParameterIndex] is not null)
-                    return false;
-
-                if (seenNamed && nextPositional <= maxNamedIndex)
-                    return false;
-
-                paramsBuilder.Add(argument);
+                // All fixed slots are full. Only positional arguments can follow.
+                if (collected == 0)
+                    collector = new BoundArgument[count - i];
+                collector[collected++] = argument;
                 continue;
             }
-
-            if (seenNamed && nextPositional <= maxNamedIndex)
-                return false;
 
             if (argument.IsSpread)
                 return false;
@@ -119,7 +135,7 @@ internal static class OverloadArgumentMapper
                 return false;
         }
 
-        paramsArguments = paramsBuilder.ToArray();
+        paramsArguments = collector;
         return true;
     }
 
@@ -136,5 +152,4 @@ internal static class OverloadArgumentMapper
 
         return -1;
     }
-
 }

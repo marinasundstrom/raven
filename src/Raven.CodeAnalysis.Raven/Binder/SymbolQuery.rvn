@@ -21,7 +21,7 @@ internal readonly record struct SymbolQuery(Name: string, ContainingType: TypeSy
             symbols = symbols.Where(func(symbol) => if symbol is TypeSymbol then requireStatic else symbol.IsStatic == requireStatic)
         }
         if let count: int = Arity {
-            symbols = symbols.Where(func(symbol) => symbol is MethodSymbol method && SupportsArgumentCount(method.Parameters, count))
+            symbols = symbols.Where(func(symbol) => symbol is MethodSymbol method && OverloadArgumentMapper.SupportsArgumentCount(method.Parameters, count))
         }
 
         // Indexers are accessed through element access, never by their metadata name.
@@ -257,18 +257,5 @@ internal readonly record struct SymbolQuery(Name: string, ContainingType: TypeSy
                 HashCode.Combine(symbol.Kind, symbol.Name)
             }
         }
-    }
-
-    private static func SupportsArgumentCount(parameters: ImmutableArray<ParameterSymbol>, argumentCount: int) -> bool {
-        let hasParamsParameter = parameters.Length > 0 && parameters[parameters.Length - 1].IsVarParams
-        if !hasParamsParameter && argumentCount > parameters.Length {
-            return false
-        }
-
-        var required = parameters.Length
-        while required > 0 && (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams) {
-            required--
-        }
-        return argumentCount >= required
     }
 }

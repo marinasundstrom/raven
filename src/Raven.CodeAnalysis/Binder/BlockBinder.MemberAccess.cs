@@ -213,7 +213,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                     {
                         // Continue into normal overload resolution below.
                     }
-                    else if (AreArgumentsCompatibleWithMethod(selected, boundArguments.Length, preparation.ExtensionReceiver, boundArguments))
+                    else if (OverloadArgumentMapper.Accepts(selected, preparation.ExtensionReceiver, boundArguments))
                     {
                         var converted = _binder.ConvertInvocationArguments(
                             selected,

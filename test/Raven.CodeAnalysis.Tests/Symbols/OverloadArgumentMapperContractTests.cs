@@ -81,6 +81,36 @@ public sealed class OverloadArgumentMapperContractTests
     }
 
     [Fact]
+    public void NamedCollectorBeforeFixedArgumentDoesNotConsumeTheFollowingLabel()
+    {
+        var rest = Argument("rest", spread: true);
+        var first = Argument("first");
+        Assert.True(OverloadArgumentMapper.TryMapArguments(
+            [Parameter("Receiver"), Parameter("First"), Parameter("Rest", variadic: true)],
+            new[] { rest, first }, true, out var ordered, out var collector, out var index));
+        Assert.Null(ordered[0]);
+        Assert.Equal(first, ordered[1]);
+        Assert.Null(ordered[2]);
+        Assert.Equal(2, index);
+        Assert.Equal(rest, Assert.Single(collector));
+    }
+
+    [Fact]
+    public void ExpandedCollectorOwnsItsArgumentsAndPreservesSpreadOrder()
+    {
+        var first = Argument("first");
+        var spread = Argument(spread: true);
+        var last = Argument();
+        BoundArgument[] arguments = [first, spread, last];
+        Assert.True(OverloadArgumentMapper.TryMapArguments(
+            [Parameter("First"), Parameter("Rest", variadic: true)],
+            arguments, false, out var ordered, out var collector, out _));
+        arguments[1] = first;
+        Assert.Equal(first, ordered[0]);
+        Assert.Equal(new[] { spread, last }, collector);
+    }
+
+    [Fact]
     public void NamedCollectorCannotBeMixedWithMoreCollectorArguments()
     {
         var parameters = ImmutableArray.Create(Parameter("Rest", variadic: true));

@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port argument compatibility checks (2026-12-28)
+
+The block binder now asks `OverloadArgumentMapper` whether a method
+accepts the supplied arguments. The mapper counts an implicit extension
+receiver once and reserves that slot during placement. The binder,
+overload resolution and symbol lookup share the same count check.
+An exact count needs no parameter metadata. Short calls only inspect
+the omitted suffix for required parameters. Placement still validates
+names, spreads and missing slots before conversion.
+
+Both implementations removed the temporary list from argument mapping.
+A named variadic argument occupies one slot even when other labels
+follow. Once positional arguments reach the variadic parameter, all
+remaining arguments must belong to it, so the mapper can allocate the
+final array directly. Two shared tests cover a named collector before
+a fixed label on an extension call and a positional spread followed by
+a value. They also check that the collector owns its storage. Both
+passed against the original mapper.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+7,677 parity cases, 557 overload cases and 342 adjacent cases (878
+distinct across the last two suites). Both Raven images passed IL
+verification. The host called Raven for method compatibility, and the
+Raven overload resolver and symbol query called the same count helper.
+The tests included neoCLR named argument binding. Native neoCLR
+execution was outside this slice.
+
 ## Port call argument conversion (2026-12-28)
 
 `ArgumentConversion` maps arguments to parameters and fills omitted

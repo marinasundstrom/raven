@@ -3290,7 +3290,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         }
 
         var constructors = ConstructorCandidateLookup.ForBinding(this, typeSymbol.Constructors)
-            .Where(m => AreArgumentsCompatibleWithMethod(m, argumentCount, receiver: null, placeholderArguments))
+            .Where(m => OverloadArgumentMapper.Accepts(m, receiver: null, placeholderArguments))
             .ToImmutableArray();
 
         RecordLambdaTargets(argumentExpression, constructors, argumentIndex, extensionReceiverImplicit: false);
@@ -6201,7 +6201,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                             AsSymbolCandidates(candidates));
                     }
 
-                    if (AreArgumentsCompatibleWithMethod(method, argExprs.Length, memberExpr.Receiver, argExprs))
+                    if (OverloadArgumentMapper.Accepts(method, memberExpr.Receiver, argExprs))
                     {
                         var convertedArgs = ConvertArguments(method.Parameters, argExprs, syntax);
                         ReportMemberUseDiagnostics(method, syntax.Expression.GetLocation());
@@ -6282,7 +6282,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                             AsSymbolCandidates(candidates));
                     }
 
-                    if (AreArgumentsCompatibleWithMethod(method, argExprs.Length, memberExpr.Receiver, argExprs))
+                    if (OverloadArgumentMapper.Accepts(method, memberExpr.Receiver, argExprs))
                     {
                         var convertedArgs = ConvertArguments(method.Parameters, argExprs, syntax);
                         ReportMemberUseDiagnostics(method, syntax.Expression.GetLocation());
@@ -7013,7 +7013,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 if (hasErrors)
                     return InvocationError(receiver, methodName, BoundExpressionReason.ArgumentBindingFailed);
 
-                if (!AreArgumentsCompatibleWithMethod(invokeMethod, boundArguments.Length, receiver, boundArguments))
+                if (!OverloadArgumentMapper.Accepts(invokeMethod, receiver, boundArguments))
                 {
                     ReportSuppressedLambdaDiagnostics(boundArguments);
                     if (!HasArgumentBindingErrors(boundArguments) &&
@@ -8032,54 +8032,11 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private BoundExpression ConvertSingleArgument(BoundExpression argument, ParameterSymbol parameter, SyntaxNode syntax) =>
         ArgumentConversion.Single(this, _diagnostics, argument, parameter, syntax, ordinary: false);
 
-    protected static bool AreArgumentsCompatibleWithMethod(
-        MethodSymbol method,
-        int argumentCount,
-        BoundExpression? receiver,
-        BoundArgument[]? arguments = null)
-    {
-        var providedCount = argumentCount;
+    protected static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int providedCount) =>
+        OverloadArgumentMapper.SupportsArgumentCount(parameters, providedCount);
 
-        if (method.IsExtensionMethod && IsExtensionReceiver(receiver))
-            providedCount++;
-
-        if (!SupportsArgumentCount(method.Parameters, providedCount))
-            return false;
-
-        if (arguments is null)
-            return true;
-
-        return OverloadResolver.TryMapArguments(
-            method.Parameters,
-            arguments,
-            method.IsExtensionMethod && IsExtensionReceiver(receiver),
-            out _);
-    }
-
-    protected static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int providedCount)
-    {
-        var hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams;
-        if (!hasParamsParameter && providedCount > parameters.Length)
-            return false;
-
-        var required = GetRequiredParameterCount(parameters);
-        return providedCount >= required;
-    }
-
-    protected static int GetRequiredParameterCount(ImmutableArray<ParameterSymbol> parameters)
-    {
-        var required = parameters.Length;
-        while (required > 0 &&
-               (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams))
-            required--;
-
-        return required;
-    }
-
-    private static bool IsExtensionReceiver(BoundExpression? receiver)
-    {
-        return receiver is not null and not BoundTypeExpression and not BoundNamespaceExpression;
-    }
+    private static bool IsExtensionReceiver(BoundExpression? receiver) =>
+        OverloadArgumentMapper.IsExtensionReceiver(receiver);
 
     public readonly struct TargetTypeScope : IDisposable
     {
