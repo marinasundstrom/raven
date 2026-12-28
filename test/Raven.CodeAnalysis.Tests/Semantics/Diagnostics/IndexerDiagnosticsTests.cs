@@ -8,6 +8,25 @@ public class IndexerDiagnosticsTests : DiagnosticTestBase
 {
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData("", "'bool'")]
+    [InlineData("val self[key: string]: int => 1", "'string'; 'bool'")]
+    [InlineData("val self[key: bool]: int => 1", "'bool'")]
+    [InlineData("private val self[key: string]: int => 1", "'bool'")]
+    [InlineData("val self[x: int, y: int]: int => 1", "('int', 'int'); 'bool'")]
+    public void MismatchedReadListsVisibleInstanceAndExtensionSignaturesOnce(string member, string expected)
+    {
+        var source = $$"""
+            class Box { {{member}} }
+            extension Access for Box { val self[index: bool]: int => 2 }
+            func Main() { let x = Box()[0] }
+            """;
+        CreateVerifier(source, [
+            new DiagnosticResult("RAV0022").WithAnySpan().WithArguments("Box", "int", expected)
+        ]).Verify();
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("let value = items[index, 0]")]
     [InlineData("items[index, 0] = 2")]
     [InlineData("items[index, 0] += 2")]

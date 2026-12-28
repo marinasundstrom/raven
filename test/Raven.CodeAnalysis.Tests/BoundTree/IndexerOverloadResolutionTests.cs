@@ -9,6 +9,26 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class IndexerOverloadResolutionTests
 {
+    [Fact]
+    public void RejectedSignaturesBelongToOneLookupAndAreNotRetainedOnSuccess()
+    {
+        var host = new Services();
+        var instance = host.Property(host.Item);
+        var extension = host.Property(host.Item, host.Item);
+        host.Instance = [instance];
+        host.Extensions = [extension];
+
+        var failure = host.Resolve(host.Wider);
+        Assert.Null(failure.Indexer);
+        Assert.Equal(1, host.InstanceLookups);
+        Assert.Collection(failure.Rejected!, p => Assert.Same(instance, p), p => Assert.Same(extension, p));
+
+        var success = host.Resolve(host.Item, host.Item);
+        Assert.Same(extension, success.Indexer);
+        Assert.Null(success.Rejected);
+        Assert.Equal(2, host.InstanceLookups);
+    }
+
     [Theory]
     [InlineData(TypeKind.Interface, TypeKind.Interface, true, false)]
     [InlineData(TypeKind.Interface, TypeKind.Interface, false, true)]
@@ -149,10 +169,18 @@ public sealed class IndexerOverloadResolutionTests
             return IndexerOverloadResolution.Resolve(this, Item, arguments, syntax.ArgumentList.Arguments, false, false);
         }
 
-        public IEnumerable<PropertySymbol> Candidates(TypeSymbol type, bool setter, bool getter, bool extensions)
+        public int InstanceLookups { get; private set; }
+
+        public List<PropertySymbol> InstanceCandidates(TypeSymbol type, bool setter, bool getter)
         {
-            ExtensionsRequested |= extensions;
-            return extensions ? Extensions : Instance;
+            InstanceLookups++;
+            return [.. Instance];
+        }
+
+        public void AppendExtensions(List<PropertySymbol> candidates, TypeSymbol type, bool setter, bool getter)
+        {
+            ExtensionsRequested = true;
+            candidates.AddRange(Extensions);
         }
 
         public bool AcceptsArray(TypeSymbol type, BoundExpression argument) => ReferenceEquals(type, argument.Type);

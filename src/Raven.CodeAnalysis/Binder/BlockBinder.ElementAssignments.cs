@@ -25,5 +25,5 @@ partial class BlockBinder : ElementAssignmentServices
             : BindCompoundAssignmentValue(left, right, target, binary, syntax);
 
     BoundIndexerAccessExpression ElementAssignmentServices.Access(BoundExpression receiver, IndexerResolution resolution,
-        PropertySymbol indexer, SyntaxNode syntax) => CreateIndexerAccess(receiver, resolution, indexer, syntax);
+        PropertySymbol indexer, SyntaxNode syntax) => IndexerAccessBinding.Access(this, receiver, resolution, indexer, syntax);
 }

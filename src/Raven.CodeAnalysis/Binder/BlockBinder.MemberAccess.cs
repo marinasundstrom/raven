@@ -258,16 +258,8 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
     BoundExpression ElementAccessServices.BindIndex(ExpressionSyntax syntax) => BindExpression(syntax);
 
     BoundExpression ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
-        SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node)
-    {
-        var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, arguments, syntax, setter: false, getter: false);
-        if (resolution.Indexer is { } indexer)
-            return CreateIndexerAccess(receiver, resolution, indexer, node);
-        if (resolution.Ambiguous)
-            return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
-        ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation());
-        return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-    }
+        SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node) =>
+        IndexerAccessBinding.Read(this, receiver, arguments, syntax, node);
 
     TypeSymbol ElementAccessServices.RangeType => GetRangeType();
 
@@ -293,18 +285,20 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
 
     LocalSymbol ElementAccessServices.SliceTemp(TypeSymbol type, SyntaxNode syntax) => CreateTempLocal("slice", type, syntax);
 
-    private BoundExpression ConvertExtensionIndexerReceiver(BoundExpression receiver, PropertySymbol indexer, SyntaxNode? syntax)
-    {
-        if (!indexer.IsExtensionProperty) return receiver;
-        var target = (indexer.GetMethod ?? indexer.SetMethod)!.Parameters[0].Type;
-        var conversion = Compilation.ClassifyConversion(receiver.Type!, target);
-        return ApplyConversion(receiver, target, conversion, syntax);
-    }
+    BoundExpression IndexerAccessServices.ConvertReceiver(BoundExpression receiver, TypeSymbol type, SyntaxNode syntax) =>
+        ApplyConversion(receiver, type, Compilation.ClassifyConversion(receiver.Type!, type), syntax);
 
-    IEnumerable<PropertySymbol> IndexerOverloadServices.Candidates(TypeSymbol type, bool setter, bool getter, bool extensions) =>
-        extensions
-            ? LookupExtensionProperties("Item", type).Where(p => IndexerCandidateLookup.Extension(this, p, setter, getter))
-            : IndexerCandidateLookup.Instance(this, type, setter, getter);
+    List<PropertySymbol> IndexerOverloadServices.InstanceCandidates(TypeSymbol type, bool setter, bool getter) =>
+        IndexerCandidateLookup.Instance(this, type, setter, getter);
+
+    void IndexerOverloadServices.AppendExtensions(List<PropertySymbol> candidates, TypeSymbol type, bool setter, bool getter)
+    {
+        foreach (var property in LookupExtensionProperties("Item", type))
+        {
+            if (IndexerCandidateLookup.Extension(this, property, setter, getter))
+                candidates.Add(property);
+        }
+    }
 
     bool IndexerOverloadServices.AcceptsArray(TypeSymbol type, BoundExpression argument) =>
         argument.Type is { } source && IsAssignable(type, source, out _);
@@ -323,74 +317,8 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
     }
 
     void IndexerOverloadServices.Ambiguous(PropertySymbol first, PropertySymbol second, bool setter,
-        SeparatedSyntaxList<ArgumentSyntax> syntax)
-    {
-        static string Describe(PropertySymbol property, bool setter)
-        {
-            var accessor = setter ? property.SetMethod ?? property.GetMethod : property.GetMethod;
-            var owner = (accessor?.ContainingType ?? property.ContainingType)?.ToDisplayStringKeywordAware(
-                SymbolDisplayFormat.MinimallyQualifiedFormat);
-            var parameters = string.Join(", ", property.Parameters.Select(static p =>
-                p.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-            return owner is null ? $"self[{parameters}]" : $"{owner}.self[{parameters}]";
-        }
-
-        _diagnostics.ReportCallIsAmbiguous(Describe(first, setter), Describe(second, setter),
-            syntax.Count > 0 ? syntax[0].GetLocation() : Location.None);
-    }
-
-    private void ReportIndexerResolutionFailure(
-        TypeSymbol receiverType,
-        BoundExpression[] arguments,
-        Location location)
-    {
-        var candidates = IndexerCandidateLookup.Instance(this, receiverType, setter: false, getter: true);
-        var receiverTypeText = FormatIndexableReceiverType(receiverType);
-
-        if (candidates.Count == 0)
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(receiverTypeText, location);
-            return;
-        }
-
-        _diagnostics.ReportNoMatchingIndexer(
-            receiverTypeText,
-            FormatIndexerArgumentTypes(arguments),
-            FormatIndexerParameterTypes(candidates),
-            location);
-    }
-
-    private static string FormatIndexableReceiverType(TypeSymbol type)
-        => type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-
-    private static string FormatIndexerArgumentTypes(BoundExpression[] arguments)
-    {
-        if (arguments.Length == 0)
-            return "no arguments";
-
-        return string.Join(", ", arguments.Select(argument => argument.Type is { } type
-            ? type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
-            : "unknown"));
-    }
-
-    private static string FormatIndexerParameterTypes(IEnumerable<PropertySymbol> candidates)
-        => string.Join("; ", candidates
-            .Select(FormatIndexerParameterTypes)
-            .Distinct(StringComparer.Ordinal));
-
-    private static string FormatIndexerParameterTypes(PropertySymbol indexer)
-    {
-        var parameters = indexer.Parameters;
-        if (parameters.Length == 0)
-            return "none";
-
-        var parameterTypes = parameters.Select(parameter =>
-            $"'{parameter.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}'");
-
-        return parameters.Length == 1
-            ? parameterTypes.Single()
-            : $"({string.Join(", ", parameterTypes)})";
-    }
+        SeparatedSyntaxList<ArgumentSyntax> syntax) =>
+        IndexerAccessBinding.Ambiguous(_diagnostics, first, second, setter, syntax);
 
     protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
         SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null) =>

@@ -4,7 +4,9 @@ namespace Raven.CodeAnalysis;
 
 internal interface IndexerOverloadServices
 {
-    IEnumerable<PropertySymbol> Candidates(TypeSymbol type, bool setter, bool getter, bool extensions);
+    // Each resolution owns a fresh list. Only append extensions after instance lookup fails.
+    List<PropertySymbol> InstanceCandidates(TypeSymbol type, bool setter, bool getter);
+    void AppendExtensions(List<PropertySymbol> candidates, TypeSymbol type, bool setter, bool getter);
     bool AcceptsArray(TypeSymbol type, BoundExpression argument);
     BoundExpression? ConvertArgument(BoundExpression argument, TypeSymbol type, ExpressionSyntax syntax,
         bool expanded, out bool identity);
@@ -16,14 +18,19 @@ internal static class IndexerOverloadResolution
     internal static IndexerResolution Resolve(IndexerOverloadServices services, TypeSymbol type, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter)
     {
-        var instance = Select(services, type, arguments, syntax, setter, getter, false);
-        return instance.Indexer is not null || instance.Ambiguous
-            ? instance
-            : Select(services, type, arguments, syntax, setter, getter, true);
+        var candidates = services.InstanceCandidates(type, setter, getter);
+        var instance = Select(services, type, arguments, syntax, setter, candidates, 0, extensions: false);
+        if (instance.Indexer is not null || instance.Ambiguous)
+            return instance;
+
+        var start = candidates.Count;
+        services.AppendExtensions(candidates, type, setter, getter);
+        return start == candidates.Count ? instance :
+            Select(services, type, arguments, syntax, setter, candidates, start, extensions: true);
     }
 
     private static IndexerResolution Select(IndexerOverloadServices services, TypeSymbol type, BoundExpression[] arguments,
-        SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter, bool extensions)
+        SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, List<PropertySymbol> candidates, int start, bool extensions)
     {
         PropertySymbol? best = null;
         PropertySymbol? tied = null;
@@ -31,8 +38,9 @@ internal static class IndexerOverloadResolution
         var bestExpanded = false;
         var bestCost = 0;
 
-        foreach (var candidate in services.Candidates(type, setter, getter, extensions))
+        for (var index = start; index < candidates.Count; index++)
         {
+            var candidate = candidates[index];
             var parameters = candidate.Parameters;
             var count = parameters.Length;
             var variadic = count > 0 && parameters[^1].IsVarParams;
@@ -103,7 +111,7 @@ internal static class IndexerOverloadResolution
             services.Ambiguous(best, tied, setter, syntax);
             return new IndexerResolution(null, arguments, null, null, true);
         }
-        return new IndexerResolution(best, selected, null, null, false);
+        return new IndexerResolution(best, selected, null, null, false, best is null ? candidates : null);
     }
 
     private static bool UnrelatedInterfaces(PropertySymbol first, PropertySymbol second)

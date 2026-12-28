@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -16,7 +17,7 @@ internal interface ImplicitIndexServices : IndexerAccessibility {
 }
 
 internal readonly record struct IndexerResolution(Indexer: PropertySymbol?, Arguments: BoundExpression[],
-    LengthGetter: MethodSymbol?, GetOffset: MethodSymbol?, Ambiguous: bool)
+    LengthGetter: MethodSymbol?, GetOffset: MethodSymbol?, Ambiguous: bool, Rejected: IReadOnlyList<PropertySymbol>? = null)
 
 internal static class ImplicitIndexBinding {
     internal static func Resolve(services: ImplicitIndexServices, type: TypeSymbol, arguments: BoundExpression[],

@@ -284,12 +284,17 @@ diagnostic. A write requires an accessible setter. The receiver is passed by
 value; this does not supply ref-receiver mutation for structs. Static extension
 indexers are not supported and produce a modifier diagnostic.
 
+When a read has no applicable indexer, RAV0022 lists the distinct parameter
+signatures of accessible instance and in-scope extension indexers. RAV0021
+reports a receiver with no readable indexers. An extension receiver is
+not an index argument.
+
 Getter-only arrow bodies and accessor blocks are supported. A compound assignment
 captures the extension receiver and index arguments once, in source order, before
 invoking the getter, evaluating the right-hand side, and invoking the setter.
 
-The semantic API reports an `PropertySymbol` with `IsIndexer` and
-`IsExtensionProperty`; `Parameters` contains only the index arguments. Operations
+The semantic API reports a `PropertySymbol` with `IsIndexer` and
+`IsExtensionProperty`. Its `Parameters` collection contains only the index arguments. Operations
 use the existing element-access operation and expose that same indexer symbol.
 This requires no new syntax node, operation kind, keyword, or TextMate token.
 Editor consumers use the shared semantic APIs for lookup and symbol presentation.

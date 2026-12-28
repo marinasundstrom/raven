@@ -1,0 +1,91 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IndexerAccessServices : ImplicitIndexServices {
+    val Compilation: Compilation { get; }
+
+    val Diagnostics: DiagnosticBag { get; }
+
+    func ConvertReceiver(receiver: BoundExpression, type: TypeSymbol, syntax: SyntaxNode) -> BoundExpression
+}
+
+internal static class IndexerAccessBinding {
+    internal static func Read(host: IndexerAccessServices, receiver: BoundExpression, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, node: SyntaxNode) -> BoundExpression {
+        let type = receiver.Type!
+        let resolution = ImplicitIndexBinding.Resolve(host, type, arguments, syntax, setter: false, getter: false)
+        if let indexer: PropertySymbol = resolution.Indexer {
+            return Access(host, receiver, resolution, indexer, node)
+        }
+        if resolution.Ambiguous {
+            return BoundErrorExpression(host.Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous)
+        }
+
+        ReportFailure(host.Diagnostics, type, arguments, resolution.Rejected, node.GetLocation())
+        return BoundErrorExpression(type, null, BoundExpressionReason.NotFound)
+    }
+
+    internal static func Access(host: IndexerAccessServices, receiver: BoundExpression, resolution: IndexerResolution,
+        indexer: PropertySymbol, syntax: SyntaxNode) -> BoundIndexerAccessExpression {
+        let originalType = receiver.Type!
+        let converted = if indexer.IsExtensionProperty {
+            let accessor = (indexer.GetMethod ?? indexer.SetMethod)!
+            host.ConvertReceiver(receiver, accessor.Parameters[0].Type, syntax)
+        } else {
+            receiver
+        }
+        return ImplicitIndexBinding.Access(host, converted, originalType, resolution, indexer, syntax)
+    }
+
+    internal static func Ambiguous(diagnostics: DiagnosticBag, first: PropertySymbol, second: PropertySymbol, setter: bool,
+        syntax: SeparatedSyntaxList<ArgumentSyntax>) {
+        DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, Describe(first, setter), Describe(second, setter),
+            if syntax.Count > 0 then syntax[0].GetLocation() else Location.None)
+    }
+
+    private static func Describe(property: PropertySymbol, setter: bool) -> string {
+        let accessor = if setter then property.SetMethod ?? property.GetMethod else property.GetMethod
+        let parameters = string.Join(", ", property.Parameters.Select(static func(p) => Display(p.Type)))
+        return if let owner: NamedTypeSymbol = accessor?.ContainingType ?? property.ContainingType {
+            Display(owner) + ".self[" + parameters + "]"
+        } else {
+            "self[" + parameters + "]"
+        }
+    }
+
+    private static func ReportFailure(diagnostics: DiagnosticBag, receiver: TypeSymbol, arguments: BoundExpression[],
+        candidates: IReadOnlyList<PropertySymbol>?, location: Location) {
+        if candidates is not IReadOnlyList<PropertySymbol> { Count: > 0 } available {
+            DiagnosticBagExtensions.ReportCannotApplyIndexingWithToAnExpressionOfType(diagnostics, Display(receiver), location)
+            return
+        }
+
+        let supplied = if arguments.Length == 0 {
+            "no arguments"
+        } else {
+            string.Join(", ", arguments.Select(static func(argument) =>
+                if let type: TypeSymbol = argument.Type then Display(type) else "unknown"))
+        }
+        let signatures = string.Join("; ", available.Select(static func(candidate) => Parameters(candidate)).Distinct(StringComparer.Ordinal))
+        DiagnosticBagExtensions.ReportNoMatchingIndexer(diagnostics, Display(receiver), supplied, signatures, location)
+    }
+
+    private static func Parameters(indexer: PropertySymbol) -> string {
+        let parameters = indexer.Parameters
+        if parameters.Length == 0 {
+            return "none"
+        }
+        if parameters.Length == 1 {
+            return "'" + Display(parameters[0].Type) + "'"
+        }
+        return "(" + string.Join(", ", parameters.Select(static func(p) => "'" + Display(p.Type) + "'")) + ")"
+    }
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}

@@ -4,7 +4,10 @@ import System.Collections.Generic.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface IndexerOverloadServices {
-    func Candidates(type: TypeSymbol, setter: bool, getter: bool, extensions: bool) -> IEnumerable<PropertySymbol>
+    // Each resolution owns a fresh list. Only append extensions after instance lookup fails.
+    func InstanceCandidates(type: TypeSymbol, setter: bool, getter: bool) -> List<PropertySymbol>
+
+    func AppendExtensions(candidates: List<PropertySymbol>, type: TypeSymbol, setter: bool, getter: bool)
 
     func AcceptsArray(type: TypeSymbol, argument: BoundExpression) -> bool
 
@@ -17,22 +20,30 @@ internal interface IndexerOverloadServices {
 internal static class IndexerOverloadResolution {
     internal static func Resolve(services: IndexerOverloadServices, type: TypeSymbol, arguments: BoundExpression[],
         syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool) -> IndexerResolution {
-        let instance = Select(services, type, arguments, syntax, setter, getter, false)
+        let candidates = services.InstanceCandidates(type, setter, getter)
+        let instance = Select(services, type, arguments, syntax, setter, candidates, 0, extensions: false)
         if instance.Indexer != null || instance.Ambiguous {
             return instance
         }
-        return Select(services, type, arguments, syntax, setter, getter, true)
+        let start = candidates.Count
+        services.AppendExtensions(candidates, type, setter, getter)
+        return if start == candidates.Count {
+            instance
+        } else {
+            Select(services, type, arguments, syntax, setter, candidates, start, extensions: true)
+        }
     }
 
     private static func Select(services: IndexerOverloadServices, type: TypeSymbol, arguments: BoundExpression[],
-        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool, extensions: bool) -> IndexerResolution {
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, candidates: List<PropertySymbol>, start: int, extensions: bool) -> IndexerResolution {
         var best: PropertySymbol? = null
         var tied: PropertySymbol? = null
         var selected = arguments
         var bestExpanded = false
         var bestCost = 0
 
-        for candidate in services.Candidates(type, setter, getter, extensions) {
+        for index in start..candidates.Count {
+            let candidate = candidates[index]
             let parameters = candidate.Parameters
             let count = parameters.Length
             let variadic = count > 0 && parameters[count - 1].IsVarParams
@@ -107,7 +118,7 @@ internal static class IndexerOverloadResolution {
                 return IndexerResolution(null, arguments, null, null, true)
             }
         }
-        return IndexerResolution(best, selected, null, null, false)
+        return IndexerResolution(best, selected, null, null, false, if best is null then candidates else null)
     }
 
     private static func UnrelatedInterfaces(first: PropertySymbol, second: PropertySymbol) -> bool {

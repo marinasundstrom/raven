@@ -14,7 +14,7 @@ internal interface ImplicitIndexServices : IndexerAccessibility
 }
 
 internal readonly record struct IndexerResolution(PropertySymbol? Indexer, BoundExpression[] Arguments,
-    MethodSymbol? LengthGetter, MethodSymbol? GetOffset, bool Ambiguous);
+    MethodSymbol? LengthGetter, MethodSymbol? GetOffset, bool Ambiguous, IReadOnlyList<PropertySymbol>? Rejected = null);
 
 internal static class ImplicitIndexBinding
 {

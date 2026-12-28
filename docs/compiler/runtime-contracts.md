@@ -1,3 +1,10 @@
+**Indexer lookup.** Both targets try instance indexers before extensions.
+If neither group matches a read, the binder formats the visible signatures
+from that lookup. A separate integer probe for an implicit from-end index
+cannot replace the authored argument types in a failure diagnostic. The
+lookup list belongs to one resolution. A successful result retains only
+the selected indexer, arguments and any required offset members.
+
 **Literal binding.** The compilation selects the special type and character
 policy. The default .NET character represents one UTF-16 code unit. Scalar
 mode rejects surrogate code units, and neoCLR accepts one well-formed

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed failed indexer reads overlooking accessible extension indexers.
+  RAV0022 now lists their parameter signatures alongside instance indexers.
+
 - Fixed unterminated character literals being bound as string constants
   during error recovery. The lexer diagnostic is preserved.
 

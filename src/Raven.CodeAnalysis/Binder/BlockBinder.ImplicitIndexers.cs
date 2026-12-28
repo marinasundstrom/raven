@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ImplicitIndexServices
+partial class BlockBinder : IndexerAccessServices
 {
     IndexerResolution ImplicitIndexServices.OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter) =>
@@ -16,11 +16,4 @@ partial class BlockBinder : ImplicitIndexServices
 
     LocalSymbol ImplicitIndexServices.IndexTemp(TypeSymbol type, SyntaxNode syntax) =>
         CreateTempLocal("indexLocation", type, syntax);
-
-    private BoundIndexerAccessExpression CreateIndexerAccess(BoundExpression receiver, IndexerResolution resolution,
-        PropertySymbol indexer, SyntaxNode syntax)
-    {
-        var converted = ConvertExtensionIndexerReceiver(receiver, indexer, syntax);
-        return ImplicitIndexBinding.Access(this, converted, receiver.Type!, resolution, indexer, syntax);
-    }
 }

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port indexer access and diagnostics (2026-12-28)
+
+Ported indexer read resolution, access construction for reads and writes,
+and ambiguity and mismatch diagnostics to `IndexerAccessBinding`. Instance
+candidates take precedence. Only a failed lookup retains visible candidates
+for diagnostics, avoiding a second lookup. RAV0022 includes distinct visible
+extension signatures even when no instance indexer exists. RAV0021 still
+covers receivers without readable indexers. A synthetic integer probe for
+a from-end index preserves the original `Index` in the diagnostic.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid each passed
+the same 387 focused tests (381 baseline plus six regressions) and 7,709
+rebuilt C# parity cases. Verified both Raven assemblies and checked host
+calls into the port. The linked constructor test now resolves its framework
+references independently and all ten constructor tests passed. Each host
+compiled the same instance and extension indexer fixture for neoCLR.
+The interpreter and JIT both printed 8 then 6 for each build. These hosts
+still use the C# compiler for unported components.
+
 ## Port literal and default binding (2026-12-28)
 
 Moved ordinary, null, character and encoded literals and both forms of

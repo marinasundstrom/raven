@@ -64,13 +64,11 @@ C# and Raven implementations aligned while both are maintained.
   orders. Check `InheritedMethodSignatureTests` and
   `PartialGenericOverrideQueryOrderTests` before and after the change.
 
-- `BlockBinder.ReportIndexerResolutionFailure` discovers readable instance
-  indexers again after an unsuccessful read. Measure failed lookups during
-  editing before retaining candidates across probes. Limit reuse to the
-  current access and its binder. Check that the implicit integer probe,
-  extension candidates and setter searches cannot replace the original
-  read candidates used for RAV0021 and RAV0022. Keep the successful path
-  free of diagnostic formatting and avoid retaining symbols across edits.
+- Indexer read diagnostics now reuse candidates from the failed lookup.
+  If profiling identifies more repeated work, measure the separate integer
+  probe for an implicit index and the read fallback for a write. Keep
+  their results separate from the authored read and avoid caching symbols
+  across edits.
 - `Binder.ConstructGeneric` copies immutable arguments to the public
   `NamedTypeSymbol.Construct` array parameter. Source and imported types
   then copy that array back to immutable storage. Measure construction
