@@ -24,8 +24,8 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
     TypeSymbol? CollectionExpressionServices.SpanItem(TypeSymbol? target)
         => TryGetSpanElementType(target, out var item) ? item : null;
 
-    bool CollectionExpressionServices.HasBuilder(NamedTypeSymbol target)
-        => CollectionBuilderDiscovery.Find(this, target) is not null;
+    CollectionFactory? CollectionBuilderServices.FindBuilder(NamedTypeSymbol target)
+        => CollectionBuilderDiscovery.Find(this, target);
 
     bool CollectionExpressionServices.AcceptsArray(NamedTypeSymbol target)
     {
@@ -59,20 +59,6 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
     BoundExpression CollectionExpressionServices.ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax)
         => expression.Type is { } source && IsAssignable(target, source, out var conversion)
             ? ApplyConversion(expression, target, conversion, syntax) : expression;
-
-    BoundExpression? CollectionExpressionServices.Build(SyntaxNode syntax, TypeSymbol target,
-        IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
-    {
-        if (target is not NamedTypeSymbol named || CollectionBuilderDiscovery.Find(this, named) is not { } factory)
-            return null;
-
-        var methods = factory.Builder.GetMembers(factory.Method).OfType<MethodSymbol>().Where(static method => method.IsStatic).ToImmutableArray();
-        if (methods.IsDefaultOrEmpty)
-            return null;
-
-        var accessible = GetAccessibleMethods(methods, syntax.GetLocation(), reportIfInaccessible: false);
-        return CollectionBuilderBinding.Bind(this, syntax, named, accessible, elements, nodes);
-    }
 
     MethodSymbol CollectionBuilderServices.ConstructFactory(MethodSymbol method, ImmutableArray<TypeSymbol> arguments)
     {

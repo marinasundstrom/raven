@@ -16,13 +16,9 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
 
     func SpanItem(target: TypeSymbol?) -> TypeSymbol?
 
-    func HasBuilder(target: NamedTypeSymbol) -> bool
-
     func AcceptsArray(target: NamedTypeSymbol) -> bool
 
     func ConvertUnion(expression: BoundExpression, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression
-
-    func Build(syntax: SyntaxNode, target: TypeSymbol, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression?
 
     func BindEnumerable(syntax: SyntaxNode, target: NamedTypeSymbol, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression?
 
@@ -37,8 +33,10 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
     func InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression
 }
 
+internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?)
+
 internal static class CollectionExpressionBinding {
-    internal static func Bind(services: CollectionExpressionServices, diagnostics: DiagnosticBag,
+    internal static func Bind(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
         syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool) -> BoundExpression {
         var dictionary = false
         for i in 0..elements.Count {
@@ -51,8 +49,8 @@ internal static class CollectionExpressionBinding {
         let normalized = Normalize(target)
         if let carrier: TypeSymbol = normalized {
             if let unionType: UnionSymbol = carrier.TryGetUnion() {
-                if let member: TypeSymbol = UniqueTarget(services, unionType.MemberTypes, dictionary) {
-                    let expression = BindCore(services, diagnostics, syntax, elements, Normalize(member), array, dictionary)
+                if let member: CollectionTarget = UniqueTarget(services, unionType.MemberTypes, dictionary) {
+                    let expression = BindCore(services, diagnostics, syntax, elements, Normalize(member.Type), array, dictionary, member)
                     return services.ConvertUnion(expression, carrier, syntax)
                 }
             }
@@ -68,8 +66,8 @@ internal static class CollectionExpressionBinding {
         }
     }
 
-    internal static func UniqueTarget(services: CollectionExpressionServices, members: ImmutableArray<TypeSymbol>, dictionary: bool) -> TypeSymbol? {
-        var selected: TypeSymbol? = null
+    internal static func UniqueTarget(services: CollectionBuilderServices, members: ImmutableArray<TypeSymbol>, dictionary: bool) -> CollectionTarget? {
+        var selected: CollectionTarget? = null
         for member in members {
             var type = member
             while type.IsAlias {
@@ -79,29 +77,35 @@ internal static class CollectionExpressionBinding {
                 type = alias
             }
 
-            if !IsCandidate(services, type, dictionary) {
+            if object.ReferenceEquals(selected?.Type, type) {
                 continue
             }
-            if selected is null {
-                selected = type
-            } else if !SymbolEqualityComparer.Default.Equals(selected, type) {
-                return null
+            var factory: CollectionFactory? = null
+            if dictionary {
+                let keyed: NamedTypeSymbol = type else {
+                    continue
+                }
+                if !DictionaryExpressionBinding.IsCandidate(keyed) {
+                    continue
+                }
+            } else if let named: NamedTypeSymbol = type {
+                factory = services.FindBuilder(named)
+                if factory is null && (FindItem(named) is null || !HasConstructor(named)) && !services.AcceptsArray(named) {
+                    continue
+                }
+            } else if type is not ArrayTypeSymbol { IsSZArray: true } {
+                continue
+            }
+
+            if let previous: CollectionTarget = selected {
+                if !SymbolEqualityComparer.Default.Equals(previous.Type, type) {
+                    return null
+                }
+            } else {
+                selected = CollectionTarget(type, factory)
             }
         }
         return selected
-    }
-
-    private static func IsCandidate(services: CollectionExpressionServices, type: TypeSymbol, dictionary: bool) -> bool {
-        if dictionary {
-            return type is NamedTypeSymbol keyed && DictionaryExpressionBinding.IsCandidate(keyed)
-        }
-        if let array: ArrayTypeSymbol = type {
-            return array.IsSZArray
-        }
-        let named: NamedTypeSymbol = type else {
-            return false
-        }
-        return services.HasBuilder(named) || FindItem(named) is not null && HasConstructor(named) || services.AcceptsArray(named)
     }
 
     private static func FindItem(type: NamedTypeSymbol) -> TypeSymbol? {
@@ -122,8 +126,9 @@ internal static class CollectionExpressionBinding {
         return false
     }
 
-    private static func BindCore(services: CollectionExpressionServices, diagnostics: DiagnosticBag,
-        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool, dictionary: bool) -> BoundExpression {
+    private static func BindCore(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool, dictionary: bool,
+        selected: CollectionTarget? = null) -> BoundExpression {
         if !array && (dictionary || elements.Count == 0) {
             if let mapTarget: NamedTypeSymbol = target {
                 if let map: MapLiteralBinding = services.ResolveMapLiteral(mapTarget) {
@@ -134,7 +139,7 @@ internal static class CollectionExpressionBinding {
 
         if elements.Count == 0 {
             if let expected: TypeSymbol = target {
-                return services.Build(syntax, expected, Array.Empty<BoundExpression>(), Array.Empty<SyntaxNode>()) ?? BoundEmptyCollectionExpression(expected)
+                return CollectionBuilderBinding.Build(services, syntax, expected, selected, Array.Empty<BoundExpression>(), Array.Empty<SyntaxNode>()) ?? BoundEmptyCollectionExpression(expected)
             }
 
             DiagnosticBagExtensions.ReportEmptyCollectionLiteralRequiresTargetType(diagnostics, syntax.GetLocation())
@@ -204,7 +209,7 @@ internal static class CollectionExpressionBinding {
             if let spanItem: TypeSymbol = span {
                 return BoundCollectionExpression(destination, ConvertItems(services, expressions, nodes, spanItem, syntax))
             }
-            if let built: BoundExpression = services.Build(syntax, destination, expressions, nodes) {
+            if let built: BoundExpression = CollectionBuilderBinding.Build(services, syntax, destination, selected, expressions, nodes) {
                 return built
             }
             if let collection: NamedTypeSymbol = destination {

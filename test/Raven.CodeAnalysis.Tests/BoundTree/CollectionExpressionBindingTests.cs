@@ -127,9 +127,12 @@ public sealed class CollectionExpressionBindingTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void BuilderTakesPriorityOverConstructibleAddTarget(bool useBuilder)
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public void BuilderTakesPriorityOverConstructibleAddTarget(bool useBuilder, bool union, bool empty)
     {
         var services = new Services { UseBuilder = useBuilder };
         var target = services.Provider;
@@ -144,15 +147,41 @@ public sealed class CollectionExpressionBindingTests
         Set(ctor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
         Set(target, "get_Constructors", ImmutableArray.Create(ctor));
 
-        var result = Bind(services, "first, second", target);
+        TypeSymbol expected = target;
+        if (union)
+        {
+            var alias = Named("A", "Example.Alias");
+            Set(alias, "get_IsAlias", true);
+            Set(alias, "get_UnderlyingSymbol", target);
+            var carrier = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Struct);
+            Set(carrier, "get_IsUnion", true);
+            Set(carrier, "get_MemberTypes", ImmutableArray.Create<TypeSymbol>(target, alias));
+            expected = carrier;
+        }
+
+        var result = Bind(services, empty ? "" : "first, second", expected);
+        Assert.Equal(1, services.BuilderLookups);
         if (useBuilder)
+        {
+            Assert.Same(services.FactoryMethod, services.Invoked);
             Assert.Same(services.BuilderResult, result);
+        }
         else
         {
             var collection = Assert.IsType<BoundCollectionExpression>(result);
             Assert.Same(services.AddMethod, collection.CollectionSymbol);
             Assert.All(collection.Elements, item => Assert.Same(services.Item, item.Type));
         }
+    }
+
+    [Fact]
+    public void InaccessibleFactoryDoesNotParticipateInOverloadResolution()
+    {
+        var services = new Services { UseBuilder = true, Accessible = false };
+        Set(services.Provider, "get_IsUnion", false);
+        Assert.IsType<BoundEmptyCollectionExpression>(Bind(services, "", services.Provider));
+        Assert.Equal(0, services.Resolutions);
+        Assert.Null(services.Invoked);
     }
 
     [Fact]
@@ -246,14 +275,14 @@ public sealed class CollectionExpressionBindingTests
     [Fact]
     public void UnionSelectionDeduplicatesAliasesAndRejectsTwoDistinctCandidates()
     {
-        var services = new Services();
+        var services = new Services { UseBuilder = true };
         var vector = Vector(services.Item, null);
         var alias = Named("A", "Example.Alias");
         Set(alias, "get_IsAlias", true);
         Set(alias, "get_UnderlyingSymbol", vector);
         var matrix = Vector(services.Item, null);
         Set(matrix, "get_Rank", 2);
-        Assert.Same(vector, CollectionExpressionBinding.UniqueTarget(services, [matrix, alias, vector], false));
+        Assert.Same(vector, CollectionExpressionBinding.UniqueTarget(services, [matrix, alias, vector], false)?.Type);
         var builder = services.Provider;
         Assert.Null(CollectionExpressionBinding.UniqueTarget(services, [vector, builder], false));
     }
@@ -306,6 +335,8 @@ public sealed class CollectionExpressionBindingTests
         public MethodSymbol? ResolveFactory(ImmutableArray<MethodSymbol> methods, BoundArgument[] arguments, SyntaxNode syntax)
         {
             Resolutions++;
+            if (UseBuilder)
+                return Assert.Single(methods);
             return arguments.Length == 1 && arguments[0].Expression is BoundCollectionExpression ? methods.Single() : null;
         }
 
@@ -320,6 +351,8 @@ public sealed class CollectionExpressionBindingTests
         public BoundExpression? InvokeFactory(MethodSymbol method, BoundArgument[] arguments, NamedTypeSymbol target, SyntaxNode syntax)
         {
             Invoked = method;
+            if (UseBuilder)
+                return BuilderResult = new BoundTypeExpression(target);
             return Assert.Single(arguments).Expression;
         }
 
@@ -362,18 +395,26 @@ public sealed class CollectionExpressionBindingTests
             => InvalidDictionary(element, "invalid " + element.ToString().Trim());
 
         public TypeSymbol? SpanItem(TypeSymbol? target) => ReferenceEquals(target, Span) ? Item : null;
-        public bool HasBuilder(NamedTypeSymbol target) => ReferenceEquals(target, Provider);
-        public bool AcceptsArray(NamedTypeSymbol target) => false;
-        public BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax) => expression;
-        public BoundExpression? Build(SyntaxNode syntax, TypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
+        public int BuilderLookups { get; private set; }
+        public MethodSymbol FactoryMethod { get; } = Make<MethodSymbol>(SymbolKind.Method, "Create");
+
+        public CollectionFactory? FindBuilder(NamedTypeSymbol target)
         {
-            if (!UseBuilder)
+            BuilderLookups++;
+            if (!UseBuilder || !ReferenceEquals(target, Provider))
                 return null;
-            Assert.Equal(elements.Count, nodes.Count);
-            return BuilderResult = new BoundTypeExpression(target);
+
+            Set(target, "get_Arity", 0);
+            Set(FactoryMethod, "get_IsStatic", true);
+            var instance = Make<MethodSymbol>(SymbolKind.Method, "Create");
+            Set(instance, "get_IsStatic", false);
+            var builder = Named("A", "Example.Builder");
+            Set(builder, "GetMembers", ImmutableArray.Create<Symbol>(instance, FactoryMethod));
+            return new CollectionFactory(builder, "Create");
         }
 
-
+        public bool AcceptsArray(NamedTypeSymbol target) => false;
+        public BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax) => expression;
         public BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes) => null;
         public BoundExpression ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite) => item;
         public void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax) => CheckedSpread.Add((source, target));

@@ -13,10 +13,8 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     LocalSymbol MapTemporary(string name, BoundExpression value, SyntaxNode syntax);
     BoundExpression InvalidMapElement(CollectionElementSyntax element, NamedTypeSymbol target);
     TypeSymbol? SpanItem(TypeSymbol? target);
-    bool HasBuilder(NamedTypeSymbol target);
     bool AcceptsArray(NamedTypeSymbol target);
     BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax);
-    BoundExpression? Build(SyntaxNode syntax, TypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
     BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
     BoundExpression ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite);
     void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax);
@@ -25,9 +23,11 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     BoundExpression InvalidCollection(SyntaxNode syntax, TypeSymbol? invalidArray);
 }
 
+internal readonly record struct CollectionTarget(TypeSymbol Type, CollectionFactory? Factory);
+
 internal static class CollectionExpressionBinding
 {
-    internal static BoundExpression Bind(CollectionExpressionServices services, DiagnosticBag diagnostics,
+    internal static BoundExpression Bind(CollectionBuilderServices services, DiagnosticBag diagnostics,
         SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array)
     {
         var dictionary = false;
@@ -43,7 +43,7 @@ internal static class CollectionExpressionBinding
         target = Normalize(target);
         if (target.TryGetUnion() is { } union && UniqueTarget(services, union.MemberTypes, dictionary) is { } member)
         {
-            var expression = BindCore(services, diagnostics, syntax, elements, Normalize(member), array, dictionary);
+            var expression = BindCore(services, diagnostics, syntax, elements, Normalize(member.Type), array, dictionary, member);
             return services.ConvertUnion(expression, target!, syntax);
         }
         return BindCore(services, diagnostics, syntax, elements, target, array, dictionary);
@@ -56,33 +56,38 @@ internal static class CollectionExpressionBinding
         _ => target
     };
 
-    internal static TypeSymbol? UniqueTarget(CollectionExpressionServices services, ImmutableArray<TypeSymbol> members, bool dictionary)
+    internal static CollectionTarget? UniqueTarget(CollectionBuilderServices services, ImmutableArray<TypeSymbol> members, bool dictionary)
     {
-        TypeSymbol? selected = null;
+        CollectionTarget? selected = null;
         foreach (var member in members)
         {
             var type = member;
             while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
                 type = alias;
 
-            if (!IsCandidate(services, type, dictionary))
+            if (ReferenceEquals(selected?.Type, type))
                 continue;
-            if (selected is null)
-                selected = type;
-            else if (!SymbolEqualityComparer.Default.Equals(selected, type))
+            CollectionFactory? factory = null;
+            if (dictionary)
+            {
+                if (type is not NamedTypeSymbol keyed || !DictionaryExpressionBinding.IsCandidate(keyed))
+                    continue;
+            }
+            else if (type is NamedTypeSymbol named)
+            {
+                factory = services.FindBuilder(named);
+                if (factory is null && (FindItem(named) is null || !HasConstructor(named)) && !services.AcceptsArray(named))
+                    continue;
+            }
+            else if (type is not ArrayTypeSymbol { IsSZArray: true })
+                continue;
+
+            if (selected is not { } previous)
+                selected = new CollectionTarget(type, factory);
+            else if (!SymbolEqualityComparer.Default.Equals(previous.Type, type))
                 return null;
         }
         return selected;
-    }
-
-    private static bool IsCandidate(CollectionExpressionServices services, TypeSymbol type, bool dictionary)
-    {
-        if (dictionary)
-            return type is NamedTypeSymbol keyed && DictionaryExpressionBinding.IsCandidate(keyed);
-        if (type is ArrayTypeSymbol array)
-            return array.IsSZArray;
-        return type is NamedTypeSymbol named && (services.HasBuilder(named) ||
-            FindItem(named) is not null && HasConstructor(named) || services.AcceptsArray(named));
     }
 
     private static TypeSymbol? FindItem(NamedTypeSymbol type)
@@ -105,8 +110,8 @@ internal static class CollectionExpressionBinding
         return false;
     }
 
-    private static BoundExpression BindCore(CollectionExpressionServices services, DiagnosticBag diagnostics,
-        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array, bool dictionary)
+    private static BoundExpression BindCore(CollectionBuilderServices services, DiagnosticBag diagnostics,
+        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array, bool dictionary, CollectionTarget? selected = null)
     {
         if (!array && (dictionary || elements.Count == 0) && target is NamedTypeSymbol mapTarget &&
             services.ResolveMapLiteral(mapTarget) is { } map)
@@ -115,7 +120,7 @@ internal static class CollectionExpressionBinding
         if (elements.Count == 0)
         {
             if (target is not null)
-                return services.Build(syntax, target, [], []) ?? new BoundEmptyCollectionExpression(target);
+                return CollectionBuilderBinding.Build(services, syntax, target, selected, [], []) ?? new BoundEmptyCollectionExpression(target);
 
             diagnostics.ReportEmptyCollectionLiteralRequiresTargetType(syntax.GetLocation());
             return services.InvalidCollection(syntax, null);
@@ -175,7 +180,7 @@ internal static class CollectionExpressionBinding
         {
             if (span is not null)
                 return new BoundCollectionExpression(target, ConvertItems(services, expressions, nodes, span, syntax));
-            if (services.Build(syntax, target, expressions, nodes) is { } built)
+            if (CollectionBuilderBinding.Build(services, syntax, target, selected, expressions, nodes) is { } built)
                 return built;
             if (target is NamedTypeSymbol collection)
             {

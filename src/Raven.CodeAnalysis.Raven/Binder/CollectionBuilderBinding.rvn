@@ -5,6 +5,8 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface CollectionBuilderServices : CollectionExpressionServices {
+    func FindBuilder(target: NamedTypeSymbol) -> CollectionFactory?
+
     func ConstructFactory(method: MethodSymbol, arguments: ImmutableArray<TypeSymbol>) -> MethodSymbol
 
     func DistinctFactories(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol>
@@ -23,6 +25,41 @@ internal interface CollectionBuilderServices : CollectionExpressionServices {
 }
 
 internal static class CollectionBuilderBinding {
+    internal static func Build(services: CollectionBuilderServices, syntax: SyntaxNode, target: TypeSymbol,
+        selected: CollectionTarget?, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression? {
+        let named: NamedTypeSymbol = target else {
+            return null
+        }
+
+        // A union probe already inspected this exact type, including a possible miss.
+        let factory: CollectionFactory? = if selected is {} choice && object.ReferenceEquals(choice.Type, named) {
+            choice.Factory
+        } else {
+            services.FindBuilder(named)
+        }
+        let found: CollectionFactory = factory else {
+            return null
+        }
+
+        let members = found.Builder.GetMembers(found.Method)
+        var methods: ImmutableArray<MethodSymbol>.Builder? = null
+        for member in members {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !method.IsStatic || !services.CanAccessProviderMember(method) {
+                continue
+            }
+            let builder = methods ?? ImmutableArray.CreateBuilder<MethodSymbol>(members.Length)
+            builder.Add(method)
+            methods = builder
+        }
+        let candidates: ImmutableArray<MethodSymbol>.Builder = methods else {
+            return null
+        }
+        return Bind(services, syntax, named, candidates.DrainToImmutable(), elements, nodes)
+    }
+
     internal static func Bind(services: CollectionBuilderServices, syntax: SyntaxNode, target: NamedTypeSymbol,
         methods: ImmutableArray<MethodSymbol>, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression? {
         if methods.IsDefaultOrEmpty {

@@ -70,6 +70,12 @@ because the bottom type converts to every type.
 > in the right operand, then reload both values in their original order.
 > Short-circuit operators consume the left value before evaluating the right.
 
+> **Collection factory selection.** When a union has one viable
+> collection target, the binder reuses the builder lookup for that
+> exact type during the same literal binding. This includes a missing
+> builder when the type supports construction and `Add`. Only accessible
+> static factory methods participate in overload resolution.
+
 > **Expanded collection builders (.NET only).** Ordinary literals normally
 > bind to a factory call. For expanded `params` collections that reach
 > emission without a factory call, use compiler symbols to discover the

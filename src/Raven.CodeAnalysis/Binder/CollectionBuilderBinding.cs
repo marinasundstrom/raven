@@ -7,6 +7,7 @@ namespace Raven.CodeAnalysis;
 
 internal interface CollectionBuilderServices : CollectionExpressionServices
 {
+    CollectionFactory? FindBuilder(NamedTypeSymbol target);
     MethodSymbol ConstructFactory(MethodSymbol method, ImmutableArray<TypeSymbol> arguments);
     ImmutableArray<MethodSymbol> DistinctFactories(ImmutableArray<MethodSymbol> methods);
     MethodSymbol? ResolveFactory(ImmutableArray<MethodSymbol> methods, BoundArgument[] arguments, SyntaxNode syntax);
@@ -19,6 +20,30 @@ internal interface CollectionBuilderServices : CollectionExpressionServices
 
 internal static class CollectionBuilderBinding
 {
+    internal static BoundExpression? Build(CollectionBuilderServices services, SyntaxNode syntax, TypeSymbol target,
+        CollectionTarget? selected, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
+    {
+        if (target is not NamedTypeSymbol named)
+            return null;
+
+        // A union probe already inspected this exact type, including a possible miss.
+        var factory = selected is { } choice && ReferenceEquals(choice.Type, named)
+            ? choice.Factory : services.FindBuilder(named);
+        if (factory is not { } found)
+            return null;
+
+        var members = found.Builder.GetMembers(found.Method);
+        ImmutableArray<MethodSymbol>.Builder? methods = null;
+        foreach (var member in members)
+        {
+            if (member is not MethodSymbol { IsStatic: true } method || !services.CanAccessProviderMember(method))
+                continue;
+            methods ??= ImmutableArray.CreateBuilder<MethodSymbol>(members.Length);
+            methods.Add(method);
+        }
+        return methods is null ? null : Bind(services, syntax, named, methods.DrainToImmutable(), elements, nodes);
+    }
+
     internal static BoundExpression? Bind(CollectionBuilderServices services, SyntaxNode syntax, NamedTypeSymbol target,
         ImmutableArray<MethodSymbol> methods, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
     {

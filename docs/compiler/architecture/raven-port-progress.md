@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port collection factory selection (2026-12-28)
+
+`CollectionBuilderBinding.Build` filters accessible static factory
+methods in one pass and passes them to the existing overload resolver.
+`BlockBinder` supplies symbol lookup, access checks and conversions.
+When a union selects a single collection type, `CollectionTarget`
+carries its builder lookup into binding. A miss is reusable too, so
+a constructor and `Add` target avoids a second metadata lookup.
+The result stays local to the literal and requires the same type instance.
+
+Shared C# tests exercise factory invocation, fallback to `Add`, duplicate
+aliases, empty literals and rejection of inaccessible factories.
+
+On .NET 11 the C# reference, hybrid and rebuilt hybrid passed the
+same 290 focused tests and 7,688 parity cases by name. Both Raven
+images passed IL verification and call checks for builder discovery
+and factory selection. Native neoCLR execution was not tested.
+
+When porting `BindEnumerable`, check whether it can reuse the array
+conversion classified by `AcceptsArray` for the selected union member.
+Cover implicit and rejected conversions before sharing that result.
+
 ## Port map expression construction (2026-12-28)
 
 `RuntimeMapBinding` builds the expression for a target-selected map.
