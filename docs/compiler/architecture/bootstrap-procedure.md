@@ -718,8 +718,10 @@ mapping through the compiler as well.
 
 Use the neoCLR metadata reader to inventory the portable compiler's BCL
 dependencies against a pinned native library image. Compare them with .NET
-reference assemblies for the chosen framework. Reuse CLI bridge knowledge
-as hints and validation fixtures. A bridge representation can lose information.
+reference assemblies for the chosen framework. Generate the inventory
+independently of the CLI bridge. Consider reusing an existing bridge API
+only if it already exposes the required neoCLR surface and passes the same
+behavior tests. A bridge representation can lose information.
 For example, the CLI profile recognizes `System.Character` as `System.Char`
 for special-type lookup while enabling grapheme semantics. Substituting a
 single UTF-16 code unit would require separate justification.
