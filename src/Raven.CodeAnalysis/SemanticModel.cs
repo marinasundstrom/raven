@@ -10470,6 +10470,10 @@ public partial class SemanticModel
         using var semanticQueryBinding = EnterSemanticQueryBinding();
         Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoQuery();
 
+        if (expr is FreestandingMacroExpressionSyntax invocation &&
+            GetMacroExpansion(invocation)?.Statement is not null)
+            return new TypeInfo(null, null);
+
         EnsureContainingFreestandingMacroReplacementSyntax(expr);
         if (TryGetMacroReplacementSyntax(expr, out var macroReplacement) &&
             macroReplacement is ExpressionSyntax replacementExpression &&
@@ -15381,6 +15385,17 @@ public partial class SemanticModel
         var useStructuralCache = CanUseStructuralBinderCache(node);
         if (TryGetCompatibleCachedBinder(node, useStructuralCache, nodeKey, out var existingBinder))
         {
+            // Tooling may visit a loop before the enclosing body has registered
+            // its locals. Bind the loop against the active lexical scope on rebind.
+            if (node is ForStatementSyntax && parentBinder is not null &&
+                !ReferenceEquals(existingBinder, parentBinder) &&
+                !ReferenceEquals(existingBinder.ParentBinder, parentBinder))
+            {
+                var loopBinder = Compilation.BinderFactory.GetBinder(node, parentBinder)!;
+                CacheBinder(node, loopBinder);
+                return loopBinder;
+            }
+
             if (parentBinder is not null &&
                 !ReferenceEquals(existingBinder.ParentBinder, parentBinder) &&
                 node is FunctionStatementSyntax)
