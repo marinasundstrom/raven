@@ -16,7 +16,7 @@ internal class AwaitlessAsyncRewriter(
     generic: bool,
     completedTask: BoundExpression?
 ) : BoundTreeRewriter {
-    private var _fromResult: MethodSymbol? = null
+    private var _resultFactory: MethodSymbol? = null
 
     internal static func RewriteBlock(services: AwaitlessAsyncServices, returnType: TypeSymbol, body: BoundBlockStatement) -> BoundBlockStatement {
         let rewriter: AwaitlessAsyncRewriter = Create(services, returnType) else {
@@ -50,9 +50,11 @@ internal class AwaitlessAsyncRewriter(
         if AsyncReturnTypeUtilities.IsNonGenericValueTask(returnType) {
             return AwaitlessAsyncRewriter(services, returnType, result, task, false, BoundDefaultValueExpression(returnType))
         }
-        if returnType is NamedTypeSymbol named &&
-            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)) {
-            return AwaitlessAsyncRewriter(services, returnType, result, task, true, null)
+        if let named: NamedTypeSymbol = returnType {
+            if AsyncReturnTypeUtilities.IsGenericValueTask(named) ||
+                SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)) {
+                return AwaitlessAsyncRewriter(services, returnType, result, task, true, null)
+            }
         }
 
         return null
@@ -112,14 +114,17 @@ internal class AwaitlessAsyncRewriter(
         }
 
         if generic && (expression ?? AsyncCompletionLowering.DefaultValue(resultType)) is { } value {
-            _fromResult ??= FindFromResult()
-            if let factory: MethodSymbol = _fromResult {
+            _resultFactory ??= FindResultFactory()
+            if let factory: MethodSymbol = _resultFactory {
                 let target = factory.Parameters[0].Type
                 let conversion = services.ClassifyConversion(value.Type ?? services.ErrorTypeSymbol, target, includeUserDefined: true)
                 let argument: BoundExpression = if conversion.Exists && !conversion.IsIdentity {
                     BoundConversionExpression(value, target, conversion)
                 } else {
                     value
+                }
+                if factory.MethodKind == MethodKind.Constructor {
+                    return BoundObjectCreationExpression(factory, [argument])
                 }
                 return BoundInvocationExpression(factory, [argument])
             }
@@ -128,7 +133,18 @@ internal class AwaitlessAsyncRewriter(
         return expression ?? BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, returnType)
     }
 
-    private func FindFromResult() -> MethodSymbol? {
+    private func FindResultFactory() -> MethodSymbol? {
+        if returnType is NamedTypeSymbol named && AsyncReturnTypeUtilities.IsGenericValueTask(named) {
+            for constructor in named.Constructors {
+                let parameters = constructor.Parameters
+                if !constructor.IsStatic && parameters.Length == 1 &&
+                    SymbolEqualityComparer.Default.Equals(parameters[0].Type, resultType) {
+                    return constructor
+                }
+            }
+            return null
+        }
+
         for member in taskType.GetMembers(nameof(Task.FromResult)) {
             if member is MethodSymbol { IsStatic: true, TypeParameters.Length: 1, Parameters.Length: 1 } method {
                 return method.Construct(resultType)

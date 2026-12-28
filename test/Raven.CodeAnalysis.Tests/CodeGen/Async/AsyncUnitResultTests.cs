@@ -35,6 +35,28 @@ public sealed class AsyncUnitResultTests
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("=> 42")]
+    [InlineData("{ return 42 }")]
+    public async Task DotNet_AwaitlessValueTask_ReturnsCompletedPayload(string body)
+    {
+        var source = $$"""
+            import System.Threading.Tasks.*
+
+            class Program {
+                static async func Run() -> ValueTask<int> {{body}}
+            }
+            """;
+        var references = References();
+        using var stream = Emit(source, references);
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var task = Assert.IsType<ValueTask<int>>(loaded.Assembly.GetType("Program")!
+            .GetMethod("Run")!.Invoke(null, null));
+        Assert.True(task.IsCompletedSuccessfully);
+        Assert.Equal(42, await task);
+    }
+
+    [Theory]
     [InlineData("Task", "=> ()")]
     [InlineData("ValueTask", "=> ()")]
     [InlineData("Task", "{ return () }")]

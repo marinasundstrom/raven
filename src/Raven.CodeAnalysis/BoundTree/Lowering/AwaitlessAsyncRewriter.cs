@@ -15,7 +15,7 @@ internal sealed class AwaitlessAsyncRewriter(
     bool generic,
     BoundExpression? completedTask) : BoundTreeRewriter
 {
-    private MethodSymbol? _fromResult;
+    private MethodSymbol? _resultFactory;
 
     internal static BoundBlockStatement RewriteBlock(AwaitlessAsyncServices services, TypeSymbol returnType, BoundBlockStatement body)
     {
@@ -48,7 +48,8 @@ internal sealed class AwaitlessAsyncRewriter(
             return new(services, returnType, result, task, false, new BoundDefaultValueExpression(returnType));
 
         if (returnType is NamedTypeSymbol named &&
-            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)))
+            (AsyncReturnTypeUtilities.IsGenericValueTask(named) ||
+             SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T))))
             return new(services, returnType, result, task, true, null);
 
         return null;
@@ -102,21 +103,34 @@ internal sealed class AwaitlessAsyncRewriter(
 
         if (generic && (expression ?? AsyncCompletionLowering.DefaultValue(resultType)) is { } value)
         {
-            _fromResult ??= FindFromResult();
-            if (_fromResult is { } factory)
+            _resultFactory ??= FindResultFactory();
+            if (_resultFactory is { } factory)
             {
                 var target = factory.Parameters[0].Type;
                 var conversion = services.ClassifyConversion(value.Type ?? services.ErrorTypeSymbol, target, includeUserDefined: true);
                 var argument = conversion.Exists && !conversion.IsIdentity ? new BoundConversionExpression(value, target, conversion) : value;
-                return new BoundInvocationExpression(factory, [argument]);
+                return factory.MethodKind == MethodKind.Constructor
+                    ? new BoundObjectCreationExpression(factory, [argument])
+                    : new BoundInvocationExpression(factory, [argument]);
             }
         }
 
         return expression ?? new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, returnType);
     }
 
-    private MethodSymbol? FindFromResult()
+    private MethodSymbol? FindResultFactory()
     {
+        if (returnType is NamedTypeSymbol named && AsyncReturnTypeUtilities.IsGenericValueTask(named))
+        {
+            foreach (var constructor in named.Constructors)
+            {
+                if (!constructor.IsStatic && constructor.Parameters is [var parameter] &&
+                    SymbolEqualityComparer.Default.Equals(parameter.Type, resultType))
+                    return constructor;
+            }
+            return null;
+        }
+
         foreach (var member in taskType.GetMembers(nameof(Task.FromResult)))
         {
             if (member is MethodSymbol { IsStatic: true, TypeParameters.Length: 1, Parameters.Length: 1 } method)

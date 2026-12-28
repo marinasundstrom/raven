@@ -1,3 +1,11 @@
+**Completed async results (.NET only).** When lowering an async function
+without an `await`, construct `ValueTask<T>` with its single `T` argument
+after converting the payload. This selects the result constructor even
+when `T` is itself a task. A bare return for `ValueTask<unit>` supplies
+the unit value. The rewriter caches the selected constructor or
+`Task.FromResult<T>` method for the function. Native neoCLR task handling
+does not require a .NET `ValueTask<T>` constructor.
+
 **Await binding.** On .NET and neoCLR, the binder checks the nearest
 enclosing method, local function or lambda for both `await` and `await for`.
 A synchronous function ends the search and produces RAV2700 even inside

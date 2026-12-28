@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Construct completed generic value tasks (2026-12-28)
+
+An async method without an `await` could return a raw payload from a
+method declared to return `ValueTask<T>`. The original C# compiler and
+the rebuilt await hybrid both failed IL verification for all three
+`ValueTask<unit>` return forms. A runtime rerun alone missed the error.
+The new tests exercise expression and block bodies returning 42 and
+check that the result is already complete.
+
+Both versions of `AwaitlessAsyncRewriter` now select the constructor
+taking the payload type and reuse it across returns. The hybrid includes
+the Raven await binder and rewriter. Verified the call from `AsyncLowerer`
+and all six generated `Task<unit>` and `ValueTask<unit>` assemblies per
+host. On .NET 11 the C# reference and both hybrids passed the same
+518 focused tests and 7,709 parity tests.
+
+Each host also compiled a native neoCLR async function returning
+8 without suspension and an awaiting caller. The interpreter and JIT
+printed 8 then 6. This checks the native task path.
+
 ## Port await binding (2026-12-28)
 
 `AwaitExpressionBinding` checks the enclosing function, binds the operand,

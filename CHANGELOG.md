@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code for async functions returning `ValueTask<T>`
+  without an `await`. Returning the payload directly could crash the caller,
+  including when the payload was `unit`.
+
 - Fixed synchronous local functions and lambdas inside async functions
   accepting `await` and `await for`. Both now report RAV2700 at the nested
   `await` keyword.
