@@ -97,15 +97,8 @@ internal abstract class TypeDeclarationBinder : Binder
             var resolvedInterfaces = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
             foreach (var (baseTypeSyntax, index) in baseList.Types.Select((syntax, i) => (syntax, i)))
             {
-                INamedTypeSymbol? resolved;
-                if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-                    OpenAssociatedInterface(baseTypeSyntax.Type) is { } requirement)
-                {
-                    resolved = BindAssociatedInterface(requirement, baseTypeSyntax.Type, associatedBindings, usedBindings);
-                    if (resolved is null)
-                        continue;
-                }
-                else if (!TryBindNamedTypeFromTypeSyntax(baseTypeSyntax.Type, out resolved, reportDiagnostics: true) || resolved is null)
+                var resolved = BindBaseTypeWithAssociations(baseTypeSyntax.Type, associatedBindings, usedBindings);
+                if (resolved is null)
                     continue;
 
                 TypeMemberBinder.ValidateTypeAccessibility(
@@ -152,12 +145,26 @@ internal abstract class TypeDeclarationBinder : Binder
             ReportInvalidInheritedBaseType(declaration, baseList, baseType);
         }
 
-        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
-        {
-            foreach (var binding in associatedBindings.Where(b => !usedBindings.Contains(b)))
-                Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
-        }
+        ReportUnusedAssociatedBindings(associatedBindings, usedBindings);
         return new NominalTypeShape(baseType, interfaces);
+    }
+
+    internal INamedTypeSymbol? BindBaseTypeWithAssociations(TypeSyntax syntax,
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    {
+        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
+            OpenAssociatedInterface(syntax) is { } requirement)
+            return BindAssociatedInterface(requirement, syntax, bindings, used);
+
+        return TryBindNamedTypeFromTypeSyntax(syntax, out var resolved, reportDiagnostics: true) ? resolved : null;
+    }
+
+    internal void ReportUnusedAssociatedBindings(AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    {
+        if (Compilation.Options.TargetPlatform != TargetPlatform.NeoCLR)
+            return;
+        foreach (var binding in bindings.Where(b => !used.Contains(b)))
+            Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
     }
 
     private INamedTypeSymbol? OpenAssociatedInterface(TypeSyntax syntax)

@@ -52,9 +52,9 @@ internal static class AssociatedTypeBinding
             .OfType<AssociatedTypeMemberSyntax>().Where(member => member.Target is null)
             .Select(member => member.Name).OfType<IdentifierNameSyntax>()];
 
-    internal static void ValidateMembers(TypeDeclarationSyntax declaration, TargetPlatform target, DiagnosticBag diagnostics)
+    internal static void ValidateMembers(IEnumerable<AssociatedTypeMemberSyntax> members, TargetPlatform target, DiagnosticBag diagnostics)
     {
-        foreach (var member in declaration.Members.OfType<AssociatedTypeMemberSyntax>())
+        foreach (var member in members)
         {
             string? reason = member.Parent switch
             {
@@ -66,7 +66,7 @@ internal static class AssociatedTypeBinding
                     member is not { Name: IdentifierNameSyntax, Target: null } =>
                     "Declare one or two distinctly named unbound associated members in a non-generic interface.",
                 InterfaceDeclarationSyntax => null,
-                ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax when
+                ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or UnionDeclarationSyntax when
                     member.Target is not null && member.Name is IdentifierNameSyntax or AssociatedTypeSyntax => null,
                 _ => "An implementation must bind its associated member with 'type Name = Target'."
             };
