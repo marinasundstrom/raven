@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -49,18 +48,7 @@ internal sealed class ClassDeclarationBinder(Binder parent, NamedTypeSymbol cont
 
     private void SynthesizeConstructor(bool isStatic)
     {
-        _ = new SourceMethodSymbol(
-            isStatic ? ".cctor" : ".ctor",
-            BindingRuntime.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            ContainingSymbol,
-            ContainingSymbol,
-            CurrentNamespace.AsSourceNamespace(),
-            [Syntax.GetLocation()],
-            [Syntax.GetReference()],
-            isStatic: isStatic,
-            methodKind: isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor,
-            declaredAccessibility: isStatic ? Accessibility.Private : Accessibility.Public);
+        _ = new SynthesizedDefaultConstructorSymbol(ContainingSymbol, BindingRuntime.GetSpecialType(SpecialType.System_Unit), isStatic, Syntax);
     }
 
     public void ValidateImplicitBaseConstructors()

@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -59,13 +57,8 @@ public partial class Compilation
                 continue;
             }
 
-            var location = type.Locations.FirstOrDefault() ?? Location.None;
-            var reference = type.DeclaringSyntaxReferences.FirstOrDefault();
             unit ??= services.GetSpecialType(SpecialType.System_Unit);
-            _ = new SourceMethodSymbol(".ctor", unit, ImmutableArray<SourceParameterSymbol>.Empty,
-                type, type, type.ContainingNamespace?.AsSourceNamespace(), [location],
-                reference is null ? [] : [reference], isStatic: false,
-                methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public);
+            _ = new SynthesizedDefaultConstructorSymbol(type, unit);
         }
     }
 }

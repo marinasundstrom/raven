@@ -2,7 +2,6 @@ namespace Raven.CodeAnalysis
 
 import System.*
 import System.Collections.Generic.*
-import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -65,18 +64,9 @@ public open partial class Compilation {
                 continue
             }
 
-            let location = type.Locations.FirstOrDefault() ?? Location.None
-            let references: SyntaxReference[] = if let reference: SyntaxReference = type.DeclaringSyntaxReferences.FirstOrDefault() {
-                [reference]
-            } else {
-                []
-            }
             let result = unitType ?? services.GetSpecialType(SpecialType.System_Unit)
             unitType = result
-            SourceMethodSymbol(".ctor", result, ImmutableArray<SourceParameterSymbol>.Empty,
-                type, type, NamespaceSymbolExtensions.AsSourceNamespace(type.ContainingNamespace),
-                [location], references, isStatic: false, methodKind: MethodKind.Constructor,
-                declaredAccessibility: Accessibility.Public)
+            SynthesizedDefaultConstructorSymbol(type, result)
         }
     }
 }

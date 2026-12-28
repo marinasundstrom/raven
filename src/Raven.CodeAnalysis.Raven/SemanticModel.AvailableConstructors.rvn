@@ -28,17 +28,7 @@ public open partial class SemanticModel {
             }
         }
 
-        let location = sourceType.Locations.FirstOrDefault() ?? Location.None
-        let references: SyntaxReference[] = if let reference: SyntaxReference = sourceType.DeclaringSyntaxReferences.FirstOrDefault() {
-            [reference]
-        } else {
-            []
-        }
-        SourceMethodSymbol(".ctor", Compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty, sourceType, sourceType,
-            NamespaceSymbolExtensions.AsSourceNamespace(sourceType.ContainingNamespace),
-            [location], references, isStatic: false, methodKind: MethodKind.Constructor,
-            declaredAccessibility: Accessibility.Public)
+        SynthesizedDefaultConstructorSymbol(sourceType, Compilation.GetSpecialType(SpecialType.System_Unit))
     }
 
     private func AddAvailableStandardUnionConstructors(unionType: NamedTypeSymbol,

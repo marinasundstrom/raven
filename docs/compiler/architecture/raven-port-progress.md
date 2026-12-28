@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Identify synthesized default constructors (2026-12-28)
+
+Class binding, compilation declaration completion and semantic lookup now
+create the same synthesized source method for default constructors. The
+class binder also uses it for implicit static constructors. Keep the
+syntax reference for diagnostics and navigation, while reporting implicit
+declaration and leaving the type's documentation on the type. Explicit
+constructors continue to own their comments.
+
+The 86 constructor baseline cases and a new comment ownership test passed
+in the combined documentation and constructor run. Both hybrids used the
+Raven symbol from all three creation paths. The surrounding compilation,
+semantic model and class binder were C# hosts in this run.
+
 ## Port argument diagnostics (2026-12-28)
 
 Invocation, method group, constructor, pipeline and union binding now

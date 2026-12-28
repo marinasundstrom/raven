@@ -30,22 +30,7 @@ public partial class SemanticModel
                 return;
         }
 
-        var location = sourceType.Locations.FirstOrDefault() ?? Location.None;
-        var syntaxReference = sourceType.DeclaringSyntaxReferences.FirstOrDefault();
-        var references = syntaxReference is null ? Array.Empty<SyntaxReference>() : [syntaxReference];
-
-        _ = new SourceMethodSymbol(
-            ".ctor",
-            Compilation.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            sourceType,
-            sourceType,
-            sourceType.ContainingNamespace?.AsSourceNamespace(),
-            [location],
-            references,
-            isStatic: false,
-            methodKind: MethodKind.Constructor,
-            declaredAccessibility: Accessibility.Public);
+        _ = new SynthesizedDefaultConstructorSymbol(sourceType, Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
     private void AddAvailableStandardUnionConstructors(NamedTypeSymbol unionType, Action<MethodSymbol?> addIfNotPresent)

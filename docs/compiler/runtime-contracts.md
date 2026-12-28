@@ -1,3 +1,9 @@
+**Synthesized constructors.** Default instance constructors and static
+constructors supplied by the compiler report `IsImplicitlyDeclared` on
+both targets. Their syntax references still locate the type declaration.
+They have no documentation comment of their own. Explicit constructors
+retain their declared comments. The runtime signatures are unchanged.
+
 **Argument diagnostics.** On both targets, an existing diagnostic can
 suppress a redundant overload error only when it is an error in the same
 syntax tree and overlaps an argument expression. Bound argument errors

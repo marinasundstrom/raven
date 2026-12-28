@@ -1,6 +1,5 @@
 namespace Raven.CodeAnalysis
 
-import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -51,18 +50,7 @@ internal class ClassDeclarationBinder(parent: Binder, containingType: NamedTypeS
     }
 
     private func SynthesizeConstructor(isStatic: bool) -> () {
-        SourceMethodSymbol(
-            if isStatic then ".cctor" else ".ctor",
-            BindingRuntime.GetSpecialType(SpecialType.System_Unit),
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            ContainingSymbol,
-            ContainingSymbol,
-            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
-            [Syntax.GetLocation()],
-            [Syntax.GetReference()],
-            isStatic: isStatic,
-            methodKind: if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor,
-            declaredAccessibility: if isStatic then Accessibility.Private else Accessibility.Public)
+        SynthesizedDefaultConstructorSymbol(ContainingSymbol, BindingRuntime.GetSpecialType(SpecialType.System_Unit), isStatic, Syntax)
     }
 
     func ValidateImplicitBaseConstructors() -> () {

@@ -8,6 +8,37 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 [Trait("Target", "Shared")]
 public sealed class DefaultConstructorSynthesisTests
 {
+    [Fact]
+    public void OnlyDeclaredConstructorsOwnDocumentation()
+    {
+        var tree = SyntaxTree.ParseText("""
+            /// Type summary
+            public class Widget {
+                static field count: int = 1
+            }
+            public class Explicit {
+                /// Constructor summary
+                public init() {}
+            }
+            """, new ParseOptions { DocumentationMode = true, DocumentationFormat = DocumentationFormat.Markdown });
+        var compilation = Compilation.Create("Constructors", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsComplete();
+
+        var type = compilation.GetTypeByMetadataName("Widget")!;
+        foreach (var name in new[] { ".ctor", ".cctor" })
+        {
+            var method = Assert.Single(type.GetMembers(name).OfType<MethodSymbol>());
+            Assert.True(method.IsImplicitlyDeclared);
+            Assert.Null(method.GetDocumentationComment());
+            Assert.Same(tree, Assert.Single(method.DeclaringSyntaxReferences).SyntaxTree);
+        }
+
+        var declared = Assert.Single(compilation.GetTypeByMetadataName("Explicit")!.Constructors);
+        Assert.False(declared.IsImplicitlyDeclared);
+        Assert.Contains("Constructor summary", declared.GetDocumentationComment()!.Content);
+    }
+
     [Theory]
     [InlineData("partial class C { static init() {} }", true)]
     [InlineData("partial class C { init(value: int) {} }", false)]
@@ -31,6 +62,7 @@ public sealed class DefaultConstructorSynthesisTests
             }
 
             var constructor = Assert.Single(type.Constructors);
+            Assert.True(constructor.IsImplicitlyDeclared);
             Assert.False(constructor.IsStatic);
             Assert.Same(type, constructor.ContainingType);
             Assert.Same(services.Unit, constructor.ReturnType);

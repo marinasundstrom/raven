@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Compiler-supplied default and static constructors now report
+  `IsImplicitlyDeclared` and no longer copy the type's documentation.
+
 - Fixed overload diagnostics being hidden by errors at matching offsets in
   other syntax trees. Lambda argument checks now detect errors nested inside
   return expressions.
