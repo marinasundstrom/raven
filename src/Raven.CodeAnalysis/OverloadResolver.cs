@@ -118,14 +118,8 @@ internal sealed class OverloadResolver
         return LambdaTypeInference.TryInfer(compilation, invoke, lambda, substitutions, inferenceMethod);
     }
 
-    internal static MethodSymbol? TryConstructMethodGroupCandidate(
-        MethodSymbol candidate,
-        MethodSymbol delegateInvoke,
-        Compilation compilation,
-        Binder? binder,
-        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>? knownTargetSubstitutions = null)
-        => MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke,
-            new InferenceServices(compilation, binder), knownTargetSubstitutions, out _);
+    internal static MethodGroupCompatibilityServices CreateMethodGroupServices(Binder scope) =>
+        new InferenceServices(scope.Compilation, scope);
 
     private sealed class InferenceServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices
     {
@@ -284,9 +278,6 @@ internal sealed class OverloadResolver
         out int paramsParameterIndex)
         => OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension,
             out orderedArguments, out paramsArguments, out paramsParameterIndex);
-
-    internal static bool AreMethodGroupSignaturesCompatible(MethodSymbol method, MethodSymbol invoke, Compilation compilation, Binder? binder)
-        => MethodGroupCompatibility.HasCompatibleSignature(method, invoke, new InferenceServices(compilation, binder));
 
     /// <summary>
     /// If <paramref name="type"/> is <c>Expression&lt;TDelegate&gt;</c>, extracts <c>TDelegate</c> and

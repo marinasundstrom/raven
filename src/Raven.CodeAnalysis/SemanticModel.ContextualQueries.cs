@@ -11,6 +11,14 @@ public partial class SemanticModel
 {
     private bool TryGetContextualSymbolInfo(SyntaxNode node, CancellationToken cancellationToken, out SymbolInfo info)
     {
+        if (ConversionExpressionBinding.MethodReferenceCast(node) is { } cast &&
+            GetBoundNode(cast) is BoundDelegateCreationExpression creation)
+        {
+            info = creation.GetSymbolInfo();
+            StoreSymbolMapping(node, info);
+            return true;
+        }
+
         if (node is ConstructorInitializerSyntax { Parent: ConstructorDeclarationSyntax declaration })
         {
             Compilation.EnsureSourceDeclarationsComplete();

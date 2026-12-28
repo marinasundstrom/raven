@@ -97,11 +97,8 @@ internal static class OverloadResolver {
         return LambdaTypeInference.TryInfer(compilation, invoke, lambda, substitutions, inferenceMethod)
     }
 
-    internal static func TryConstructMethodGroupCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol,
-        compilation: Compilation, binder: Binder?,
-        knownTargetSubstitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>? = null) -> MethodSymbol? =>
-        MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke,
-            InferenceServices(compilation, binder), knownTargetSubstitutions, out _)
+    internal static func CreateMethodGroupServices(scope: Binder) -> MethodGroupCompatibilityServices =>
+        InferenceServices(scope.Compilation, scope)
 
     private class InferenceServices(compilation: Compilation, binder: Binder?)
         : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices {
@@ -221,8 +218,4 @@ internal static class OverloadResolver {
         out paramsParameterIndex: int) -> bool =>
         OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension,
             out orderedArguments, out paramsArguments, out paramsParameterIndex)
-
-    internal static func AreMethodGroupSignaturesCompatible(method: MethodSymbol, invoke: MethodSymbol,
-        compilation: Compilation, binder: Binder?) -> bool =>
-        MethodGroupCompatibility.HasCompatibleSignature(method, invoke, InferenceServices(compilation, binder))
 }

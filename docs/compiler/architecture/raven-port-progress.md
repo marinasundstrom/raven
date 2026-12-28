@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind method references to delegates (2026-12-29)
+
+`DelegateBinding` selects compatible constructed methods and reports
+delegate diagnostics in both implementations. Each conversion shares one
+inference service across candidates and allocates an overload list only
+for a second match. The binder still handles nominal callable wrapping.
+
+The original six cast operand tests failed on the C# seed. A query could
+lose the overload, return an open generic definition or select an
+incompatible method. Both semantic models now consult the enclosing cast,
+including through parentheses. Two more cases exercise `TryGetSymbolInfo`
+first.
+
+The C# reference, Raven hybrid and rebuilt hybrid passed the same 474
+focused tests and 7,709 parity tests on .NET 11.
+
+The harness substitutes Raven delegate and cast binding, overload
+resolution and signature compatibility into the C# host. It checks IL and
+call sites before and after the hybrid rebuild. The surrounding semantic
+model remains C# in this harness. Both Raven partial query files still
+need integrated validation with the full Raven semantic model.
+
+All three hosts compiled a native neoCLR example with an overloaded
+method reference and a numeric cast. The interpreter and JIT each printed
+8 and 6 without diagnostics.
+
 ## Lower name queries as portable constants (2026-12-29)
 
 Both versions of `LinearBodyLowering` pass the resolved name to

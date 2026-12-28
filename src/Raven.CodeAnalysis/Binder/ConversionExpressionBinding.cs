@@ -16,6 +16,15 @@ internal interface ConversionExpressionServices
 
 internal static class ConversionExpressionBinding
 {
+    internal static CastExpressionSyntax? MethodReferenceCast(SyntaxNode node)
+    {
+        if (node is not (SimpleNameSyntax or MemberAccessExpressionSyntax))
+            return null;
+        while (node.Parent is ParenthesizedExpressionSyntax parent)
+            node = parent;
+        return node.Parent is CastExpressionSyntax cast && cast.Expression.Span == node.Span ? cast : null;
+    }
+
     internal static BoundExpression Parenthesized(ConversionExpressionServices host, ParenthesizedExpressionSyntax syntax)
     {
         var operand = host.Operand(syntax.Expression, host.Expected(syntax));

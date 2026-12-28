@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class DelegateBinding {
+    internal static func Convert(scope: Binder, group: BoundMethodGroupExpression, target: NamedTypeSymbol,
+        syntax: SyntaxNode?) -> BoundDelegateCreationExpression {
+        var selected = group.SelectedMethod
+        var reason = BoundExpressionReason.OverloadResolutionFailed
+        if let invoke: MethodSymbol = target.GetDelegateInvokeMethod() {
+            selected = Select(scope, group, invoke, out reason)
+            if let node: SyntaxNode = syntax {
+                if let method: MethodSymbol = selected {
+                    if ConditionalAttributeFacts.HasConditions(method) {
+                        scope.Diagnostics.ReportInvalidConditionalUsage("Conditional methods cannot be converted to delegates", node.GetLocation())
+                    }
+                }
+                if group.Reason == BoundExpressionReason.None {
+                    if reason == BoundExpressionReason.Ambiguous {
+                        scope.Diagnostics.ReportMethodGroupConversionIsAmbiguous(Display(group), node.GetLocation())
+                    } else if reason == BoundExpressionReason.OverloadResolutionFailed {
+                        scope.Diagnostics.ReportNoOverloadMatchesDelegate(Display(group),
+                            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), node.GetLocation())
+                    }
+                }
+            }
+        }
+
+        let resolved = BoundMethodGroupExpression(group.Receiver, group.Methods, group.MethodGroupType,
+            () => target, selected, if group.Reason == BoundExpressionReason.None then reason else group.Reason)
+        return BoundDelegateCreationExpression(resolved, target)
+    }
+
+    private static func Select(scope: Binder, group: BoundMethodGroupExpression, invoke: MethodSymbol,
+        out reason: BoundExpressionReason) -> MethodSymbol? {
+        let services = OverloadResolver.CreateMethodGroupServices(scope)
+        var first: MethodSymbol? = null
+        var matches: ImmutableArray<MethodSymbol>.Builder? = null
+        for candidate in group.Methods {
+            services.ThrowIfCancellationRequested()
+            if group.Receiver is null && !candidate.IsStatic {
+                continue
+            }
+            let method: MethodSymbol = services.ConstructCandidate(candidate, invoke) else {
+                continue
+            }
+            if !MethodGroupCompatibility.HasCompatibleSignature(method, invoke, services) {
+                continue
+            }
+            let initial: MethodSymbol = first else {
+                first = method
+                continue
+            }
+            if let existing: ImmutableArray<MethodSymbol>.Builder = matches {
+                existing.Add(method)
+            } else {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+                builder.Add(initial)
+                builder.Add(method)
+                matches = builder
+            }
+        }
+
+        let candidates: ImmutableArray<MethodSymbol>.Builder = matches else {
+            reason = if first is null then BoundExpressionReason.OverloadResolutionFailed else BoundExpressionReason.None
+            return first
+        }
+
+        let parameters = invoke.Parameters
+        let arguments = BoundArgument[](parameters.Length)
+        var i = 0
+        while i < parameters.Length {
+            let parameter = parameters[i]
+            arguments[i] = BoundArgument(BoundDefaultValueExpression(parameter.Type), parameter.RefKind, Name: null)
+            i += 1
+        }
+
+        let resolution = OverloadResolver.ResolveOverload(candidates, arguments, scope.Compilation, binder: scope, receiver: group.Receiver)
+        reason = if resolution.Success {
+            BoundExpressionReason.None
+        } else if resolution.IsAmbiguous {
+            BoundExpressionReason.Ambiguous
+        } else {
+            BoundExpressionReason.OverloadResolutionFailed
+        }
+        return if resolution.Success then resolution.Method else null
+    }
+
+    internal static func Display(group: BoundMethodGroupExpression) -> string {
+        let method = group.Methods[0]
+        let format = SymbolDisplayFormat.MinimallyQualifiedFormat
+        let owner = method.ContainingType?.ToDisplayString(format)
+        let name = if string.IsNullOrEmpty(owner) then method.Name else "${owner}.${method.Name}"
+        let parameters = method.Parameters
+        if parameters.IsEmpty {
+            return name
+        }
+        let types = parameters.Select(p => p.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
+        let list = string.Join(", ", types)
+        return "${name}(${list})"
+    }
+
+    internal static func RequireSignature(scope: Binder, group: BoundMethodGroupExpression, syntax: SyntaxNode) -> BoundMethodGroupExpression {
+        scope.Diagnostics.ReportMethodGroupRequiresDelegateType(Display(group), syntax.GetLocation())
+        if group.Reason != BoundExpressionReason.None {
+            return group
+        }
+        return BoundMethodGroupExpression(group.Receiver, group.Methods, group.MethodGroupType,
+            group.DelegateTypeFactory, group.SelectedMethod, BoundExpressionReason.OverloadResolutionFailed)
+    }
+}

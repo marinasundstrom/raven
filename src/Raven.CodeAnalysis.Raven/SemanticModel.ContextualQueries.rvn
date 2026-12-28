@@ -8,6 +8,14 @@ import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
     private func TryGetContextualSymbolInfo(node: SyntaxNode, cancellationToken: CancellationToken, out info: SymbolInfo) -> bool {
+        if let cast: CastExpressionSyntax = ConversionExpressionBinding.MethodReferenceCast(node) {
+            if let creation: BoundDelegateCreationExpression = GetBoundNode(cast) {
+                info = creation.GetSymbolInfo()
+                StoreSymbolMapping(node, info)
+                return true
+            }
+        }
+
         if node is ConstructorInitializerSyntax { Parent: ConstructorDeclarationSyntax declaration } {
             Compilation.EnsureSourceDeclarationsComplete()
             EnsureDeclarations()

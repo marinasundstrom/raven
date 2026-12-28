@@ -15,6 +15,12 @@ or nullable test result for recovery. A null literal in a reference test
 converts to the nullable result. Typed references still use the underlying
 reference conversion.
 
+For a method reference inside an explicit delegate cast, `GetSymbolInfo`
+and `TryGetSymbolInfo` use the cast's delegate creation, including through
+parentheses. The operand reports the selected constructed method and the
+original candidates. An incompatible signature reports overload resolution
+failure with no selected method. This holds before and after diagnostics.
+
 **Completed async results (.NET only).** When lowering an async function
 without an `await`, construct `ValueTask<T>` with its single `T` argument
 after converting the payload. This selects the result constructor even

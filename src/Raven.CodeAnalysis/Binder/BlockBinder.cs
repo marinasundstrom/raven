@@ -72,7 +72,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     }
 
     protected override BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax)
-        => target is null ? ReportMethodGroupRequiresDelegate(group, syntax) : ConvertMethodGroupToDelegate(group, target, syntax);
+        => target is null ? DelegateBinding.RequireSignature(this, group, syntax) : ConvertMethodGroupToDelegate(group, target, syntax);
 
     protected override bool TryConvertValue(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
     {
@@ -638,7 +638,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     {
         var converted = ConvertMethodGroupToDelegate(group, target, syntax);
         return converted is BoundMethodGroupExpression unresolved
-            ? ReportMethodGroupRequiresDelegate(unresolved, syntax)
+            ? DelegateBinding.RequireSignature(this, unresolved, syntax)
             : converted;
     }
 
@@ -735,7 +735,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         ConvertMethodGroupToDelegate(group, target, syntax);
 
     void ConversionExpressionServices.MissingSignature(BoundMethodGroupExpression group, ExpressionSyntax syntax) =>
-        _diagnostics.ReportMethodGroupRequiresDelegateType(GetMethodGroupDisplay(group), syntax.GetLocation());
+        _diagnostics.ReportMethodGroupRequiresDelegateType(DelegateBinding.Display(group), syntax.GetLocation());
 
     void ConversionExpressionServices.Mismatch(TypeSymbol source, TypeSymbol target, Location location) =>
         ReportCannotConvertFromTypeToType(source, target, location);
@@ -765,118 +765,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         if (targetType is not NamedTypeSymbol delegateType || delegateType.TypeKind != TypeKind.Delegate)
             return methodGroup;
 
-        var invoke = delegateType.GetDelegateInvokeMethod();
-        if (invoke is null)
-        {
-            var fallbackGroup = new BoundMethodGroupExpression(
-                methodGroup.Receiver,
-                methodGroup.Methods,
-                methodGroup.MethodGroupType,
-                delegateTypeFactory: () => targetType,
-                selectedMethod: methodGroup.SelectedMethod,
-                reason: methodGroup.Reason != BoundExpressionReason.None ? methodGroup.Reason : BoundExpressionReason.OverloadResolutionFailed);
-
-            return new BoundDelegateCreationExpression(fallbackGroup, delegateType);
-        }
-
-        var compatibleMethods = methodGroup.Methods
-            .Select(candidate => GetMethodCompatibleWithDelegate(candidate, invoke, methodGroup.Receiver is not null))
-            .Where(static candidate => candidate is not null)
-            .Select(static candidate => candidate!)
-            .ToImmutableArray();
-
-        var selectedMethod = methodGroup.SelectedMethod;
-        var computedReason = BoundExpressionReason.None;
-
-        if (compatibleMethods.Length == 1)
-        {
-            selectedMethod = compatibleMethods[0];
-        }
-        else if (compatibleMethods.IsDefaultOrEmpty)
-        {
-            selectedMethod = null;
-            computedReason = BoundExpressionReason.OverloadResolutionFailed;
-        }
-        else
-        {
-            var resolution = ResolveMethodGroupOverloadForDelegate(compatibleMethods, invoke, methodGroup.Receiver);
-
-            if (resolution.Success)
-            {
-                selectedMethod = resolution.Method;
-            }
-            else if (resolution.IsAmbiguous)
-            {
-                selectedMethod = null;
-                computedReason = BoundExpressionReason.Ambiguous;
-            }
-            else
-            {
-                selectedMethod = null;
-                computedReason = BoundExpressionReason.OverloadResolutionFailed;
-            }
-        }
-
-        if (selectedMethod is not null && ConditionalAttributeFacts.HasConditions(selectedMethod) && syntax is not null)
-            _diagnostics.ReportInvalidConditionalUsage("Conditional methods cannot be converted to delegates", syntax.GetLocation());
-
-        var reason = methodGroup.Reason != BoundExpressionReason.None ? methodGroup.Reason : computedReason;
-        var reportReason = methodGroup.Reason == BoundExpressionReason.None ? computedReason : BoundExpressionReason.None;
-
-        var resolvedGroup = new BoundMethodGroupExpression(
-            methodGroup.Receiver,
-            methodGroup.Methods,
-            methodGroup.MethodGroupType,
-            delegateTypeFactory: () => targetType,
-            selectedMethod: selectedMethod,
-            reason: reason);
-
-        if (syntax is not null)
-        {
-            if (reportReason is BoundExpressionReason.Ambiguous)
-            {
-                _diagnostics.ReportMethodGroupConversionIsAmbiguous(GetMethodGroupDisplay(methodGroup), syntax.GetLocation());
-            }
-            else if (reportReason is BoundExpressionReason.OverloadResolutionFailed)
-            {
-                _diagnostics.ReportNoOverloadMatchesDelegate(
-                    GetMethodGroupDisplay(methodGroup),
-                    delegateType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    syntax.GetLocation());
-            }
-        }
-
-        return new BoundDelegateCreationExpression(resolvedGroup, delegateType);
-    }
-
-    private OverloadResolutionResult ResolveMethodGroupOverloadForDelegate(
-        ImmutableArray<MethodSymbol> methods,
-        MethodSymbol invoke,
-        BoundExpression? receiver)
-    {
-        var arguments = new BoundArgument[invoke.Parameters.Length];
-        for (var i = 0; i < invoke.Parameters.Length; i++)
-        {
-            var parameter = invoke.Parameters[i];
-            var expression = new BoundDefaultValueExpression(parameter.Type);
-            arguments[i] = new BoundArgument(expression, parameter.RefKind, Name: null);
-        }
-
-        return OverloadResolver.ResolveOverload(methods, arguments, Compilation, binder: this, receiver: receiver);
-    }
-
-    private MethodSymbol? GetMethodCompatibleWithDelegate(MethodSymbol method, MethodSymbol invoke, bool hasReceiver)
-    {
-        if (!hasReceiver && !method.IsStatic)
-            return null;
-
-        var constructed = OverloadResolver.TryConstructMethodGroupCandidate(method, invoke, Compilation, this);
-        if (constructed is null)
-            return null;
-
-        return OverloadResolver.AreMethodGroupSignaturesCompatible(constructed, invoke, Compilation, this)
-            ? constructed
-            : null;
+        return DelegateBinding.Convert(this, methodGroup, delegateType, syntax);
     }
 
     private static ImmutableArray<Symbol> AsSymbolCandidates(ImmutableArray<MethodSymbol> methods)
@@ -2033,37 +1922,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
 
         return new BoundConversionExpression(expression, targetType, conversion);
-    }
-
-    private static string GetMethodGroupDisplay(BoundMethodGroupExpression methodGroup)
-    {
-        var method = methodGroup.Methods[0];
-        var containingType = method.ContainingType?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var parameterTypes = method.Parameters
-            .Select(p => p.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
-            .ToArray();
-        var parameterList = string.Join(", ", parameterTypes);
-        var name = containingType is null or { Length: 0 }
-            ? method.Name
-            : $"{containingType}.{method.Name}";
-
-        return parameterTypes.Length == 0 ? name : $"{name}({parameterList})";
-    }
-
-    private BoundMethodGroupExpression ReportMethodGroupRequiresDelegate(BoundMethodGroupExpression methodGroup, SyntaxNode syntax)
-    {
-        _diagnostics.ReportMethodGroupRequiresDelegateType(GetMethodGroupDisplay(methodGroup), syntax.GetLocation());
-
-        if (methodGroup.Reason != BoundExpressionReason.None)
-            return methodGroup;
-
-        return new BoundMethodGroupExpression(
-            methodGroup.Receiver,
-            methodGroup.Methods,
-            methodGroup.MethodGroupType,
-            methodGroup.DelegateTypeFactory,
-            methodGroup.SelectedMethod,
-            BoundExpressionReason.OverloadResolutionFailed);
     }
 
     protected BoundExpression[] ConvertArguments(

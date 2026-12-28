@@ -8,6 +8,61 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class MethodReferenceSemanticTests : CompilationTestBase
 {
     [Theory, Trait("Target", "DotNet")]
+    [InlineData("Probe.F", false)]
+    [InlineData("(Probe.F)", true)]
+    [InlineData("Probe.Id", false)]
+    [InlineData("Probe.Id", true)]
+    [InlineData("Probe.Wrong", false)]
+    [InlineData("Probe.Wrong", true)]
+    [InlineData("Probe.Id", false, true)]
+    [InlineData("Probe.Wrong", false, true)]
+    public void DotNet_CastOperandReportsDelegateSelection(string operand, bool diagnosticsFirst, bool tryFirst = false)
+    {
+        var source = $$"""
+            class Probe {
+                static func F(x: int) -> int => x
+                static func F(x: string) -> string => x
+                static func Id<T>(x: T) -> T => x
+                static func Wrong(x: string) -> string => x
+            }
+
+            func Main() -> unit {
+                let callback = (System.Func<int, int>){{operand}}
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, options: new CompilationOptions(OutputKind.ConsoleApplication));
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var access = GetMemberAccess(tree, operand.Trim('(', ')'));
+        SymbolInfo info;
+        if (tryFirst)
+            Assert.True(model.TryGetSymbolInfo(access, out info));
+        else
+            info = model.GetSymbolInfo(access);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (operand == "Probe.Wrong")
+        {
+            Assert.Equal("RAV2203", Assert.Single(errors).Id);
+            Assert.Null(info.Symbol);
+            Assert.Equal(CandidateReason.OverloadResolutionFailure, info.CandidateReason);
+            Assert.Single(info.CandidateSymbols);
+        }
+        else
+        {
+            Assert.Empty(errors);
+            var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
+            Assert.Equal(SpecialType.System_Int32, Assert.Single(method.Parameters).Type.SpecialType);
+            Assert.Equal(SpecialType.System_Int32, method.ReturnType.SpecialType);
+            Assert.Equal(CandidateReason.None, info.CandidateReason);
+        }
+        Assert.True(model.TryGetSymbolInfo(access, out var cached));
+        Assert.Equal(info.CandidateReason, cached.CandidateReason);
+        Assert.True(SymbolEqualityComparer.Default.Equals(info.Symbol, cached.Symbol));
+    }
+
+    [Theory, Trait("Target", "DotNet")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

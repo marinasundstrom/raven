@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed symbol queries on method references inside explicit delegate casts.
+  They now report the selected overload or constructed generic method, or
+  retain failure candidates when the signature is incompatible.
+
 - Fixed native neoCLR emission rejecting `nameof` in method bodies with
   NEOMETA001. Portable lowering now emits the resolved string constant.
 

@@ -23,7 +23,8 @@ public partial class SemanticModel
         }
 
         if (TryGetAvailableSymbolInfoCore(node, allowBinding: true, out info) &&
-            (node is not ExpressionSyntax || !HasMethodGroupCandidates(info)))
+            (node is not ExpressionSyntax || !HasMethodGroupCandidates(info) &&
+                ConversionExpressionBinding.MethodReferenceCast(node) is null))
             return true;
 
         info = GetSymbolInfo(node, cancellationToken);
