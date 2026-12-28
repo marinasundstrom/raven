@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when async field tracing was enabled on static
+  methods. Trace labels now preserve literal braces and identify the
+  originating async method even during state machine initialization.
+
 - Fixed .NET fallback emission for `?` in user-defined `MoveNext`
   methods that resemble async state machines. Earlier operands no longer
   remain on the stack across a propagation return.

@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Text;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -21,18 +20,6 @@ internal partial class ExpressionGenerator : Generator
     private readonly BoundExpression _expression;
     private bool _preserveResult;
     private readonly EmitContext _rootContext;
-
-    private static readonly MethodInfo ConsoleWriteLineString = typeof(Console)
-        .GetMethod(nameof(Console.WriteLine), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string) })
-        ?? throw new InvalidOperationException("Failed to resolve Console.WriteLine(string).");
-
-    private static readonly MethodInfo ConsoleWriteLineStringObject = typeof(Console)
-        .GetMethod(nameof(Console.WriteLine), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(object) })
-        ?? throw new InvalidOperationException("Failed to resolve Console.WriteLine(string, object).");
-
-    private static readonly MethodInfo StringFormatStringObject = typeof(string)
-        .GetMethod(nameof(string.Format), BindingFlags.Public | BindingFlags.Static, new[] { typeof(string), typeof(object) })
-        ?? throw new InvalidOperationException("Failed to resolve string.Format(string, object).");
 
     public ExpressionGenerator(Generator parent, BoundExpression expression, bool preserveResult = true)
         : this(parent, expression, preserveResult ? EmitContext.Value : EmitContext.None)
@@ -483,146 +470,8 @@ internal partial class ExpressionGenerator : Generator
     public void EmitInvocationExpressionBase(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
         => InvocationEmission.EmitCall(this, invocationExpression, receiverAlreadyLoaded);
 
-    internal bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)
-    {
-        var options = Compilation.Options.AsyncInvestigation;
-        if (!options.IsEnabled)
-        {
-            fieldLabel = string.Empty;
-            return false;
-        }
-
-        if (fieldSymbol is not SourceFieldSymbol sourceField)
-        {
-            fieldLabel = string.Empty;
-            return false;
-        }
-
-        if (sourceField.ContainingType is not SynthesizedAsyncStateMachineTypeSymbol)
-        {
-            fieldLabel = string.Empty;
-            return false;
-        }
-
-        var name = sourceField.Name;
-        if (name == "_state" || name == "_builder" || name.StartsWith("<>awaiter", StringComparison.Ordinal))
-        {
-            fieldLabel = name;
-            return true;
-        }
-
-        fieldLabel = string.Empty;
-        return false;
-    }
-
-    private IILocal EnsureAsyncInvestigationPointerLocal()
-    {
-        return _asyncInvestigationPointerLocal ??= ILGenerator.DeclareLocal(typeof(UIntPtr));
-    }
-
-    private void EmitAsyncInvestigationLog(string fieldLabel, AsyncInvestigationOperation operation)
-    {
-        var options = Compilation.Options.AsyncInvestigation;
-        if (!options.IsEnabled)
-            return;
-
-        var pointerLocal = EnsureAsyncInvestigationPointerLocal();
-        ILGenerator.Emit(OpCodes.Conv_U);
-        ILGenerator.Emit(OpCodes.Stloc, pointerLocal);
-
-        var stepLabel = GetAsyncInvestigationStepLabel(options);
-        var format = $"{stepLabel}:{fieldLabel}:{GetAsyncInvestigationOperationName(operation)} -> 0x{{0:x}}";
-        ILGenerator.Emit(OpCodes.Ldstr, format);
-        ILGenerator.Emit(OpCodes.Ldloc, pointerLocal);
-        ILGenerator.Emit(OpCodes.Conv_U8);
-        ILGenerator.Emit(OpCodes.Box, typeof(ulong));
-        ILGenerator.Emit(OpCodes.Call, StringFormatStringObject);
-        ILGenerator.Emit(OpCodes.Call, ConsoleWriteLineString);
-    }
-
-    internal void EmitAsyncInvestigationAddressLogPreservingPointer(string fieldLabel)
-    {
-        if (!Compilation.Options.AsyncInvestigation.IsEnabled)
-            return;
-
-        ILGenerator.Emit(OpCodes.Dup);
-        EmitAsyncInvestigationLog(fieldLabel, AsyncInvestigationOperation.Address);
-    }
-
-    private string GetAsyncInvestigationStepLabel(AsyncInvestigationOptions options)
-    {
-        if (options.PointerLabelScope == AsyncInvestigationPointerLabelScope.IncludeAsyncMethodName &&
-            MethodSymbol.ContainingType is SourceNamedTypeSymbol { } containingType &&
-            containingType is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-            stateMachine.AsyncMethod is MethodSymbol asyncMethod)
-        {
-            var qualifier = SanitizeAsyncInvestigationQualifier(asyncMethod.Name);
-            if (!string.IsNullOrEmpty(qualifier))
-                return $"{options.StepLabel}/{qualifier}";
-        }
-
-        return options.StepLabel;
-    }
-
-    private static string SanitizeAsyncInvestigationQualifier(string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return string.Empty;
-
-        var builder = new StringBuilder(name.Length);
-        foreach (var ch in name)
-        {
-            if (char.IsLetterOrDigit(ch) || ch == '_' || ch == '.')
-            {
-                builder.Append(ch);
-            }
-            else
-            {
-                builder.Append('_');
-            }
-        }
-
-        return builder.ToString().Trim('_');
-    }
-
-    internal void EmitAsyncInvestigationStore(FieldSymbol fieldSymbol, FieldInfo? info = null)
-    {
-        if (!TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var label))
-            return;
-
-        if (fieldSymbol.IsStatic)
-        {
-            ILGenerator.Emit(OpCodes.Ldsflda, info ?? GetField(fieldSymbol));
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Ldflda, info ?? GetField(fieldSymbol));
-        }
-
-        EmitAsyncInvestigationLog(label, AsyncInvestigationOperation.Store);
-    }
-
-    private static string GetAsyncInvestigationOperationName(AsyncInvestigationOperation operation)
-        => operation switch
-        {
-            AsyncInvestigationOperation.Load => "load",
-            AsyncInvestigationOperation.Store => "store",
-            AsyncInvestigationOperation.Address => "addr",
-            _ => operation.ToString().ToLowerInvariant()
-        };
-
-    private enum AsyncInvestigationOperation
-    {
-        Load,
-        Store,
-        Address
-    }
-
-    private IILocal? _asyncInvestigationPointerLocal;
-
-    internal void EmitAsyncInvestigationLoad(string fieldLabel)
-        => EmitAsyncInvestigationLog(fieldLabel, AsyncInvestigationOperation.Load);
+    private IILocal? _asyncInvestigationPointer;
+    internal IILocal AsyncInvestigationPointer => _asyncInvestigationPointer ??= ILGenerator.DeclareLocal(typeof(ulong));
 
     internal void EmitDecimalConstant(decimal value) => LiteralEmission.EmitDecimal(ILGenerator, value);
 }

@@ -24,14 +24,20 @@ internal static class FieldAccessEmission {
         let receiver = assignment.Receiver
         let right = assignment.Right
         let il = host.ILGenerator
+        let trace = AsyncInvestigationEmission.Label(host, @field)
         let result = preserveResult && assignment.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) }
         if !result && right is BoundDefaultValueExpression && @field.Type.IsValueType {
             if !@field.IsStatic {
                 EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
             }
             ReceiverAddressEmission.EmitFieldAddress(host, @field)
+            if trace is not null {
+                il.Emit(OpCodes.Dup)
+            }
             il.Emit(OpCodes.Initobj, host.ResolveClrType(@field.Type))
-            host.EmitAsyncInvestigationStore(@field)
+            if let label: string = trace {
+                AsyncInvestigationEmission.Log(host, label, "store")
+            }
             return
         }
 
@@ -41,7 +47,7 @@ internal static class FieldAccessEmission {
             let owner = @field.ContainingType ?? throw InvalidOperationException("Field '${@field.Name}' has no owner.")
             let stable = receiver is null or BoundSelfExpression or BoundBaseExpression
             // A resume label can bypass earlier local stores. Reload self after the value.
-            let spill = result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right) || CollectionEvaluation.MayEnumerate(right)
+            let spill = trace is not null || result || (stable && owner.IsValueType) || BoundNodeFacts.ContainsControlTransfer(right) || CollectionEvaluation.MayEnumerate(right)
             if !spill || !stable {
                 EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
                 if spill {
@@ -73,6 +79,10 @@ internal static class FieldAccessEmission {
             } else {
                 EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
             }
+            // The kickoff method can be static. Preserve the actual machine for the trace.
+            if trace is not null {
+                il.Emit(OpCodes.Dup)
+            }
             il.Emit(OpCodes.Ldloc, value)
         } else if result {
             il.Emit(OpCodes.Dup)
@@ -80,7 +90,10 @@ internal static class FieldAccessEmission {
 
         let info = host.GetField(@field)
         il.Emit(if @field.IsStatic then OpCodes.Stsfld else OpCodes.Stfld, info)
-        host.EmitAsyncInvestigationStore(@field, info)
+        if let label: string = trace {
+            il.Emit(OpCodes.Ldflda, info)
+            AsyncInvestigationEmission.Log(host, label, "store")
+        }
         if result && savedValue is IILocal stored {
             il.Emit(OpCodes.Ldloc, stored)
         }
@@ -99,12 +112,10 @@ internal static class FieldAccessEmission {
 
         let il = host.ILGenerator
         let info = host.GetField(@field)
-        if direct && host.TryGetAsyncInvestigationFieldLabel(@field, out let label) {
-            if !@field.IsStatic {
-                il.Emit(OpCodes.Dup)
-            }
-            il.Emit(if @field.IsStatic then OpCodes.Ldsflda else OpCodes.Ldflda, info)
-            host.EmitAsyncInvestigationLoad(label)
+        if direct && AsyncInvestigationEmission.Label(host, @field) is string label {
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Ldflda, info)
+            AsyncInvestigationEmission.Log(host, label, "load")
         }
 
         il.Emit(if @field.IsStatic then OpCodes.Ldsfld else OpCodes.Ldfld, info)

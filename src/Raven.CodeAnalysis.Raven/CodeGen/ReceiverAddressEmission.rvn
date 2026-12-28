@@ -129,8 +129,9 @@ internal static class ReceiverAddressEmission {
 
     internal static func EmitFieldAddress(host: ExpressionGenerator, member: FieldSymbol) {
         host.ILGenerator.Emit(if member.IsStatic then OpCodes.Ldsflda else OpCodes.Ldflda, host.GetField(member))
-        if host.TryGetAsyncInvestigationFieldLabel(member, out let label) {
-            host.EmitAsyncInvestigationAddressLogPreservingPointer(label)
+        if let label: string = AsyncInvestigationEmission.Label(host, member) {
+            host.ILGenerator.Emit(OpCodes.Dup)
+            AsyncInvestigationEmission.Log(host, label, "addr")
         }
     }
 

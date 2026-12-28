@@ -1,3 +1,12 @@
+> **Async field tracing (.NET only).** With `AsyncInvestigation` enabled,
+> trace reads, stores and addresses of synthesized state, builder and
+> awaiter fields. Resolve the name from the defining field, including for
+> constructed machines. Method-qualified labels use the originating
+> async method. Pass labels as data to `Console.WriteLine` so step names
+> can contain braces. For a store, retain the actual receiver or field
+> address through the write. A static kickoff method can have no arguments.
+> Tracing is disabled by default.
+
 > **Conditional access on carriers (.NET only).** For `Optional<T>`
 > and `Result<T, E>`, use the extractor selected by binding and close
 > its output case over the receiver's type arguments. Evaluate the

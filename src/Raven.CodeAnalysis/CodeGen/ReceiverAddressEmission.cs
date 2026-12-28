@@ -128,8 +128,11 @@ internal static class ReceiverAddressEmission
     internal static void EmitFieldAddress(ExpressionGenerator host, FieldSymbol member)
     {
         host.ILGenerator.Emit(member.IsStatic ? OpCodes.Ldsflda : OpCodes.Ldflda, host.GetField(member));
-        if (host.TryGetAsyncInvestigationFieldLabel(member, out var label))
-            host.EmitAsyncInvestigationAddressLogPreservingPointer(label);
+        if (AsyncInvestigationEmission.Label(host, member) is { } label)
+        {
+            host.ILGenerator.Emit(OpCodes.Dup);
+            AsyncInvestigationEmission.Log(host, label, "addr");
+        }
     }
 
     internal static void SpillValue(ExpressionGenerator host, TypeSymbol? runtimeType, TypeSymbol? declaredType = null)

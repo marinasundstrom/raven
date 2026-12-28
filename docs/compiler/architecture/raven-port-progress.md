@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET async field tracing (2026-12-28)
+
+`AsyncInvestigationEmission` owns optional field tracing in C# and Raven.
+The old store trace always loaded argument zero. Three new cases threw
+`InvalidProgramException` in parameterless static methods before the fix.
+Field emission now keeps the actual receiver through the write. For
+initialization in place, it keeps the managed field address instead.
+The trace helper derives the method qualifier from the field's defining
+machine and passes labels separately from the format string.
+
+The shared runtime tests capture console output in an isolated test
+collection. They check the result after suspension, field and operation
+labels, literal braces, generic methods, both state machine representations
+and the tracing-disabled control.
+
+On .NET 11, the C# reference, Raven hybrid and hybrid rebuild passed
+the same 209 focused and adjacent tests and 7,673 compiler parity tests.
+Both Raven assemblies passed IL verification. The tracing change is
+specific to the .NET emitter. Native neoCLR execution was not tested.
+
 ## Port .NET conditional access on carriers (2026-12-28)
 
 `CarrierConditionalAccessEmission` replaces the two code paths in
