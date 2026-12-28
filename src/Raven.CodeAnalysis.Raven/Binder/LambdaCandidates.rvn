@@ -1,0 +1,185 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LambdaCandidateServices {
+    func NominalTarget(type: NamedTypeSymbol) -> NamedTypeSymbol?
+
+    func Unify(pattern: TypeSymbol, receiver: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool
+
+    func Substitute(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol
+}
+
+internal static class LambdaCandidates {
+    internal static func Parameter(method: MethodSymbol, index: int, implicitExtension: bool) -> ParameterSymbol? {
+        let position = if implicitExtension && method.IsExtensionMethod then index + 1 else index
+        let parameters = method.Parameters
+        return if position >= 0 && position < parameters.Length then parameters[position] else null
+    }
+
+    internal static func Filter(host: LambdaCandidateServices, methods: ImmutableArray<MethodSymbol>,
+        index: int, expression: ExpressionSyntax, implicitExtension: bool, argumentCount: int) -> ImmutableArray<MethodSymbol> {
+        if methods.IsDefaultOrEmpty {
+            return methods
+        }
+        let lambda: FunctionExpressionSyntax = expression else {
+            return methods
+        }
+        let arity = lambda match {
+            SimpleFunctionExpressionSyntax => 1
+            ParenthesizedFunctionExpressionSyntax group => group.ParameterList.Parameters.Count
+        }
+
+        // Keep the original array when every candidate survives.
+        var kept: ImmutableArray<MethodSymbol>.Builder? = null
+        for i in 0..methods.Length {
+            let method = methods[i]
+            let count = if implicitExtension && method.IsExtensionMethod then argumentCount + 1 else argumentCount
+            if OverloadArgumentMapper.SupportsArgumentCount(method.Parameters, count) &&
+                Parameter(method, index, implicitExtension) is ParameterSymbol parameter && Accepts(host, parameter.Type, arity) {
+                kept?.Add(method)
+            } else if kept is null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length - 1)
+                builder.AddRange(methods, i)
+                kept = builder
+            }
+        }
+        return kept?.ToImmutable() ?? methods
+    }
+
+    private static func Accepts(host: LambdaCandidateServices, type: TypeSymbol, arity: int) -> bool {
+        let input = if let nullable: NullableTypeSymbol = type then nullable.UnderlyingType else type
+        // An open parameter can become a delegate after substitution.
+        return input is TypeParameterSymbol || Target(host, input)?.GetDelegateInvokeMethod()?.Parameters.Length == arity
+    }
+
+    private static func Target(host: LambdaCandidateServices, type: TypeSymbol) -> NamedTypeSymbol? {
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        if named.TypeKind == TypeKind.Delegate {
+            return named
+        }
+        return if ExpressionTreeTypes.TryGetDelegateType(named, out let inner) then inner else host.NominalTarget(named)
+    }
+
+    internal static func Collect(host: LambdaCandidateServices, methods: ImmutableArray<MethodSymbol>,
+        index: int, implicitExtension: bool, receiver: TypeSymbol?, pipe: bool, inferred: Dictionary<TypeParameterSymbol, TypeSymbol>?,
+        existing: ImmutableArray<NamedTypeSymbol>) -> ImmutableArray<NamedTypeSymbol> {
+        if methods.IsDefaultOrEmpty {
+            return []
+        }
+
+        var targets: ImmutableArray<NamedTypeSymbol>.Builder? = null
+        for method in methods {
+            let parameter: ParameterSymbol = Parameter(method, index, implicitExtension) else {
+                continue
+            }
+            let input = if let nullable: NullableTypeSymbol = parameter.Type then nullable.UnderlyingType else parameter.Type
+            var target: NamedTypeSymbol = Target(host, input) else {
+                continue
+            }
+            if inferred is Dictionary<TypeParameterSymbol, TypeSymbol> { Count: > 0 } known {
+                target = Substitute(host, target, known)
+            }
+            if receiver is TypeSymbol source && Infer(host, method, source, implicitExtension, pipe) is Dictionary<TypeParameterSymbol, TypeSymbol> substitutions {
+                target = Substitute(host, target, substitutions)
+            }
+            if let builder: ImmutableArray<NamedTypeSymbol>.Builder = targets {
+                if builder.IndexOf(target, 0, builder.Count, SymbolEqualityComparer.Default) < 0 {
+                    builder.Add(target)
+                }
+            } else if !existing.Contains(target, SymbolEqualityComparer.Default) {
+                let created = existing.ToBuilder()
+                created.Add(target)
+                targets = created
+            }
+        }
+        return targets?.ToImmutable() ?? existing
+    }
+
+    private static func Substitute(host: LambdaCandidateServices, target: NamedTypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> NamedTypeSymbol {
+        return if host.Substitute(target, substitutions) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } result then result else target
+    }
+
+    private static func Infer(host: LambdaCandidateServices, method: MethodSymbol,
+        receiver: TypeSymbol, implicitExtension: bool, pipe: bool) -> Dictionary<TypeParameterSymbol, TypeSymbol>? {
+        if !method.IsExtensionMethod && method.ContainingType is NamedTypeSymbol owner &&
+            !TypeSubstitution.GetShallowTypeArguments(owner).IsDefaultOrEmpty {
+            let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+            return if host.Unify(owner, receiver, map) then map else null
+        }
+
+        let implicitSource = if method.IsExtensionMethod then implicitExtension else pipe
+        if !implicitSource || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty {
+            return null
+        }
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        Match(method.Parameters[0].Type, receiver, substitutions, method)
+        return if substitutions.Count == 0 then null else substitutions
+    }
+
+    // Infer only the method parameters fixed by the receiver. The lambda may still supply TResult.
+    private static func Match(pattern: TypeSymbol, argument: TypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>, method: MethodSymbol) -> unit {
+        if argument.TypeKind == TypeKind.Error {
+            return
+        }
+
+        match pattern {
+            TypeParameterSymbol parameter when parameter.Ordinal >= 0 && parameter.Ordinal < method.TypeParameters.Length => {
+                let canonical = method.TypeParameters[parameter.Ordinal]
+                if canonical.Name == parameter.Name || SymbolEqualityComparer.Default.Equals(canonical, parameter) {
+                    substitutions.TryAdd(canonical, argument)
+                }
+            }
+            ArrayTypeSymbol array when argument is ArrayTypeSymbol actual => {
+                Match(array.ElementType, actual.ElementType, substitutions, method)
+            }
+            NamedTypeSymbol named when argument is NamedTypeSymbol source => {
+                let parameters = TypeSubstitution.GetShallowTypeArguments(named)
+                if parameters.IsDefaultOrEmpty {
+                    return
+                }
+                let definition = TypeSubstitution.GetDefinitionForSubstitution(named)
+                if MatchNamed(definition, parameters, source, substitutions, method) {
+                    return
+                }
+                for contract in source.AllInterfaces {
+                    if MatchNamed(definition, parameters, contract, substitutions, method) {
+                        return
+                    }
+                }
+                var current = source.BaseType
+                while let parent: NamedTypeSymbol = current {
+                    if MatchNamed(definition, parameters, parent, substitutions, method) {
+                        return
+                    }
+                    current = parent.BaseType
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private static func MatchNamed(definition: NamedTypeSymbol, parameters: ImmutableArray<TypeSymbol>, candidate: NamedTypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>, method: MethodSymbol) -> bool {
+        if !SymbolEqualityComparer.Default.Equals(definition, TypeSubstitution.GetDefinitionForSubstitution(candidate)) {
+            return false
+        }
+        let arguments = TypeSubstitution.GetShallowTypeArguments(candidate)
+        if parameters.Length != arguments.Length {
+            return false
+        }
+        for i in 0..parameters.Length {
+            Match(parameters[i], arguments[i], substitutions, method)
+        }
+        return true
+    }
+}

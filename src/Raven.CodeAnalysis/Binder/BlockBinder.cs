@@ -5249,12 +5249,12 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                     for (var argumentIndex = 0; argumentIndex < invocation.ArgumentList.Arguments.Count; argumentIndex++)
                     {
                         var argumentExpression = invocation.ArgumentList.Arguments[argumentIndex].Expression;
-                        extensionCandidatesForBinding = FilterMethodsForLambda(
+                        extensionCandidatesForBinding = LambdaCandidates.Filter(this,
                             extensionCandidatesForBinding,
                             argumentIndex,
                             argumentExpression,
-                            extensionReceiverImplicit: true,
-                            callSiteArgumentCount: invocation.ArgumentList.Arguments.Count);
+                            implicitExtension: true,
+                            argumentCount: invocation.ArgumentList.Arguments.Count);
 
                         RecordLambdaTargets(
                             argumentExpression,
@@ -5279,14 +5279,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                         return BindPipelineInvocationOnMethodGroup(methodGroup, invocation, syntax.Left, left, boundExtensionArguments);
                 }
 
-                // For non-extension pipe methods the pipe inserts 'left' as the implicit first
-                // argument (parameter index 0), so each explicit argument at index i maps to
-                // parameter index i+1.  Use BindInvocationArgumentsWithCandidateTargetTypes with
-                // pipeReceiverType so that (a) the correct +1 offset is applied and (b) delegate
-                // target types are pushed via PushTargetType/GetTargetType — bypassing the
-                // reference-equality _lambdaDelegateTargets dictionary that would otherwise fail
-                // because SyntaxNodeCache is currently disabled (each access to arguments[i] creates
-                // a new red-node instance).
+                // The pipe supplies parameter zero. Filter explicit arguments at the same
+                // offset used when binding their candidate target types.
                 var nonExtensionCandidates = methodGroup.Methods
                     .Where(static m => !m.IsExtensionMethod)
                     .ToImmutableArray();
@@ -5300,12 +5294,12 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                     for (var argumentIndex = 0; argumentIndex < invocation.ArgumentList.Arguments.Count; argumentIndex++)
                     {
                         var argumentExpression = invocation.ArgumentList.Arguments[argumentIndex].Expression;
-                        nonExtensionCandidatesForBinding = FilterMethodsForLambda(
+                        nonExtensionCandidatesForBinding = LambdaCandidates.Filter(this,
                             nonExtensionCandidatesForBinding,
                             argumentIndex + 1,
                             argumentExpression,
-                            extensionReceiverImplicit: false,
-                            callSiteArgumentCount: invocation.ArgumentList.Arguments.Count + 1);
+                            implicitExtension: false,
+                            argumentCount: invocation.ArgumentList.Arguments.Count + 1);
                     }
 
                     boundArguments = BindInvocationArgumentsWithCandidateTargetTypes(
@@ -7373,9 +7367,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         for (int i = 0; i < arguments.Count; i++)
         {
             var syntax = arguments[i];
-            var targetType = TryGetLambdaParameter(targetMethod, i, extensionReceiverImplicit, out var parameter)
-                ? parameter!.Type
-                : null;
+            var targetType = LambdaCandidates.Parameter(targetMethod, i, extensionReceiverImplicit)?.Type;
             var syntaxRefKind = syntax.RefKindKeyword.Kind switch
             {
                 SyntaxKind.RefKeyword => RefKind.Ref,

@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaBodyServices
+partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaBodyServices, LambdaCandidateServices
 {
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
@@ -696,47 +696,22 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
 
         switch (invocation.Expression)
         {
-            case MemberAccessExpressionSyntax memberAccess:
+            case MemberAccessExpressionSyntax or MemberBindingExpressionSyntax:
                 {
                     // Suppress diagnostics: this is a speculative re-bind to discover
                     // candidate delegate types. Any lookup failures here are spurious.
                     using (_diagnostics.CreateNonReportingScope())
                     {
-                        var boundMember = BindMemberAccessExpression(memberAccess);
+                        var boundMember = invocation.Expression is MemberAccessExpressionSyntax access
+                            ? BindMemberAccessExpression(access)
+                            : BindMemberBindingExpression((MemberBindingExpressionSyntax)invocation.Expression);
                         if (boundMember is BoundMethodGroupExpression methodGroup)
                         {
                             extensionReceiverImplicit = methodGroup.Receiver is not null &&
                                 methodGroup.Methods.All(static method => method.IsExtensionMethod);
                             if (extensionReceiverImplicit)
                                 extensionReceiverType = methodGroup.Receiver?.Type;
-                            methods = FilterMethodsForLambda(methodGroup.Methods, parameterIndex, argumentExpression, extensionReceiverImplicit, callSiteArgumentCount);
-                        }
-                        else if (boundMember is BoundMemberAccessExpression { Receiver: var receiver, Member: MethodSymbol method })
-                        {
-                            extensionReceiverImplicit = receiver is not null && IsExtensionReceiver(receiver);
-                            if (extensionReceiverImplicit)
-                                extensionReceiverType = receiver?.Type;
-                            methods = ImmutableArray.Create(method);
-                        }
-                    }
-
-                    break;
-                }
-
-            case MemberBindingExpressionSyntax memberBinding:
-                {
-                    // Suppress diagnostics: this is a speculative re-bind to discover
-                    // candidate delegate types. Any lookup failures here are spurious.
-                    using (_diagnostics.CreateNonReportingScope())
-                    {
-                        var boundMember = BindMemberBindingExpression(memberBinding);
-                        if (boundMember is BoundMethodGroupExpression methodGroup)
-                        {
-                            extensionReceiverImplicit = methodGroup.Receiver is not null &&
-                                methodGroup.Methods.All(static method => method.IsExtensionMethod);
-                            if (extensionReceiverImplicit)
-                                extensionReceiverType = methodGroup.Receiver?.Type;
-                            methods = FilterMethodsForLambda(methodGroup.Methods, parameterIndex, argumentExpression, extensionReceiverImplicit, callSiteArgumentCount);
+                            methods = LambdaCandidates.Filter(this, methodGroup.Methods, parameterIndex, argumentExpression, extensionReceiverImplicit, callSiteArgumentCount);
                         }
                         else if (boundMember is BoundMemberAccessExpression { Receiver: var receiver, Member: MethodSymbol method })
                         {
@@ -759,7 +734,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
                     var accessible = GetAccessibleMethods(candidates, identifier.Identifier.GetLocation(), reportIfInaccessible: false);
                     if (!accessible.IsDefaultOrEmpty)
                     {
-                        methods = FilterMethodsForLambda(accessible, parameterIndex, argumentExpression, extensionReceiverImplicit: false, callSiteArgumentCount);
+                        methods = LambdaCandidates.Filter(this, accessible, parameterIndex, argumentExpression, implicitExtension: false, callSiteArgumentCount);
                     }
 
                     break;
@@ -769,81 +744,10 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         if (methods.IsDefaultOrEmpty)
             return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        var delegates = ExtractLambdaDelegates(methods, parameterIndex, extensionReceiverImplicit, extensionReceiverType);
-        if (!delegates.IsDefaultOrEmpty)
-            _lambdaDelegateTargets[syntax] = delegates;
-        else
-            _lambdaDelegateTargets.Remove(syntax);
+        var delegates = LambdaCandidates.Collect(this, methods, parameterIndex, extensionReceiverImplicit,
+            extensionReceiverType, false, null, []);
+        SetLambdaTargets(syntax, delegates);
         return delegates;
-    }
-    private ImmutableArray<NamedTypeSymbol> ExtractLambdaDelegates(
-        ImmutableArray<MethodSymbol> methods,
-        int parameterIndex,
-        bool extensionReceiverImplicit,
-        TypeSymbol? receiverType = null)
-    {
-        if (methods.IsDefaultOrEmpty)
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-
-        foreach (var method in methods)
-        {
-            if (!TryGetLambdaParameter(method, parameterIndex, extensionReceiverImplicit, out var parameter))
-                continue;
-
-            var parameterType = parameter.Type is NullableTypeSymbol nullableParameterType
-                ? nullableParameterType.UnderlyingType
-                : parameter.Type;
-
-            NamedTypeSymbol? delegateToAdd = null;
-            if (parameterType is NamedTypeSymbol rawType)
-            {
-                if (rawType.TypeKind == TypeKind.Delegate)
-                    delegateToAdd = rawType;
-                else if (TryGetExpressionTreeDelegateType(rawType, out var innerDelegate))
-                    delegateToAdd = innerDelegate;
-                else
-                    delegateToAdd = Compilation.GetNominalCallableTarget(rawType);
-            }
-
-            // For generic extension methods, partially substitute type parameters that
-            // can be inferred from the receiver. For example, Func<TSource, TResult> becomes
-            // Func<User, TResult> when the receiver is DbSet<User> (implements IQueryable<User>).
-            if (delegateToAdd is not null && receiverType is not null &&
-                extensionReceiverImplicit && method.IsExtensionMethod &&
-                !method.TypeParameters.IsDefaultOrEmpty)
-            {
-                var substitutions = TryInferTypeParametersFromReceiver(method, receiverType);
-                if (substitutions is not null)
-                {
-                    var substituted = SubstituteTypeParameters(delegateToAdd, substitutions);
-                    if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                        delegateToAdd = substitutedNamed;
-                }
-            }
-            else if (delegateToAdd is not null && receiverType is not null &&
-                !method.IsExtensionMethod &&
-                method.ContainingType is NamedTypeSymbol containingType &&
-                !TypeSubstitution.GetShallowTypeArguments(containingType).IsDefaultOrEmpty)
-            {
-                var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-                if (TryUnifyExtensionReceiverType(containingType, receiverType, substitutions))
-                {
-                    var substituted = SubstituteTypeParameters(delegateToAdd, substitutions);
-                    if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                        delegateToAdd = substitutedNamed;
-                }
-            }
-
-            if (delegateToAdd is not null &&
-                !builder.Any(existing => SymbolEqualityComparer.Default.Equals(existing, delegateToAdd)))
-            {
-                builder.Add(delegateToAdd);
-            }
-        }
-
-        return builder.ToImmutable();
     }
 
     private void RecordLambdaTargets(
@@ -856,397 +760,27 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         Dictionary<TypeParameterSymbol, TypeSymbol>? preInferredSubstitutions = null)
     {
         if (argumentExpression is not FunctionExpressionSyntax lambda)
-        {
-            if (argumentExpression is FunctionExpressionSyntax lambdaExpression)
-                _lambdaDelegateTargets.Remove(lambdaExpression);
             return;
-        }
+        var targets = LambdaCandidates.Collect(this, methods, parameterIndex, extensionReceiverImplicit,
+            receiverType, pipeReceiverImplicit, preInferredSubstitutions, GetLambdaDelegateTargets(lambda));
+        SetLambdaTargets(lambda, targets);
+    }
 
-        if (methods.IsDefaultOrEmpty)
-        {
-            // No viable method set => clear any previously recorded targets for this lambda.
+    private void SetLambdaTargets(FunctionExpressionSyntax lambda, ImmutableArray<NamedTypeSymbol> targets)
+    {
+        if (targets.IsDefaultOrEmpty)
             _lambdaDelegateTargets.Remove(lambda);
-            return;
-        }
-
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        if (_lambdaDelegateTargets.TryGetValue(lambda, out var existing) && !existing.IsDefaultOrEmpty)
-        {
-            foreach (var candidate in existing)
-            {
-                if (seen.Add(candidate))
-                    builder.Add(candidate);
-            }
-        }
-
-        foreach (var method in methods)
-        {
-            if (!TryGetLambdaParameter(method, parameterIndex, extensionReceiverImplicit, out var parameter))
-                continue;
-
-            NamedTypeSymbol? delegateToAdd = null;
-            if (parameter.Type is NamedTypeSymbol rawType)
-            {
-                if (rawType.TypeKind == TypeKind.Delegate)
-                    delegateToAdd = rawType;
-                else if (TryGetExpressionTreeDelegateType(rawType, out var innerDelegate))
-                    delegateToAdd = innerDelegate;
-                else
-                    delegateToAdd = Compilation.GetNominalCallableTarget(rawType);
-            }
-
-            if (delegateToAdd is not null && preInferredSubstitutions is { Count: > 0 })
-            {
-                var substituted = SubstituteTypeParameters(delegateToAdd, preInferredSubstitutions);
-                if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                    delegateToAdd = substitutedNamed;
-            }
-
-            // For generic extension methods, partially substitute type parameters inferrable from the receiver.
-            if (delegateToAdd is not null && receiverType is not null &&
-                extensionReceiverImplicit && method.IsExtensionMethod &&
-                !method.TypeParameters.IsDefaultOrEmpty)
-            {
-                var substitutions = TryInferTypeParametersFromReceiver(method, receiverType);
-                if (substitutions is not null)
-                {
-                    var substituted = SubstituteTypeParameters(delegateToAdd, substitutions);
-                    if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                        delegateToAdd = substitutedNamed;
-                }
-            }
-            else if (delegateToAdd is not null && receiverType is not null &&
-                !method.IsExtensionMethod &&
-                method.ContainingType is NamedTypeSymbol containingType &&
-                !TypeSubstitution.GetShallowTypeArguments(containingType).IsDefaultOrEmpty)
-            {
-                var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-                if (TryUnifyExtensionReceiverType(containingType, receiverType, substitutions))
-                {
-                    var substituted = SubstituteTypeParameters(delegateToAdd, substitutions);
-                    if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                        delegateToAdd = substitutedNamed;
-                }
-            }
-            // For generic non-extension methods in pipe expressions, infer type parameters from
-            // the pipe source (which occupies parameter 0 implicitly).
-            else if (delegateToAdd is not null && receiverType is not null &&
-                pipeReceiverImplicit && !method.IsExtensionMethod &&
-                !method.TypeParameters.IsDefaultOrEmpty)
-            {
-                var substitutions = TryInferTypeParametersFromFirstArg(method, receiverType);
-                if (substitutions is not null)
-                {
-                    var substituted = SubstituteTypeParameters(delegateToAdd, substitutions);
-                    if (substituted is NamedTypeSymbol substitutedNamed && substitutedNamed.TypeKind == TypeKind.Delegate)
-                        delegateToAdd = substitutedNamed;
-                }
-            }
-
-            if (delegateToAdd is not null && seen.Add(delegateToAdd))
-                builder.Add(delegateToAdd);
-        }
-
-        if (builder.Count > 0)
-        {
-            _lambdaDelegateTargets[lambda] = builder.ToImmutable();
-        }
         else
-        {
-            // We ended up selecting an overload where the parameter is not a concrete delegate type
-            // (e.g. `System.Delegate`). Clear any stale delegate targets (like RequestDelegate)
-            // so lambda binding can fall back to normal inference (e.g. return `string`).
-            _lambdaDelegateTargets.Remove(lambda);
-        }
+            _lambdaDelegateTargets[lambda] = targets;
     }
 
-    /// <summary>
-    /// For generic extension methods, infer type parameters from the receiver type
-    /// by matching the method's first parameter type against the concrete receiver type.
-    /// For example, given <c>Select&lt;TSource, TResult&gt;(this IQueryable&lt;TSource&gt; source, ...)</c>
-    /// and receiver type <c>DbSet&lt;User&gt;</c> (which implements <c>IQueryable&lt;User&gt;</c>),
-    /// this infers <c>TSource = User</c>.
-    /// </summary>
-    private static Dictionary<TypeParameterSymbol, TypeSymbol>? TryInferTypeParametersFromReceiver(
-        MethodSymbol method,
-        TypeSymbol receiverType)
-    {
-        if (!method.IsExtensionMethod || method.TypeParameters.IsDefaultOrEmpty)
-            return null;
+    NamedTypeSymbol? LambdaCandidateServices.NominalTarget(NamedTypeSymbol type) => Compilation.GetNominalCallableTarget(type);
 
-        return TryInferTypeParametersFromFirstArg(method, receiverType);
-    }
+    bool LambdaCandidateServices.Unify(TypeSymbol pattern, TypeSymbol receiver, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
+        TryUnifyExtensionReceiverType(pattern, receiver, substitutions);
 
-    private static Dictionary<TypeParameterSymbol, TypeSymbol>? TryInferTypeParametersFromFirstArg(
-        MethodSymbol method,
-        TypeSymbol argumentType)
-    {
-        if (method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty)
-            return null;
-
-        var firstParamType = method.Parameters[0].Type;
-        if (firstParamType is null)
-            return null;
-
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-        InferTypeParametersFromMatch(firstParamType, argumentType, substitutions, method);
-
-        return substitutions.Count > 0 ? substitutions : null;
-    }
-
-    /// <summary>
-    /// Recursively matches a parameter type (which may contain type parameters) against
-    /// a concrete argument type, collecting substitutions. Walks named type arguments,
-    /// arrays, and interface hierarchies.
-    /// </summary>
-    private static void InferTypeParametersFromMatch(
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions,
-        MethodSymbol method)
-    {
-        if (argumentType.TypeKind == TypeKind.Error)
-            return;
-
-        if (parameterType is TypeParameterSymbol typeParam)
-        {
-            if (TryGetCanonicalMethodTypeParameter(typeParam, method, out var canonical))
-            {
-                if (!substitutions.ContainsKey(canonical))
-                    substitutions[canonical] = argumentType;
-            }
-            return;
-        }
-
-        if (parameterType is NamedTypeSymbol paramNamed)
-        {
-            var parameterDefinition = TypeSubstitution.GetDefinitionForSubstitution(paramNamed);
-            var parameterArguments = TypeSubstitution.GetShallowTypeArguments(paramNamed);
-            if (parameterArguments.IsDefaultOrEmpty)
-                return;
-
-            // Try direct match (same OriginalDefinition)
-            if (argumentType is NamedTypeSymbol argNamed &&
-                SymbolEqualityComparer.Default.Equals(parameterDefinition, TypeSubstitution.GetDefinitionForSubstitution(argNamed)))
-            {
-                var argumentArguments = TypeSubstitution.GetShallowTypeArguments(argNamed);
-                if (!argumentArguments.IsDefaultOrEmpty &&
-                    parameterArguments.Length == argumentArguments.Length)
-                {
-                    for (int i = 0; i < parameterArguments.Length; i++)
-                        InferTypeParametersFromMatch(parameterArguments[i], argumentArguments[i], substitutions, method);
-                    return;
-                }
-            }
-
-            // Try interfaces (e.g., DbSet<User> implements IQueryable<User>)
-            if (argumentType is NamedTypeSymbol argNamed2)
-            {
-                foreach (var iface in argNamed2.AllInterfaces)
-                {
-                    var interfaceArguments = TypeSubstitution.GetShallowTypeArguments(iface);
-                    if (SymbolEqualityComparer.Default.Equals(parameterDefinition, TypeSubstitution.GetDefinitionForSubstitution(iface)) &&
-                        !interfaceArguments.IsDefaultOrEmpty &&
-                        parameterArguments.Length == interfaceArguments.Length)
-                    {
-                        for (int i = 0; i < parameterArguments.Length; i++)
-                            InferTypeParametersFromMatch(parameterArguments[i], interfaceArguments[i], substitutions, method);
-                        return;
-                    }
-                }
-
-                // Try base types
-                for (var baseType = argNamed2.BaseType; baseType is not null; baseType = baseType.BaseType)
-                {
-                    var baseArguments = TypeSubstitution.GetShallowTypeArguments(baseType);
-                    if (SymbolEqualityComparer.Default.Equals(parameterDefinition, TypeSubstitution.GetDefinitionForSubstitution(baseType)) &&
-                        !baseArguments.IsDefaultOrEmpty &&
-                        parameterArguments.Length == baseArguments.Length)
-                    {
-                        for (int i = 0; i < parameterArguments.Length; i++)
-                            InferTypeParametersFromMatch(parameterArguments[i], baseArguments[i], substitutions, method);
-                        return;
-                    }
-                }
-            }
-        }
-
-        if (parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray)
-        {
-            InferTypeParametersFromMatch(paramArray.ElementType, argArray.ElementType, substitutions, method);
-        }
-
-        static bool TryGetCanonicalMethodTypeParameter(
-            TypeParameterSymbol typeParameter,
-            MethodSymbol method,
-            out TypeParameterSymbol canonical)
-        {
-            if (typeParameter.Ordinal >= 0 &&
-                typeParameter.Ordinal < method.TypeParameters.Length)
-            {
-                var candidate = method.TypeParameters[typeParameter.Ordinal];
-                if (string.Equals(candidate.Name, typeParameter.Name, StringComparison.Ordinal) ||
-                    SymbolEqualityComparer.Default.Equals(candidate, typeParameter))
-                {
-                    canonical = candidate;
-                    return true;
-                }
-            }
-
-            canonical = null!;
-            return false;
-        }
-    }
-
-    private static bool TryGetLambdaParameter(
-        MethodSymbol method,
-        int argumentIndex,
-        bool extensionReceiverImplicit,
-        out ParameterSymbol? parameter)
-    {
-        var parameterIndex = GetLambdaParameterIndex(method, argumentIndex, extensionReceiverImplicit);
-
-        if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
-        {
-            parameter = null;
-            return false;
-        }
-
-        parameter = method.Parameters[parameterIndex];
-        return true;
-    }
-
-    private static int GetLambdaParameterIndex(
-        MethodSymbol method,
-        int argumentIndex,
-        bool extensionReceiverImplicit)
-    {
-        if (method.IsExtensionMethod && extensionReceiverImplicit)
-            return argumentIndex + 1;
-
-        return argumentIndex;
-    }
-
-    private TypeSymbol? TryGetCommonParameterType(
-        ImmutableArray<MethodSymbol> candidates,
-        int index,
-        bool extensionReceiverImplicit = false)
-    {
-        if (candidates.IsDefaultOrEmpty)
-            return null;
-
-        TypeSymbol? parameterType = null;
-
-        foreach (var candidate in candidates)
-        {
-            if (!TryGetLambdaParameter(candidate, index, extensionReceiverImplicit, out var parameter))
-                return null;
-
-            var candidateType = parameter.Type;
-
-            if (parameterType is null)
-            {
-                parameterType = candidateType;
-                continue;
-            }
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterType, candidateType))
-                return null;
-        }
-
-        return parameterType;
-    }
-
-    private ImmutableArray<MethodSymbol> FilterMethodsForLambda(
-        ImmutableArray<MethodSymbol> methods,
-        int parameterIndex,
-        ExpressionSyntax argumentExpression,
-        bool extensionReceiverImplicit,
-        int callSiteArgumentCount = -1)
-    {
-        if (methods.IsDefaultOrEmpty)
-            return methods;
-
-        if (argumentExpression is not FunctionExpressionSyntax lambda)
-            return methods;
-
-        int parameterCount = lambda switch
-        {
-            SimpleFunctionExpressionSyntax => 1,
-            ParenthesizedFunctionExpressionSyntax p => p.ParameterList.Parameters.Count,
-            _ => 0
-        };
-
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-
-        foreach (var method in methods)
-        {
-            // When we know the total number of call-site arguments, skip overloads
-            // whose visible parameter count doesn't match. This prevents overloads
-            // like F(predicate, errorFactory) from polluting inference when only
-            // F(errorFactory) is being called with a single argument.
-            if (callSiteArgumentCount >= 0)
-            {
-                var firstVisible = (method.IsExtensionMethod && extensionReceiverImplicit) ? 1 : 0;
-                var visibleParams = method.Parameters.Length - firstVisible;
-
-                var requiredParams = visibleParams;
-                for (var i = method.Parameters.Length - 1; i >= firstVisible; i--)
-                {
-                    if (method.Parameters[i].HasExplicitDefaultValue || method.Parameters[i].IsVarParams)
-                        requiredParams--;
-                    else
-                        break;
-                }
-
-                if (callSiteArgumentCount < requiredParams || callSiteArgumentCount > visibleParams)
-                    continue;
-            }
-
-            if (!TryGetLambdaParameter(method, parameterIndex, extensionReceiverImplicit, out var parameter))
-                continue;
-
-            var parameterType = parameter.Type is NullableTypeSymbol nullableParameterType
-                ? nullableParameterType.UnderlyingType
-                : parameter.Type;
-            NamedTypeSymbol? effectiveDelegateType = null;
-            if (parameterType is NamedTypeSymbol namedParamType)
-            {
-                if (namedParamType.TypeKind == TypeKind.Delegate)
-                    effectiveDelegateType = namedParamType;
-                else if (TryGetExpressionTreeDelegateType(namedParamType, out var innerDelegate))
-                    effectiveDelegateType = innerDelegate;
-                else
-                    effectiveDelegateType = Compilation.GetNominalCallableTarget(namedParamType);
-            }
-
-            if (effectiveDelegateType is null)
-            {
-                // A lambda can only match a delegate-typed parameter.
-                // Concrete non-delegate named types (e.g. int, string) are definitely
-                // incompatible.  Unbound type parameters (T) are kept because the
-                // concrete type might turn out to be a delegate after substitution.
-                if (parameterType is not TypeParameterSymbol)
-                    continue;
-
-                builder.Add(method);
-                continue;
-            }
-
-            var invoke = effectiveDelegateType.GetDelegateInvokeMethod();
-            if (invoke is null)
-                continue;
-
-            if (invoke.Parameters.Length != parameterCount)
-                continue;
-
-            builder.Add(method);
-        }
-
-        return builder.Count == methods.Length ? methods : builder.ToImmutable();
-    }
+    TypeSymbol LambdaCandidateServices.Substitute(TypeSymbol type, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
+        SubstituteTypeParameters(type, substitutions);
 
     private LambdaBinding? _lambdas;
     private LambdaBinding Lambdas => _lambdas ??= new(this);

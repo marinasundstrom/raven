@@ -707,9 +707,10 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             var pipeReceiverImplicit = pipeReceiverType is not null && methods.All(static method => !method.IsExtensionMethod);
             var callSiteArgumentCount = pipeReceiverImplicit ? arguments.Count + 1 : arguments.Count;
 
-            var lambdaMethods = FilterMethodsForLambda(
+            var parameterIndex = pipeReceiverImplicit ? argumentIndex + 1 : argumentIndex;
+            var lambdaMethods = LambdaCandidates.Filter(this,
                 methods,
-                argumentIndex,
+                parameterIndex,
                 expression,
                 extensionReceiverImplicit,
                 callSiteArgumentCount);
@@ -727,7 +728,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             RecordLambdaTargets(
                 expression,
                 lambdaMethods,
-                argumentIndex,
+                parameterIndex,
                 extensionReceiverImplicit,
                 receiverTypeForLambda,
                 pipeReceiverImplicit,

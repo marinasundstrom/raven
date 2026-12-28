@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed lambda parameter inference in piped calls to overloaded functions
+  with expanded variadic arguments. A valid call could report `RAV2200`
+  even though its direct equivalent compiled.
 - Fixed lambda parameters that lost an explicit `ref`, `in` or `out`
   modifier. The inferred delegate now preserves the passing mode, and
   assignments to `out` parameters no longer produce a read-only error.

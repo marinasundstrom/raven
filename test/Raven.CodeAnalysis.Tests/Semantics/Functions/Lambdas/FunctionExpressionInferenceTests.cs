@@ -284,6 +284,26 @@ class Container {
         Assert.NotNull(boundLambda.Unbound);
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Project(1, x => x + 1, 2, 3)")]
+    [InlineData("1 |> Project(x => x + 1, 2, 3)")]
+    public void LambdaCandidateWithExpandedArgumentsInfersInput(string expression)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            func Project<T>(source: T, selector: Func<T, int>, tail: int ...) -> int => selector(source)
+            func Project<T>(source: T, selector: Func<T, T, int>) -> int => selector(source, source)
+            let result = {{expression}}
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<SimpleFunctionExpressionSyntax>().Single();
+        var model = compilation.GetSemanticModel(tree);
+        var lambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(syntax));
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(lambda.Parameters).Type.SpecialType);
+    }
+
     [Fact]
     public void Lambda_WithCandidateMissingParameters_StillInfersTypeFromValidDelegate()
     {

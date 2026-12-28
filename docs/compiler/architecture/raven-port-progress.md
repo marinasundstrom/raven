@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda candidate filtering and receiver inference (2026-12-28)
+
+`LambdaCandidates` filters overloads, collects contextual delegate types
+and infers method type arguments from a receiver or pipe source. Both
+speculative lookup and argument binding use the same nullable, expression
+tree and nominal callable handling. The block binder retains lookup,
+diagnostic scopes and caching. The host supplies target-specific callable
+lookup and the existing receiver unification and substitution services.
+
+Filtering reuses the method array when every candidate survives.
+Collection preserves the order of existing targets and creates a builder
+only for a new target. Receiver inference checks a type's definition
+before reading its generic arguments, including on interfaces and bases.
+
+The original C# seed accepted `Project(1, x => x + 1, 2, 3)` but issued
+`RAV2200` for `1 |> Project(x => x + 1, 2, 3)` with overloaded generic
+functions and a variadic tail. The pipe now shifts both candidate lookup
+and recording past the implicit source. Filtering shares the overload
+mapper's argument count check, which accepts expanded arguments.
+
+On .NET 11 the C# reference, hybrid and rebuilt hybrid matched by name
+on 976 focused tests and 7,679 parity cases. The focused run included
+the 618 baseline tests, the overload suite and the async and iterator
+cases. Both Raven images passed IL verification. Both hosts called the
+Raven filter and collector, and the filter called the Raven argument
+count check. The nominal callable tests covered neoCLR compiler behavior
+without executing a native neoCLR runtime.
+
 ## Port initial lambda parameter binding (2026-12-28)
 
 `LambdaParameterBinding` initializes generic parameters and constraints,

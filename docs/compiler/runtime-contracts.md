@@ -117,6 +117,15 @@
 > the portable adapter selects original, lowered or synthesized nodes
 > through the semantic model. The model itself has no emission interface.
 
+> **Lambda candidate selection.** Count the implicit source exactly once.
+> For a non-extension pipe, the source occupies parameter zero and the
+> first written argument maps to parameter one. For an implicit extension
+> receiver, the candidate mapper applies the offset. Use the same argument
+> count rules as overload resolution, including omitted defaults and
+> expanded variadic arguments. Discovering and recording targets both
+> unwrap nullable delegates and expression trees. The target platform
+> decides which nominal types are callable.
+
 > **Lambda parameter passing.** As for named functions, store the element
 > type in the parameter symbol and the passing mode in `RefKind`. An explicit
 > `ref`, `in` or `out` takes precedence over an inferred mode. During overload
