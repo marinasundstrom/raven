@@ -312,7 +312,7 @@ internal class NamespaceDeclarationParser : SyntaxParser
             AddMemberDeclarationWithSeparatorValidation(declaration);
             order = MemberOrder.Members;
         }
-        else if (TypeDeclarationParser.IsNominalCallableStart(this, nextToken) ||
+        else if (TypeDeclarationParser.IsTypeDefinitionStart(this, nextToken) ||
                  nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
@@ -387,9 +387,9 @@ internal class NamespaceDeclarationParser : SyntaxParser
                 return;
             }
 
-            if (TypeDeclarationParser.IsNominalCallableStart(this, tokenAfterModifiers))
+            if (TypeDeclarationParser.IsTypeDefinitionStart(this, tokenAfterModifiers))
             {
-                var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
+                var declaration = new TypeDeclarationParser(this).ParseTypeDefinition(attributeLists, modifiers);
                 AddMemberDeclarationWithSeparatorValidation(declaration);
                 order = MemberOrder.Members;
                 return;

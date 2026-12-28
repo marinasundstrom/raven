@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Prototyped named inclusive Int32 range declarations for neoCLR, checked conversions and imported range inspection on the experiment branch.
+
 - Fixed first-build errors after compiler generators rename or delete
   source files in an existing checkout.
 

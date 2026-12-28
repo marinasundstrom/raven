@@ -26034,3 +26034,7 @@ members. A third member had no attributes. The interpreter returned both
 labels directly. The JIT required explicit enum field and custom attribute
 retention through `--reflection-roots`. Without those roots the metadata
 was trimmed. DAM2004 still warns about dynamic dispatch with roots enabled.
+
+## Experimental integer range declarations
+
+The [Percentage experiment](../experiments/range-refinements/README.md) uses existing native struct metadata to transport inclusive bounds. Raven owns the static checks. It adds no CLI bridge encoding or runtime contract setting.

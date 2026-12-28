@@ -410,7 +410,7 @@ internal static class Int32Emitter
                         plans.Add(plan);
                     }
                 }
-                else if (member is not NominalCallableDeclarationSyntax) throw Unsupported("only top-level functions and supported source type declarations");
+                else if (member is not (NominalCallableDeclarationSyntax or RangeRefinementDeclarationSyntax)) throw Unsupported("only top-level functions and supported source type declarations");
             }
         }
         var primitiveOwners = new Dictionary<NamedTypeSymbol, PrimitiveType>(SymbolEqualityComparer.Default);

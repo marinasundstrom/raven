@@ -10,6 +10,7 @@ internal interface ConversionExpressionServices
     TypeSymbol Resolve(TypeSyntax syntax);
     BoundExpression Operand(ExpressionSyntax syntax, TypeSymbol? target = null);
     BoundExpression ConvertMethodGroup(BoundMethodGroupExpression group, TypeSymbol target, ExpressionSyntax syntax);
+    bool RejectUnprovenRange(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? site);
     void MissingSignature(BoundMethodGroupExpression group, ExpressionSyntax syntax);
     void Mismatch(TypeSymbol source, TypeSymbol target, Location location);
 }
@@ -80,6 +81,8 @@ internal static class ConversionExpressionBinding
                 syntax.GetLocation());
         }
 
+        if (host.RejectUnprovenRange(operand, target, conversion, syntax.Expression))
+            return compilation.BoundNodeFactory.ErrorExpression(target, reason: BoundExpressionReason.TypeMismatch);
         return new BoundConversionExpression(operand, target, conversion, isChecked: isChecked);
     }
 

@@ -65,6 +65,9 @@ partial class BlockBinder
         if (targetType.TypeKind == TypeKind.Error)
             return expression;
 
+        if (RejectUnprovenRange(expression, targetType, conversion, syntax))
+            return Compilation.BoundNodeFactory.ErrorExpression(targetType, reason: BoundExpressionReason.TypeMismatch);
+
         if (expression is BoundMethodGroupExpression methodGroup)
         {
             return ConvertMethodGroupToDelegate(methodGroup, targetType, syntax);

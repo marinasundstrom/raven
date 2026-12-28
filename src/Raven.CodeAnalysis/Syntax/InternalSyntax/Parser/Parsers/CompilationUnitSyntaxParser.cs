@@ -228,7 +228,7 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
             AddMemberDeclaration(memberDeclarations, declaration);
             order = MemberOrder.Members;
         }
-        else if (TypeDeclarationParser.IsNominalCallableStart(this, nextToken) ||
+        else if (TypeDeclarationParser.IsTypeDefinitionStart(this, nextToken) ||
                  nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
@@ -303,9 +303,9 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                 return;
             }
 
-            if (TypeDeclarationParser.IsNominalCallableStart(this, tokenAfterModifiers))
+            if (TypeDeclarationParser.IsTypeDefinitionStart(this, tokenAfterModifiers))
             {
-                var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
+                var declaration = new TypeDeclarationParser(this).ParseTypeDefinition(attributeLists, modifiers);
                 AddMemberDeclaration(memberDeclarations, declaration);
                 order = MemberOrder.Members;
                 return;

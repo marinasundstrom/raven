@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Raven.CodeAnalysis"><HintPath>$(Driver)/Raven.CodeAnalysis.dll</HintPath></Reference>
+    <Reference Include="Raven.CodeAnalysis.NeoClr"><HintPath>$(Driver)/Raven.CodeAnalysis.NeoClr.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

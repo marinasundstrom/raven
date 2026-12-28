@@ -18,6 +18,11 @@ internal static class NominalCallables
 {
     private static readonly ConditionalWeakTable<SyntaxTree, NominalCallableDeclarationSyntax> SourceCallables = new();
 
+    private static readonly ConditionalWeakTable<SyntaxTree, RangeRefinementDeclarationSyntax> SourceRanges = new();
+
+    internal static bool IsCompanion(SyntaxTree tree) =>
+        SourceCallables.TryGetValue(tree, out _) || SourceRanges.TryGetValue(tree, out _);
+
     internal static SyntaxTree[] Expand(SyntaxTree[] trees, TargetPlatform target, out ImmutableArray<Diagnostic> diagnostics)
     {
         List<SyntaxTree>? expanded = null;
@@ -25,14 +30,29 @@ internal static class NominalCallables
         foreach (var tree in trees)
         {
             // A derived compilation can receive a previous companion alongside the authored tree.
-            if (SourceCallables.TryGetValue(tree, out _))
+            if (IsCompanion(tree))
             {
                 (expanded ??= new(trees)).Remove(tree);
                 continue;
             }
 
             var root = tree.GetRoot();
-            var declarations = Collect(root.Members, null);
+            List<RangeRefinementDeclarationSyntax>? ranges = null;
+            var declarations = Collect(root.Members, null, ref ranges);
+            if (ranges is not null)
+            {
+                foreach (var range in ranges)
+                {
+                    if (Compilation.CreateRangeCompanion(tree, range, target) is not { } companion)
+                    {
+                        (errors ??= ImmutableArray.CreateBuilder<Diagnostic>()).Add(
+                            Diagnostic.Create(Compilation.InvalidRefinement, range.GetLocation()));
+                        continue;
+                    }
+                    SourceRanges.Add(companion, range);
+                    (expanded ??= new(trees)).Add(companion);
+                }
+            }
             if (declarations is null)
                 continue;
 
@@ -62,14 +82,16 @@ internal static class NominalCallables
 
     // Only file and namespace members can declare callables. Never walk method bodies here.
     private static List<NominalCallableDeclarationSyntax>? Collect(SyntaxList<MemberDeclarationSyntax> members,
-        List<NominalCallableDeclarationSyntax>? declarations)
+        List<NominalCallableDeclarationSyntax>? declarations, ref List<RangeRefinementDeclarationSyntax>? ranges)
     {
         foreach (var member in members)
         {
             if (member is NominalCallableDeclarationSyntax callable)
                 (declarations ??= []).Add(callable);
+            else if (member is RangeRefinementDeclarationSyntax range)
+                (ranges ??= []).Add(range);
             else if (member is BaseNamespaceDeclarationSyntax scope)
-                declarations = Collect(scope.Members, declarations);
+                declarations = Collect(scope.Members, declarations, ref ranges);
         }
 
         return declarations;
