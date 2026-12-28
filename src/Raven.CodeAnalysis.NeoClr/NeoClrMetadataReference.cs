@@ -23,10 +23,13 @@ public sealed class NeoClrMetadataReference : MetadataReference, ISemanticMetada
         Artifact = new(identity.Name, identity.Version, identity.Culture, identity.PublicKeyToken, identity.Flags, sha256);
     }
     internal Raven.CodeAnalysis.Symbols.ExternalDocumentationSet? Documentation { get; }
+    /// <summary>The native image path when the reference was read with external documentation.</summary>
+    public string? FilePath { get; private init; }
+
     internal static NeoClrMetadataReference ReadDocumentedAssembly(ReadOnlySpan<byte> image, NeoClrPrimitiveBootstrap? bootstrap, string assemblyPath, IAssemblyResolver? resolver = null)
         => new(AssemblyDefinition.ReadNativeAssembly(image, resolver),
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)), bootstrap,
-            Raven.CodeAnalysis.Symbols.ExternalDocumentationSet.TryLoad(assemblyPath));
+            Raven.CodeAnalysis.Symbols.ExternalDocumentationSet.TryLoad(assemblyPath)) { FilePath = assemblyPath };
 
     private bool HasAssociatedRequirements { get; }
     internal bool HasStructuralCompositions { get; }
