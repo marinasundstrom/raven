@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep null constructor arguments target-typed (2026-12-28)
+
+Combining the Raven generators exposed invalid .NET code in
+`ClosureFrameEmission.Create`. Another argument required evaluation before
+the constructor call, so lowering stored an omitted null default in an
+object local. The constructor expected a string. Both implementations of
+`ObjectCreationLowering` now leave null literals at the call site, following
+`InvocationLowering`. The shared contract test rejects requests for storage
+of the null literal type. It failed on the previous C# seed.
+
+The hybrid compiler compiled the same 128 Raven sources again. ILVerify
+no longer reports a constructor mismatch in either image. Its sole finding
+in each is the stack allocation in `LiteralEmission.EmitDecimal`, confirmed
+at the reported offset. This validation used .NET 11. Native neoCLR was
+not exercised.
+
 ## Port the .NET expression dispatcher (2026-12-28)
 
 `Generators/ExpressionGenerator.rvn` combines the two C# partial files.

@@ -1,3 +1,11 @@
+> **Constructor argument evaluation.** When a block or an expression that
+> requires an empty evaluation stack forces argument evaluation into
+> temporaries, leave null literals at the call site. This includes omitted
+> optional arguments with a null default. Like a method call, the constructor
+> supplies the destination type. Storing a bare null in an object local can
+> produce invalid .NET code when the parameter expects a narrower reference
+> type. Evaluate the remaining arguments once in their original order.
+
 > **Async field tracing (.NET only).** With `AsyncInvestigation` enabled,
 > trace reads, stores and addresses of synthesized state, builder and
 > awaiter fields. Resolve the name from the defining field, including for

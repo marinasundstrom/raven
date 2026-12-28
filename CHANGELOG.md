@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when a constructor call combined a null argument
+  or omitted null default with another argument that required temporary storage.
+
 - Fixed invalid .NET code when async field tracing was enabled on static
   methods. Trace labels now preserve literal braces and identify the
   originating async method even during state machine initialization.

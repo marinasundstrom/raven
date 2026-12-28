@@ -68,6 +68,10 @@ internal readonly struct ObjectCreationLowering(
                 receiver = Store("newReceiver", target, false, stores)
             }
             for i in 0..arguments.Length {
+                // Keep null target-typed. An object temporary loses the constructor parameter type.
+                if arguments[i] is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } {
+                    continue
+                }
                 arguments[i] = Store("newArg${i}", arguments[i], false, stores)
             }
             statements = stores

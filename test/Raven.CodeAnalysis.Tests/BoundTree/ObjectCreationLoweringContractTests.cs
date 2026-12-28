@@ -31,6 +31,7 @@ public sealed class ObjectCreationLoweringContractTests
 
         public LocalSymbol Temporary(string name, TypeSymbol type, bool mutable)
         {
+            Assert.NotEqual(TypeKind.Null, type.TypeKind);
             var local = Make<LocalSymbol>(SymbolKind.Local, name);
             Set(local, "get_Type", type);
             Set(local, "get_IsMutable", mutable);
@@ -48,6 +49,20 @@ public sealed class ObjectCreationLoweringContractTests
             Set(method, "GetReturnTypeAttributes", ImmutableArray<AttributeData>.Empty);
             return method;
         }
+    }
+
+    [Fact]
+    public void ConstructorArgumentEvaluationNeverRequiresStorageOfTheNullLiteralType()
+    {
+        var context = new Context();
+        var nullType = Make<TypeSymbol>(SymbolKind.Type, "null", TypeKind.Null);
+        var argument = new BoundBlockExpression([], context.UnitType);
+        var omitted = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, nullType);
+        var node = new BoundObjectCreationExpression(context.Method(".ctor"), [argument, omitted]);
+
+        context.Lowering.Lower(node);
+
+        Assert.NotNull(context.VisitedBlock);
     }
 
     [Fact]
