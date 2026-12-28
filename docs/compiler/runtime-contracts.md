@@ -5,6 +5,12 @@ null and for lookalikes in other assemblies. Use it to check the identity
 of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
+> **Union case construction.** The shared binder uses the constructor
+> argument mapper to find the target type of a trailing field assignment.
+> After selecting a generic carrier, it keeps a projected constructor only
+> when its arguments convert implicitly. Otherwise it preserves the inferred
+> carrier for conversion diagnostics. The runtime representation is unchanged.
+
 > **Invocation operands.** When binding a known method or union case
 > constructor, a named argument receives its target type from the same
 > parameter lookup used for overload candidates. An extension receiver

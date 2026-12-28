@@ -16,6 +16,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind union case invocations and field assignments (2026-12-28)
+
+`UnionInvocationBinding` handles contextual and qualified construction,
+generic carrier selection, projected constructor arguments and trailing
+field assignments in both implementations. The host supplies expression
+binding, accessibility and diagnostics through existing constructor,
+operand and initializer services. When projection fails, the case keeps
+its inferred carrier for the usual conversion diagnostics.
+
+Both implementations read the invocation target once. They classify each
+projected argument once per candidate and reuse the immutable argument
+array for identity conversions. Field binding checks the entry shapes
+before binding any expressions and fills one exactly sized argument array.
+It avoids the intermediate assignment array, skips the duplicate-name set
+for a single argument and removes per-parameter property name construction.
+
+The original lookup reported `RAV2010` for `phase = .Done` when the declared
+field was `Phase`. The argument mapper accepted that name but target typing
+had already failed. The same mapper now supplies the field type. Both
+lowercase-label runtime tests failed on the previous build. The matching
+uppercase controls passed. The new tests read the selected enum value and
+a defaulted field from the emitted payload for generic and ordinary unions.
+
+On .NET 11 the C# reference, Raven replacement and re-emitted replacement
+passed identical sets of 1,007 focused tests and 7,698 parity tests. Both
+Raven assemblies passed IL verification and call-site checks with the
+corresponding C# implementations removed. All three drivers compiled a
+lowercase-label example whose output was `Status.Closed(Phase=Phase.Ready, Code=0)`.
+The existing address binding assertion still reports `RAV0403`. These checks
+cover a .NET-hosted component, without a full self-build or native neoCLR run.
+
 ## Bind invocation operands and declared outputs (2026-12-28)
 
 `InvocationOperandBinding` now handles arguments for a known method,

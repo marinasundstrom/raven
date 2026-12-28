@@ -252,6 +252,11 @@ let left = (int)outcome
 * `.Case(...)` resolves the case from the target type's union case set.
 * Unqualified `Case(...)` is valid only when case lookup is unambiguous. Normal
   lexical lookup wins before union-case lookup.
+* Trailing field assignments on a case use named constructor argument
+  matching. The matching parameter supplies the expected type of the
+  assigned expression. For example, when a case declares `Phase: Phase`,
+  both `Phase = .Ready` and `phase = .Ready` resolve `.Ready` against
+  `Phase`. Omitted fields use their declared defaults when available.
 * Every union carrier exposes a conventional `Value` property whose runtime
   value is the currently stored member or case value.
 * `Value` has a C#-compatible `object` or `object?` shape. This property shape

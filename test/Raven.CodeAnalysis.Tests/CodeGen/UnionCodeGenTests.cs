@@ -2598,6 +2598,50 @@ class Container {
         Assert.Equal("Result.Ok(42)", unionValue!.ToString());
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("Phase", "Phase")]
+    [InlineData("phase", "Phase")]
+    [InlineData("Phase", "T")]
+    [InlineData("phase", "T")]
+    public void UnionCaseFieldLabel_ContextualEnumUsesConstructorParameter(string label, string fieldType)
+    {
+        var parameters = fieldType == "T" ? "<T>" : "";
+        var arguments = fieldType == "T" ? "<Phase>" : "";
+        var tree = SyntaxTree.ParseText($$"""
+            enum Phase {
+                Ready,
+                Done
+            }
+
+            union Status{{parameters}} {
+                case Closed {
+                    Phase: {{fieldType}}
+                    Code: int = 7
+                }
+            }
+
+            class Factory {
+                static func Create() -> Status{{arguments}} {
+                    return .Closed {
+                        {{label}} = .Done
+                    }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("UnionFieldTarget", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var factory = loaded.Assembly.GetType("Factory", throwOnError: true)!;
+        var carrier = factory.GetMethod("Create")!.Invoke(null, null)!;
+        var payload = carrier.GetType().GetProperty("Value")!.GetValue(carrier)!;
+        Assert.Equal("Done", payload.GetType().GetProperty("Phase")!.GetValue(payload)!.ToString());
+        Assert.Equal(7, payload.GetType().GetProperty("Code")!.GetValue(payload));
+    }
+
     [Fact]
     public void UnionCaseCanonicalForms_EmitEquivalentRuntimeValues()
     {
