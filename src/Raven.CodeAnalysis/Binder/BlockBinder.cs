@@ -621,7 +621,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             LiteralExpressionSyntax literal => BindLiteralExpression(literal),
             IdentifierNameSyntax identifier => BindIdentifierName(identifier),
             TypeSyntax type => BindTypeSyntaxAsExpression(type),
-            InfixOperatorExpressionSyntax binary => BindBinaryExpression(binary),
+            InfixOperatorExpressionSyntax binary => BinaryExpressionBinding.Bind(this, binary),
             NullCoalesceExpressionSyntax coalesce => BindNullCoalesceExpression(coalesce),
             RangeExpressionSyntax rangeExpression => BindRangeExpression(rangeExpression),
             InvocationExpressionSyntax invocation => BindInvocationExpression(invocation),
@@ -2278,13 +2278,13 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         // Target type from binary equality/inequality: `x == .Member` / `.Member == x`.
         if (node.Parent is InfixOperatorExpressionSyntax binary &&
             node is ExpressionSyntax equalityOperand &&
-            IsTargetTypedMemberBinding(equalityOperand) &&
+            BinaryExpressionBinding.NeedsTarget(equalityOperand) &&
             (binary.OperatorToken.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken))
         {
             var other = ReferenceEquals(binary.Left, node) ? binary.Right : binary.Left;
 
             // Avoid recursion if the other side is also target-typed.
-            if (other is not ExpressionSyntax otherExpression || !IsTargetTypedMemberBinding(otherExpression))
+            if (other is not ExpressionSyntax otherExpression || !BinaryExpressionBinding.NeedsTarget(otherExpression))
             {
                 var otherBound = BindExpression(other);
                 if (otherBound.Type is { } otherType &&
@@ -2298,12 +2298,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
 
         return GetTargetTypeFromBinderChain(node);
-    }
-
-    private static bool IsTargetTypedMemberBinding(ExpressionSyntax expression)
-    {
-        return expression is MemberBindingExpressionSyntax ||
-               expression is InvocationExpressionSyntax { Expression: MemberBindingExpressionSyntax };
     }
 
     private TypeSymbol? GetTargetTypeFromBinderChain(SyntaxNode node)
@@ -3122,7 +3116,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             if (IsErrorOrNull(left) || IsErrorOrNull(right))
                 return ErrorExpression(reason: BoundExpressionReason.OtherError);
 
-            if (FoldStringConstants(left, right) is { } folded)
+            if (BinaryExpressionBinding.FoldStrings(this, left, right) is { } folded)
                 return folded;
 
             var concatMethod = ResolveBinaryStringMethod(left, right);
@@ -3148,221 +3142,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                left.Span == right.Span &&
                ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
     }
-
-    private BoundExpression BindBinaryExpression(InfixOperatorExpressionSyntax syntax)
-    {
-        var expressionTargetType = GetScopedTargetType(syntax);
-        var left = BindBinaryOperand(syntax.Left, expressionTargetType);
-        var opKind = syntax.OperatorToken.Kind;
-
-        if (opKind == SyntaxKind.PipeToken)
-            return BindPipeExpression(left, syntax);
-
-        var right = BindBinaryOperand(syntax.Right, expressionTargetType);
-
-        return BindBinaryExpression(
-            opKind,
-            left,
-            right,
-            syntax.OperatorToken.GetLocation(),
-            syntax.Left,
-            syntax.Right,
-            syntax);
-    }
-
-    private BoundExpression BindBinaryOperand(ExpressionSyntax operand, TypeSymbol? expressionTargetType)
-        => expressionTargetType is not null &&
-           (IsTargetTypedMemberBinding(operand) ||
-            expressionTargetType.TypeKind == TypeKind.Enum && IsBitwiseOperandTree(operand))
-            ? BindExpressionWithTargetType(operand, expressionTargetType)
-            : BindExpression(operand);
-
-    private static bool IsBitwiseOperandTree(ExpressionSyntax operand) => operand switch
-    {
-        InfixOperatorExpressionSyntax binary => binary.OperatorToken.Kind is
-            SyntaxKind.AmpersandToken or SyntaxKind.BarToken or SyntaxKind.CaretToken,
-        ParenthesizedExpressionSyntax parenthesized => IsBitwiseOperandTree(parenthesized.Expression),
-        _ => false
-    };
-
-    private BoundExpression PromoteUnsignedConstantOperand(BoundExpression operand, TypeSymbol otherType, ExpressionSyntax? syntax)
-    {
-        var source = operand.Type.UnwrapLiteralType().SpecialType;
-        var destination = otherType.UnwrapLiteralType();
-        var target = destination.SpecialType;
-        if (!(target is SpecialType.System_UInt32 or SpecialType.System_UIntPtr && source == SpecialType.System_Int32 ||
-              target == SpecialType.System_UInt64 && source is SpecialType.System_Int32 or SpecialType.System_Int64))
-            return operand;
-
-        object? constant;
-        if (!(syntax is null ? TryGetExpressionConstantValue(operand, out constant) : TryEvaluateConstant(operand, syntax, out constant)))
-            return operand;
-
-        var fits = source == SpecialType.System_Int32
-            ? NumericConversion.FitsInt32Constant(constant, target)
-            : ConstantValueEvaluator.TryConvert(destination, constant, out _);
-        return fits
-            ? new BoundConversionExpression(operand, destination, new Conversion(isImplicit: true, isNumeric: true))
-            : operand;
-    }
-
-    private BoundExpression BindBinaryExpression(
-        SyntaxKind opKind,
-        BoundExpression left,
-        BoundExpression right,
-        Location? diagnosticLocation = null,
-        ExpressionSyntax? leftSyntax = null,
-        ExpressionSyntax? rightSyntax = null,
-        SyntaxNode? callSyntax = null)
-    {
-        if (HasExpressionErrors(left) || HasExpressionErrors(right))
-            return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.ArgumentBindingFailed);
-
-        if (RequiresUnsafePointerArithmetic(opKind, left.Type, right.Type) && !IsUnsafeEnabled)
-        {
-            _diagnostics.ReportPointerOperationRequiresUnsafe(diagnosticLocation ?? Location.None);
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        // 1. Specialfall: string + any → string-konkatenering
-        if (opKind == SyntaxKind.PlusToken)
-        {
-            if (TryFoldEncodedByteArrayConcatenation(left, right, out var concatenatedByteArray))
-                return concatenatedByteArray;
-
-            var leftIsString = left.Type.UnwrapLiteralType().SpecialType == SpecialType.System_String;
-            var rightIsString = right.Type.UnwrapLiteralType().SpecialType == SpecialType.System_String;
-
-            if (left is BoundLiteralExpression litLeft &&
-                right is BoundLiteralExpression litRight &&
-                (leftIsString || rightIsString))
-            {
-                var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-                var value = (litLeft.Value?.ToString() ?? string.Empty) +
-                            (litRight.Value?.ToString() ?? string.Empty);
-                return new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, value, stringType);
-            }
-
-            if (leftIsString || rightIsString)
-            {
-                if (IsErrorOrNull(left) || IsErrorOrNull(right))
-                    return ErrorExpression(reason: BoundExpressionReason.OtherError);
-
-                if (FoldStringConstants(left, right) is { } folded)
-                    return folded;
-
-                var concatMethod = ResolveBinaryStringMethod(left, right);
-                if (concatMethod is not null)
-                    return CreateStringConcatInvocation(concatMethod, left, right, callSyntax);
-            }
-        }
-
-        if (opKind is not (SyntaxKind.LessThanLessThanToken or SyntaxKind.GreaterThanGreaterThanToken or
-            SyntaxKind.GreaterThanGreaterThanGreaterThanToken))
-        {
-            left = PromoteUnsignedConstantOperand(left, right.Type, leftSyntax);
-            right = PromoteUnsignedConstantOperand(right, left.Type, rightSyntax);
-        }
-
-        // Operators on concrete primitive types are predefined language operators.
-        // Resolve them before user-defined overload lookup so static abstract members
-        // inherited from generic-math interfaces cannot become concrete call targets.
-        var leftScalarType = left.Type.UnwrapLiteralType() ?? left.Type;
-        var rightScalarType = right.Type.UnwrapLiteralType() ?? right.Type;
-        if (leftScalarType.SpecialType != SpecialType.None &&
-            rightScalarType.SpecialType != SpecialType.None &&
-            BoundBinaryOperator.TryLookup(Compilation, opKind, left.Type, right.Type, out var predefinedOperator))
-        {
-            return new BoundBinaryExpression(left, CheckedBinding.Binary(predefinedOperator, callSyntax ?? leftSyntax), right);
-        }
-
-        if (opKind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.AndToken or SyntaxKind.BarBarToken or SyntaxKind.OrToken)
-            return TruthOperatorBinding.Logical(this, opKind, left, right, diagnosticLocation, leftSyntax, rightSyntax, callSyntax);
-
-        // 2. Överlagrade operatorer
-        var userDefinedExpression = BindUserDefinedBinaryOperator(opKind, left, right, diagnosticLocation, leftSyntax, rightSyntax, callSyntax);
-        if (userDefinedExpression is not null)
-            return userDefinedExpression;
-
-        // 3. Inbyggda operatorer
-        if (BoundBinaryOperator.TryLookup(Compilation, opKind, left.Type, right.Type, out var op))
-        {
-            return new BoundBinaryExpression(left, CheckedBinding.Binary(op, callSyntax ?? leftSyntax), right);
-        }
-
-        // Enum operators accept integer constant zero through the ordinary conversion
-        // contract. Do not reinterpret arbitrary integers or user-defined conversions.
-        if (left.Type.TypeKind == TypeKind.Enum &&
-            BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, left.Type, left.Type, out var rightEnumOperator))
-        {
-            var conversion = BoundExpressionConversions.Classify(Compilation, right, left.Type, this, includeUserDefined: false);
-            if (conversion.IsImplicit)
-                return new BoundBinaryExpression(left, rightEnumOperator, new BoundConversionExpression(right, left.Type, conversion));
-        }
-        if (right.Type.TypeKind == TypeKind.Enum &&
-            BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, right.Type, right.Type, out var leftEnumOperator))
-        {
-            var conversion = BoundExpressionConversions.Classify(Compilation, left, right.Type, this, includeUserDefined: false);
-            if (conversion.IsImplicit)
-                return new BoundBinaryExpression(new BoundConversionExpression(left, right.Type, conversion), leftEnumOperator, right);
-        }
-
-        // Metadata identity drift can produce distinct enum symbols for the same CLR enum type.
-        // Keep common enum flag operations bindable when names/namespace align.
-        if (BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, left.Type, right.Type, out var enumOp))
-            return new BoundBinaryExpression(left, enumOp, right);
-
-        // 4. Fel
-        var operatorText = SyntaxFacts.GetSyntaxTokenText(opKind) ?? opKind.ToString();
-        _diagnostics.ReportOperatorCannotBeAppliedToOperandsOfTypes(
-            operatorText,
-            left.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            right.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            diagnosticLocation ?? Location.None);
-
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
-    }
-
-    private static bool TryFoldEncodedByteArrayConcatenation(
-        BoundExpression left,
-        BoundExpression right,
-        out BoundExpression result)
-    {
-        result = null!;
-
-        if (left is not BoundCollectionExpression leftCollection ||
-            right is not BoundCollectionExpression rightCollection)
-            return false;
-
-        if (!IsByteArrayType(leftCollection.Type) ||
-            !IsByteArrayType(rightCollection.Type))
-            return false;
-
-        if (leftCollection.Elements.Any(static e => e is BoundSpreadElement) ||
-            rightCollection.Elements.Any(static e => e is BoundSpreadElement))
-            return false;
-
-        var concatenated = leftCollection.Elements.Concat(rightCollection.Elements).ToImmutableArray();
-        result = new BoundCollectionExpression(leftCollection.Type, concatenated);
-        return true;
-    }
-
-    private static bool IsByteArrayType(TypeSymbol? type)
-    {
-        return type is ArrayTypeSymbol { IsSZArray: true } arrayType &&
-               arrayType.ElementType.UnwrapLiteralType().SpecialType == SpecialType.System_Byte;
-    }
-
-    private static bool RequiresUnsafePointerArithmetic(SyntaxKind opKind, TypeSymbol? leftType, TypeSymbol? rightType)
-    {
-        if (opKind is not (SyntaxKind.PlusToken or SyntaxKind.MinusToken))
-            return false;
-
-        return leftType is PointerTypeSymbol || rightType is PointerTypeSymbol;
-    }
-
-    private BoundExpression BindPipeExpression(BoundExpression left, InfixOperatorExpressionSyntax syntax)
-        => ApplyConditionalCallPolicy(new PipelineBinding(this, _diagnostics, syntax, left).Bind(), syntax);
 
     BoundExpression PipelineServices.Ordinary(ExpressionSyntax expression) => expression switch
     {
@@ -3409,27 +3188,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         ReportTypeArgumentConstraintFailureIfPresent(result, location);
 
     void InvocationResolutionServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
-
-    // Fold before synthesizing String.Concat so explicit calls remain calls.
-    private BoundLiteralExpression? FoldStringConstants(BoundExpression left, BoundExpression right)
-    {
-        if (GetString(left) is not { } prefix || GetString(right) is not { } suffix)
-            return null;
-
-        return new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, prefix + suffix,
-            Compilation.GetSpecialType(SpecialType.System_String));
-
-        static string? GetString(BoundExpression expression) => expression switch
-        {
-            BoundLiteralExpression literal => literal.Value as string,
-            BoundLocalAccess { Local.IsConst: true } local => local.Local.ConstantValue as string,
-            BoundFieldAccess { Field.IsConst: true } field => field.Field.GetConstantValue() as string,
-            BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true } member } => member.GetConstantValue() as string,
-            BoundParenthesizedExpression group => GetString(group.Expression),
-            BoundConversionExpression { IsIdentity: true } conversion => GetString(conversion.Expression),
-            _ => null
-        };
-    }
 
     private BoundInvocationExpression CreateStringConcatInvocation(
         MethodSymbol method, BoundExpression left, BoundExpression right, SyntaxNode? syntax)
@@ -3521,16 +3279,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             return 10;
         }
     }
-
-    private BoundExpression? BindUserDefinedBinaryOperator(
-        SyntaxKind opKind,
-        BoundExpression left,
-        BoundExpression right,
-        Location? diagnosticLocation,
-        ExpressionSyntax? leftSyntax,
-        ExpressionSyntax? rightSyntax,
-        SyntaxNode? callSyntax)
-        => UserDefinedOperatorBinding.Bind(this, opKind, left, right, diagnosticLocation, leftSyntax, rightSyntax, callSyntax);
 
     private BoundExpression CreateNullableHasValueCondition(BoundExpression nullableOperand)
     {

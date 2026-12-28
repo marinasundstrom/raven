@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind binary expressions (2026-12-28)
+
+`BinaryExpressionBinding` binds operands and resolves operators for infix
+expressions and compound assignments. The block binder supplies scoped
+target types, constant evaluation, standard conversions, pipeline binding
+and runtime string concatenation through `BinaryExpressionServices`.
+Pipelines bind the left operand before handing the right side to the
+pipeline binder. Interpolation shares the constant string fold with `+`.
+
+The binder unwraps literal types once for unsigned promotion and primitive
+classification. A successful promotion converts only the signed operand.
+Compound assignments and infix expressions use the same shift
+classification. Primitive lookup runs before user-defined operators and
+a failed primitive lookup is no longer repeated after overload resolution.
+Enum operators retain the standard conversion check for integer zero.
+The host binder supplies the current unsafe context.
+
+The .NET C# reference and both generations of the C# host with the
+Raven component passed identical sets of 435 focused tests, 72 additional
+interpolation tests and 7,698 parity tests. Both component assemblies
+passed IL verification. Each driver produced a verified program that
+printed `answer=42` using unsigned addition, a shift and string
+concatenation. The existing RAV0403 warnings remain in `AddressBinding`
+and `InvocationDispatch`. The focused suite includes neoCLR semantic
+checks for enum zero conversions and interpolated constants with host
+references. Native neoCLR was not executed.
+
 ## Bind identifier expressions (2026-12-28)
 
 `IdentifierBinding` resolves expression names after the contextual

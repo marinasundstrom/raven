@@ -19,7 +19,7 @@ partial class BlockBinder : ObjectInitializerServices
         PrepareRightForAssignment(right, target, syntax);
 
     BoundExpression CompoundOperatorServices.Binary(SyntaxKind kind, BoundExpression left, BoundExpression right,
-        ExpressionSyntax syntax) => BindBinaryExpression(kind, left, right, syntax.GetLocation(), callSyntax: syntax.Parent);
+        ExpressionSyntax syntax) => BinaryExpressionBinding.Resolve(this, kind, left, right, syntax.GetLocation(), null, null, syntax.Parent);
 
     Conversion CompoundOperatorServices.Classify(TypeSymbol source, TypeSymbol target) =>
         Compilation.ClassifyConversion(source, target);
