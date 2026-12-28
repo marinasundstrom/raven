@@ -852,14 +852,7 @@ internal sealed class OverloadResolver
                     if (bound.TypeKind != TypeKind.Interface || bound.TypeArguments.IsEmpty)
                         continue;
 
-                    // An open receiver exposes interface views through its own constraints.
-                    IEnumerable<INamedTypeSymbol> interfaces = actual.AllInterfaces;
-                    if (actual is INamedTypeSymbol { TypeKind: TypeKind.Interface } named)
-                        interfaces = interfaces.Prepend(named);
-                    var views = interfaces
-                        .Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, bound.OriginalDefinition))
-                        .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
-                    if (views is not [var view])
+                    if (UniqueInterfaceView(actual, bound) is not { } view)
                         continue;
 
                     for (int slot = 0; slot < bound.TypeArguments.Length; slot++)
@@ -1595,7 +1588,7 @@ internal sealed class OverloadResolver
                 {
                     if (!RuntimeSelfTypes.SatisfiesConstraint(compilation, typeArgument, namedConstraint))
                     {
-                        constraintFailure = CreateConstraintFailure(
+                        constraintFailure = AssociatedTypeMismatch(method, typeArgument, namedConstraint) ?? CreateConstraintFailure(
                             method,
                             typeArgument,
                             namedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -1658,6 +1651,39 @@ internal sealed class OverloadResolver
         }
     }
 
+    private static INamedTypeSymbol? UniqueInterfaceView(ITypeSymbol receiver, INamedTypeSymbol contract)
+    {
+        IEnumerable<INamedTypeSymbol> views = receiver.AllInterfaces;
+        if (receiver is INamedTypeSymbol { TypeKind: TypeKind.Interface } self)
+            views = views.Prepend(self);
+        return views.Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, contract.OriginalDefinition))
+            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray() is [var match] ? match : null;
+    }
+
+    private static TypeArgumentConstraintFailure? AssociatedTypeMismatch(
+        IMethodSymbol method, ITypeSymbol receiver, INamedTypeSymbol inferred)
+    {
+        if (inferred.TypeKind != TypeKind.Interface || inferred.TypeArguments.IsEmpty)
+            return null;
+
+        var names = AssociatedTypeBinding.DeclarationNames((INamedTypeSymbol)inferred.OriginalDefinition);
+        if (names.IsEmpty || names.Length != inferred.TypeArguments.Length ||
+            UniqueInterfaceView(receiver, inferred) is not { } bound)
+            return null;
+
+        var format = SymbolDisplayFormat.MinimallyQualifiedFormat;
+        for (int i = 0; i < names.Length; i++)
+        {
+            var expected = bound.TypeArguments[i];
+            var supplied = inferred.TypeArguments[i];
+            if (!SymbolEqualityComparer.Default.Equals(expected, supplied))
+                return new(CompilerDiagnostics.AssociatedTypeMismatch, [method.Name,
+                    expected.ToDisplayStringForDiagnostics(format), receiver.ToDisplayStringForDiagnostics(format),
+                    names[i], supplied.ToDisplayStringForDiagnostics(format)]);
+        }
+        return null;
+    }
+
     private static TypeArgumentConstraintFailure CreateConstraintFailure(
         IMethodSymbol method,
         ITypeSymbol typeArgument,
@@ -1666,7 +1692,8 @@ internal sealed class OverloadResolver
     {
         var argumentDisplay = typeArgument.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var genericDisplayName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        return new TypeArgumentConstraintFailure(argumentDisplay, constraintDisplay, typeParameter.Name, genericDisplayName);
+        return new TypeArgumentConstraintFailure(CompilerDiagnostics.TypeArgumentDoesNotSatisfyConstraint,
+            [argumentDisplay, constraintDisplay, typeParameter.Name, genericDisplayName]);
     }
 
     private static ITypeSymbol NormalizeType(ITypeSymbol type)
@@ -3386,7 +3413,5 @@ internal readonly struct OverloadResolutionResult
 }
 
 internal readonly record struct TypeArgumentConstraintFailure(
-    string TypeArgument,
-    string Constraint,
-    string TypeParameter,
-    string GenericName);
+    DiagnosticDescriptor Descriptor,
+    object?[] Arguments);

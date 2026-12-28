@@ -2344,12 +2344,7 @@ internal abstract partial class Binder
         if (resolution.ConstraintFailure is not { } failure)
             return false;
 
-        _diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(
-            failure.TypeArgument,
-            failure.Constraint,
-            failure.TypeParameter,
-            failure.GenericName,
-            location);
+        _diagnostics.Report(Diagnostic.Create(failure.Descriptor, location, failure.Arguments));
 
         return true;
     }
