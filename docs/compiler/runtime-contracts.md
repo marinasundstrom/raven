@@ -1,3 +1,11 @@
+> **Conditional access on carriers (.NET only).** For `Optional<T>`
+> and `Result<T, E>`, use the extractor selected by binding and close
+> its output case over the receiver's type arguments. Evaluate the
+> receiver once. Only the present branch evaluates the continuation.
+> Construct cases using the destination carrier's constructors, and
+> reuse a continuation result that already has the destination type.
+> Keep mixed-error lowering and portable emission separate.
+
 > **Propagation returns (.NET only).** A surviving `?` expression must
 > evaluate its operand once with an empty evaluation stack. Store a
 > failure in the method's return slot before leaving a protected region.

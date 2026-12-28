@@ -1,0 +1,120 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct CarrierConditionalAccessEmission(private val host: ExpressionGenerator,
+    private val access: BoundCarrierConditionalAccessExpression, private val owner: Type, private val receiver: IILocal) {
+    internal static func Emit(host: ExpressionGenerator, access: BoundCarrierConditionalAccessExpression) {
+        if access.CarrierKind is not (BoundCarrierKind.Optional or BoundCarrierKind.Result) {
+            throw NotSupportedException()
+        }
+
+        let runtimeType = Generator.InstantiateType(host.ResolveClrType(access.Receiver.Type!))
+        let info = ExpressionGenerator(host, access.Receiver).Emit2()
+        let storage = StatementValueEmission.Spill(host, runtimeType, info)
+        CarrierConditionalAccessEmission(host, access, runtimeType, storage).EmitBranches()
+    }
+
+    private func EmitBranches() {
+        let il = host.ILGenerator
+        let present = il.DefineLabel()
+        let done = il.DefineLabel()
+        let probe = access.ResultTryGetValueForOkCaseMethod ?? access.OptionTryGetValueMethod
+            ?? throw InvalidOperationException("Missing conditional carrier extractor.")
+        let output = Extract(probe, present, out let outputType)
+
+        if access.CarrierKind == BoundCarrierKind.Result {
+            EmitFailure()
+        } else {
+            Wrap(access.OptionNoneCtorOrFactory)
+        }
+        il.Emit(OpCodes.Br, done)
+
+        il.MarkLabel(present)
+        let payloadType = Generator.InstantiateType(host.ResolveClrType(access.PayloadType))
+        var payload = output
+        if outputType != payloadType {
+            Read(output, outputType, access.ReceiverResultOkValueGetter ?? access.OptionSomeValueGetter)
+            payload = il.DeclareLocal(payloadType)
+            il.Emit(OpCodes.Stloc, payload)
+        }
+
+        let scope = Scope(host)
+        scope.AddLocal(access.PayloadLocal, payload)
+        ExpressionGenerator(scope, access.WhenPresent, EmitContext.Value).Emit2()
+        // A continuation returning the mapped carrier already supplies the result.
+        if !SymbolEqualityComparer.Default.Equals(access.WhenPresent.Type, access.ResultType) {
+            Wrap(access.ResultOkCtor ?? access.OptionSomeCtor)
+        }
+        il.MarkLabel(done)
+    }
+
+    private func Extract(probe: MethodSymbol, present: ILLabel, out outputType: Type) -> IILocal {
+        let il = host.ILGenerator
+        let method = host.GetMethodInfo(probe)
+        // Close nested cases over the input carrier, even when the member changes the payload type.
+        outputType = RuntimeCarrierProjection.TryGetOutLocalElementType(method, owner)
+            ?? Generator.InstantiateType(host.ResolveClrType(probe.Parameters[0].GetByRefElementType()))
+        let output = il.DeclareLocal(outputType)
+        il.Emit(if owner.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
+        il.Emit(OpCodes.Ldloca, output)
+        il.Emit(if owner.IsValueType then OpCodes.Call else OpCodes.Callvirt, method)
+        il.Emit(OpCodes.Brtrue, present)
+        return output
+    }
+
+    private func Read(output: IILocal, type: Type, getter: MethodSymbol?) {
+        let selected: MethodSymbol = getter else {
+            throw InvalidOperationException("Missing conditional carrier payload getter.")
+        }
+        let il = host.ILGenerator
+        il.Emit(if type.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, output)
+        il.Emit(if type.IsValueType then OpCodes.Call else OpCodes.Callvirt, host.GetMethodInfo(selected))
+    }
+
+    private func EmitFailure() {
+        let constructor = access.ResultErrorCtor
+            ?? throw InvalidOperationException("Missing failure constructor.")
+        if constructor.Parameters.Length != 0 {
+            let il = host.ILGenerator
+            let target = constructor.Parameters[0].Type
+            let probe = access.ResultTryGetValueForErrorCaseMethod
+                ?? throw InvalidOperationException("Missing failure extractor.")
+            let getter = access.ReceiverResultErrorDataGetter
+                ?? throw InvalidOperationException("Missing failure payload getter.")
+            let found = il.DefineLabel()
+            let ready = il.DefineLabel()
+            let output = Extract(probe, found, out let type)
+            host.EmitDefaultValue(target)
+            il.Emit(OpCodes.Br, ready)
+
+            il.MarkLabel(found)
+            Read(output, type, getter)
+            if !SymbolEqualityComparer.Default.Equals(getter.ReturnType, target) {
+                let conversion = host.Compilation.ClassifyConversion(getter.ReturnType, target)
+                if conversion.Exists && !conversion.IsIdentity {
+                    host.EmitConversion(getter.ReturnType, target, conversion)
+                } else if !conversion.Exists {
+                    let destination = Generator.InstantiateType(host.ResolveClrType(target))
+                    il.Emit(if destination.IsValueType then OpCodes.Unbox_Any else OpCodes.Castclass, destination)
+                }
+            }
+            il.MarkLabel(ready)
+        }
+        Wrap(constructor)
+    }
+
+    private func Wrap(constructor: MethodSymbol?) {
+        let selected = constructor ?? throw InvalidOperationException("Missing conditional carrier constructor.")
+        if selected.ContainingType is not NamedTypeSymbol variant || access.ResultType is not NamedTypeSymbol carrier ||
+            !carrier.TryGetUnionCarrierConstructor(variant, out let wrapper) {
+            throw InvalidOperationException("Missing conditional carrier constructor.")
+        }
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Newobj, host.GetConstructorInfo(selected))
+        il.Emit(OpCodes.Newobj, host.GetConstructorInfo(wrapper!))
+    }
+}

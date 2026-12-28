@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET conditional access on carriers (2026-12-28)
+
+`CarrierConditionalAccessEmission` replaces the two code paths in
+`ExpressionGenerator.x.cs`. Both implementations use the bound extractor,
+getter and case constructor. This removes unused reflection searches
+for nested cases and implicit conversions. If the extractor supplies
+the payload directly, its local doubles as the continuation's local.
+The portable backend retains its own case and type capability checks.
+
+Two shared .NET tests exercise long methods with 91 conditional accesses
+each. They check receiver counts, skipped calls, the final mapped value
+and the original absence or error. Both cases passed before extraction.
+
+On .NET 11 the C# reference, Raven hybrid and hybrid rebuild passed
+the same 187 distinct focused and adjacent tests and 7,673 parity tests.
+Both Raven assemblies passed IL verification. The focused set includes
+neoCLR CLI semantic checks. Native neoCLR execution was not tested.
+
 ## Port .NET propagation emission (2026-12-28)
 
 `PropagationEmission` handles surviving `?` expressions. C# and Raven

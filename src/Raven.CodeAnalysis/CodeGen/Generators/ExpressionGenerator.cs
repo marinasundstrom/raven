@@ -104,7 +104,7 @@ internal partial class ExpressionGenerator : Generator
             var tmp = ILGenerator.DeclareLocal(tmpType);
             EmitExpression(expression, emitAddress: false);
             ILGenerator.Emit(OpCodes.Stloc, tmp);
-            ILGenerator.Emit(OpCodes.Ldloca_S, tmp);
+            ILGenerator.Emit(OpCodes.Ldloca, tmp);
             return EmitInfo.ForAddress(local: tmp, wasSpilledToLocal: true);
         }
 
@@ -184,7 +184,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundCarrierConditionalAccessExpression carrier:
-                EmitCarrierConditionalAccessExpression(carrier, context);
+                CarrierConditionalAccessEmission.Emit(this, carrier);
                 break;
 
             case BoundInvocationExpression invocationExpression:
