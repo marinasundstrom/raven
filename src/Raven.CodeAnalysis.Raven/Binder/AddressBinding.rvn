@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface AddressServices {
+    val UnsafeAllowed: bool { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    func InvalidAddress(reason: BoundExpressionReason) -> BoundErrorExpression
+
+    func CanWriteField(storage: BoundFieldAccess, syntax: SyntaxNode) -> bool
+
+    func StoragePointer(element: TypeSymbol) -> TypeSymbol
+
+    func AddressConversion(source: TypeSymbol, target: TypeSymbol) -> Conversion
+}
+
+internal static class AddressBinding {
+    internal static func BindAddress(host: AddressServices, operand: BoundExpression) -> BoundExpression {
+        return match operand {
+            BoundErrorExpression => operand
+            BoundLocalAccess or BoundParameterAccess or BoundFieldAccess or
+                BoundMemberAccessExpression { Member: FieldSymbol } or
+                BoundArrayAccessExpression or BoundSelfExpression => BoundAddressOfExpression(operand)
+            _ => host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed)
+        }
+    }
+
+    internal static func BindFixed(host: AddressServices, diagnostics: DiagnosticBag,
+        operand: BoundExpression, syntax: PrefixOperatorExpressionSyntax) -> BoundExpression {
+        if !host.UnsafeAllowed {
+            DiagnosticBagExtensions.ReportPointerOperationRequiresUnsafe(diagnostics, syntax.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.OtherError)
+        }
+
+        if !IsInsideUseDeclarationInitializer(syntax) {
+            DiagnosticBagExtensions.ReportFixedExpressionRequiresUseInitializer(diagnostics, syntax.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.OtherError)
+        }
+
+        let addressOf: BoundAddressOfExpression = operand else {
+            DiagnosticBagExtensions.ReportFixedExpressionRequiresAddressOfOperand(diagnostics, syntax.Expression.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.OtherError)
+        }
+
+        let pointerType = host.StoragePointer(addressOf.ReferencedType)
+        let conversion = host.AddressConversion(addressOf.Type!, pointerType)
+        return BoundConversionExpression(addressOf, pointerType, conversion)
+    }
+
+    private static func IsInsideUseDeclarationInitializer(syntax: SyntaxNode) -> bool {
+        var current: SyntaxNode? = syntax
+        while let node: SyntaxNode = current {
+            if node is EqualsValueClauseSyntax {
+                Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Parent: UseDeclarationStatementSyntax } }
+            } {
+                return true
+            }
+            current = node.Parent
+        }
+
+        return false
+    }
+
+    internal static func BindArgument(host: AddressServices, diagnostics: DiagnosticBag,
+        operand: BoundExpression, refKind: RefKind, syntax: SyntaxNode) -> BoundExpression {
+        if !RefKindFacts.IsByRef(refKind) || operand is BoundErrorExpression {
+            return operand
+        }
+
+        if refKind is RefKind.Ref or RefKind.Out {
+            if operand is BoundLocalAccess { Local.IsMutable: false } or BoundParameterAccess { Parameter.IsMutable: false } {
+                DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
+                return host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed)
+            }
+        }
+
+        if operand is BoundFieldAccess storage && !host.CanWriteField(storage, syntax) {
+            return BoundErrorExpression(storage.Type ?? host.ErrorType, storage.Field, BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        return BindAddress(host, operand)
+    }
+
+    internal static func BindDereference(host: AddressServices, diagnostics: DiagnosticBag,
+        operand: BoundExpression, syntax: PrefixOperatorExpressionSyntax) -> BoundExpression {
+        if operand is BoundErrorExpression {
+            return operand
+        }
+
+        let operandType = operand.Type ?? host.ErrorType
+        if operandType is not RefTypeSymbol && !host.UnsafeAllowed {
+            DiagnosticBagExtensions.ReportPointerOperationRequiresUnsafe(diagnostics, syntax.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let candidate: TypeSymbol? = match operandType {
+            PointerTypeSymbol pointer => pointer.PointedAtType
+            AddressTypeSymbol address => address.ReferencedType
+            RefTypeSymbol refType => refType.ElementType
+            _ => null
+        }
+
+        let elementType: TypeSymbol = candidate else {
+            DiagnosticBagExtensions.ReportDereferenceRequiresPointerOrByRef(diagnostics,
+                operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                syntax.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.TypeMismatch)
+        }
+
+        return BoundDereferenceExpression(operand, elementType)
+    }
+}

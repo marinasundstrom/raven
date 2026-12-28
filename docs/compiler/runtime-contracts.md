@@ -621,6 +621,14 @@ maps unit to the void pointer element under its explicit Void contract.
 Unsafe context checks still precede element binding. No configuration
 or persistence format changed.
 
+For `fixed &value`, the binder constructs a pointer to the actual storage
+type. The implicit conversion from an address handle requires the same
+element type. Applying the syntax mapping here could erase a unit storage
+type before checking that conversion. `AddressBinding` shares storage
+recognition between unary address-of and by-reference arguments. It checks
+call-site mutability separately and allows dereferencing a managed
+reference without enabling unsafe pointer operations.
+
 ## Predefined types and explicit type arguments (2026-12-15)
 
 The binder, `Compilation.ResolvePredefinedType` and the overload resolver share the keyword mapping in `TypeSyntaxLookup`. The runtime contract still controls `char`. A malformed predefined node returns the compilation error symbol. Direct binding of built-in types skips collecting imports and type parameters but still applies target normalization and nullable checks.

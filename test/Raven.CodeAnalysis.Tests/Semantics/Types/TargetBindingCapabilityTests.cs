@@ -141,6 +141,34 @@ public sealed class TargetBindingCapabilityTests
         Assert.Same(declared.PointedAtType, expression.PointedAtType);
     }
 
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrFixedPointerPreservesUnitStorageUnderVoidContract()
+        => AssertFixedUnitStorage(TargetPlatform.NeoCLR);
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetFixedPointerPreservesUnitStorage()
+        => AssertFixedUnitStorage(TargetPlatform.DotNet);
+
+    private static void AssertFixedUnitStorage(TargetPlatform target)
+    {
+        var tree = SyntaxTree.ParseText("class C { static func Inspect(value: ()) { use p = fixed &value } }");
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithTargetPlatform(target).WithAllowUnsafe(true);
+        if (target == TargetPlatform.NeoCLR)
+            options = options.WithRuntimeUnitContract(CompilationOptions.NeoCLR.RuntimeUnitContract);
+
+        var compilation = Compilation.Create("FixedPointer", [tree], TestMetadataReferences.Default, options);
+        var syntax = Assert.Single(tree.GetRoot().DescendantNodes().OfType<PrefixOperatorExpressionSyntax>(),
+            node => node.Kind == SyntaxKind.FixedExpression);
+        var binder = new PointerProbe(compilation.Assembly, compilation.GetSemanticModel(tree).GetBinder(syntax));
+        var unit = compilation.GetSpecialType(SpecialType.System_Unit);
+        var address = new BoundAddressOfExpression(null, unit);
+        var result = Assert.IsType<BoundConversionExpression>(
+            AddressBinding.BindFixed(binder, new DiagnosticBag(), address, syntax));
+        Assert.Same(unit, Assert.IsAssignableFrom<PointerTypeSymbol>(result.Type).PointedAtType);
+        Assert.True(result.Conversion.Exists && result.Conversion.IsImplicit);
+    }
+
     private sealed class PointerProbe(Symbol owner, Binder parent) : BlockBinder(owner, parent)
     {
         internal TypeSymbol BindAsExpression(TypeSyntax syntax)

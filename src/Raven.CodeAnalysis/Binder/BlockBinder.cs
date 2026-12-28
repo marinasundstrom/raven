@@ -1276,13 +1276,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         switch (unaryExpression.Kind)
         {
             case SyntaxKind.AddressOfExpression:
-                return BindAddressOfExpression(operand, unaryExpression);
+                return AddressBinding.BindAddress(this, operand);
 
             case SyntaxKind.FixedExpression:
-                return BindFixedExpression(operand, unaryExpression);
+                return AddressBinding.BindFixed(this, _diagnostics, operand, unaryExpression);
 
             case SyntaxKind.DereferenceExpression:
-                return BindDereferenceExpression(operand, unaryExpression);
+                return AddressBinding.BindDereference(this, _diagnostics, operand, unaryExpression);
 
             case SyntaxKind.LogicalNotExpression:
             case SyntaxKind.BitwiseNotExpression:
@@ -1600,106 +1600,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return false;
     }
 
-    private BoundExpression BindAddressOfExpression(BoundExpression operand, PrefixOperatorExpressionSyntax syntax)
-    {
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        switch (operand)
-        {
-            case BoundLocalAccess or BoundParameterAccess:
-                return new BoundAddressOfExpression(operand);
-
-            case BoundFieldAccess fieldAccess:
-                return new BoundAddressOfExpression(fieldAccess);
-
-            case BoundMemberAccessExpression { Member: FieldSymbol } memberAccess:
-                return new BoundAddressOfExpression(memberAccess);
-
-            case BoundArrayAccessExpression arrayAccess:
-                return new BoundAddressOfExpression(arrayAccess);
-
-            case BoundSelfExpression selfExpression:
-                return new BoundAddressOfExpression(selfExpression);
-        }
-
-        //_diagnostics.ReportInvalidAddressOf(syntax.Expression.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed /*,.InvalidAddressOfTarget */);
-    }
-
-    private BoundExpression BindFixedExpression(BoundExpression operand, PrefixOperatorExpressionSyntax syntax)
-    {
-        if (!IsUnsafeEnabled)
-        {
-            _diagnostics.ReportPointerOperationRequiresUnsafe(syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        if (!IsInsideUseDeclarationInitializer(syntax))
-        {
-            _diagnostics.ReportFixedExpressionRequiresUseInitializer(syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        if (operand is not BoundAddressOfExpression addressOf)
-        {
-            _diagnostics.ReportFixedExpressionRequiresAddressOfOperand(syntax.Expression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        var pointerType = Compilation.CreatePointerTypeSymbol(addressOf.ReferencedType);
-        var conversion = Compilation.ClassifyConversion(addressOf.Type, pointerType, includeUserDefined: false);
-        return new BoundConversionExpression(addressOf, pointerType, conversion);
-    }
-
-    private static bool IsInsideUseDeclarationInitializer(SyntaxNode syntax)
-    {
-        for (SyntaxNode? current = syntax; current is not null; current = current.Parent)
-        {
-            if (current is EqualsValueClauseSyntax equalsValue &&
-                equalsValue.Parent is VariableDeclaratorSyntax declarator &&
-                declarator.Parent is VariableDeclarationSyntax declaration &&
-                declaration.Parent is UseDeclarationStatementSyntax)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    protected BoundExpression BindByRefInvocationArgument(BoundExpression operand, RefKind refKind, SyntaxNode syntax)
-    {
-        if (!refKind.IsByRef)
-            return operand;
-
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        if (refKind is RefKind.Ref or RefKind.Out)
-        {
-            switch (operand)
-            {
-                case BoundLocalAccess { Local.IsMutable: false }:
-                case BoundParameterAccess { Parameter.IsMutable: false }:
-                    _diagnostics.ReportThisValueIsNotMutable(syntax.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-            }
-        }
-
-        return operand switch
-        {
-            BoundLocalAccess or BoundParameterAccess => new BoundAddressOfExpression(operand),
-            BoundFieldAccess fieldAccess => CanAssignToField(fieldAccess.Field, fieldAccess.Receiver, syntax)
-                ? new BoundAddressOfExpression(fieldAccess)
-                : new BoundErrorExpression(fieldAccess.Type ?? Compilation.ErrorTypeSymbol, fieldAccess.Field, BoundExpressionReason.ArgumentBindingFailed),
-            BoundMemberAccessExpression { Member: FieldSymbol } memberAccess => new BoundAddressOfExpression(memberAccess),
-            BoundArrayAccessExpression arrayAccess => new BoundAddressOfExpression(arrayAccess),
-            BoundSelfExpression selfExpression => new BoundAddressOfExpression(selfExpression),
-            _ => ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed),
-        };
-    }
-
     protected BoundExpression BindInvocationArgumentExpression(ArgumentSyntax syntax, TypeSymbol? targetType, RefKind refKind)
     {
         if (refKind == RefKind.Out && syntax.Expression is DiscardExpressionSyntax)
@@ -1775,37 +1675,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         // Subsequent ref/out uses still go through the ordinary mutability check.
         return new BoundAddressOfExpression(access,
             isUntypedOutDeclaration: localType.TypeKind == TypeKind.Error);
-    }
-
-    private BoundExpression BindDereferenceExpression(BoundExpression operand, PrefixOperatorExpressionSyntax syntax)
-    {
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        var operandType = operand.Type ?? Compilation.ErrorTypeSymbol;
-        if (operandType is not RefTypeSymbol && !IsUnsafeEnabled)
-        {
-            _diagnostics.ReportPointerOperationRequiresUnsafe(syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var elementType = operandType switch
-        {
-            PointerTypeSymbol pointer => pointer.PointedAtType,
-            AddressTypeSymbol address => address.ReferencedType,
-            RefTypeSymbol refType => refType.ElementType,
-            _ => null,
-        };
-
-        if (elementType is null)
-        {
-            _diagnostics.ReportDereferenceRequiresPointerOrByRef(
-                operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        return new BoundDereferenceExpression(operand, elementType);
     }
 
     private BoundExpression BindMissingExpression(ExpressionSyntax.Missing missing)

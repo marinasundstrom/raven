@@ -236,6 +236,25 @@ unsafe {
         Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine, diagnostics.Select(FormatDiagnostic)));
     }
 
+    [Theory]
+    [InlineData("use pointer = fixed value", "RAV1919", "value")]
+    [InlineData("let result = *value", "RAV1913", "*value")]
+    public void InvalidPointerOperand_ReportsAtOffendingExpression(string statement, string id, string expectedSpan)
+    {
+        var source = $$"""
+            class Test {
+                unsafe static func Run() {
+                    var value = 41
+                    {{statement}}
+                }
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(), d => d.Id == id);
+        Assert.Equal(expectedSpan, tree.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
     [Fact]
     public void FixedUseInitializer_InfersPointerType()
     {

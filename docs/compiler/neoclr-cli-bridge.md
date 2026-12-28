@@ -160,6 +160,13 @@ element signature and requires no new image encoding.
 with host references. `RuntimeTargetContractTests` checks the selected
 unit and unrelated types. These tests cover semantic selection only.
 
+The syntax mapping does not apply when `AddressBinding` pins storage.
+`AddressServices.StoragePointer` preserves the address handle’s element
+so the implicit conversion remains valid. The fixed-pointer cases in
+`TargetBindingCapabilityTests` supply unit storage directly to the binder
+under the .NET and neoCLR profiles. They do not establish native pinning
+support or change the CLI encoding.
+
 ## Compound writes through reference indexers (2026-12-15)
 
 When a getter returns a writable reference, the shared binder captures

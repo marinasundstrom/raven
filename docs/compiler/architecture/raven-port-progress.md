@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind storage addresses and pointer operations (2026-12-28)
+
+The C# and Raven implementations of `AddressBinding` share addressable
+storage selection between unary `&` and by-reference arguments. They keep
+the argument mutability checks, validate the unsafe context and `use`
+initializer for `fixed`, and distinguish managed references from unsafe
+dereferences. The C# `BlockBinder` still binds operands and owns field
+write permission, pointer construction, conversion lookup and error nodes.
+Declared `out` locals and invocation target typing remain in the host.
+
+A trial applying the pointer syntax mapping to pinned storage failed
+the neoCLR Void profile test. The binder now preserves the original
+storage element in both implementations, as the C# reference did before
+extraction. The tests check element identity and implicit conversion,
+plus the diagnostic spans for invalid `fixed` and dereference operands.
+The Raven translation uses a typed `let ... else` to capture a non-null
+dereference element. The address node always constructs its type, but
+inherits a nullable property. Its explicit assertion produces `RAV0403`.
+
+On .NET 11, the C# reference, Raven replacement and re-emitted Raven
+replacement passed identical sets of 577 focused tests and 7,698 parity
+tests. Both replacement assemblies passed IL verification. The host
+forwarded the binding types and called all four Raven entry points with
+the C# implementation removed. The neoCLR checks exercise binding with
+host references. No native neoCLR execution or full self-build was tested.
+
 ## Reconcile macro source locations (2026-12-28)
 
 The .NET XML and JSON macro update also changes the shared syntax API.
