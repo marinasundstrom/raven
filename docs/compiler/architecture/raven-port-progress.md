@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Resolve declaration order and contextual field access (2026-12-28)
+
+`IdentifierContext` checks declarations in the current group before
+walking enclosing blocks. Both ordinary identifier binding and same-named
+receiver lookup use that check, including the lambda parameter exception.
+Each statement list is traversed once. Only a matching name needs an
+ordering comparison. Missing identifiers and unescaped discards introduce
+no name.
+
+The previous seed reported RAV0174 for `let item = 41, next = item + 1`
+inside a block when another `item` appeared later in an enclosing block.
+Four regression cases reproduced this for `let` and `var` in both query
+orders. The reverse order still reports RAV0174 at the reference.
+
+Only the unescaped token `field` requests property storage. The helper
+resolves the backing field or reports the accessor or storage diagnostic.
+The block binder caches failures. Escaped names follow ordinary lookup.
+
+The .NET C# seed and both generations of the C# host with the Raven
+component passed the same 411 focused tests, six declaration-order tests
+and 7,698 parity tests. Both Raven components passed IL verification.
+Each driver emitted a verified program that printed `42` using the local
+group and a property backed by `field`. The two existing RAV0403 warnings
+remain in `AddressBinding` and `InvocationDispatch`. All three builds
+also agreed on four neoCLR semantic checks for forward and backward
+references with host references. Native neoCLR was not executed.
+
 ## Bind instance receivers (2026-12-28)
 
 `InstanceReceiverBinding` selects explicit `self` and `base` receivers,

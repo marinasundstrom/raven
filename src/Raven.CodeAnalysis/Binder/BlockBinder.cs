@@ -3149,149 +3149,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
     }
 
-    private bool TryGetLaterLocalDeclaration(IdentifierNameSyntax usage, string name, out VariableDeclaratorSyntax declaration)
-    {
-        declaration = null!;
-
-        for (SyntaxNode? current = usage; current is not null; current = current.Parent)
-        {
-            if (current is FunctionStatementSyntax function && function.ParameterList.Parameters.Any(parameter =>
-                string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal)))
-            {
-                return false;
-            }
-
-            if (current is VariableDeclaratorSyntax currentDeclarator &&
-                currentDeclarator.Parent is VariableDeclarationSyntax variableDeclaration &&
-                TryFindLaterDeclarator(variableDeclaration.Declarators, currentDeclarator, name, out declaration))
-            {
-                return true;
-            }
-
-            if (current is StatementSyntax currentStatement)
-            {
-                var statements = currentStatement.Parent switch
-                {
-                    BlockStatementSyntax block => block.Statements,
-                    BlockSyntax block => block.Statements,
-                    _ => default
-                };
-                // A declaration already reached in this scope owns the name.
-                // Do not let a later declaration in an enclosing scope hide it.
-                foreach (var earlier in statements)
-                {
-                    if (IsSameSyntaxNode(earlier, currentStatement))
-                        break;
-                    if (TryFindDeclaratorInStatement(earlier, name, out _))
-                        return false;
-                }
-                if (TryFindLaterDeclarator(statements, currentStatement, name, out declaration))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TryFindLaterDeclarator(
-        SeparatedSyntaxList<VariableDeclaratorSyntax> declarators,
-        VariableDeclaratorSyntax currentDeclarator,
-        string name,
-        out VariableDeclaratorSyntax declaration)
-    {
-        declaration = null!;
-
-        var currentIndex = -1;
-        for (var i = 0; i < declarators.Count; i++)
-        {
-            if (IsSameSyntaxNode(declarators[i], currentDeclarator))
-            {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        if (currentIndex < 0)
-            return false;
-
-        for (var i = currentIndex + 1; i < declarators.Count; i++)
-        {
-            var candidate = declarators[i];
-            if (candidate.Identifier.IsMissing || IsDiscardDeclarator(candidate))
-                continue;
-
-            if (string.Equals(candidate.Identifier.ValueText, name, StringComparison.Ordinal))
-            {
-                declaration = candidate;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TryFindLaterDeclarator(
-        SyntaxList<StatementSyntax> statements,
-        StatementSyntax currentStatement,
-        string name,
-        out VariableDeclaratorSyntax declaration)
-    {
-        declaration = null!;
-
-        var currentIndex = -1;
-        for (var i = 0; i < statements.Count; i++)
-        {
-            if (IsSameSyntaxNode(statements[i], currentStatement))
-            {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        if (currentIndex < 0)
-            return false;
-
-        for (var i = currentIndex + 1; i < statements.Count; i++)
-        {
-            if (TryFindDeclaratorInStatement(statements[i], name, out declaration))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryFindDeclaratorInStatement(
-        StatementSyntax statement,
-        string name,
-        out VariableDeclaratorSyntax declaration)
-    {
-        declaration = null!;
-
-        VariableDeclarationSyntax? variableDeclaration = statement switch
-        {
-            LocalDeclarationStatementSyntax local => local.Declaration,
-            UseDeclarationStatementSyntax use => use.Declaration,
-            _ => null
-        };
-
-        if (variableDeclaration is null)
-            return false;
-
-        foreach (var declarator in variableDeclaration.Declarators)
-        {
-            if (declarator.Identifier.IsMissing || IsDiscardDeclarator(declarator))
-                continue;
-
-            if (string.Equals(declarator.Identifier.ValueText, name, StringComparison.Ordinal))
-            {
-                declaration = declarator;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private bool TryUpgradeErrorLocalFromDeclaration(LocalSymbol local, out LocalSymbol upgradedLocal)
     {
         foreach (var syntaxReference in local.DeclaringSyntaxReferences)
@@ -3375,21 +3232,17 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     {
         var name = syntax.Identifier.ValueText;
 
-        if (string.Equals(syntax.Identifier.Text, "field", StringComparison.Ordinal))
+        if (syntax.Identifier.Text == "field")
         {
-            if (TryBindAutoPropertyFieldKeyword(out var fieldAccess))
-                return fieldAccess;
+            if (IdentifierContext.BackingField(_containingSymbol, _diagnostics, syntax) is { } storage)
+                return storage;
 
-            if (TryReportInvalidFieldKeywordUsage(syntax))
-            {
-                var error = ErrorExpression(reason: BoundExpressionReason.NotFound);
-                CacheBoundNode(syntax, error);
-                return error;
-            }
+            var error = ErrorExpression(reason: BoundExpressionReason.NotFound);
+            CacheBoundNode(syntax, error);
+            return error;
         }
 
-        if (TryGetLaterLocalDeclaration(syntax, name, out _) &&
-            !IsIdentifierBoundByEnclosingLambdaParameter(syntax, name))
+        if (IdentifierContext.UsedBeforeDeclaration(syntax, name))
         {
             _diagnostics.ReportVariableUsedBeforeDeclaration(name, syntax.Identifier.GetLocation());
             var error = ErrorExpression(reason: BoundExpressionReason.NotFound);
@@ -3612,95 +3465,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         => type is NamedTypeSymbol namedType &&
            namedType.TryGetUnionCase() is not null &&
            !HasUnionCase(name);
-
-    private static bool IsIdentifierBoundByEnclosingLambdaParameter(IdentifierNameSyntax syntax, string name)
-    {
-        for (var current = syntax.Parent; current is not null; current = current.Parent)
-        {
-            switch (current)
-            {
-                case SimpleFunctionExpressionSyntax simpleLambda:
-                    if (string.Equals(simpleLambda.Parameter.Identifier.ValueText, name, StringComparison.Ordinal))
-                        return true;
-                    break;
-
-                case ParenthesizedFunctionExpressionSyntax parenthesizedLambda:
-                    foreach (var parameter in parenthesizedLambda.ParameterList.Parameters)
-                    {
-                        if (string.Equals(parameter.Identifier.ValueText, name, StringComparison.Ordinal))
-                            return true;
-                    }
-                    break;
-            }
-        }
-
-        return false;
-    }
-
-    private bool TryBindAutoPropertyFieldKeyword(out BoundFieldAccess fieldAccess)
-    {
-        fieldAccess = null!;
-
-        if (_containingSymbol is not MethodSymbol
-            {
-                MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
-                ContainingSymbol: SourcePropertySymbol propertySymbol
-            })
-        {
-            return false;
-        }
-
-        if (propertySymbol.IsDeclaredInExtension || propertySymbol.BackingField is null)
-            return false;
-
-        fieldAccess = new BoundFieldAccess(propertySymbol.BackingField);
-        return true;
-    }
-
-    private bool TryReportInvalidFieldKeywordUsage(IdentifierNameSyntax syntax)
-    {
-        if (_containingSymbol is MethodSymbol
-            {
-                MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
-                ContainingSymbol: SourcePropertySymbol propertySymbol
-            })
-        {
-            if (propertySymbol.BackingField is null)
-            {
-                _diagnostics.ReportFieldKeywordRequiresPropertyBackingStorage(
-                    propertySymbol.Name,
-                    syntax.Identifier.GetLocation());
-                return true;
-            }
-
-            return false;
-        }
-
-        if (_containingSymbol is MethodSymbol
-            {
-                MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
-                ContainingSymbol: PropertySymbol extensionProperty
-            } &&
-            extensionProperty.IsExtensionProperty)
-        {
-            _diagnostics.ReportFieldKeywordRequiresPropertyBackingStorage(
-                extensionProperty.Name,
-                syntax.Identifier.GetLocation());
-            return true;
-        }
-
-        _diagnostics.ReportFieldKeywordOnlyValidInPropertyAccessor(syntax.Identifier.GetLocation());
-        return true;
-    }
-
-    private bool IsExtensionPropertyAccessor()
-    {
-        return _containingSymbol is MethodSymbol
-        {
-            MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
-            ContainingSymbol: PropertySymbol { IsExtensionProperty: true }
-        };
-    }
 
     private BoundExpression BindBinaryExpression(InfixOperatorExpressionSyntax syntax)
     {

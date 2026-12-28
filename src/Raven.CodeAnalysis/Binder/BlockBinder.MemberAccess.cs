@@ -438,7 +438,7 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
         => MemberReceiverBinding.Bind(this, memberAccess, preferMethods, allowEventAccess, deferNullableMethodGroupCheck);
 
     Symbol? MemberReceiverServices.ReceiverSymbol(IdentifierNameSyntax identifier, string name)
-        => TryGetLaterLocalDeclaration(identifier, name, out _) ? null : LookupIdentifierSymbol(identifier, name);
+        => IdentifierContext.UsedBeforeDeclaration(identifier, name) ? null : LookupIdentifierSymbol(identifier, name);
 
     TypeSymbol MemberReceiverServices.PrepareReceiver(TypeSymbol type, string name)
         => EnsureSourceMemberSignatureDeclaredForExactLookup(type, name);

@@ -1,3 +1,9 @@
+**Local declaration order.** Both targets check the current declaration
+before walking enclosing blocks. An earlier declarator owns its name in
+subsequent initializers. An unresolved forward reference reports RAV0174
+on the identifier. Symbol queries and diagnostics must agree regardless
+of which runs first.
+
 **Obsolete members.** On both targets, member binding recognizes the
 metadata name `System.ObsoleteAttribute` after attribute resolution. An
 unrelated short name cannot trigger RAV0505 or stop the search. Invalid

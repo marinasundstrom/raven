@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class IdentifierContext {
+    internal static func UsedBeforeDeclaration(usage: IdentifierNameSyntax, name: string) -> bool {
+        var cursor = usage.Parent
+        while let node: SyntaxNode = cursor {
+            cursor = node.Parent
+            if node is FunctionStatementSyntax function && HasParameter(function.ParameterList, name) {
+                return false
+            }
+
+            // An earlier binding in the same declaration also owns the name.
+            if let current: VariableDeclaratorSyntax = node {
+                if let group: VariableDeclarationSyntax = current.Parent {
+                    for candidate in group.Declarators {
+                        if Declares(candidate, name) && candidate.Span != current.Span {
+                            return candidate.Span.Start > current.Span.Start && !LambdaParameter(usage, name)
+                        }
+                    }
+                }
+            }
+
+            let statement: StatementSyntax = node else {
+                continue
+            }
+            let statements: SyntaxList<StatementSyntax> = match statement.Parent {
+                BlockStatementSyntax body => body.Statements
+                BlockSyntax block => block.Statements
+                _ => default
+            }
+            for sibling in statements {
+                let declaration: VariableDeclarationSyntax? = match sibling {
+                    LocalDeclarationStatementSyntax local => local.Declaration
+                    UseDeclarationStatementSyntax resource => resource.Declaration
+                    _ => null
+                }
+                let variables: VariableDeclarationSyntax = declaration else {
+                    continue
+                }
+                if sibling.Span == statement.Span {
+                    continue
+                }
+
+                for candidate in variables.Declarators {
+                    if Declares(candidate, name) {
+                        return sibling.Span.Start > statement.Span.Start && !LambdaParameter(usage, name)
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    private static func Declares(declarator: VariableDeclaratorSyntax, name: string) -> bool {
+        let identifier = declarator.Identifier
+        return !identifier.IsMissing && identifier.ValueText == name && identifier.Text != "_"
+    }
+
+    private static func HasParameter(list: ParameterListSyntax, name: string) -> bool {
+        for parameter in list.Parameters {
+            if parameter.Identifier.ValueText == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func LambdaParameter(usage: IdentifierNameSyntax, name: string) -> bool {
+        var cursor = usage.Parent
+        while let node: SyntaxNode = cursor {
+            if node is SimpleFunctionExpressionSyntax simple && simple.Parameter.Identifier.ValueText == name ||
+                node is ParenthesizedFunctionExpressionSyntax lambda && HasParameter(lambda.ParameterList, name) {
+                return true
+            }
+            cursor = node.Parent
+        }
+        return false
+    }
+
+    internal static func BackingField(owner: Symbol, diagnostics: DiagnosticBag, usage: IdentifierNameSyntax) -> BoundFieldAccess? {
+        if owner is MethodSymbol method &&
+            method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly &&
+            method.ContainingSymbol is PropertySymbol property {
+            if property is SourcePropertySymbol source && !source.IsDeclaredInExtension {
+                if let storage: SourceFieldSymbol = source.BackingField {
+                    return BoundFieldAccess(storage)
+                }
+            }
+            if property is SourcePropertySymbol || property.IsExtensionProperty {
+                diagnostics.ReportFieldKeywordRequiresPropertyBackingStorage(property.Name, usage.Identifier.GetLocation())
+                return null
+            }
+        }
+
+        diagnostics.ReportFieldKeywordOnlyValidInPropertyAccessor(usage.Identifier.GetLocation())
+        return null
+    }
+}

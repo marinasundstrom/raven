@@ -10,6 +10,12 @@ annotations; write one when inference is ambiguous, when an empty or otherwise
 targetless expression needs a type, or when the binding must have a specific
 supertype or converted type.
 
+Comma-separated bindings take effect from left to right. In
+`let item = 41, next = item + 1`, the initializer for `next` reads the
+first binding, even if an enclosing block declares another `item` later.
+Reversing the declarations to `let next = item + 1, item = 41` reports
+RAV0174 when `item` has no earlier binding.
+
 ### Read-only lexical binding (`let`)
 
 A `let` binding is **immutable** (not reassignable). Types are inferred
