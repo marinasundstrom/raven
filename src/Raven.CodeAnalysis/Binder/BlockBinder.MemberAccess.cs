@@ -75,84 +75,6 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         return result;
     }
 
-    private BoundErrorExpression InvocationError(
-            BoundExpression? receiver,
-            string methodName,
-            BoundExpressionReason reason)
-    {
-        ImmutableArray<MethodSymbol> candidates = default;
-        TypeSymbol? resultType = null;
-        Symbol? symbol = null;
-
-        if (receiver is BoundNamespaceExpression nsReceiver)
-        {
-            var typeInNamespace = nsReceiver.Namespace
-                .GetMembers(methodName)
-                .OfType<NamedTypeSymbol>()
-                .FirstOrDefault();
-
-            if (typeInNamespace is not null)
-            {
-                candidates = typeInNamespace.Constructors
-                    .Where(static ctor => !ctor.IsStatic)
-                    .ToImmutableArray();
-                symbol = candidates.IsDefaultOrEmpty ? typeInNamespace : candidates[0];
-                resultType = typeInNamespace;
-            }
-        }
-        else if (receiver is BoundTypeExpression typeReceiver)
-        {
-            candidates = new SymbolQuery(methodName, typeReceiver.Type, IsStatic: true)
-                .LookupMethods(this)
-                .ToImmutableArray();
-
-            if (!candidates.IsDefaultOrEmpty)
-            {
-                symbol = candidates[0];
-                resultType = candidates[0].ReturnType;
-            }
-            else
-            {
-                symbol = typeReceiver.Type;
-                resultType = typeReceiver.Type;
-            }
-        }
-        else if (receiver is not null)
-        {
-            candidates = new SymbolQuery(methodName, receiver.Type, IsStatic: false)
-                .LookupMethods(this)
-                .ToImmutableArray();
-
-            if (!candidates.IsDefaultOrEmpty)
-            {
-                symbol = candidates[0];
-                resultType = candidates[0].ReturnType;
-            }
-            else
-            {
-                resultType = receiver.Type;
-            }
-        }
-        else
-        {
-            candidates = new SymbolQuery(methodName)
-                .LookupMethods(this)
-                .ToImmutableArray();
-
-            if (!candidates.IsDefaultOrEmpty)
-            {
-                symbol = candidates[0];
-                resultType = candidates[0].ReturnType;
-            }
-        }
-
-        return ErrorExpression(
-            resultType ?? Compilation.ErrorTypeSymbol,
-            symbol,
-            reason,
-            AsSymbolCandidates(candidates));
-    }
-
     private BoundExpression BindInvocationOnMethodGroup(BoundMethodGroupExpression methodGroup, InvocationExpressionSyntax syntax)
         => (_invocationResolver ??= new MethodGroupBinding(this)).Bind(_diagnostics, methodGroup, syntax);
 
@@ -218,14 +140,6 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         SyntaxNode receiverSyntax,
         BoundExpression? receiver = null)
         => ConstructorBinding.Bind(this, typeSymbol, invocation, receiverSyntax, receiver);
-
-    private BoundExpression BindConstructorInvocation(
-        NamedTypeSymbol typeSymbol,
-        BoundArgument[] boundArguments,
-        SyntaxNode callSyntax,
-        SyntaxNode receiverSyntax,
-        BoundExpression? receiver = null)
-        => ConstructorBinding.Bind(this, typeSymbol, boundArguments, callSyntax, receiverSyntax, receiver);
 
     ImmutableArray<MethodSymbol> ConstructorServices.Filter(ImmutableArray<MethodSymbol> methods, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
         FilterInvocationCandidatesForArgumentBinding(methods, arguments);
@@ -332,7 +246,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
     BoundExpression ConditionalChainServices.Invoke(BoundExpression target, InvocationExpressionSyntax syntax)
         => target is BoundMethodGroupExpression methods
             ? BindInvocationOnMethodGroup(methods, syntax)
-            : BindInvocationExpressionCore(target, "Invoke", syntax.ArgumentList, syntax.Expression, syntax);
+            : DispatchInvocation(target, "Invoke", syntax);
 
     void ConditionalChainServices.Cache(ExpressionSyntax syntax, BoundExpression result)
         => CacheBoundNode(syntax, result);

@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-28: On .NET, `xml!` resolves scoped XML namespaces and preserves their declarations. `xml!` and `json!` preserve literal dollar signs in generated text, and both macros map splice binding diagnostics to the authored identifier, including XML attribute values and element content.
 
+- Namespace calls now use the selected overload’s declaring type when
+  methods come from multiple containers. An invalid argument preserves
+  candidates from all contributing containers for semantic queries.
+
 - Union case field initializers now use the same case-insensitive name
   matching as named arguments for target typing. For a field declared
   `Phase: Phase`, `phase = .Ready` no longer reports `RAV2010`.

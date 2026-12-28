@@ -5,6 +5,14 @@ null and for lookalikes in other assemblies. Use it to check the identity
 of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
+> **Invocation dispatch.** When several containers contribute methods to a
+> namespace, the bound call uses the selected overload’s containing type as
+> its qualifier. A namespace function without a containing type needs no
+> qualifier. If argument binding fails, the error node keeps the candidates
+> from the original lookup, including methods from other providers. The
+> delegate path retains its invoke signature. Neither behavior requires a
+> change to the target runtime contract.
+
 > **Union case construction.** The shared binder uses the constructor
 > argument mapper to find the target type of a trailing field assignment.
 > After selecting a generic carrier, it keeps a projected constructor only

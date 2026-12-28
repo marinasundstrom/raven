@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dispatch delegate and named calls (2026-12-28)
+
+`InvocationDispatch` now binds delegates and the named-call paths for
+namespace, type, instance and unqualified receivers. The shared resolution
+path keeps the qualifier for a static call separate from the instance used
+for extension inference. Only eligible receivers retry a rejected group as a
+constructor. All callers supply an invocation syntax node, so constructor
+fallback can always rebind with parameter types. The host still checks
+receiver errors and nullability before dispatch. Direct method groups keep
+their existing preparation and replay logic.
+
+A namespace can contribute overloads from distinct containers. The call
+now takes its qualifier from the selected method. Previously it used the
+first provider even when another overload won. Failed argument binding
+retains the original candidate array through a covariant immutable view
+instead of looking up methods again on one provider. The delegate path
+uses its single invoke signature directly. Tests inject provider lists
+in both orders while using real source symbols and overload resolution.
+
+On .NET 11 the C# reference, Raven replacement and re-emitted replacement
+passed identical sets of 795 distinct focused tests (784 baseline and
+11 dispatch cases) and 7,698 parity tests. Both replacement assemblies
+passed IL verification and call-site checks with the corresponding C#
+implementations removed. Each driver compiled a delegate example that
+printed `42`. The Raven component build reports `RAV0403` on explicit
+assertions in address binding and the missing-member diagnostic. No full
+compiler self-build or native neoCLR execution was tested.
+
 ## Bind union case invocations and field assignments (2026-12-28)
 
 `UnionInvocationBinding` handles contextual and qualified construction,
