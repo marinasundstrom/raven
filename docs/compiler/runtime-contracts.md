@@ -5,6 +5,14 @@ null and for lookalikes in other assemblies. Use it to check the identity
 of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
+> **Invocation operands.** When binding a known method or union case
+> constructor, a named argument receives its target type from the same
+> parameter lookup used for overload candidates. An extension receiver
+> shifts positional arguments only. A declared `out` local can begin
+> with an unknown type. When a parameter supplies the type, replace the
+> placeholder once and reuse the typed local on subsequent binding.
+> This is shared binding behavior and requires no runtime option.
+
 > **Caller information.** For omitted arguments, select the highest-priority
 > caller attribute once, retaining the first attribute on a tie. Use only a
 > standard implicit conversion to the parameter type. A call node detached

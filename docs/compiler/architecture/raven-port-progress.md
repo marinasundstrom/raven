@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind invocation operands and declared outputs (2026-12-28)
+
+`InvocationOperandBinding` now handles arguments for a known method,
+ordinary union case arguments supplied alongside an initializer, recovery
+without a callable, by-reference identifiers, output discards and declared
+output locals. The host supplies target scopes, expression binding, lexical
+lookup, local creation and cache updates. Both implementations compare the
+declaration’s syntax tree and span directly without capturing the identifier
+in a predicate. A repeated bind reuses the typed local after overload
+selection upgrades a placeholder.
+
+A known method previously used the argument’s position to target a named
+output. Two tests against the previous compiler reproduced a string local
+for an integer output, with both `let` and `var`. The known callable path
+now uses `InvocationTargetHints.Index` for named arguments. Positional
+arguments retain the existing receiver offset. The regression exercises
+the known method path directly, since ordinary overload candidates already
+matched named inputs correctly.
+
+The .NET 11 reference, Raven replacement and re-emitted replacement passed
+identical sets of 859 focused tests (including 14 XML macro tests after the
+main sync) and 7,698 parity tests. Each driver compiled the named output
+example and its program printed `5` for `"hello"`. Both Raven assemblies
+passed IL verification and call-site checks with the C# operand, candidate
+argument, target hint, address and argument conversion implementations
+removed. The host still supplies the rest of the binder. This validates
+a component port on .NET without native neoCLR execution.
+
 ## Bind storage addresses and pointer operations (2026-12-28)
 
 The C# and Raven implementations of `AddressBinding` share addressable

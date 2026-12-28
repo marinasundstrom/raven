@@ -28,7 +28,7 @@ partial class BlockBinder : ArgumentConversionServices
     }
 
     BoundExpression ArgumentConversionServices.DeclareOut(ArgumentSyntax syntax, TypeSymbol type) =>
-        BindDeclaredOutArgument(syntax, type, RefKind.Out);
+        InvocationOperandBinding.DeclareOut(this, _diagnostics, syntax, type, RefKind.Out);
 
     LocalSymbol ArgumentConversionServices.Discard(TypeSymbol type, SyntaxNode? syntax) =>
         CreateTempLocal("outDiscard", type, syntax ?? SemanticModel.SyntaxTree.GetRoot());

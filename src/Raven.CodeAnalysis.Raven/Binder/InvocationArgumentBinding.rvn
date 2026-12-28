@@ -49,12 +49,7 @@ internal static class InvocationArgumentBinding {
             }
 
             var target = InvocationTargetHints.Common(methods, argument, i, arguments.Count, receiver, pipe, out let commonKind)
-            let kind = argument.RefKindKeyword.Kind match {
-                SyntaxKind.RefKeyword => RefKind.Ref
-                SyntaxKind.OutKeyword => RefKind.Out
-                SyntaxKind.InKeyword => RefKind.In
-                _ => RefKind.None
-            }
+            let kind = InvocationOperandBinding.PassingMode(argument)
 
             if target == null && CaseName(expression) is string caseName {
                 target = UnionTarget(host, methods, argument, i, receiver, pipe, caseName)

@@ -202,7 +202,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
     }
 
     BoundExpression InvocationArgumentServices.BindArgument(ArgumentSyntax argument, TypeSymbol? target, RefKind kind) =>
-        BindInvocationArgumentExpression(argument, target, kind);
+        InvocationOperandBinding.Bind(this, _diagnostics, argument, target, kind);
 
     bool InvocationArgumentServices.HasErrors(BoundExpression expression) => HasExpressionErrors(expression);
 

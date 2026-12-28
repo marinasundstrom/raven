@@ -48,13 +48,7 @@ internal static class InvocationArgumentBinding
             }
 
             var target = InvocationTargetHints.Common(methods, argument, i, arguments.Count, receiver, pipe, out var commonKind);
-            var kind = argument.RefKindKeyword.Kind switch
-            {
-                SyntaxKind.RefKeyword => RefKind.Ref,
-                SyntaxKind.OutKeyword => RefKind.Out,
-                SyntaxKind.InKeyword => RefKind.In,
-                _ => RefKind.None
-            };
+            var kind = InvocationOperandBinding.PassingMode(argument);
 
             if (target is null && CaseName(expression) is { } caseName)
                 target = UnionTarget(host, methods, argument, i, receiver, pipe, caseName);

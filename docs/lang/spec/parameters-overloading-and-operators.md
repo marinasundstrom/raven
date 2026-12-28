@@ -55,6 +55,11 @@ reassigned or passed as a writable `ref`/`out` argument afterward; use
 supplies the local's type. An undeclared output has no input type for generic
 inference and does not resolve overloads that differ only in their output types.
 
+For a named output argument, the matching parameter supplies the type
+regardless of argument order. For example, given `Copy(text: string,
+out count: int)`, the call `Copy(out let count: total, text: "hello")`
+declares `total` as an `int`.
+
 When a call supplies the subject of an `if let` or `while let` statement,
 its output locals belong to the enclosing block. The call runs before the
 match, so those locals remain available even when the pattern fails.

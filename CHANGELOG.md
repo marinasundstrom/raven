@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-28: On .NET, `xml!` resolves scoped XML namespaces and preserves their declarations. `xml!` and `json!` preserve literal dollar signs in generated text, and both macros map splice binding diagnostics to the authored identifier, including XML attribute values and element content.
 
+- Reordered named arguments now use the matching parameter for target
+  typing when the callable is already known. This fixes incorrect local
+  types for named `out let` and `out var` declarations.
+
 - `stackalloc` now reports `RAV1922` for negative named constants and
   constant expressions. A parenthesized name before `]` stays a grouped
   expression, including in allocation counts and index arguments.

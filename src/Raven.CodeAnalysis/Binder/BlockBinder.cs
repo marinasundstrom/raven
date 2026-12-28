@@ -1600,83 +1600,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return false;
     }
 
-    protected BoundExpression BindInvocationArgumentExpression(ArgumentSyntax syntax, TypeSymbol? targetType, RefKind refKind)
-    {
-        if (refKind == RefKind.Out && syntax.Expression is DiscardExpressionSyntax)
-            return new BoundAddressOfExpression(null, Compilation.ErrorTypeSymbol, isOutDiscard: true);
-
-        if (syntax.BindingKeyword.Kind != SyntaxKind.None)
-            return BindDeclaredOutArgument(syntax, targetType, refKind);
-
-        var expressionTargetType = refKind.IsByRef && targetType is RefTypeSymbol byRefTargetType
-            ? byRefTargetType.ElementType
-            : targetType;
-
-        BoundExpression boundExpression;
-        if (refKind.IsByRef && syntax.Expression is IdentifierNameSyntax identifier)
-        {
-            using var _ = PushTargetType(expressionTargetType, identifier);
-            boundExpression = BindIdentifierName(identifier, applyFlowNarrowing: false);
-        }
-        else
-        {
-            boundExpression = expressionTargetType is null
-                ? BindExpression(syntax.Expression)
-                : BindExpressionWithTargetType(syntax.Expression, expressionTargetType);
-        }
-
-        if (refKind.IsByRef)
-            boundExpression = BindByRefInvocationArgument(boundExpression, refKind, syntax.Expression);
-
-        return boundExpression;
-    }
-
-    private BoundExpression BindDeclaredOutArgument(ArgumentSyntax syntax, TypeSymbol? targetType, RefKind refKind)
-    {
-        if (refKind != RefKind.Out || syntax.Expression is not IdentifierNameSyntax identifier)
-            return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-
-        var name = identifier.Identifier.ValueText;
-        var localType = targetType is RefTypeSymbol byRefTargetType
-            ? byRefTargetType.ElementType
-            : targetType ?? Compilation.ErrorTypeSymbol;
-        var isMutable = syntax.BindingKeyword.Kind == SyntaxKind.VarKeyword;
-
-        if (_locals.TryGetValue(name, out var existing) && existing.Depth == _scopeDepth)
-        {
-            var isSameDeclaration = existing.Symbol.DeclaringSyntaxReferences.Any(reference =>
-                reference.SyntaxTree == identifier.SyntaxTree &&
-                reference.Span == identifier.Span);
-
-            if (isSameDeclaration)
-            {
-                var symbol = existing.Symbol;
-                if (symbol.Type.TypeKind == TypeKind.Error && localType.TypeKind != TypeKind.Error)
-                {
-                    var upgraded = CreateLocalSymbol(identifier, name, isMutable, localType, recordDeclaration: false);
-                    _declarationState.ReplaceDeclaredLocal(symbol, upgraded, identifier);
-                    symbol = upgraded;
-                }
-
-                var existingAccess = new BoundLocalAccess(symbol);
-                CacheBoundNode(identifier, existingAccess);
-                return new BoundAddressOfExpression(existingAccess,
-                    isUntypedOutDeclaration: symbol.Type.TypeKind == TypeKind.Error);
-            }
-        }
-
-        if (LookupSymbol(name) is LocalSymbol or ParameterSymbol or FieldSymbol)
-            _diagnostics.ReportVariableShadowsPreviousDeclaration(name, identifier.Identifier.GetLocation());
-
-        var local = CreateLocalSymbol(identifier, name, isMutable, localType);
-        var access = new BoundLocalAccess(local);
-        CacheBoundNode(identifier, access);
-        // An out declaration initializes its new binding, including let/val.
-        // Subsequent ref/out uses still go through the ordinary mutability check.
-        return new BoundAddressOfExpression(access,
-            isUntypedOutDeclaration: localType.TypeKind == TypeKind.Error);
-    }
-
     private BoundExpression BindMissingExpression(ExpressionSyntax.Missing missing)
     {
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
@@ -5268,28 +5191,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         for (var i = 0; i < syntax.ArgumentList.Arguments.Count; i++)
         {
             var argumentSyntax = syntax.ArgumentList.Arguments[i];
-            var targetParameter = i < constructorForBinding.Parameters.Length
-                ? constructorForBinding.Parameters[i]
-                : null;
-            var syntaxRefKind = argumentSyntax.RefKindKeyword.Kind switch
-            {
-                SyntaxKind.RefKeyword => RefKind.Ref,
-                SyntaxKind.OutKeyword => RefKind.Out,
-                SyntaxKind.InKeyword => RefKind.In,
-                _ => RefKind.None,
-            };
-            var boundArgument = BindInvocationArgumentExpression(argumentSyntax, targetParameter?.Type, syntaxRefKind);
-            if (HasExpressionErrors(boundArgument))
+            var argument = InvocationOperandBinding.BindSelected(this, _diagnostics, argumentSyntax,
+                constructorForBinding, i, extension: false);
+            if (HasExpressionErrors(argument.Expression))
                 seenErrors = true;
-
-            var name = argumentSyntax.NameColon?.Name.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name))
-                name = null;
-            else
+            if (argument.Name is { } name)
                 seenNames.Add(name);
-
-            var isSpread = argumentSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            arguments.Add(new BoundArgument(boundArgument, syntaxRefKind, name, argumentSyntax, isSpread));
+            arguments.Add(argument);
         }
 
         foreach (var assignment in assignmentEntries)
@@ -5826,79 +5734,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         var (first, second) = UnionSymbolExtensions.FormatAmbiguousCasePair(pair.First, pair.Second);
         _diagnostics.ReportCallIsAmbiguous(first, second, call.GetLocation());
         return true;
-    }
-
-    private BoundArgument[] BindInvocationArguments(SeparatedSyntaxList<ArgumentSyntax> arguments, out bool hasErrors)
-    {
-        if (arguments.Count == 0)
-        {
-            hasErrors = false;
-            return Array.Empty<BoundArgument>();
-        }
-
-        var boundArguments = new BoundArgument[arguments.Count];
-        var seenErrors = false;
-
-        for (int i = 0; i < arguments.Count; i++)
-        {
-            var syntax = arguments[i];
-            var boundArg = BindExpression(syntax.Expression);
-            if (HasExpressionErrors(boundArg))
-                seenErrors = true;
-
-            var name = syntax.NameColon?.Name.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name))
-                name = null;
-
-            var isSpread = syntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments[i] = new BoundArgument(boundArg, RefKind.None, name, syntax, isSpread);
-        }
-
-        hasErrors = seenErrors;
-        return boundArguments;
-    }
-
-    private BoundArgument[] BindInvocationArguments(
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        MethodSymbol targetMethod,
-        BoundExpression? receiver,
-        out bool hasErrors)
-    {
-        if (arguments.Count == 0)
-        {
-            hasErrors = false;
-            return Array.Empty<BoundArgument>();
-        }
-
-        var boundArguments = new BoundArgument[arguments.Count];
-        var seenErrors = false;
-        var extensionReceiverImplicit = targetMethod.IsExtensionMethod && IsExtensionReceiver(receiver);
-
-        for (int i = 0; i < arguments.Count; i++)
-        {
-            var syntax = arguments[i];
-            var targetType = LambdaCandidates.Parameter(targetMethod, i, extensionReceiverImplicit)?.Type;
-            var syntaxRefKind = syntax.RefKindKeyword.Kind switch
-            {
-                SyntaxKind.RefKeyword => RefKind.Ref,
-                SyntaxKind.OutKeyword => RefKind.Out,
-                SyntaxKind.InKeyword => RefKind.In,
-                _ => RefKind.None,
-            };
-            var boundArg = BindInvocationArgumentExpression(syntax, targetType, syntaxRefKind);
-            if (HasExpressionErrors(boundArg))
-                seenErrors = true;
-
-            var name = syntax.NameColon?.Name.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name))
-                name = null;
-
-            var isSpread = syntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments[i] = new BoundArgument(boundArg, syntaxRefKind, name, syntax, isSpread);
-        }
-
-        hasErrors = seenErrors;
-        return boundArguments;
     }
 
     private void ReportNullableValueMemberAccess(BoundExpression? receiver, SyntaxNode receiverSyntax)

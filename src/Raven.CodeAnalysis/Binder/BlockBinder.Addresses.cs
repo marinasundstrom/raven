@@ -13,7 +13,4 @@ partial class BlockBinder : AddressServices
     TypeSymbol AddressServices.StoragePointer(TypeSymbol element) => Compilation.CreatePointerTypeSymbol(element);
     Conversion AddressServices.AddressConversion(TypeSymbol source, TypeSymbol target)
         => Compilation.ClassifyConversion(source, target, includeUserDefined: false);
-
-    protected BoundExpression BindByRefInvocationArgument(BoundExpression operand, RefKind refKind, SyntaxNode syntax)
-        => AddressBinding.BindArgument(this, _diagnostics, operand, refKind, syntax);
 }
