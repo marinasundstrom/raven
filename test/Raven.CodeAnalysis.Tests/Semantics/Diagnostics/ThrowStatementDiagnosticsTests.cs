@@ -102,7 +102,7 @@ func Main() {
     }
 
     [Fact]
-    public void ThrowExpressionWithMissingConstructorOverload_ReportsNoOverload()
+    public void ThrowExpressionWithMissingConstructorOverload_ReportsOnlyOverloadError()
     {
         var code = """
 func Main() {
@@ -115,8 +115,8 @@ record Error(Message: string)
         var verifier = CreateVerifier(code,
             expectedDiagnostics:
             [
-                new DiagnosticResult("RAV1501").WithSpan(2, 11, 2, 20).WithArguments("constructor for type", "Error", "1"),
-                new DiagnosticResult(CompilerDiagnostics.ThrowExpressionMustBeException.Id).WithSpan(2, 11, 2, 20).WithArguments("Error")
+                // A failed constructor call has no usable operand for the exception conversion.
+                new DiagnosticResult("RAV1501").WithSpan(2, 11, 2, 20).WithArguments("constructor for type", "Error", "1")
             ]);
 
         verifier.Verify();
