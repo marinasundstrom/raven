@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- RAV0505 now checks the full metadata name of `System.ObsoleteAttribute`.
+  Unrelated attributes named `Obsolete` or `ObsoleteAttribute` no longer
+  trigger warnings or hide a later obsolete error.
+
 - Extension methods, properties and events now report RAV0332 on
   `private`, `protected` or `fileprivate` instead of silently publishing
   the member as public.

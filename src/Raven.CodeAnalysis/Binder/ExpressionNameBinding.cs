@@ -179,7 +179,7 @@ internal static class ExpressionNameBinding
             var methods = members.OfType<MethodSymbol>().Where(static method => method.IsStatic).ToImmutableArray();
             if (!methods.IsDefaultOrEmpty)
             {
-                current = scope.BindStaticMethodGroup(receiver, methods, syntax.GetLocation());
+                current = scope.BindAccessibleMethodGroup(receiver, methods, syntax.GetLocation());
                 continue;
             }
 

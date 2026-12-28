@@ -191,7 +191,7 @@ internal static class ExpressionNameBinding {
             let members = receiver.TypeSymbol.GetMembers(part)
             let methods = members.OfType<MethodSymbol>().Where(static func(method) => method.IsStatic).ToImmutableArray()
             if !methods.IsDefaultOrEmpty {
-                current = scope.BindStaticMethodGroup(receiver, methods, syntax.GetLocation())
+                current = scope.BindAccessibleMethodGroup(receiver, methods, syntax.GetLocation())
                 continue
             }
 

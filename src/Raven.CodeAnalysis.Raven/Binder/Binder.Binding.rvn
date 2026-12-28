@@ -1,0 +1,49 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    protected func LookupCanonicalNamespaceType(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? =>
+        ExpressionNameBinding.NamespaceType(Compilation!, owner, name, arity)
+
+    func TryBindMemberAccessExpressionAsType(syntax: MemberAccessExpressionSyntax, out type: TypeSymbol) -> bool {
+        type = ExpressionNameBinding.AsType(self, syntax) ?? BindingRuntime.ErrorTypeSymbol
+        return type.TypeKind != TypeKind.Error
+    }
+
+    func TryBindTypeSyntaxAsMemberAccessExpression(syntax: TypeSyntax,
+        [NotNullWhen(true)] out expression: BoundExpression?) -> bool {
+        expression = ExpressionNameBinding.AsExpression(self, syntax)
+        return expression != null
+    }
+
+    internal func BindAccessibleMethodGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>,
+        location: Location) -> BoundExpression {
+        let accessibleMethods = GetAccessibleMethods(methods, location)
+        if accessibleMethods.IsDefaultOrEmpty {
+            return ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+        }
+
+        return CreateMethodGroup(receiver, accessibleMethods)
+    }
+
+    protected func CreateMethodGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>) -> BoundMethodGroupExpression =>
+        MemberCandidates.Create(Compilation!, receiver, methods)
+
+    protected func GetAccessibleMethods(methods: ImmutableArray<MethodSymbol>, location: Location,
+        reportIfInaccessible: bool = true) -> ImmutableArray<MethodSymbol> {
+        let visible = MemberCandidates.Accessible(self, methods)
+        if reportIfInaccessible && !methods.IsDefaultOrEmpty && visible.IsEmpty {
+            EnsureMemberAccessible(methods[0], location, "method")
+        }
+        return visible
+    }
+
+    protected virtual func EnsureMemberAccessible(symbol: Symbol, location: Location, symbolKind: string) -> bool =>
+        symbol == null || symbol.DeclaredAccessibility == Accessibility.NotApplicable || IsSymbolAccessible(symbol)
+
+    protected func ReportMemberUseDiagnostics(symbol: Symbol, location: Location) =>
+        MemberUseDiagnostics.Report(_diagnostics, symbol, location)
+}

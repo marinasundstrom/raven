@@ -444,33 +444,14 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         ImmutableArray<PropertySymbol> properties,
         Location location)
     {
-        if (properties.IsDefaultOrEmpty)
-            return properties;
-
-        var builder = ImmutableArray.CreateBuilder<PropertySymbol>();
-
-        foreach (var property in properties)
-        {
-            if (IsSymbolAccessible(property))
-                builder.Add(property);
-        }
-
-        if (builder.Count > 0)
-            return builder.ToImmutable();
-
-        EnsureMemberAccessible(properties[0], location, "property");
-        return ImmutableArray<PropertySymbol>.Empty;
+        var visible = MemberCandidates.Accessible(this, properties);
+        if (!properties.IsDefaultOrEmpty && visible.IsEmpty)
+            EnsureMemberAccessible(properties[0], location, "property");
+        return visible;
     }
 
     private BoundExpression BindMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
-    {
-        var accessibleMethods = GetAccessibleMethods(MethodCandidates.Distinct(methods), location);
-
-        if (accessibleMethods.IsDefaultOrEmpty)
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-        return CreateMethodGroup(receiver, accessibleMethods);
-    }
+        => BindAccessibleMethodGroup(receiver, MethodCandidates.Distinct(methods), location);
 
     private ImmutableArray<TypeSymbol>? TryBindTypeArguments(GenericNameSyntax generic)
     {
@@ -3839,19 +3820,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
             ContainingSymbol: PropertySymbol { IsExtensionProperty: true }
         };
-    }
-
-    private BoundMethodGroupExpression CreateMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods)
-    {
-        Func<TypeSymbol?>? delegateFactory = null;
-
-        if (!methods.IsDefaultOrEmpty && methods.Length == 1)
-        {
-            var method = methods[0];
-            delegateFactory = () => Compilation.GetMethodReferenceDelegate(method);
-        }
-
-        return BoundFactory.MethodGroupExpression(receiver, methods, delegateFactory);
     }
 
     private BoundExpression? BindImplicitMethodGroupReceiver(ImmutableArray<MethodSymbol> methods)

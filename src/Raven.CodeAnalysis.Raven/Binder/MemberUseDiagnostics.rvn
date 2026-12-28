@@ -1,0 +1,48 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MemberUseDiagnostics {
+    internal static func Report(diagnostics: DiagnosticBag, symbol: Symbol, location: Location) {
+        if symbol.ContainingAssembly is PEAssemblySymbol && HasInvalidTuple(symbol) {
+            diagnostics.ReportInvalidTupleElementNameMetadata(symbol.Name, location)
+            return
+        }
+
+        for attribute in symbol.GetAttributes() {
+            let type = attribute.AttributeClass
+            if type?.Name != "ObsoleteAttribute" || type.ToFullyQualifiedMetadataName() != "System.ObsoleteAttribute" {
+                continue
+            }
+
+            let arguments = attribute.ConstructorArguments
+            var message: string? = if arguments.Length > 0 then arguments[0].Value as string else null
+            var isError = arguments.Length > 1 && arguments[1].Value is true
+            for pair in attribute.NamedArguments {
+                if pair.Key == "Message" && pair.Value.Value is string text {
+                    message = text
+                } else if pair.Key == "IsError" && pair.Value.Value is bool severity {
+                    isError = severity
+                }
+            }
+
+            diagnostics.ReportObsoleteMember(symbol.Kind.ToString().ToLowerInvariant(),
+                symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                if string.IsNullOrWhiteSpace(message) then "No additional details provided." else message,
+                location, if isError then DiagnosticSeverity.Error else DiagnosticSeverity.Warning)
+            return
+        }
+    }
+
+    private static func HasInvalidTuple(symbol: Symbol) -> bool => symbol match {
+        MethodSymbol method => method.ReturnType is UnsupportedTupleSignatureType ||
+            method.Parameters.Any(static func(p) => p.Type is UnsupportedTupleSignatureType)
+        PropertySymbol property => property.Type is UnsupportedTupleSignatureType ||
+            property.Parameters.Any(static func(p) => p.Type is UnsupportedTupleSignatureType)
+        FieldSymbol storage => storage.Type is UnsupportedTupleSignatureType
+        EventSymbol evt => evt.Type is UnsupportedTupleSignatureType
+        _ => false
+    }
+}

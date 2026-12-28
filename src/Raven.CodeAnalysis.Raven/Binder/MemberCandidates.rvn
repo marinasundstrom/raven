@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+
+internal static class MemberCandidates {
+    internal static func Accessible<T>(scope: Binder, members: ImmutableArray<T>) -> ImmutableArray<T> where T: Symbol {
+        if members.IsDefaultOrEmpty {
+            return members
+        }
+
+        for i in 0..members.Length {
+            if scope.IsSymbolAccessible(members[i]) {
+                continue
+            }
+            if members.Length == 1 {
+                return ImmutableArray<T>.Empty
+            }
+
+            let visible = ImmutableArray.CreateBuilder<T>(members.Length - 1)
+            visible.AddRange(members, i)
+            for j in (i + 1)..members.Length {
+                if scope.IsSymbolAccessible(members[j]) {
+                    visible.Add(members[j])
+                }
+            }
+            return visible.DrainToImmutable()
+        }
+        return members
+    }
+
+    internal static func Create(compilation: Compilation, receiver: BoundExpression?,
+        methods: ImmutableArray<MethodSymbol>) -> BoundMethodGroupExpression {
+        let factory: Func<TypeSymbol?>? = if !methods.IsDefaultOrEmpty && methods.Length == 1 {
+            DelegateFactory(compilation, methods[0])
+        } else {
+            null
+        }
+        return BoundMethodGroupExpression(receiver, methods, compilation.ErrorTypeSymbol, factory)
+    }
+
+    private static func DelegateFactory(compilation: Compilation, method: MethodSymbol) -> Func<TypeSymbol?> =>
+        func() => compilation.GetMethodReferenceDelegate(method)
+}

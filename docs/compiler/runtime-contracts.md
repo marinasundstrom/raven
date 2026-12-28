@@ -1,3 +1,8 @@
+**Obsolete members.** On both targets, member binding recognizes the
+metadata name `System.ObsoleteAttribute` after attribute resolution. An
+unrelated short name cannot trigger RAV0505 or stop the search. Invalid
+imported tuple signatures still take diagnostic precedence.
+
 **Bottom type identity.** The public `NeverTypeFacts.IsNever(TypeSymbol?)`
 extension recognizes the top-level, non-generic `Raven.Never` in
 `Raven.Core` and `System.Never` in `System.Runtime`. It returns false for

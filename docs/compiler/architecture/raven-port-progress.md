@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Filter member candidates and diagnose member uses (2026-12-28)
+
+`MemberCandidates` shares the visibility check for methods and properties.
+It reuses an all-visible array and allocates a builder only after the first
+rejection in a multi-member group. The binder owns the diagnostic when
+no candidate survives. A single method gets a lazy delegate factory that
+retains the compilation and method without retaining the binder.
+
+`MemberUseDiagnostics` checks malformed imported tuple signatures before
+processing obsolete attributes. Three regressions failed on the previous
+seed. A custom `Obsolete` or `ObsoleteAttribute` triggered RAV0505, and a
+custom attribute could mask a subsequent platform error. Both implementations
+now check the full metadata name after resolving the attribute.
+
+The hybrid runs replace both helpers while retaining the C# binder host.
+The Raven `Binder.Binding` partial was separately compiled and IL-verified
+as a derived test binder. Its inherited-member warnings are specific to
+that harness. The component still reports RAV0403 in `AddressBinding` and
+`InvocationDispatch`. Native neoCLR was not executed.
+
+The .NET seed and both generations of the Raven component passed the
+same 383 focused tests and 7,698 parity tests. Both component assemblies
+passed IL verification. Each driver produced a verified program that
+called the attributed method directly and through a delegate, printed
+`42` and produced no RAV0505 diagnostic.
+
 ## Resolve expression names and type names (2026-12-28)
 
 `ExpressionNameBinding` walks dotted expressions as possible types and
