@@ -13,6 +13,8 @@ public sealed record DocumentationSourceRepository(
 {
     /// <summary>Repository revision of the indexed source text for links with line anchors.</summary>
     public string? DeclarationRevision { get; init; }
+    /// <summary>Allow checksum-verified C# source downloads from commits in this GitHub repository.</summary>
+    public bool DownloadSourceLinkDocuments { get; init; }
 }
 
 internal sealed class DocumentationSourceLinks
@@ -22,6 +24,14 @@ internal sealed class DocumentationSourceLinks
 
     private readonly Dictionary<IAssemblySymbol, DocumentationDeclarationMap> maps = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, HashSet<string>> filesByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<IAssemblySymbol, Dictionary<string, List<(string File, string? Url)>>> portable = new(SymbolEqualityComparer.Default);
+
+    public void AddPortableAssembly(Compilation compilation, IAssemblySymbol assembly, string path)
+    {
+        if (PortableDeclarationLinks.Read(compilation, assembly.Name, path, filesByName, repository) is { Count: > 0 } links)
+            portable[assembly] = links;
+    }
+
     private readonly Dictionary<string, string> hashes = new(StringComparer.Ordinal);
 
     public void AddAssembly(Compilation compilation, MetadataReference reference, string path)
@@ -165,6 +175,10 @@ internal sealed class DocumentationSourceLinks
             }
             if (linked.Count > 0) return linked;
         }
+        if (symbol.ContainingAssembly is { } owner && portable.TryGetValue(owner, out var links) &&
+            symbol.TryGetDocumentationId(out var id) && links.TryGetValue(id, out var declarationsForSymbol))
+            return declarationsForSymbol;
+
         // Metadata members point to their declaring type's files, without claiming an exact member line.
         var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
         if (type is null || !declarations.TryGetValue(TypeName(type), out var files)) return [];

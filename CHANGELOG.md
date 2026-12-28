@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-28: RavenDoc resolves C# types, overloads and bodyless interface members in .NET assemblies to GitHub declaration lines using matching portable PDBs, Source Link and checksum-verified source.
+
 - RavenDoc can link imported neoCLR types and individual overloads to their declaration lines using the compiler’s assembly-matched documentation sidecar.
 
 - 2026-12-28: Added an active experiment list to the README and a documentation example for native integer range refinements, with direct links to the published experiment branch and sample.

@@ -5,6 +5,99 @@ namespace Raven.CodeAnalysis.Tests.Documentation;
 
 public sealed class RavenDocGenerationTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PortableSymbolsLinkOverloadsAndBodylessMembersToVerifiedCSharpDeclarations(bool embedded)
+    {
+        const string methods = """
+            namespace Api;
+            public class Reader {
+                public int Read(string value)
+                {
+                    return value.Length;
+                }
+                public int Read(int value)
+                    => value;
+            }
+            """;
+        const string contract = """
+            namespace Api;
+            public interface IReader {
+                int Read(string value);
+            }
+            """;
+        const string url = "https://github.com/example/library/blob/0123456789012345678901234567890123456789/";
+        const string mapping = """{"documents":{"/build/*":"https://raw.githubusercontent.com/example/library/0123456789012345678901234567890123456789/*"}}""";
+        var root = Directory.CreateTempSubdirectory("ravendoc-portable-").FullName;
+        try
+        {
+            var inputs = new[] { ("Reader.cs", methods), ("IReader.cs", contract) };
+            var trees = inputs.Select(input =>
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(input.Item2);
+                if (!embedded) File.WriteAllBytes(Path.Combine(root, input.Item1), bytes);
+                var text = Microsoft.CodeAnalysis.Text.SourceText.From(new MemoryStream(bytes), encoding: System.Text.Encoding.UTF8,
+                    checksumAlgorithm: Microsoft.CodeAnalysis.Text.SourceHashAlgorithm.Sha256, canBeEmbedded: true);
+                return Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text, path: "/build/" + input.Item1);
+            }).ToArray();
+            var references = TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net10.0"))
+                .Select(file => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(file));
+            var producer = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Library", trees, references,
+                new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+            var dll = Path.Combine(root, "Library.dll");
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            using (var image = File.Create(dll))
+            using (var symbols = embedded ? null : File.Create(pdb))
+            using (var mappingStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(mapping)))
+            {
+                var format = embedded ? Microsoft.CodeAnalysis.Emit.DebugInformationFormat.Embedded : Microsoft.CodeAnalysis.Emit.DebugInformationFormat.PortablePdb;
+                producer.Emit(image, pdbStream: symbols, sourceLinkStream: mappingStream,
+                    options: new Microsoft.CodeAnalysis.Emit.EmitOptions(debugInformationFormat: format, pdbFilePath: "Library.pdb"),
+                    embeddedTexts: embedded ? trees.Select(t => Microsoft.CodeAnalysis.EmbeddedText.FromSource(t.FilePath, t.GetText())) : null).Success.ShouldBeTrue();
+            }
+            var reference = MetadataReference.CreateFromFile(dll);
+            var (consumer, _) = CreateCompilation("", references: TestMetadataReferences.Default.Append(reference).ToArray());
+            _ = consumer.GetDiagnostics();
+            var assembly = (IAssemblySymbol)consumer.GetAssemblyOrModuleSymbol(reference)!;
+            var output = Path.Combine(root, "site");
+            void Render() => DocumentationGenerator.ProcessAssembly(consumer, assembly, output,
+                new DocumentationSiteOptions([], SourceRepository: embedded ? null : new DocumentationSourceRepository(
+                    "https://github.com/example/library", "main", root, ["Reader.cs", "IReader.cs"])));
+            Render();
+            string Page(string type, string file) => File.ReadAllText(Path.Combine(output, "Api", type, file + ".html"));
+            Page("Reader", "index").ShouldContain(url + "Reader.cs#L2");
+            var variants = Page("Reader", "method_Read").Split("api-signature--variant");
+            variants.Length.ShouldBe(3);
+            foreach (var variant in variants.Skip(1))
+                variant.ShouldContain(url + (variant.Split("</code>")[0].Contains("string") ? "Reader.cs#L3" : "Reader.cs#L7"));
+            Page("IReader", "method_Read").ShouldContain(url + "IReader.cs#L3");
+            if (!embedded)
+            {
+                File.WriteAllText(Path.Combine(root, "Reader.cs"), "\n" + methods);
+                Render();
+                Page("Reader", "method_Read").ShouldNotContain("Reader.cs#L");
+                Page("IReader", "method_Read").ShouldContain(url + "IReader.cs#L3");
+                // A valid PDB from another build can have identical document names.
+                using (var otherImage = new MemoryStream())
+                using (var otherSymbols = File.Create(pdb))
+                using (var mappingStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(mapping)))
+                {
+                    var changed = Microsoft.CodeAnalysis.Text.SourceText.From("\n" + methods, System.Text.Encoding.UTF8);
+                    var other = producer.ReplaceSyntaxTree(trees[0], trees[0].WithChangedText(changed));
+                    other.Emit(otherImage, pdbStream: otherSymbols, sourceLinkStream: mappingStream,
+                        options: new Microsoft.CodeAnalysis.Emit.EmitOptions(debugInformationFormat: Microsoft.CodeAnalysis.Emit.DebugInformationFormat.PortablePdb)).Success.ShouldBeTrue();
+                }
+                Render();
+                Page("IReader", "method_Read").ShouldNotContain("IReader.cs#L");
+                File.Delete(pdb);
+                Render();
+                Page("IReader", "method_Read").ShouldNotContain("IReader.cs#L");
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public void MetadataDeclarationLinesUseTheMappedOverloadAndMatchingSources()
     {
