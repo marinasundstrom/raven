@@ -5,6 +5,13 @@ null and for lookalikes in other assemblies. Use it to check the identity
 of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
+> **Explicit generic calls.** The binder tracks constraint rejection for
+> each attempt to construct method candidates. A repeated query can report
+> the same constraint diagnostic without adding a new entry to the diagnostic
+> bag. In that case the binder suppresses the fallback missing-overload
+> diagnostic. An arity mismatch alone still triggers the fallback. This
+> decision is shared across targets and requires no runtime support.
+
 > **Invocation dispatch.** When several containers contribute methods to a
 > namespace, the bound call uses the selected overload’s containing type as
 > its qualifier. A namespace function without a containing type needs no

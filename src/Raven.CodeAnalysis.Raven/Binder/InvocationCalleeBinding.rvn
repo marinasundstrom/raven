@@ -1,0 +1,229 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InvocationCalleeServices : InvocationDispatchServices, InvocationOperandServices {
+    func Allocate(syntax: InvocationExpressionSyntax, array: ArrayTypeSyntax) -> BoundExpression
+
+    func Member(access: MemberAccessExpressionSyntax) -> BoundExpression
+
+    func CallTarget(syntax: InvocationExpressionSyntax) -> TypeSymbol?
+
+    func ConstructorTarget(type: TypeSymbol) -> TypeSymbol
+
+    func ImplicitMember(binding: MemberBindingExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func Identifier(id: IdentifierNameSyntax) -> BoundExpression
+
+    func ContextualCase(target: TypeSymbol, id: IdentifierNameSyntax) -> BoundUnionCaseExpression?
+
+    func InvokeCase(callee: BoundUnionCaseExpression, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func Alternative(type: NamedTypeSymbol, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression?
+
+    func Dispatch(receiver: BoundExpression?, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func Group(methodGroup: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>
+
+    func AmbiguousGenericCase(syntax: InvocationExpressionSyntax, name: string, arity: int) -> bool
+
+    func GenericType(generic: GenericNameSyntax) -> BoundExpression
+
+    func Methods(methods: ImmutableArray<MethodSymbol>, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func Instantiate(methods: ImmutableArray<MethodSymbol>, types: ImmutableArray<TypeSymbol>, generic: GenericNameSyntax, location: Location, out failed: bool) -> ImmutableArray<MethodSymbol>
+}
+
+internal static class InvocationCalleeBinding {
+    internal static func Bind(host: InvocationCalleeServices, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        match syntax.Expression {
+            ArrayTypeSyntax array => host.Allocate(syntax, array)
+            MemberAccessExpressionSyntax access => Member(host, host.Member(access), syntax)
+            MemberBindingExpressionSyntax binding => Implicit(host, binding, syntax)
+            IdentifierNameSyntax id => Identifier(host, id, syntax)
+            GenericNameSyntax generic => Generic(host, generic, syntax)
+            _ => Value(host, host.BindValue(syntax.Expression, null), syntax)
+        }
+
+    private static func Implicit(host: InvocationCalleeServices, binding: MemberBindingExpressionSyntax,
+        syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let target = host.CallTarget(syntax)
+        if binding.Name.IsMissing || binding.Name.Identifier.IsMissing || string.IsNullOrEmpty(binding.Name.Identifier.ValueText) {
+            if target is TypeSymbol expected && expected.TypeKind != TypeKind.Error && host.ConstructorTarget(expected) is NamedTypeSymbol type {
+                return host.Construct(type, syntax)
+            }
+
+            host.Scope.Diagnostics.ReportMemberAccessRequiresTargetType("init", binding.GetLocation())
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.MissingType)
+        }
+
+        return Member(host, host.ImplicitMember(binding, target), syntax)
+    }
+
+    private static func Member(host: InvocationCalleeServices, member: BoundExpression,
+        syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        match member {
+            BoundMethodGroupExpression group => host.Group(group, syntax)
+            BoundMemberAccessExpression { Member: EventSymbol symbol } access => EventCall(host, symbol, access, syntax)
+            BoundMemberAccessExpression { Member: MethodSymbol method } access => Method(host, method, access, syntax)
+            BoundUnionCaseExpression unionCase => host.InvokeCase(unionCase, syntax)
+            _ => Value(host, member, syntax)
+        }
+
+    private static func Value(host: InvocationCalleeServices, value: BoundExpression,
+        syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        match value {
+            BoundErrorExpression error => error
+            BoundTypeExpression { Type: NamedTypeSymbol type } => host.Construct(type, syntax)
+            _ => host.Dispatch(value, "Invoke", syntax)
+        }
+
+    private static func Method(host: InvocationCalleeServices, method: MethodSymbol,
+        access: BoundMemberAccessExpression, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let receiver = access.Receiver
+        let arguments = InvocationOperandBinding.BindList(host, host.Scope.Diagnostics,
+            syntax.ArgumentList.Arguments, method, receiver, out let failed)
+        if failed {
+            return BoundErrorExpression(method.ReturnType, method, BoundExpressionReason.ArgumentBindingFailed,
+                ImmutableArray.Create<Symbol>(method))
+        }
+
+        if !OverloadArgumentMapper.Accepts(method, receiver, arguments) {
+            return host.Dispatch(receiver, method.Name, syntax)
+        }
+
+        let converted = host.ConvertCall(method, arguments, syntax)
+        host.ReportUse(method, syntax.Expression.GetLocation())
+        return BoundInvocationExpression(method, converted, receiver)
+    }
+
+    private static func EventCall(host: InvocationCalleeServices, symbol: EventSymbol,
+        access: BoundMemberAccessExpression, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let receiver = EventReceiver(host, symbol, access, syntax.Expression)
+        return if receiver is BoundErrorExpression { receiver } else { host.Dispatch(receiver, "Invoke", syntax) }
+    }
+
+    internal static func EventReceiver(host: InvocationCalleeServices, symbol: EventSymbol,
+        access: BoundMemberAccessExpression, syntax: SyntaxNode) -> BoundExpression {
+        let owner: NamedTypeSymbol? = match host.Scope.ContainingSymbol {
+            MethodSymbol method => method.ContainingType
+            NamedTypeSymbol type => type
+            _ => null
+        }
+
+        if owner == null || !SymbolEqualityComparer.Default.Equals(owner, symbol.ContainingType) {
+            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, syntax.GetLocation())
+        } else if symbol is SourceEventSymbol { BackingField: SourceFieldSymbol storage } {
+            return BoundFieldAccess(access.Receiver, storage)
+        } else {
+            host.Scope.Diagnostics.ReportEventCannotBeInvoked(symbol.Name, syntax.GetLocation())
+        }
+
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
+    }
+
+    private static func Identifier(host: InvocationCalleeServices, id: IdentifierNameSyntax,
+        syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let target = host.CallTarget(syntax)
+        if target is TypeSymbol expected && host.ContextualCase(expected, id) is BoundUnionCaseExpression contextual {
+            return host.InvokeCase(contextual, syntax)
+        }
+
+        let name = id.Identifier.ValueText
+        let value = host.Identifier(id)
+        match value {
+            BoundErrorExpression => {
+                if host.AmbiguousCase(syntax, name) {
+                    return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+                }
+            }
+            BoundMethodGroupExpression group => {
+                return host.Group(group, syntax)
+            }
+            BoundMemberAccessExpression { Member: EventSymbol symbol } access => {
+                return EventCall(host, symbol, access, syntax)
+            }
+            BoundUnionCaseExpression unionCase => {
+                if host.AmbiguousCase(syntax, name) {
+                    return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+                }
+                if target != null {
+                    return host.InvokeCase(unionCase, syntax)
+                }
+                return MissingCase(host, id)
+            }
+            BoundTypeExpression { Type: NamedTypeSymbol type } => {
+                if let alternative: BoundExpression = host.Alternative(type, name, syntax) {
+                    return alternative
+                }
+                if type.TryGetUnionCase() == null {
+                    return host.Construct(type, syntax)
+                }
+                if host.AmbiguousCase(syntax, name) {
+                    return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+                }
+                return MissingCase(host, id)
+            }
+            _ => {
+                var inner = value
+                while inner is BoundConversionExpression { Expression: BoundExpression operand } {
+                    inner = operand
+                }
+                if inner is BoundLocalAccess or BoundParameterAccess or BoundFieldAccess or BoundPropertyAccess {
+                    return host.Dispatch(value, "Invoke", syntax)
+                }
+            }
+        }
+
+        return host.Dispatch(null, name, syntax)
+    }
+
+    private static func MissingCase(host: InvocationCalleeServices, id: IdentifierNameSyntax) -> BoundExpression {
+        host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(id.Identifier.ValueText, id.Identifier.GetLocation())
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.MissingType)
+    }
+
+    private static func Generic(host: InvocationCalleeServices, generic: GenericNameSyntax,
+        syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let types = host.TypeArguments(generic)
+        if types.IsDefault {
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        let name = generic.Identifier.ValueText
+        if host.AmbiguousGenericCase(syntax, name, types.Length) {
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+        }
+
+        let methods = host.Scope.LookupSymbols(name).OfType<MethodSymbol>().ToImmutableArray()
+        if methods.IsDefaultOrEmpty {
+            if host.GenericType(generic) is BoundTypeExpression { Type: NamedTypeSymbol type } {
+                return host.Construct(type, syntax)
+            }
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
+        }
+
+        // Partial lists supply trailing types. Keep all candidates open for inference.
+        for method in methods {
+            if method.TypeParameters.Length > types.Length {
+                return host.Methods(methods, syntax)
+            }
+        }
+
+        let location = syntax.GetLocation()
+        let instantiated = host.Instantiate(methods, types, generic, location, out let constraintFailure)
+        if !instantiated.IsDefaultOrEmpty {
+            return host.Methods(instantiated, syntax)
+        }
+
+        if !constraintFailure {
+            host.Scope.Diagnostics.ReportNoOverloadForMethod("method", name, syntax.ArgumentList.Arguments.Count, location)
+        }
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+}

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Rebinding a generic call with an invalid type argument now preserves the
+  constraint diagnostic without adding a spurious missing-overload error.
+
 - 2026-12-28: On .NET, `xml!` resolves scoped XML namespaces and preserves their declarations. `xml!` and `json!` preserve literal dollar signs in generated text, and both macros map splice binding diagnostics to the authored identifier, including XML attribute values and element content.
 
 - Namespace calls now use the selected overload’s declaring type when

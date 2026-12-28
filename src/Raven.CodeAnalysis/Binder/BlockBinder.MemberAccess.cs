@@ -229,7 +229,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         => ConditionalChainBinding.Bind(this, _diagnostics, syntax, receiver, lookup);
 
     BoundExpression ConditionalAccessServices.EventReceiver(EventSymbol symbol, BoundMemberAccessExpression access, ExpressionSyntax syntax)
-        => BindEventInvocationReceiver(symbol, access, syntax);
+        => InvocationCalleeBinding.EventReceiver(this, symbol, access, syntax);
 
     BoundExpression ConditionalChainServices.Member(BoundExpression receiver, SimpleNameSyntax name,
         bool preferMethods, bool conditional, TypeSymbol? lookup)

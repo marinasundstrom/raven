@@ -496,7 +496,16 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         ImmutableArray<TypeSymbol> typeArguments,
         GenericNameSyntax? typeArgumentSyntax = null,
         Location? fallbackLocation = null)
+        => InstantiateMethodCandidates(methods, typeArguments, typeArgumentSyntax, fallbackLocation, out _);
+
+    private ImmutableArray<MethodSymbol> InstantiateMethodCandidates(
+        ImmutableArray<MethodSymbol> methods,
+        ImmutableArray<TypeSymbol> typeArguments,
+        GenericNameSyntax? typeArgumentSyntax,
+        Location? fallbackLocation,
+        out bool constraintFailure)
     {
+        constraintFailure = false;
         if (methods.IsDefaultOrEmpty)
             return methods;
 
@@ -521,7 +530,10 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                 continue;
 
             if (!ValidateMethodTypeArgumentConstraints(method, typeArguments, GetArgumentLocation))
+            {
+                constraintFailure = true;
                 continue;
+            }
 
             try
             {
@@ -4552,351 +4564,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return new BoundBlockExpression(statements, Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
-    private BoundExpression BindInvocationExpressionCore(InvocationExpressionSyntax syntax)
-    {
-        if (syntax.Expression is ArrayTypeSyntax arraySyntax)
-            return AllocationBinding.BindArray(this, _diagnostics, syntax, arraySyntax);
-
-        BoundExpression? receiver;
-        string methodName;
-
-        if (syntax.Expression is MemberAccessExpressionSyntax memberAccess)
-        {
-            var boundMember = BindMemberAccessExpression(memberAccess, preferMethods: true, allowEventAccess: true, deferNullableMethodGroupCheck: true);
-
-            if (IsErrorExpression(boundMember))
-                return boundMember is BoundErrorExpression boundError
-                    ? boundError
-                    : new BoundErrorExpression(boundMember.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-            if (boundMember is BoundMethodGroupExpression methodGroup)
-            {
-                var invocation = BindInvocationOnMethodGroup(methodGroup, syntax);
-                if (methodGroup.Receiver is BoundTypeExpression typeReceiver &&
-                    invocation is BoundInvocationExpression selectedCall)
-                {
-                    if (selectedCall.Method.IsStatic)
-                    {
-                        CacheBoundNode(memberAccess.Expression, typeReceiver);
-                    }
-                    else if (memberAccess.Expression is IdentifierNameSyntax sameNamedReceiver &&
-                             TryGetSameNamedValueType(memberAccess, out _))
-                    {
-                        if (LookupSymbol(sameNamedReceiver.Identifier.ValueText) is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
-                            BindImplicitMethodGroupReceiver([selectedCall.Method]) is BoundErrorExpression)
-                        {
-                            _diagnostics.ReportSelfNotAvailableInStaticContext(sameNamedReceiver.GetLocation());
-                            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                        }
-                        var valueReceiver = BindIdentifierName(sameNamedReceiver);
-                        CacheBoundNode(sameNamedReceiver, valueReceiver);
-                        if (IsErrorExpression(valueReceiver))
-                            return valueReceiver;
-                        ReportNullableValueMemberAccess(valueReceiver, sameNamedReceiver);
-                        invocation = new BoundInvocationExpression(selectedCall.Method, selectedCall.Arguments,
-                            valueReceiver, selectedCall.ExtensionReceiver, selectedCall.RequiresReceiverAddress,
-                            selectedCall.IsConditionallyOmitted);
-                    }
-                }
-                if (methodGroup.Receiver?.Type is { IsNullable: true } nullableType &&
-                    !(invocation is BoundInvocationExpression call && AcceptsNullableExtensionReceiver(call.Method)) &&
-                    Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null)
-                    ReportNullableValueMemberAccess(methodGroup.Receiver, memberAccess.Expression);
-                return invocation;
-            }
-
-            if (boundMember is BoundMemberAccessExpression { Member: EventSymbol eventSymbol } eventAccess)
-            {
-                receiver = BindEventInvocationReceiver(eventSymbol, eventAccess, syntax.Expression);
-                if (IsErrorExpression(receiver))
-                    return receiver is BoundErrorExpression boundError
-                        ? boundError
-                        : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-                methodName = "Invoke";
-            }
-            else if (boundMember is BoundMemberAccessExpression { Member: MethodSymbol method } memberExpr)
-            {
-                {
-                    var argExprs = BindInvocationArguments(syntax.ArgumentList.Arguments, method, memberExpr.Receiver, out var argErrors);
-
-                    if (argErrors)
-                    {
-                        var candidates = ImmutableArray.Create(method);
-                        return ErrorExpression(
-                            method.ReturnType,
-                            method,
-                            BoundExpressionReason.ArgumentBindingFailed,
-                            AsSymbolCandidates(candidates));
-                    }
-
-                    if (OverloadArgumentMapper.Accepts(method, memberExpr.Receiver, argExprs))
-                    {
-                        var convertedArgs = ConvertArguments(method.Parameters, argExprs, syntax);
-                        ReportMemberUseDiagnostics(method, syntax.Expression.GetLocation());
-                        return new BoundInvocationExpression(method, convertedArgs, memberExpr.Receiver);
-                    }
-                }
-
-                receiver = memberExpr.Receiver;
-                methodName = method.Name;
-            }
-            else if (boundMember is BoundUnionCaseExpression unionCaseCallee)
-            {
-                return BindInvokedUnionCaseExpression(unionCaseCallee, syntax);
-            }
-            else if (boundMember is BoundTypeExpression { Type: NamedTypeSymbol namedType })
-            {
-                // If the callee binds to a type, `TypeName(...)` is a constructor invocation.
-                // Bind arguments with ctor-parameter target types so member bindings like `.Human` / `.Male` can resolve.
-                return BindConstructorInvocation(namedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-            }
-            else
-            {
-                receiver = boundMember;
-                methodName = "Invoke";
-            }
-        }
-        else if (syntax.Expression is MemberBindingExpressionSyntax memberBinding)
-        {
-            if (IsTargetTypedConstructorBinding(memberBinding))
-            {
-                var targetType = GetTargetType(syntax);
-                if (targetType is not null && targetType.TypeKind != TypeKind.Error)
-                {
-                    targetType = UnwrapTaskLikeTargetType(UnwrapAlias(targetType)).GetNonNullableType();
-                    if (targetType is NamedTypeSymbol targetNamedType)
-                        return BindConstructorInvocation(targetNamedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-                }
-
-                _diagnostics.ReportMemberAccessRequiresTargetType("init", memberBinding.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.MissingType);
-            }
-
-            var invocationTargetType = GetTargetType(syntax);
-            var boundMember = invocationTargetType is not null && invocationTargetType.TypeKind != TypeKind.Error
-                ? BindMemberBindingExpression(memberBinding, invocationTargetType, allowEventAccess: true)
-                : BindMemberBindingExpression(memberBinding, allowEventAccess: true);
-
-            if (IsErrorExpression(boundMember))
-                return boundMember is BoundErrorExpression boundError
-                    ? boundError
-                    : new BoundErrorExpression(boundMember.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-            if (boundMember is BoundMethodGroupExpression methodGroup)
-                return BindInvocationOnMethodGroup(methodGroup, syntax);
-
-            if (boundMember is BoundMemberAccessExpression { Member: EventSymbol eventSymbol } eventAccess)
-            {
-                receiver = BindEventInvocationReceiver(eventSymbol, eventAccess, syntax.Expression);
-                if (IsErrorExpression(receiver))
-                    return receiver is BoundErrorExpression boundError
-                        ? boundError
-                        : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-                methodName = "Invoke";
-            }
-            else if (boundMember is BoundMemberAccessExpression { Member: MethodSymbol method } memberExpr)
-            {
-                {
-                    var argExprs = BindInvocationArguments(syntax.ArgumentList.Arguments, method, memberExpr.Receiver, out var argErrors);
-
-                    if (argErrors)
-                    {
-                        var candidates = ImmutableArray.Create(method);
-                        return ErrorExpression(
-                            method.ReturnType,
-                            method,
-                            BoundExpressionReason.ArgumentBindingFailed,
-                            AsSymbolCandidates(candidates));
-                    }
-
-                    if (OverloadArgumentMapper.Accepts(method, memberExpr.Receiver, argExprs))
-                    {
-                        var convertedArgs = ConvertArguments(method.Parameters, argExprs, syntax);
-                        ReportMemberUseDiagnostics(method, syntax.Expression.GetLocation());
-                        return new BoundInvocationExpression(method, convertedArgs, memberExpr.Receiver);
-                    }
-                }
-
-                receiver = memberExpr.Receiver;
-                methodName = method.Name;
-            }
-            else if (boundMember is BoundUnionCaseExpression unionCaseCallee2)
-            {
-                // The callee resolved to a union case expression (e.g. .SomeCase from a member binding).
-                return BindInvokedUnionCaseExpression(unionCaseCallee2, syntax);
-            }
-            else if (boundMember is BoundTypeExpression { Type: NamedTypeSymbol namedType })
-            {
-                // If the callee binds to a type, `TypeName(...)` is a constructor invocation.
-                // Bind arguments with ctor-parameter target types so member bindings like `.Human` / `.Male` can resolve.
-                return BindConstructorInvocation(namedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-            }
-            else
-            {
-                receiver = boundMember;
-                methodName = "Invoke";
-            }
-        }
-        else if (syntax.Expression is IdentifierNameSyntax id)
-        {
-            var invocationTargetType = GetTargetType(syntax);
-            if (invocationTargetType is not null)
-            {
-                var unwrappedTargetType = UnwrapTaskLikeTargetType(invocationTargetType);
-                if (TryBindDiscriminatedUnionCase(unwrappedTargetType, id.Identifier.ValueText, id.Identifier.GetLocation()) is BoundUnionCaseExpression contextualUnionCase)
-                    return BindInvokedUnionCaseExpression(contextualUnionCase, syntax);
-            }
-
-            var boundIdentifier = BindIdentifierName(id, allowEventAccess: true);
-            if (IsErrorExpression(boundIdentifier))
-            {
-                if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
-                    return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-
-                receiver = null;
-                methodName = id.Identifier.ValueText;
-                return DispatchInvocation(receiver, methodName, syntax);
-            }
-
-            if (boundIdentifier is BoundMethodGroupExpression methodGroup)
-                return BindInvocationOnMethodGroup(methodGroup, syntax);
-
-            if (boundIdentifier is BoundMemberAccessExpression { Member: EventSymbol eventSymbol } eventAccess)
-            {
-                receiver = BindEventInvocationReceiver(eventSymbol, eventAccess, syntax.Expression);
-                if (IsErrorExpression(receiver))
-                    return receiver is BoundErrorExpression boundError
-                        ? boundError
-                        : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-                methodName = "Invoke";
-            }
-            else if (boundIdentifier is BoundUnionCaseExpression unionCaseCallee)
-            {
-                if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
-                    return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-
-                if (invocationTargetType is not null)
-                    return BindInvokedUnionCaseExpression(unionCaseCallee, syntax);
-
-                _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(id.Identifier.ValueText, id.Identifier.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.MissingType);
-            }
-            else if (IsInvocableValueReceiver(boundIdentifier))
-            {
-                receiver = boundIdentifier;
-                methodName = "Invoke";
-            }
-            else if (boundIdentifier is BoundTypeExpression { Type: NamedTypeSymbol namedType })
-            {
-                if (HasExplicitFunctionExpressionArgument(syntax) &&
-                    !HasApplicableExplicitFunctionConstructor(namedType, syntax) &&
-                    TryBindInferredGenericConstructorAlternative(id.Identifier.ValueText, syntax, out var inferredGenericConstructor))
-                {
-                    return inferredGenericConstructor;
-                }
-
-                // If the callee binds to a type, `TypeName(...)` is a constructor invocation.
-                // Union case types are treated as plain type instantiations (not target-typed).
-                // But if the same case name exists in multiple unions in scope, report ambiguity.
-                if (namedType.TryGetUnionCase() is not null)
-                {
-                    if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
-                        return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-
-                    _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(id.Identifier.ValueText, id.Identifier.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.MissingType);
-                }
-
-                return BindConstructorInvocation(namedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-            }
-            else
-            {
-                receiver = null;
-                methodName = id.Identifier.ValueText;
-            }
-        }
-        else if (syntax.Expression is GenericNameSyntax generic)
-        {
-            var boundTypeArguments = TryBindTypeArguments(generic);
-            if (boundTypeArguments is null)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            if (ReportAmbiguousUnionCase(syntax, generic.Identifier.ValueText, boundTypeArguments.Value.Length))
-                return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-
-            var symbolCandidates = LookupSymbols(generic.Identifier.ValueText)
-                .OfType<MethodSymbol>()
-                .ToImmutableArray();
-
-            if (!symbolCandidates.IsDefaultOrEmpty)
-            {
-                // A partial explicit list leaves leading method type parameters open.
-                // Preserve the definitions so the shared invocation resolver can combine
-                // the explicit trailing arguments with inference from the call arguments.
-                // Fully explicit calls can still be constructed eagerly for precise
-                // constraint diagnostics and target typing.
-                if (symbolCandidates.Any(method => method.TypeParameters.Length > boundTypeArguments.Value.Length))
-                {
-                    var methodGroup = CreateMethodGroup(null, symbolCandidates);
-                    return BindInvocationOnMethodGroup(methodGroup, syntax);
-                }
-
-                var diagnosticCountBeforeInstantiation = _diagnostics.AsEnumerable().Count();
-                var instantiated = InstantiateMethodCandidates(symbolCandidates, boundTypeArguments.Value, generic, syntax.GetLocation());
-                if (!instantiated.IsDefaultOrEmpty)
-                {
-                    var methodGroup = CreateMethodGroup(null, instantiated);
-                    return BindInvocationOnMethodGroup(methodGroup, syntax);
-                }
-
-                var producedInstantiationDiagnostics = _diagnostics.AsEnumerable().Count() > diagnosticCountBeforeInstantiation;
-                if (producedInstantiationDiagnostics)
-                    return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-
-                _diagnostics.ReportNoOverloadForMethod("method", generic.Identifier.ValueText, syntax.ArgumentList.Arguments.Count, syntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-            }
-
-            var typeExpr = BindTypeSyntaxAsExpression(generic);
-            if (typeExpr is BoundTypeExpression type && type.Type is NamedTypeSymbol namedType)
-            {
-                // If the callee binds to a type, `TypeName(...)` is a constructor invocation.
-                // Bind arguments with ctor-parameter target types so member bindings like `.Human` / `.Male` can resolve.
-                return BindConstructorInvocation(namedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-            }
-
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-        else
-        {
-            receiver = BindExpression(syntax.Expression);
-
-            if (IsErrorExpression(receiver))
-                return receiver is BoundErrorExpression boundError
-                    ? boundError
-                    : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-            // If the callee binds to a type, `TypeName(...)` is a constructor invocation.
-            // Bind arguments with ctor-parameter target types so member bindings like `.Human` / `.Male` can resolve.
-            if (receiver is BoundTypeExpression typeExpr && typeExpr.Type is NamedTypeSymbol namedType)
-            {
-                return BindConstructorInvocation(namedType, syntax, receiverSyntax: syntax.Expression, receiver: null);
-            }
-
-            methodName = "Invoke";
-        }
-
-        return DispatchInvocation(receiver, methodName, syntax);
-    }
-
-    private static bool IsTargetTypedConstructorBinding(MemberBindingExpressionSyntax memberBinding)
-        => memberBinding.Name.IsMissing ||
-           memberBinding.Name.Identifier.IsMissing ||
-           string.IsNullOrEmpty(memberBinding.Name.Identifier.ValueText);
-
     private bool HasApplicableExplicitFunctionConstructor(NamedTypeSymbol type, InvocationExpressionSyntax syntax)
     {
         using var nonReportingScope = _diagnostics.CreateNonReportingScope();
@@ -5071,19 +4738,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
         return false;
     }
-
-    private static bool IsInvocableValueReceiver(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundLocalAccess or BoundParameterAccess or BoundFieldAccess or BoundPropertyAccess => true,
-            BoundConversionExpression { Expression: BoundExpression inner } => IsInvocableValueReceiver(inner),
-            _ => false,
-        };
-    }
-
-    private BoundExpression BindInvokedUnionCaseExpression(BoundUnionCaseExpression callee, InvocationExpressionSyntax syntax)
-        => UnionInvocationBinding.Bind(this, callee, syntax);
 
     BoundExpression UnionInvocationServices.FieldValue(ExpressionSyntax expression, TypeSymbol? target)
         => ((ObjectInitializerServices)this).Right(expression, target);
@@ -5315,44 +4969,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return bound;
     }
 
-    private bool IsWithinEventContainingType(EventSymbol eventSymbol)
-    {
-        var containingType = _containingSymbol switch
-        {
-            MethodSymbol methodSymbol => methodSymbol.ContainingType,
-            NamedTypeSymbol typeSymbol => typeSymbol,
-            _ => null
-        };
-
-        return containingType is not null &&
-            SymbolEqualityComparer.Default.Equals(containingType, eventSymbol.ContainingType);
-    }
-
-    private static bool TryGetEventBackingField(EventSymbol eventSymbol, out SourceFieldSymbol? backingField)
-    {
-        backingField = eventSymbol is SourceEventSymbol sourceEvent ? sourceEvent.BackingField : null;
-        return backingField is not null;
-    }
-
-    private BoundExpression BindEventInvocationReceiver(
-        EventSymbol eventSymbol,
-        BoundMemberAccessExpression eventAccess,
-        SyntaxNode syntax)
-    {
-        if (!IsWithinEventContainingType(eventSymbol))
-        {
-            _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(eventSymbol.Name, syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (!TryGetEventBackingField(eventSymbol, out var backingField))
-        {
-            _diagnostics.ReportEventCannotBeInvoked(eventSymbol.Name, syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        return new BoundFieldAccess(eventAccess.Receiver, backingField);
-    }
 
     private bool CanAssignToField(FieldSymbol fieldSymbol, BoundExpression? receiver, SyntaxNode syntax)
     {

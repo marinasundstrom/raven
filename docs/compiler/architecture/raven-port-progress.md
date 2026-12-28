@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind invocation targets (2026-12-28)
+
+`InvocationCalleeBinding` selects the call path for identifiers, explicit
+generic names, qualified and leading-dot members, array allocations and
+callable values. Both forms of member access now share one implementation
+for method, event, union case and constructor calls. Ordinary and conditional
+event calls check the declaring type and backing field in the same helper.
+The C# host still binds syntax in context, resolves same-named receivers,
+updates semantic caches and applies nullable receiver policy.
+
+Partial generic calls keep the definitions open for inference. Fully
+explicit calls now use the result of constraint validation directly. This
+avoids enumerating diagnostic keys and prevents a repeated lookup from
+adding RAV1501 when the bag already contains RAV0320. The shared regression
+binds each call twice and checks the wrong-arity case separately.
+
+On .NET 11 the C# reference, Raven replacement and re-emitted replacement
+passed identical sets of 990 focused tests (988 distinct baseline cases
+and two regressions) and 7,698 parity tests. Both replacements passed IL
+verification. Call-site checks confirmed the host used Raven for callee
+and event binding with the corresponding C# helpers removed. All three
+drivers compiled a delegate example that printed `42`. The two existing
+RAV0403 warnings remain in address binding and invocation dispatch.
+Coverage includes neoCLR receiver binding without native neoCLR execution.
+
 ## Dispatch delegate and named calls (2026-12-28)
 
 `InvocationDispatch` now binds delegates and the named-call paths for
