@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed incorrect results and invalid .NET IL when comparing a nullable
+  struct with the null literal using `==` or `!=` in either order.
 - Fixed `RAV2200` for untyped lambdas passed to a `params` delegate
   collection. A single callback and later callbacks in an expanded
   argument list now receive the element delegate's input types.

@@ -5,6 +5,41 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class NullableValueMemberTests
 {
+    [Theory]
+    [InlineData("Read(value) == null", false)]
+    [InlineData("null == Read(value)", false)]
+    [InlineData("Read(value) != null", true)]
+    [InlineData("null != Read(value)", true)]
+    public void NullableStructComparedWithNullEvaluatesOnce(string expression, bool present)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Text.*
+
+            class Probe {
+                static var Calls: int = 0
+
+                static func Read(value: TextSpan?) -> TextSpan? {
+                    Calls = Calls + 1
+                    return value
+                }
+
+                static func Compare(value: TextSpan?) -> bool => {{expression}}
+            }
+            """);
+        var compilation = Compilation.Create("NullableStructComparison", [tree],
+            [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(typeof(Raven.CodeAnalysis.Text.TextSpan).Assembly.Location)],
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        var compare = probe.GetMethod("Compare")!;
+        Assert.Equal(present, compare.Invoke(null, [new Raven.CodeAnalysis.Text.TextSpan(10, 3)]));
+        Assert.Equal(!present, compare.Invoke(null, [null]));
+        Assert.Equal(2, probe.GetProperty("Calls")!.GetValue(null));
+    }
+
     [Fact]
     public void NullableSpecialType_ResolvesGenericDefinition()
     {

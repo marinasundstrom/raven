@@ -31,6 +31,12 @@ internal static class LiftedComparisonEmission
         var rightValue = Underlying(right);
         if (leftValue is null && rightValue is null)
             return false;
+        // A null literal tests presence, even for structs with no equality operator.
+        if (equality && leftValue is not null && binary.Right is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral })
+            return CompareNull(host, binary.Left, left, kind);
+        if (equality && rightValue is not null && binary.Left is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral })
+            return CompareNull(host, binary.Right, right, kind);
+
         if (!BoundBinaryOperator.TryLookup(host.Compilation, token, leftValue ?? left, rightValue ?? right, out var comparison))
             return false;
 
@@ -79,6 +85,19 @@ internal static class LiftedComparisonEmission
         il.MarkLabel(absent);
         il.Emit(unequal ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
         il.MarkLabel(done);
+        return true;
+    }
+
+    private static bool CompareNull(ExpressionGenerator host, BoundExpression value, TypeSymbol type, BinaryOperatorKind kind)
+    {
+        var owner = host.ResolveClrType(type);
+        host.EmitExpression(value);
+        HasValue(host, AssignmentEmission.Save(host, owner), owner);
+        if (kind == BinaryOperatorKind.Equality)
+        {
+            host.ILGenerator.Emit(OpCodes.Ldc_I4_0);
+            host.ILGenerator.Emit(OpCodes.Ceq);
+        }
         return true;
     }
 

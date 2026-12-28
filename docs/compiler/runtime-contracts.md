@@ -135,6 +135,14 @@
 > Binding and semantic queries use the same recursive substitution for
 > nested types, retaining unchanged symbols and array shapes.
 
+> **Nullable struct comparisons (.NET only).** For built-in equality
+> and inequality against a null literal, evaluate the nullable operand
+> once and test `Nullable<T>.HasValue`. Invert the result for equality.
+> A selected user-defined operator still receives its operands. This
+> fixes the invalid reference comparison exposed by testing the result
+> of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
+> neoCLR reference-null operation remains restricted to references.
+
 > **Invocation targets.** Resolve a named argument by its label and a
 > positional argument by its index after accounting for a pipe source or
 > extension receiver. Overloads can agree on the passing mode even if
