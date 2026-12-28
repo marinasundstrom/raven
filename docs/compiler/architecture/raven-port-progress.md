@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind leading-dot members and standalone union cases (2026-12-28)
+
+`ImplicitMemberBinding` finds the expected value type, including async
+return contexts. Declared members, static extensions and contextual cases
+share one lookup path. Method groups reuse generic candidate preparation.
+A rejected explicit call stops before argument conversion can issue errors
+against an open method. Property lookup reports an inaccessible extension
+once. Constant patterns reuse the same lookup with a supplied type.
+
+`UnionCaseValueBinding` resolves the carrier, projects case types and
+finishes standalone values before they enter the expression cache. Direct
+calls retain their arguments for invocation binding. The prior compiler
+accepted a bare `.Some` requiring an integer and then threw during emission.
+Binding now diagnoses that case at the expression. A single unit payload
+uses the configured unit identity instead of a namespace suffix check.
+Eight of eleven new cases failed against the previous assembly.
+
+The .NET reference, Raven replacement and its rebuild ran the same
+1,271 focused cases and 7,698 parity cases. Both Raven assemblies passed
+IL verification. The existing RAV0403 warnings in `AddressBinding` and
+`InvocationDispatch` remain. All three drivers diagnosed a missing integer
+payload with RAV1501 and executed the unit construction fixture. Matching
+the constructed value exposed a separate getter signature defect in
+emission. These runs did not execute native neoCLR.
+
 ## Prepare generic method candidates (2026-12-28)
 
 `MethodCandidates` binds explicit types, constructs matching methods,

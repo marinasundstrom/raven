@@ -13,5 +13,5 @@ partial class BlockBinder : ConstantPatternServices
         => BindTypeSyntaxAndReport(syntax);
 
     BoundExpression ConstantPatternServices.ResolveValue(MemberPatternPathSyntax path, TypeSymbol target)
-        => BindTargetTypedMemberAccess(path.Identifier, null, target, allowEventAccess: false);
+        => ImplicitMemberBinding.Resolve(this, path.Identifier, null, target, allowEventAccess: false);
 }

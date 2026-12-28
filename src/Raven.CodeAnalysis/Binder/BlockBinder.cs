@@ -698,6 +698,9 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             _ => throw new NotSupportedException($"Unsupported expression: {syntax.Kind}")
         };
 
+        if (boundNode is BoundUnionCaseExpression { CaseConstructor: null } value)
+            boundNode = UnionCaseValueBinding.Complete(this, value, syntax);
+
         boundNode = CheckedBinding.Validate(this, _diagnostics, boundNode, syntax);
 
         if (useContextualCache)
@@ -3561,32 +3564,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
             if (type is not null)
             {
-                if (BindDiscriminatedUnionCaseType(type) is { } unionCaseFromLookup)
-                {
-                    if (!isInvocationCallee &&
-                        unionCaseFromLookup is BoundTypeExpression { Type: NamedTypeSymbol caseType } &&
-                        caseType.TryGetUnionCase() is not null)
-                    {
-                        var unitArgCtor = caseType.Constructors.FirstOrDefault(ctor =>
-                            ctor.Parameters.Length == 1 &&
-                            IsUnitType(ctor.Parameters[0].Type));
-
-                        if (unitArgCtor is not null)
-                        {
-                            if (!EnsureMemberAccessible(unitArgCtor, syntax.Identifier.GetLocation(), "constructor"))
-                                return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                            ReportMemberUseDiagnostics(unitArgCtor, syntax.Identifier.GetLocation());
-
-                            var unitType = unitArgCtor.Parameters[0].Type;
-                            var unitValue = new BoundUnitExpression(unitType);
-                            return new BoundObjectCreationExpression(
-                                unitArgCtor,
-                                ImmutableArray.Create<BoundExpression>(unitValue));
-                        }
-                    }
-
+                if (UnionCaseValueBinding.FromType(type, null) is { } unionCaseFromLookup)
                     return unionCaseFromLookup;
-                }
 
                 return new BoundTypeExpression(EnsureTypeAccessible(type, syntax.Identifier.GetLocation()));
             }
@@ -3632,7 +3611,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                         return n;
                     }
 
-                    if (BindDiscriminatedUnionCaseType(aliasType) is { } unionCase)
+                    if (UnionCaseValueBinding.FromType(aliasType, null) is { } unionCase)
                         return unionCase;
 
                     return new BoundTypeExpression(EnsureTypeAccessible(aliasType, syntax.Identifier.GetLocation()));
@@ -3662,32 +3641,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
                             return contextualUnionCase;
                     }
 
-                    if (BindDiscriminatedUnionCaseType(type) is { } unionCase)
-                    {
-                        if (!isInvocationCallee &&
-                            unionCase is BoundTypeExpression { Type: NamedTypeSymbol caseType } &&
-                            caseType.TryGetUnionCase() is not null)
-                        {
-                            var unitArgCtor = caseType.Constructors.FirstOrDefault(ctor =>
-                                ctor.Parameters.Length == 1 &&
-                                IsUnitType(ctor.Parameters[0].Type));
-
-                            if (unitArgCtor is not null)
-                            {
-                                if (!EnsureMemberAccessible(unitArgCtor, syntax.Identifier.GetLocation(), "constructor"))
-                                    return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                                ReportMemberUseDiagnostics(unitArgCtor, syntax.Identifier.GetLocation());
-
-                                var unitType = unitArgCtor.Parameters[0].Type;
-                                var unitValue = new BoundUnitExpression(unitType);
-                                return new BoundObjectCreationExpression(
-                                    unitArgCtor,
-                                    ImmutableArray.Create<BoundExpression>(unitValue));
-                            }
-                        }
-
+                    if (UnionCaseValueBinding.FromType(type, null) is { } unionCase)
                         return unionCase;
-                    }
 
                     return new BoundTypeExpression(EnsureTypeAccessible(type, syntax.Identifier.GetLocation()));
                 }

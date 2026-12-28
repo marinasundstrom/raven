@@ -472,7 +472,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             // If the resolved type is a DU case type (e.g. Err.MissingName), promote it to a
             // BoundUnionCaseExpression whose Type is the union root so that generic type
             // inference infers Err rather than the individual case type MissingName.
-            if (BindDiscriminatedUnionCaseType(resolvedType) is { } unionCaseExpr)
+            if (UnionCaseValueBinding.FromType(resolvedType, null) is { } unionCaseExpr)
                 return unionCaseExpr;
 
             return new BoundTypeExpression(resolvedType);
@@ -872,8 +872,8 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                         // For DU case types (e.g. Err.MissingName), return a BoundUnionCaseExpression
                         // whose Type is the union root (Err) so that generic type inference infers
                         // the union root rather than the individual case type.
-                        if (BindDiscriminatedUnionCaseType(typeMember, typeExpr.Type as NamedTypeSymbol) is { } unionCaseExpr)
-                            return ApplyTargetTypedUnionCarrier(unionCaseExpr, simpleName);
+                        if (UnionCaseValueBinding.FromType(typeMember, typeExpr.Type as NamedTypeSymbol) is { } unionCaseExpr)
+                            return UnionCaseValueBinding.Project(this, unionCaseExpr, simpleName);
 
                         return new BoundTypeExpression(typeMember);
                     }
@@ -971,8 +971,8 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
 
             if (member is TypeSymbol typeMemberSymbol)
             {
-                if (BindDiscriminatedUnionCaseType(typeMemberSymbol) is { } unionCase)
-                    return ApplyTargetTypedUnionCarrier(unionCase, simpleName);
+                if (UnionCaseValueBinding.FromType(typeMemberSymbol, null) is { } unionCase)
+                    return UnionCaseValueBinding.Project(this, unionCase, simpleName);
 
                 return new BoundTypeExpression(typeMemberSymbol);
             }
@@ -1182,56 +1182,6 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression ApplyTargetTypedUnionCarrier(BoundExpression expression, SyntaxNode syntax)
-    {
-        if (expression is not BoundUnionCaseExpression unionCase)
-            return expression;
-
-        var targetType = GetTargetType(syntax);
-        if (targetType is null)
-            return expression;
-
-        targetType = UnwrapAlias(targetType);
-        targetType = UnwrapTaskLikeTargetType(targetType);
-
-        var targetUnion =
-            targetType.TryGetUnion() as NamedTypeSymbol
-            ?? targetType.TryGetUnionCase()?.Union as NamedTypeSymbol;
-
-        if (targetUnion is null)
-            return expression;
-
-        if (!SymbolEqualityComparer.Default.Equals(
-                (unionCase.UnionType.OriginalDefinition as NamedTypeSymbol) ?? unionCase.UnionType,
-                (targetUnion.OriginalDefinition as NamedTypeSymbol) ?? targetUnion))
-        {
-            return expression;
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(unionCase.UnionType, targetUnion))
-            return expression;
-
-        if (ConstructorInference.IsOpen(unionCase.UnionType) || !ConstructorInference.IsOpen(targetUnion))
-        {
-            var projectedCaseType = ConstructorInference.ProjectCase(unionCase.CaseType, targetUnion);
-            var projectedConstructor = unionCase.CaseConstructor;
-            if (projectedConstructor is not null &&
-                !SymbolEqualityComparer.Default.Equals(projectedCaseType, unionCase.CaseType))
-            {
-                projectedConstructor = projectedCaseType.InstanceConstructors.FirstOrDefault(candidate =>
-                    candidate.Parameters.Length == unionCase.CaseConstructor.Parameters.Length);
-            }
-
-            return new BoundUnionCaseExpression(
-                targetUnion,
-                projectedCaseType,
-                projectedConstructor,
-                unionCase.Arguments);
-        }
-
-        return expression;
-    }
-
     private BoundExpression BindExtensionPropertyGetInvocation(
         BoundExpression receiver,
         PropertySymbol property,
@@ -1290,258 +1240,14 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
     // --- your BindMemberBindingExpression and below remains unchanged ---
     // (keeping your original implementation)
 
-    private BoundExpression BindMemberBindingExpression(
-        MemberBindingExpressionSyntax memberBinding,
-        bool allowEventAccess = false)
-    {
-        // Member bindings like `.Human` / `.Male` are target-typed. They can only be resolved when
-        // a target type is available (e.g. argument position, assignment, return, etc.).
-        var expectedType = GetTargetType(memberBinding);
+    private BoundExpression BindMemberBindingExpression(MemberBindingExpressionSyntax binding, bool allowEventAccess = false)
+        => ImplicitMemberBinding.Bind(this, binding, allowEventAccess);
 
-        if (expectedType is null && memberBinding.Parent is InvocationExpressionSyntax invocation)
-        {
-            expectedType = GetTargetType(invocation);
-
-            if (expectedType is null &&
-                invocation.Parent is ReturnStatementSyntax &&
-                ContainingSymbol is MethodSymbol containingMethod)
-            {
-                expectedType = GetReturnTargetType(containingMethod);
-            }
-        }
-
-        if (expectedType is not null && expectedType.TypeKind != TypeKind.Error)
-        {
-            return BindTargetTypedMemberAccess(memberBinding.Name, expectedType, allowEventAccess);
-        }
-
-        // RAV2010
-        var memberName = memberBinding.Name.Identifier.ValueText;
-        _diagnostics.ReportMemberAccessRequiresTargetType(memberName, memberBinding.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.MissingType);
-    }
-
-    private BoundExpression BindMemberBindingExpression(
-        MemberBindingExpressionSyntax memberBinding,
-        TypeSymbol expectedType,
-        bool allowEventAccess = false)
-    {
-        return BindTargetTypedMemberAccess(memberBinding.Name, expectedType, allowEventAccess);
-    }
-
-    private BoundExpression BindTargetTypedMemberAccess(
-        SimpleNameSyntax simpleName,
-        TypeSymbol expectedType,
-        bool allowEventAccess = false)
-        => BindTargetTypedMemberAccess(simpleName.Identifier, simpleName, expectedType, allowEventAccess);
-
-    private BoundExpression BindTargetTypedMemberAccess(
-        SyntaxToken identifier,
-        SimpleNameSyntax? simpleName,
-        TypeSymbol expectedType,
-        bool allowEventAccess)
-    {
-        // Target-typed member bindings should operate on the *value* target type.
-        // In async contexts the expected type may be Task<T>/ValueTask<T>; unwrap so `.None` etc.
-        // bind against `T` rather than the task-like wrapper.
-        expectedType = UnwrapTaskLikeTargetType(expectedType);
-
-        var memberName = identifier.ValueText;
-        var isInvocationCallee = simpleName?.Parent is MemberBindingExpressionSyntax binding &&
-            binding.Parent is InvocationExpressionSyntax invocation && ReferenceEquals(invocation.Expression, binding);
-        ImmutableArray<TypeSymbol>? explicitTypeArguments = null;
-        GenericNameSyntax? genericTypeSyntax = null;
-
-        if (simpleName is GenericNameSyntax genericName)
-        {
-            var typeArgs = TryBindTypeArguments(genericName);
-            if (typeArgs is null)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            explicitTypeArguments = typeArgs;
-            genericTypeSyntax = genericName;
-        }
-
-        var nameLocation = simpleName?.GetLocation() ?? identifier.GetLocation();
-
-        var members = new SymbolQuery(memberName, expectedType, IsStatic: true)
-            .Lookup(this)
-            .ToImmutableArray();
-        var member = members.FirstOrDefault();
-
-        // A declared value such as an enum member hides a same-named inherited method.
-        if (member is MethodSymbol || explicitTypeArguments.HasValue)
-        {
-            var methodCandidates = members.OfType<MethodSymbol>().ToImmutableArray();
-            if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-            {
-                var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, isInvocationCallee, out _);
-                if (!instantiated.IsDefaultOrEmpty)
-                    return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
-            }
-            else if (!methodCandidates.IsDefaultOrEmpty)
-            {
-                return BindMethodGroup(new BoundTypeExpression(expectedType), methodCandidates, nameLocation);
-            }
-        }
-
-        if (member is null)
-        {
-            var extensionCandidates = LookupExtensionStaticMethods(memberName, expectedType).ToImmutableArray();
-
-            if (!extensionCandidates.IsDefaultOrEmpty)
-            {
-                if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
-                {
-                    var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, isInvocationCallee, out _);
-                    if (!instantiated.IsDefaultOrEmpty)
-                        return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
-                }
-                else
-                {
-                    return BindMethodGroup(new BoundTypeExpression(expectedType), extensionCandidates, nameLocation);
-                }
-            }
-
-            var extensionProperties = LookupExtensionStaticProperties(memberName, expectedType).ToImmutableArray();
-
-            if (!extensionProperties.IsDefaultOrEmpty)
-            {
-                var accessibleProperties = GetAccessibleProperties(extensionProperties, nameLocation);
-
-                if (!accessibleProperties.IsDefaultOrEmpty)
-                {
-                    if (accessibleProperties.Length == 1)
-                    {
-                        ReportMemberUseDiagnostics(accessibleProperties[0], nameLocation);
-                        return new BoundMemberAccessExpression(new BoundTypeExpression(expectedType), accessibleProperties[0]);
-                    }
-
-                    var ambiguousMethods = accessibleProperties
-                        .Select(p => p.GetMethod ?? p.SetMethod)
-                        .Where(m => m is not null)
-                        .Cast<MethodSymbol>()
-                        .ToImmutableArray();
-
-                    if (!ambiguousMethods.IsDefaultOrEmpty)
-                        _diagnostics.ReportCallIsAmbiguous(memberName, ambiguousMethods, nameLocation);
-
-                    return ErrorExpression(
-                        reason: BoundExpressionReason.Ambiguous,
-                        candidates: AsSymbolCandidates(ambiguousMethods));
-                }
-
-                EnsureMemberAccessible(extensionProperties[0], nameLocation, GetSymbolKindForDiagnostic(extensionProperties[0]));
-                return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-            }
-
-            if (TryBindDiscriminatedUnionCase(expectedType, memberName, nameLocation) is BoundExpression unionCase)
-                return unionCase;
-
-            _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(memberName, nameLocation ?? Location.None);
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (!EnsureMemberAccessible(member, nameLocation, GetSymbolKindForDiagnostic(member)))
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-        if (member is TypeSymbol typeMember)
-        {
-            // Prefer contextual DU-case binding so case type arguments are projected from the
-            // expected union carrier (e.g. `.Created` in `HttpResult<()>` should not stay
-            // `HttpResult<T>`).
-            if (TryBindDiscriminatedUnionCase(expectedType, memberName, nameLocation) is { } contextualUnionCase)
-            {
-                return contextualUnionCase;
-            }
-
-            if (BindDiscriminatedUnionCaseType(typeMember, expectedType as NamedTypeSymbol) is { } unionCase)
-            {
-                // Unit-case sugar: `.Case` => `.Case(())` for single-Unit payload cases,
-                // but ONLY when `.Case` is used as a standalone expression.
-
-                // Unit-payload sugar: when the case has no resolved constructor yet (null
-                // CaseConstructor on BoundUnionCaseExpression) it may have a unit-arg ctor.
-                // Also handle the legacy BoundTypeExpression path.
-                if (!isInvocationCallee)
-                {
-                    NamedTypeSymbol? caseTypeForUnit = null;
-                    NamedTypeSymbol? unionTypeForUnit = null;
-
-                    if (unionCase is BoundUnionCaseExpression { CaseConstructor: null } rawUnionCase)
-                    {
-                        caseTypeForUnit = rawUnionCase.CaseType;
-                        unionTypeForUnit = rawUnionCase.UnionType;
-                    }
-                    else if (unionCase is BoundTypeExpression { Type: NamedTypeSymbol legacyCaseType } &&
-                             legacyCaseType.TryGetUnionCase() is not null)
-                    {
-                        caseTypeForUnit = legacyCaseType;
-                    }
-
-                    if (caseTypeForUnit is not null)
-                    {
-                        var unitArgCtor = caseTypeForUnit.Constructors.FirstOrDefault(ctor =>
-                            ctor.Parameters.Length == 1 &&
-                            IsUnitType(ctor.Parameters[0].Type));
-
-                        if (unitArgCtor is not null)
-                        {
-                            if (!EnsureMemberAccessible(unitArgCtor, nameLocation, "constructor"))
-                                return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-                            ReportMemberUseDiagnostics(unitArgCtor, nameLocation);
-
-                            var unitType = unitArgCtor.Parameters[0].Type;
-                            var unitValue = new BoundUnitExpression(unitType);
-
-                            // Return a BoundUnionCaseExpression so the type is the union root.
-                            if (unionTypeForUnit is not null)
-                                return new BoundUnionCaseExpression(unionTypeForUnit, caseTypeForUnit, unitArgCtor, ImmutableArray.Create<BoundExpression>(unitValue));
-
-                            return new BoundObjectCreationExpression(
-                                unitArgCtor,
-                                ImmutableArray.Create<BoundExpression>(unitValue));
-                        }
-                    }
-                }
-
-                return unionCase;
-            }
-
-            return new BoundTypeExpression(typeMember);
-        }
-
-        if (member is EventSymbol && !allowEventAccess)
-        {
-            _diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(member.Name, nameLocation);
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        ReportMemberUseDiagnostics(member, nameLocation);
-        return new BoundMemberAccessExpression(new BoundTypeExpression(expectedType), member);
-    }
+    private BoundExpression BindMemberBindingExpression(MemberBindingExpressionSyntax binding, TypeSymbol expectedType, bool allowEventAccess = false)
+        => ImplicitMemberBinding.Resolve(this, binding.Name.Identifier, binding.Name, expectedType, allowEventAccess);
 
     private BoundExpression? TryBindDiscriminatedUnionCase(TypeSymbol? receiverType, string memberName, Location location)
-    {
-        var targetType = receiverType?.UnwrapLiteralType() ?? receiverType;
-        targetType = UnwrapAlias(targetType);
-        if (targetType is not null)
-            targetType = UnwrapTaskLikeTargetType(targetType);
-
-        if (targetType is not NamedTypeSymbol namedType)
-            return null;
-
-        if (!namedType.TryFindUnionCaseType(memberName, out var caseType))
-            return null;
-
-        var accessibleType = EnsureTypeAccessible(caseType, location);
-        if (accessibleType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-        // Pass the union carrier so the returned expression's Type is the union root, enabling
-        // correct generic type inference when the case value is used as a generic argument.
-        return BindDiscriminatedUnionCaseType(accessibleType, namedType);
-    }
+        => UnionCaseValueBinding.Lookup(this, receiverType, memberName, location);
 
     private BoundExpression? TryBindSealedHierarchyCase(
         TypeSymbol? receiverType,
@@ -1608,80 +1314,5 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         }
 
         return type;
-    }
-
-    /// <summary>
-    /// Binds a discriminated union case type symbol as a value expression.
-    /// When <paramref name="unionCarrier"/> is supplied the returned expression is a
-    /// <see cref="BoundUnionCaseExpression"/> whose <c>Type</c> is the union root, so that
-    /// generic type inference sees the union root rather than the individual case type.
-    /// When <paramref name="unionCarrier"/> is not supplied (legacy call sites that have no
-    /// explicit carrier context) the method falls back to the old behaviour and returns a
-    /// <see cref="BoundObjectCreationExpression"/> or <see cref="BoundTypeExpression"/>.
-    /// </summary>
-    private BoundExpression? BindDiscriminatedUnionCaseType(TypeSymbol typeMember, NamedTypeSymbol? unionCarrier = null)
-    {
-        var isUnionCase = typeMember.TryGetUnionCase() is not null;
-
-        if (!isUnionCase &&
-            typeMember is NamedTypeSymbol namedType &&
-            namedType.ContainingType?.TryGetUnion() is not null)
-        {
-            isUnionCase = true;
-        }
-
-        if (!isUnionCase && typeMember.DeclaringSyntaxReferences.Any(static r => r.GetSyntax() is Raven.CodeAnalysis.Syntax.CaseDeclarationSyntax))
-        {
-            isUnionCase = true;
-        }
-
-        if (!isUnionCase)
-            return null;
-
-        if (typeMember is NamedTypeSymbol caseType)
-        {
-            // Resolve the union carrier: prefer the explicitly supplied one, then fall back to
-            // what the case type itself reports.
-            var resolvedUnion = unionCarrier
-                ?? caseType.TryGetUnionCase()?.Union as NamedTypeSymbol
-                ?? caseType.ContainingType?.TryGetUnion() as NamedTypeSymbol;
-
-            var parameterlessCtor = caseType.Constructors.FirstOrDefault(static ctor => ctor.Parameters.Length == 0);
-
-            if (parameterlessCtor is not null)
-            {
-                // Return a BoundUnionCaseExpression whose Type is the union root so that generic
-                // type inference infers the union root (e.g. Err) and not the case type
-                // (e.g. Err_MissingName).
-                if (resolvedUnion is not null)
-                    return new BoundUnionCaseExpression(resolvedUnion, caseType, parameterlessCtor, ImmutableArray<BoundExpression>.Empty);
-
-                // Fallback (no union info available): legacy behaviour.
-                return new BoundObjectCreationExpression(parameterlessCtor, ImmutableArray<BoundExpression>.Empty);
-            }
-
-            // No parameterless ctor: fall back to a BoundTypeExpression so the caller can
-            // perform unit-payload sugar or invocation binding.
-            if (resolvedUnion is not null)
-                return new BoundUnionCaseExpression(resolvedUnion, caseType, null, ImmutableArray<BoundExpression>.Empty);
-        }
-
-        return new BoundTypeExpression(typeMember);
-    }
-    private static bool IsUnitType(TypeSymbol type)
-    {
-        type = type.UnwrapLiteralType() ?? type;
-
-        if (type is NamedTypeSymbol named)
-        {
-            if (!string.Equals(named.Name, "Unit", StringComparison.Ordinal))
-                return false;
-
-            // In Raven.Core this is typically `System.Unit`.
-            var ns = named.ContainingNamespace?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            return ns is not null && ns.EndsWith("System", StringComparison.Ordinal);
-        }
-
-        return false;
     }
 }

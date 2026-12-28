@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- A bare union case missing a required payload now reports RAV1501 during
+  binding instead of failing during emission. A single unit payload can
+  still be omitted. Leading-dot generic calls stop after an arity or
+  constraint failure without reporting conversions against open parameters.
+
 - Leading-dot method calls now infer omitted leading type arguments just
   like qualified calls. An explicit generic call no longer reports a
   constraint error from a rejected overload when another overload matches.

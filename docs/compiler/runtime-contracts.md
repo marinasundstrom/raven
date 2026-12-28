@@ -25,6 +25,13 @@ because the bottom type converts to every type.
 > delegate path retains its invoke signature. Neither behavior requires a
 > change to the target runtime contract.
 
+> **Standalone union cases.** A case used as a value needs a constructor
+> before lowering. Binding supplies a single unit payload by its special
+> type or its identity under the compilation’s unit contract. Other missing
+> payloads produce RAV1501. A direct invocation binds its own arguments.
+> Member lookup keeps the expected union as the expression type so generic
+> inference sees the carrier.
+
 > **Union case construction.** The shared binder uses the constructor
 > argument mapper to find the target type of a trailing field assignment.
 > After selecting a generic carrier, it keeps a projected constructor only

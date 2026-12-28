@@ -178,6 +178,10 @@ let missing: LookupResult = Missing
 * A case payload uses either positional types (`case Pair(int, string)`) or
   named members (`case Range(start: int, end: int)`). A single case cannot mix
   the two forms.
+* A bare case such as `.None` supplies no arguments. For a case with a
+  single `unit` payload, `.Done` also supplies the unique value `()`.
+  Other required payloads must be provided explicitly, as in `.Some(42)`.
+  Omitting a required payload produces `RAV1501` at the case expression.
 * Positional payloads project stable generated members: a single value is
   exposed as `Value`, while multiple values are exposed as `Item1`, `Item2`,
   and so on. Normal Raven signatures preserve the declaration spelling and do
