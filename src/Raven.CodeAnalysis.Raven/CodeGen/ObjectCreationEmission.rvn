@@ -1,0 +1,70 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ObjectCreationEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundObjectCreationExpression) {
+        let constructor = node.Constructor
+        let receiver = node.Receiver
+        if constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol {
+            if let storage: BoundExpression = receiver {
+                host.EmitExpression(storage, emitAddress: true)
+                host.ILGenerator.Emit(OpCodes.Initobj, host.ResolveClrType(node.Type!))
+            } else {
+                host.EmitDefaultValue(node.Type!)
+            }
+            return
+        }
+
+        if let instance: BoundExpression = receiver {
+            host.EmitExpression(instance, emitAddress: constructor.ContainingType?.IsValueType == true)
+        }
+
+        let parameters = constructor.Parameters
+        var index = 0
+        for argument in node.Arguments {
+            InvocationArgumentEmission.Emit(host, argument, parameters[index])
+            index += 1
+        }
+
+        if index == 0 && parameters.Length == 1 && parameters[0].RefKind == RefKind.None &&
+            parameters[0].Type.SpecialType == SpecialType.System_Unit {
+            host.EmitUnitValue()
+        }
+
+        let info = Resolve(host, constructor, node.Type)
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:CtorEmit] ${constructor} target=${node.Type} -> ${info.DeclaringType?.FullName}::.ctor")
+        }
+
+        host.ILGenerator.Emit(if receiver is null then OpCodes.Newobj else OpCodes.Call, info)
+    }
+
+    private static func Resolve(host: ExpressionGenerator, symbol: MethodSymbol, target: TypeSymbol?) -> ConstructorInfo {
+        let info = host.GetConstructorInfo(symbol)
+        let codeGen = host.MethodGenerator.TypeGenerator.CodeGen
+        if target is null || codeGen.IsMetadataConstructorProxy(info) || info.DeclaringType is null {
+            return info
+        }
+
+        let owner = Generator.InstantiateType(host.ResolveClrType(target!))
+        if owner == info.DeclaringType {
+            return info
+        }
+
+        // Preserve the selected overload even when substitution makes signatures identical.
+        let original = if symbol.OriginalDefinition is SourceMethodSymbol source &&
+            host.GetMemberBuilder(source) is ConstructorInfo definition {
+            definition
+        } else {
+            info
+        }
+        return RuntimeMemberMapping.TryMapConstructor(owner, original) ??
+            RuntimeMemberLookup.TryResolveConstructor(symbol, owner, codeGen) ??
+            RuntimeMemberLookup.FindConstructorByParameters(symbol, owner, codeGen) ?? info
+    }
+}

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET constructor calls with a `ref` or `out` argument followed
+  by a spread. They now preserve the caller’s storage when lowering saves
+  the arguments in temporaries.
+
 - Fixed expanded .NET `params` collections that lost elements or produced
   invalid code with span factories and source-defined element types.
   Spreads into `ImmutableArray<object>` now insert each element.

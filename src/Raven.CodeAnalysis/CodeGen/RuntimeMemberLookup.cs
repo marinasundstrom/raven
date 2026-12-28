@@ -111,13 +111,7 @@ internal static class RuntimeMemberLookup
             if (RuntimeMemberMapping.TryMapConstructor(owner, original) is { } mapped)
                 return mapped;
 
-            var parameters = symbol.Parameters;
-            var types = parameters.IsEmpty ? Type.EmptyTypes : new Type[parameters.Length];
-            for (var i = 0; i < parameters.Length; i++)
-                types[i] = ConstructorParameterType(parameters[i], codeGen);
-
-            return owner.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null, types: types, modifiers: null) ?? resolved;
+            return FindConstructorByParameters(symbol, owner, codeGen) ?? resolved;
         }
         catch (NotSupportedException)
         {
@@ -130,6 +124,24 @@ internal static class RuntimeMemberLookup
         catch (InvalidOperationException)
         {
             return resolved;
+        }
+    }
+
+    internal static ConstructorInfo? FindConstructorByParameters(MethodSymbol symbol, Type owner, CodeGenerator codeGen)
+    {
+        try
+        {
+            var parameters = symbol.Parameters;
+            var types = parameters.IsEmpty ? Type.EmptyTypes : new Type[parameters.Length];
+            for (var i = 0; i < parameters.Length; i++)
+                types[i] = ConstructorParameterType(parameters[i], codeGen);
+
+            return owner.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                binder: null, types: types, modifiers: null);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
         }
     }
 

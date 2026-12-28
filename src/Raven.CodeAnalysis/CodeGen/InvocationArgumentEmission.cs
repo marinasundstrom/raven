@@ -143,7 +143,7 @@ internal static class InvocationArgumentEmission
         return true;
     }
 
-    private static void Emit(ExpressionGenerator host, BoundExpression argument, ParameterSymbol parameter)
+    internal static void Emit(ExpressionGenerator host, BoundExpression argument, ParameterSymbol parameter)
     {
         if (parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
         {
@@ -192,7 +192,7 @@ internal static class InvocationArgumentEmission
         }
     }
 
-    internal static void EmitHandlerAddress(ExpressionGenerator host, BoundBlockExpression handler)
+    private static void EmitHandlerAddress(ExpressionGenerator host, BoundBlockExpression handler)
     {
         var il = host.ILGenerator;
         var type = handler.Type ?? throw new InvalidOperationException("Missing interpolation handler type.");

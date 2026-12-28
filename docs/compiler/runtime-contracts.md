@@ -4301,6 +4301,12 @@ substitution can give two overloads the same parameter types. It then
 projects the selected member onto the requested owner. Wrappers exposing
 only a substituted signature can also match directly on the owner.
 
+On .NET, object creation and ordinary calls share argument emission.
+When a later argument contains a spread, a previous `ref` or `out`
+argument can already be a local holding a managed address. Loading that
+local preserves the original destination. Taking the address of the
+local itself would direct the write to the temporary.
+
 A constructed constructor gets its generic arguments from the declaring
 type even when the method has no type arguments. For example, resolving
 the parameterless constructor for `List<string>` yields a constructor

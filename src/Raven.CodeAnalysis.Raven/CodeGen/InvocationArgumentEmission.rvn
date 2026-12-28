@@ -153,7 +153,7 @@ internal static class InvocationArgumentEmission {
         return true
     }
 
-    private static func Emit(host: ExpressionGenerator, argument: BoundExpression, parameter: ParameterSymbol) {
+    internal static func Emit(host: ExpressionGenerator, argument: BoundExpression, parameter: ParameterSymbol) {
         if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
             EmitAddress(host, argument)
             return
@@ -201,7 +201,7 @@ internal static class InvocationArgumentEmission {
         }
     }
 
-    internal static func EmitHandlerAddress(host: ExpressionGenerator, handler: BoundBlockExpression) {
+    private static func EmitHandlerAddress(host: ExpressionGenerator, handler: BoundBlockExpression) {
         let il = host.ILGenerator
         let type = handler.Type ?? throw InvalidOperationException("Missing interpolation handler type.")
         let temporary = il.DeclareLocal(host.ResolveClrType(type))

@@ -114,6 +114,18 @@ internal static class RuntimeMemberLookup {
                 return mapped
             }
 
+            return FindConstructorByParameters(symbol, owner, codeGen) ?? resolved
+        } catch (NotSupportedException) {
+            return resolved
+        } catch (ArgumentException) {
+            return resolved
+        } catch (InvalidOperationException) {
+            return resolved
+        }
+    }
+
+    internal static func FindConstructorByParameters(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator) -> ConstructorInfo? {
+        try {
             let parameters = symbol.Parameters
             let types = if parameters.IsEmpty {
                 Type.EmptyTypes
@@ -125,13 +137,9 @@ internal static class RuntimeMemberLookup {
             }
 
             let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-            return owner.GetConstructor(flags, null, types, null) ?? resolved
+            return owner.GetConstructor(flags, null, types, null)
         } catch (NotSupportedException) {
-            return resolved
-        } catch (ArgumentException) {
-            return resolved
-        } catch (InvalidOperationException) {
-            return resolved
+            return null
         }
     }
 

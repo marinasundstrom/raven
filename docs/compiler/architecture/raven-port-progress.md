@@ -30,6 +30,30 @@ matched 248 focused and 7,673 parity tests by name. All three rejected
 the original initializer at emission with two missing-expression errors.
 Both Raven assemblies passed IL verification. Native neoCLR was not run.
 
+## Port .NET object creation (2026-12-28)
+
+`ObjectCreationEmission` handles implicit value-type initialization,
+construction on an existing receiver, allocation and the union case
+fallback. Both implementations walk arguments once, use the existing
+parameter array and share argument emission with ordinary calls. They
+keep metadata proxies intact and project generic constructors through
+`RuntimeMemberMapping` before signature lookup. The final parameter
+lookup now shares the by-reference and generic-slot handling used for
+constructor closure.
+
+Both `ref` and `out` worked with ordinary arrays but failed at emission
+when a later spread caused lowering to save the destination address.
+Four .NET execution tests check writes through a generic constructor.
+Portable lowering already handles explicit addresses and locals holding
+managed references. Its support still depends on target capabilities.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 906
+distinct focused and 7,673 parity tests by name. Both Raven assemblies
+passed IL verification. The baseline required rebuilding the stale
+analyzer assembly and correcting a separate throw test that expected
+a secondary conversion error for an invalid constructor. Native neoCLR
+was not run.
+
 ## Port .NET collection builder emission (2026-12-28)
 
 Expanded `params` collections can reach emission without a bound factory

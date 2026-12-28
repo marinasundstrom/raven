@@ -221,7 +221,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundObjectCreationExpression objectCreationExpression:
-                EmitObjectCreationExpression(objectCreationExpression);
+                ObjectCreationEmission.Emit(this, objectCreationExpression);
                 break;
             case BoundMatchExpression matchExpression:
                 EmitMatchExpression(matchExpression, context);
@@ -450,13 +450,13 @@ internal partial class ExpressionGenerator : Generator
         if (UnionLowering.TryCreateEmpty(namedType) is not { } creation)
             return false;
 
-        EmitObjectCreationExpression(creation);
+        ObjectCreationEmission.Emit(this, creation);
         return true;
     }
 
     // Fallback for trees that reach emission before case lowering.
     private void EmitUnionCaseExpression(BoundUnionCaseExpression node)
-        => EmitObjectCreationExpression(UnionLowering.CreateCase(node, visitor: null));
+        => ObjectCreationEmission.Emit(this, UnionLowering.CreateCase(node, visitor: null));
 
     private void EmitBaseExpression(BoundBaseExpression baseExpression)
     {
@@ -1111,186 +1111,6 @@ internal partial class ExpressionGenerator : Generator
     {
         EmitExpression(dereference.Reference);
         IndirectAccessEmission.Load(this, dereference.ElementType);
-    }
-
-    private void EmitObjectCreationExpression(BoundObjectCreationExpression objectCreationExpression)
-    {
-        if (objectCreationExpression.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
-        {
-            if (objectCreationExpression.Receiver is { } receiver)
-            {
-                EmitExpression(receiver, EmitContext.Address);
-                ILGenerator.Emit(OpCodes.Initobj, ResolveClrType(objectCreationExpression.Type));
-            }
-            else
-            {
-                EmitDefaultValue(objectCreationExpression.Type);
-            }
-            return;
-        }
-
-        var symbol = objectCreationExpression.Symbol;
-
-        MethodSymbol constructorSymbol = symbol switch
-        {
-            SourceMethodSymbol sm => sm,
-            PEMethodSymbol a => a,
-            SubstitutedMethodSymbol b => b,
-            ConstructedMethodSymbol c => c,
-            _ => throw new Exception("Unsupported constructor symbol")
-        };
-
-        if (constructorSymbol is not SubstitutedMethodSymbol and not ConstructedMethodSymbol &&
-            objectCreationExpression.Type is ConstructedNamedTypeSymbol constructedType &&
-            constructorSymbol.ContainingType is NamedTypeSymbol containingType &&
-            !SymbolEqualityComparer.Default.Equals(containingType, constructedType))
-        {
-            constructorSymbol = new SubstitutedMethodSymbol(constructorSymbol, constructedType);
-        }
-
-        var parameters = constructorSymbol.Parameters.ToArray();
-        var arguments = objectCreationExpression.Arguments.ToArray();
-        var omittedImplicitUnitArgument =
-            arguments.Length == 0 &&
-            parameters.Length == 1 &&
-            parameters[0].RefKind == RefKind.None &&
-            parameters[0].Type.SpecialType == SpecialType.System_Unit;
-
-        if (objectCreationExpression.Receiver is not null)
-        {
-            EmitExpression(objectCreationExpression.Receiver,
-                constructorSymbol.ContainingType?.IsValueType == true ? EmitContext.Address : EmitContext.Value);
-        }
-
-        if (omittedImplicitUnitArgument)
-        {
-            EmitUnitValue();
-        }
-
-        for (int i = 0; i < arguments.Length; i++)
-        {
-            var param = parameters[i];
-            var argument = arguments[i];
-
-            if (param.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
-            {
-                switch (argument)
-                {
-                    case BoundAddressOfExpression addr:
-                        EmitAddressOfExpression(addr);
-                        break;
-
-                    case BoundBlockExpression block when Compilation.IsInterpolationHandler(block.Type):
-                        InvocationArgumentEmission.EmitHandlerAddress(this, block);
-                        break;
-
-                    default:
-                        throw new NotSupportedException("Invalid argument for ref/out constructor parameter");
-                }
-            }
-            else
-            {
-                EmitExpression(argument);
-
-                var argType = argument.Type;
-                if (argType is { } argumentType &&
-                    ShouldBoxForReferenceTarget(argumentType, param.Type))
-                {
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(argumentType));
-                }
-            }
-        }
-
-        var constructorInfo = GetConstructorInfo(constructorSymbol);
-        constructorInfo = CloseConstructorForObjectCreation(constructorInfo, constructorSymbol, objectCreationExpression.Type);
-        if (CodeGenFlags.PrintDebug)
-        {
-            PrintDebug(
-                $"[CodeGen:CtorEmit] {constructorSymbol} target={objectCreationExpression.Type} -> " +
-                $"{constructorInfo.DeclaringType?.FullName}::.ctor");
-        }
-
-        if (objectCreationExpression.Receiver is not null)
-        {
-            ILGenerator.Emit(OpCodes.Call, constructorInfo);
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Newobj, constructorInfo);
-        }
-    }
-
-    private ConstructorInfo CloseConstructorForObjectCreation(
-        ConstructorInfo constructorInfo,
-        MethodSymbol constructorSymbol,
-        TypeSymbol? targetType)
-    {
-        if (targetType is null)
-            return constructorInfo;
-
-        if (MethodGenerator.TypeGenerator.CodeGen.IsMetadataConstructorProxy(constructorInfo))
-            return constructorInfo;
-
-        var targetRuntimeType = Generator.InstantiateType(ResolveClrType(targetType));
-        var declaringType = constructorInfo.DeclaringType;
-        if (declaringType is null)
-            return constructorInfo;
-
-        if (constructorSymbol.OriginalDefinition is SourceMethodSymbol sourceConstructor &&
-            GetMemberBuilder(sourceConstructor) is ConstructorInfo definitionConstructor)
-        {
-            try
-            {
-                var projected = TypeBuilder.GetConstructor(targetRuntimeType, definitionConstructor);
-                if (projected is not null)
-                    return projected;
-            }
-            catch
-            {
-                // Fall through to other projection strategies.
-            }
-        }
-
-        if (ReferenceEquals(targetRuntimeType, declaringType))
-            return constructorInfo;
-
-        // Reflection.Emit generic instantiations need constructor remapping through TypeBuilder APIs.
-        if (declaringType is TypeBuilder && targetRuntimeType.GetType().FullName == "System.Reflection.Emit.TypeBuilderInstantiation")
-        {
-            var mapped = TypeBuilder.GetConstructor(targetRuntimeType, constructorInfo);
-            if (mapped is not null)
-                return mapped;
-        }
-
-        var reboundBySignature = RuntimeMemberLookup.TryResolveConstructor(
-            constructorSymbol,
-            targetRuntimeType,
-            MethodGenerator.TypeGenerator.CodeGen);
-        if (reboundBySignature is not null)
-            return reboundBySignature;
-
-        var parameterTypes = constructorSymbol.Parameters
-            .Select(parameter => ResolveClrType(parameter.Type))
-            .ToArray();
-
-        var resolved = TryResolveRuntimeConstructor(targetRuntimeType, parameterTypes);
-        return resolved ?? constructorInfo;
-    }
-
-    private ConstructorInfo? TryResolveRuntimeConstructor(Type targetRuntimeType, Type[] parameterTypes)
-    {
-        try
-        {
-            return targetRuntimeType.GetConstructor(
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null,
-                types: parameterTypes,
-                modifiers: null);
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
     }
 
     internal void EmitPatternAssignment(BoundPattern? pattern, IILocal valueLocal, TypeSymbol valueType)
