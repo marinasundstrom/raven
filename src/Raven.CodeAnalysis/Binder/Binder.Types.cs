@@ -36,15 +36,12 @@ internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
 
     protected Symbol? ResolveName(NameSyntax name) => ResolveName(this, name);
 
-    private TypeArgumentResolution BindTypeArguments(
+    internal TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
         => BindTypeArguments(list, new TypeBindingContext(this, BindingRuntime, typeParams, importedScopes, allowBinderLookup));
-
-    private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
-        => TypeParameterScope.Collect(ContainingSymbol);
 
     /// <summary>
     /// Returns a query-owned sequence of type lookup scopes, preserving import

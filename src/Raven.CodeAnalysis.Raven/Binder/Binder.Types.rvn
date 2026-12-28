@@ -43,12 +43,9 @@ internal abstract partial class Binder : TypeBindingHost, NameResolutionHost {
 
     protected func ResolveName(name: NameSyntax) -> Symbol? => ResolveName(self, name)
 
-    private func BindTypeArguments(list: TypeArgumentListSyntax, typeParams: IReadOnlyDictionary<string, TypeSymbol>,
+    internal func BindTypeArguments(list: TypeArgumentListSyntax, typeParams: IReadOnlyDictionary<string, TypeSymbol>,
         importedScopes: IReadOnlyList<NamespaceOrTypeSymbol>, allowBinderLookup: bool) -> TypeArgumentResolution =>
         BindTypeArguments(list, TypeBindingContext(self, BindingRuntime, typeParams, importedScopes, allowBinderLookup))
-
-    private func GetInScopeTypeParameters() -> IReadOnlyDictionary<string, TypeSymbol> =>
-        TypeParameterScope.Collect(ContainingSymbol)
 
     protected func GetImportedScopesForTypeResolution() -> IReadOnlyList<NamespaceOrTypeSymbol> =>
         TypeResolutionScopes.Collect(self)

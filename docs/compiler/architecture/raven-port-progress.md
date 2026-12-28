@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Resolve expression names and type names (2026-12-28)
+
+`ExpressionNameBinding` walks dotted expressions as possible types and
+resolves type-shaped names as static members for patterns and `nameof`.
+Calls and indexers disqualify an expression prefix before lookup. A value
+that shadows a namespace keeps its instance meaning. Indexed source types
+still take precedence over bootstrap metadata. An omitted arity can select
+an open generic receiver only when one positive arity is available.
+
+The expression walk uses no recursive list builder. A two-part name needs
+no intermediate segment array. Longer chains fill one array backwards.
+Non-generic namespace paths skip import and type-parameter collection.
+The reverse walk reuses `TypeNameSyntaxFacts.Flatten`. The host supplies
+generic argument binding and method group construction.
+
+The baseline found an obsolete assertion on an incomplete qualified name.
+A missing final identifier leaves the newline after the dot inside the
+node's span. The corrected test checks LF and CRLF against the source
+slice. All 22 focused syntax tests passed without changing the parser.
+
+The .NET reference and both generations of the Raven component passed
+the same 650 focused tests and 7,698 parity tests. Both Raven assemblies
+passed IL verification. The existing RAV0403 warnings in `AddressBinding`
+and `InvocationDispatch` remain. All three drivers produced verified
+programs that printed `42` through `Numbers.Box<int>.Read(42)`. These
+checks used the C# host and did not execute native neoCLR.
+
 ## Bind qualified member access (2026-12-28)
 
 `MemberAccessBinding` handles namespace members, static and instance

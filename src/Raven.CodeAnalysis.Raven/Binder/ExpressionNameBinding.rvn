@@ -1,0 +1,215 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ExpressionNameBinding {
+    internal static func NamespaceType(compilation: Compilation, owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? {
+        let exact = Exact(compilation, owner, name, arity)
+        if exact != null || arity != 0 {
+            return exact
+        }
+
+        // An invocation can infer a unique open receiver, as in Optional.None().
+        var inferred = 0
+        for member in owner.GetMembers(name) {
+            let type: NamedTypeSymbol = member else {
+                continue
+            }
+            if type.Arity <= 0 {
+                continue
+            }
+            if inferred != 0 && inferred != type.Arity {
+                return null
+            }
+            inferred = type.Arity
+        }
+        return if inferred == 0 then null else Exact(compilation, owner, name, inferred)
+    }
+
+    private static func Exact(compilation: Compilation, owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? {
+        // Indexed source declarations can precede metadata visibility during reentrant binding.
+        if compilation.TryDeclareIndexedSourceType(owner, name, out let source, arity) && source is NamedTypeSymbol declared {
+            for reference in declared.DeclaringSyntaxReferences {
+                compilation.GetSemanticModel(reference.SyntaxTree).EnsureMemberSignaturesDeclared()
+            }
+            return declared
+        }
+
+        let prefix = owner.ToMetadataName()
+        let fullName = if string.IsNullOrEmpty(prefix) then name else prefix + "." + name
+        return compilation.GetTypeByMetadataName(if arity == 0 then fullName else "${fullName}`${arity}")
+    }
+
+    internal static func AsType(scope: Binder, syntax: MemberAccessExpressionSyntax) -> NamedTypeSymbol? {
+        // Inspect the entire prefix before lookup. A call or indexer must keep its value receiver.
+        var depth = 0
+        var prefix = syntax.Expression
+        var generic = syntax.Name is GenericNameSyntax
+        while let access: MemberAccessExpressionSyntax = prefix {
+            depth += 1
+            generic = generic || access.Name is GenericNameSyntax
+            prefix = access.Expression
+        }
+        let first: SimpleNameSyntax = prefix else {
+            return null
+        }
+
+        let name = first.Identifier.ValueText
+        let arguments = (first as GenericNameSyntax)?.TypeArgumentList
+        var ns: NamespaceSymbol? = if arguments == null then scope.LookupNamespace(name) else null
+        if ns != null && scope.LookupSymbol(name) is (LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol) {
+            return null
+        }
+
+        // A non-generic namespace path needs neither type parameters nor imports.
+        generic = generic || arguments != null
+        let scopes: IReadOnlyList<NamespaceOrTypeSymbol> = if ns == null || generic {
+            TypeResolutionScopes.Collect(scope)
+        } else {
+            Array.Empty<NamespaceOrTypeSymbol>()
+        }
+        let parameters: IReadOnlyDictionary<string, TypeSymbol> = if generic {
+            TypeParameterScope.Collect(scope.ContainingSymbol)
+        } else {
+            ImmutableDictionary<string, TypeSymbol>.Empty
+        }
+        var current: NamedTypeSymbol? = null
+        if ns == null {
+            let lookup = NamedTypeLookup.Find(((TypeBindingHost)scope).Runtime, [name], scopes, arguments?.Arguments.Count)
+            let definition: NamedTypeSymbol = lookup.Definition else {
+                return null
+            }
+            current = if let list: TypeArgumentListSyntax = arguments {
+                Construct(scope, definition, list, parameters, scopes)
+            } else {
+                definition
+            }
+            if current == null {
+                return null
+            }
+        }
+
+        // A.B needs no intermediate storage. Longer chains fill one exact-size array backwards.
+        let middle = if depth == 0 then Array.Empty<SimpleNameSyntax>() else SimpleNameSyntax[](depth)
+        prefix = syntax.Expression
+        var index = depth
+        while let parent: MemberAccessExpressionSyntax = prefix {
+            index -= 1
+            middle[index] = parent.Name
+            prefix = parent.Expression
+        }
+
+        for i in 0..(depth + 1) {
+            let part = if i == depth then syntax.Name else middle[i]
+            let partName = part.Identifier.ValueText
+            let inputs = (part as GenericNameSyntax)?.TypeArgumentList
+            let arity = inputs?.Arguments.Count ?? 0
+            if let owner: NamedTypeSymbol = current {
+                let nested = owner.GetTypeMembers(partName, arity)
+                if nested.Length != 1 {
+                    return null
+                }
+                current = nested[0]
+            } else if let space: NamespaceSymbol = ns {
+                if inputs == null && space.LookupNamespace(partName) is NamespaceSymbol child {
+                    ns = child
+                    continue
+                }
+                current = NamespaceType(scope.Compilation, space, partName, arity)
+            }
+
+            let selected: NamedTypeSymbol = current else {
+                return null
+            }
+            if let list: TypeArgumentListSyntax = inputs {
+                current = Construct(scope, selected, list, parameters, scopes)
+                if current == null {
+                    return null
+                }
+            }
+        }
+        return if current?.TypeKind == TypeKind.Error then null else current
+    }
+
+    private static func Construct(scope: Binder, definition: NamedTypeSymbol, syntax: TypeArgumentListSyntax,
+        parameters: IReadOnlyDictionary<string, TypeSymbol>, scopes: IReadOnlyList<NamespaceOrTypeSymbol>) -> NamedTypeSymbol? {
+        let result = scope.BindTypeArguments(syntax, parameters, scopes, allowBinderLookup: true)
+        if result.Failure != null {
+            return null
+        }
+        let constructed = Binder.ConstructGeneric(scope.Compilation, definition, result.Arguments)
+        return if constructed.Success then constructed.ResolvedType as NamedTypeSymbol else null
+    }
+
+    internal static func AsExpression(scope: Binder, syntax: TypeSyntax) -> BoundExpression? {
+        let name: NameSyntax = syntax else {
+            return null
+        }
+        let parts = TypeNameSyntaxFacts.Flatten(name)
+        if parts.Length == 0 {
+            return null
+        }
+
+        var current: BoundExpression = if let ns: NamespaceSymbol = scope.LookupNamespace(parts[0]) {
+            BoundNamespaceExpression(ns)
+        } else if let type: TypeSymbol = scope.LookupType(parts[0]) {
+            BoundTypeExpression(type)
+        } else {
+            return null
+        }
+
+        for i in 1..parts.Length {
+            let part = parts[i]
+            if let owner: BoundNamespaceExpression = current {
+                if let child: NamespaceSymbol = owner.Namespace.LookupNamespace(part) {
+                    current = BoundNamespaceExpression(child)
+                } else if let declared: NamedTypeSymbol = NamespaceType(scope.Compilation, owner.Namespace, part, 0) {
+                    current = BoundTypeExpression(declared)
+                } else {
+                    return null
+                }
+                continue
+            }
+            let receiver: BoundTypeExpression = current else {
+                return null
+            }
+
+            let nested = receiver.TypeSymbol.GetTypeMembers(part, 0)
+            if nested.Length > 1 {
+                return null
+            }
+            if nested.Length == 1 {
+                current = BoundTypeExpression(nested[0])
+                continue
+            }
+
+            let members = receiver.TypeSymbol.GetMembers(part)
+            let methods = members.OfType<MethodSymbol>().Where(static func(method) => method.IsStatic).ToImmutableArray()
+            if !methods.IsDefaultOrEmpty {
+                current = scope.BindStaticMethodGroup(receiver, methods, syntax.GetLocation())
+                continue
+            }
+
+            var selected: Symbol? = null
+            for member in members {
+                if member is not (FieldSymbol or PropertySymbol or EventSymbol) || !member.IsStatic {
+                    continue
+                }
+                if selected is Symbol existing && existing.Kind != member.Kind {
+                    return null
+                }
+                selected ??= member
+            }
+            let value: Symbol = selected else {
+                return null
+            }
+            current = BoundMemberAccessExpression(receiver, value)
+        }
+        return current
+    }
+}
