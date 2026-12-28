@@ -71,6 +71,25 @@ null location lists and entries, missing filenames or hashes and nonpositive
 line numbers. Consumers can continue with file-level lookup. The JSON file
 is optional and has no effect on assembly metadata.
 
+## Declaration lines for .NET assemblies
+
+RavenDoc can link a C# declaration in a compiled assembly to GitHub when the
+assembly has a matching portable PDB and GitHub Source Link mappings. The PDB
+can be embedded in the DLL or placed beside it. RavenDoc checks the document
+checksum and matches the C# declaration to the imported symbol by XML
+documentation ID. Two overloads link to their respective identifiers. An
+interface method can link to its declaration even if its file contains no
+executable code.
+
+Embedded C# source works without a checkout. For a local checkout, include the
+source directory in `sourceRepository.paths`. To allow fetching missing
+documents, set `sourceRepository.downloadSourceLinkDocuments` to `true`.
+Downloads are opt-in and limited to commit-pinned raw GitHub URLs for the
+configured repository. RavenDoc checks the PDB checksum before using downloaded
+text. Missing or mismatched symbols and unverified documents leave existing
+file-level links available. Other source languages and Source Link hosts
+currently use the existing source-link behavior.
+
 ## Lookup precedence
 
 When Raven resolves documentation for a metadata symbol from a referenced

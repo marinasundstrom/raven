@@ -302,6 +302,8 @@ public static partial class DocumentationGenerator
                 // see the note below.
                 AssemblyNameToPath[name] = per.FilePath;
                 SourceLinks.AddAssembly(compilation, r, per.FilePath);
+                if (compilation.GetAssemblyOrModuleSymbol(r) is AssemblySymbol documented && DocumentedAssemblies.Contains(documented))
+                    SourceLinks.AddPortableAssembly(compilation, documented, per.FilePath);
             }
         }
 
