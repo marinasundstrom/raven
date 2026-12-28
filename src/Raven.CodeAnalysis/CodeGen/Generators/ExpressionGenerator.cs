@@ -2691,199 +2691,21 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    internal void EmitPatternAssignmentExpression(BoundPatternAssignmentExpression node)
-    {
-        var pattern = node.Pattern;
-
-        if (pattern is null || !pattern.GetDesignators().Any())
-        {
-            var discardType = GetPatternValueType(node.Right.Type);
-
-            if (discardType is null ||
-                discardType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-            {
-                // Discarding a void/unit expression only needs side effects.
-                // Materializing Unit.Value here leaves an unconsumed stack value.
-                new ExpressionGenerator(this, node.Right, EmitContext.None).Emit2();
-                return;
-            }
-
-            // Discarding a non-unit value still needs the produced value so we can pop it.
-            EmitRequiredValue(node.Right);
-            ILGenerator.Emit(OpCodes.Pop);
-            return;
-        }
-
-        var valueType = GetPatternValueType(node.Right.Type) ?? GetPatternValueType(node.Pattern.Type);
-
-        if (valueType is null || valueType.TypeKind == TypeKind.Error)
-        {
-            EmitRequiredValue(node.Right);
-            ILGenerator.Emit(OpCodes.Pop);
-            return;
-        }
-
-        // Reuse an existing local RHS directly to avoid redundant stloc/ldloc temporaries.
-        if (node.Right is BoundLocalAccess { Symbol: LocalSymbol rightLocal } &&
-            GetLocal(rightLocal) is { } existingLocal)
-        {
-            EmitPatternAssignment(pattern, existingLocal, valueType);
-            return;
-        }
-
-        // Non-discard pattern assignment must materialize RHS for deconstruction/binding.
-        EmitRequiredValue(node.Right);
-
-        var valueLocal = ILGenerator.DeclareLocal(ResolveClrType(valueType));
-        ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-
-        EmitPatternAssignment(pattern, valueLocal, valueType);
-    }
-
-    internal void EmitPatternAssignment(BoundPattern pattern, IILocal valueLocal, TypeSymbol valueType)
-    {
-        if (pattern is null)
-            return;
-
-        switch (pattern)
-        {
-            case BoundPositionalPattern tuplePattern:
-                EmitPositionalPatternAssignment(tuplePattern, valueLocal, valueType);
-                break;
-
-            case BoundDictionaryPattern dictionaryPattern:
-                DictionaryPatternEmission.Assign(this, dictionaryPattern, valueLocal, valueType);
-                break;
-
-            case BoundPropertyPattern propertyPattern:
-                PropertyPatternEmission.Assign(this, propertyPattern, valueLocal, valueType);
-                break;
-
-            case BoundDeconstructPattern deconstructPattern:
-                DeconstructPatternEmission.Assign(this, deconstructPattern, valueLocal, valueType);
-                break;
-
-            case BoundDeclarationPattern declarationPattern:
-                EmitDeclarationPatternAssignment(declarationPattern, valueLocal, valueType);
-                break;
-
-            case BoundDiscardPattern:
-                break;
-
-            default:
-                throw new NotSupportedException($"Unsupported pattern assignment: {pattern.GetType().Name}");
-        }
-    }
-
-    private void EmitPositionalPatternAssignment(BoundPositionalPattern tuplePattern, IILocal valueLocal, TypeSymbol valueType)
-    {
-        if (tuplePattern.IsSequence && SequencePatternEmission.TryAssign(this, tuplePattern, valueType, valueLocal))
-            return;
-
-        TuplePatternEmission.Assign(this, tuplePattern, valueLocal, valueType);
-    }
-
-    private void EmitDeclarationPatternAssignment(BoundDeclarationPattern declarationPattern, IILocal valueLocal, TypeSymbol valueType)
-    {
-        switch (declarationPattern.Designator)
-        {
-            case BoundSingleVariableDesignator single:
-                EmitStorePatternValue(single.Local, valueLocal, valueType, GetPatternValueType(single.Local.Type));
-                break;
-
-            case BoundDiscardDesignator:
-                break;
-
-            default:
-                throw new NotSupportedException($"Unsupported declaration designator: {declarationPattern.Designator.GetType().Name}");
-        }
-    }
+    internal void EmitPatternAssignment(BoundPattern? pattern, IILocal valueLocal, TypeSymbol valueType)
+        => PatternAssignmentEmission.Assign(this, pattern, valueLocal, valueType);
 
     internal bool TryEmitDirectPatternStoreFromStack(BoundPattern pattern, TypeSymbol sourceType)
-    {
-        var normalizedSource = GetPatternValueType(sourceType);
-        if (normalizedSource is null || normalizedSource.TypeKind == TypeKind.Error)
-            return false;
+        => PatternAssignmentEmission.TryStore(this, pattern, sourceType);
 
-        if (pattern is BoundDiscardPattern)
-        {
-            ILGenerator.Emit(OpCodes.Pop);
-            return true;
-        }
-
-        if (pattern is not BoundDeclarationPattern { Designator: BoundSingleVariableDesignator single })
-            return false;
-
-        if (MethodBodyGenerator.GetCapturedField(single.Local) is not null)
-            return false;
-
-        var localBuilder = GetLocal(single.Local);
-        if (localBuilder is null)
-            return false;
-
-        var normalizedTarget = GetPatternValueType(single.Local.Type);
-        if (normalizedTarget is null || normalizedTarget.TypeKind == TypeKind.Error)
-            return false;
-
-        if (!SymbolEqualityComparer.Default.Equals(normalizedSource, normalizedTarget))
-            return false;
-
-        if (single.Local.Type is not null &&
-            single.Local.Type.SpecialType is SpecialType.System_Object)
-        {
-            return false;
-        }
-
-        ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-        return true;
-    }
-
-    private void EmitStorePatternValue(LocalSymbol localSymbol, IILocal valueLocal, TypeSymbol sourceType, TypeSymbol? targetType)
-    {
-        var normalizedSource = GetPatternValueType(sourceType);
-        var normalizedTarget = GetPatternValueType(targetType);
-
-        if (MethodBodyGenerator.GetCapturedField(localSymbol) is { } capture)
-        {
-            MethodBodyGenerator.EmitLoadCaptureOwner(capture);
-            var storedType = LoadValueWithConversion(valueLocal, normalizedSource, normalizedTarget);
-
-            if (storedType is not null && storedType.IsValueType &&
-                localSymbol.Type is not null &&
-                localSymbol.Type.SpecialType is SpecialType.System_Object)
-            {
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(storedType));
-            }
-
-            ILGenerator.Emit(OpCodes.Stfld, capture.Field);
-            return;
-        }
-
-        var localBuilder = GetLocal(localSymbol);
-        if (localBuilder is null)
-            return;
-
-        var finalType = LoadValueWithConversion(valueLocal, normalizedSource, normalizedTarget);
-
-        if (finalType is not null && finalType.IsValueType &&
-            localSymbol.Type is not null &&
-            localSymbol.Type.SpecialType is SpecialType.System_Object)
-        {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(finalType));
-        }
-
-        ILGenerator.Emit(OpCodes.Stloc, localBuilder);
-    }
-
-    private TypeSymbol? LoadValueWithConversion(IILocal valueLocal, TypeSymbol? sourceType, TypeSymbol? targetType)
+    internal TypeSymbol? LoadValueWithConversion(IILocal valueLocal, TypeSymbol? sourceType, TypeSymbol? targetType)
     {
         ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
 
         if (sourceType is not null)
-            sourceType = GetPatternValueType(sourceType);
+            sourceType = PatternAssignmentEmission.ValueTypeOf(sourceType);
 
         if (targetType is not null)
-            targetType = GetPatternValueType(targetType);
+            targetType = PatternAssignmentEmission.ValueTypeOf(targetType);
 
         if (sourceType is not null && targetType is not null &&
             !SymbolEqualityComparer.Default.Equals(sourceType, targetType))
@@ -2984,19 +2806,16 @@ internal partial class ExpressionGenerator : Generator
         return true;
     }
 
-    private static TypeSymbol? GetPatternValueType(TypeSymbol? type)
-        => type?.UnwrapLiteralType() ?? type;
-
     internal TypeSymbol GetSequencePatternInputType(BoundPattern pattern, TypeSymbol fallbackType)
     {
         if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator single } &&
-            GetPatternValueType(single.Local.Type) is { } localType &&
+            PatternAssignmentEmission.ValueTypeOf(single.Local.Type) is { } localType &&
             localType.TypeKind != TypeKind.Error)
         {
             return localType;
         }
 
-        if (GetPatternValueType(pattern.Type) is { } patternType &&
+        if (PatternAssignmentEmission.ValueTypeOf(pattern.Type) is { } patternType &&
             patternType.TypeKind != TypeKind.Error)
         {
             return patternType;
@@ -3007,12 +2826,12 @@ internal partial class ExpressionGenerator : Generator
 
     internal IILocal MaterializeSequencePatternInput(IILocal arrayLocal, TypeSymbol arrayType, TypeSymbol targetType)
     {
-        if (SymbolEqualityComparer.Default.Equals(GetPatternValueType(arrayType), GetPatternValueType(targetType)))
+        if (SymbolEqualityComparer.Default.Equals(PatternAssignmentEmission.ValueTypeOf(arrayType), PatternAssignmentEmission.ValueTypeOf(targetType)))
             return arrayLocal;
 
         var materializedLocal = ILGenerator.DeclareLocal(ResolveClrType(targetType));
         var materializedType = LoadValueWithConversion(arrayLocal, arrayType, targetType);
-        if (materializedType is null || !SymbolEqualityComparer.Default.Equals(GetPatternValueType(materializedType), GetPatternValueType(targetType)))
+        if (materializedType is null || !SymbolEqualityComparer.Default.Equals(PatternAssignmentEmission.ValueTypeOf(materializedType), PatternAssignmentEmission.ValueTypeOf(targetType)))
         {
             ILGenerator.Emit(OpCodes.Pop);
             return arrayLocal;

@@ -42,7 +42,7 @@ internal static class AssignmentEmission
                 PropertyAccessEmission.EmitIndexer(host, indexer.Left, indexer.Right, receiverAlreadyLoaded: false);
                 break;
             case BoundPatternAssignmentExpression pattern:
-                host.EmitPatternAssignmentExpression(pattern);
+                PatternAssignmentEmission.Emit(host, pattern);
                 break;
             default:
                 throw new NotSupportedException($"Unknown assignment: {node.GetType().Name}");

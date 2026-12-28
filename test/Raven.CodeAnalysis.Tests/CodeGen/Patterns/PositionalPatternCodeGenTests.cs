@@ -339,6 +339,28 @@ func Main() {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetPositionalPatternAssignmentBoxesCapturedAndLocalValues()
+    {
+        const string code = """
+            import System.*
+
+            func Main() {
+                var captured: object = "before"
+                var local: object = "before"
+                func Read() -> object => captured
+
+                let pair = (40, 2)
+                (captured, local) = pair
+                Console.WriteLine(Read())
+                Console.WriteLine(local)
+            }
+            """;
+
+        Assert.Equal("40\n2", CompileAndRun(code, "tuple_assignment_boxed_capture"));
+    }
+
+    [Fact]
     public void PositionalPatternAssignment_WithExistingLocals_EmitsAndRuns()
     {
         const string code = """

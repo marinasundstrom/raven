@@ -31,7 +31,7 @@ internal static class AssignmentEmission {
             BoundPropertyAssignmentExpression property => PropertyAccessEmission.Write(host, property)
             BoundArrayAssignmentExpression array => ArrayAccessEmission.Assign(host, array.Left, array.Right)
             BoundIndexerAssignmentExpression indexer => PropertyAccessEmission.EmitIndexer(host, indexer.Left, indexer.Right, receiverAlreadyLoaded: false)
-            BoundPatternAssignmentExpression pattern => host.EmitPatternAssignmentExpression(pattern)
+            BoundPatternAssignmentExpression pattern => PatternAssignmentEmission.Emit(host, pattern)
             _ => throw NotSupportedException("Unknown assignment: ${node.GetType().Name}")
         }
 
