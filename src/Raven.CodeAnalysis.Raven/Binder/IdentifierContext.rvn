@@ -81,7 +81,7 @@ internal static class IdentifierContext {
         return false
     }
 
-    internal static func BackingField(owner: Symbol, diagnostics: DiagnosticBag, usage: IdentifierNameSyntax) -> BoundFieldAccess? {
+    internal static func BackingField(owner: Symbol?, diagnostics: DiagnosticBag, usage: IdentifierNameSyntax) -> BoundFieldAccess? {
         if owner is MethodSymbol method &&
             method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly &&
             method.ContainingSymbol is PropertySymbol property {

@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind identifier expressions (2026-12-28)
+
+`IdentifierBinding` resolves expression names after the contextual
+`field` and declaration-order checks. It handles local recovery,
+parameters, imported enum fields, implicit instance receivers, method
+groups, aliases, union cases, types and namespaces. The C# block binder
+provides position-sensitive lookup, the local recovery recursion guard,
+flow narrowing and failure caching through `IdentifierServices`.
+
+Local and parameter accesses return before contextual lookup. This keeps
+primary constructor parameters ahead of properties and preserves lexical
+shadowing of imported enum constants. Enum lookup and contextual case
+binding reuse the same unwrapped target. Local recovery walks directly to
+the enclosing declarator, with a token fallback for incomplete syntax.
+The backing-field helper now accepts the base binder's nullable owner in
+both sources. A missing owner still produces the accessor diagnostic.
+
+The .NET C# reference and both generations of the C# host with the
+Raven component passed identical sets of 416 focused tests, 37 additional
+lookup and type-resolution tests, and 7,698 parity tests. Both component
+assemblies passed IL verification. Each driver produced a verified program
+that printed `42`. The two existing RAV0403 warnings remain in
+`AddressBinding` and `InvocationDispatch`. The runs include neoCLR
+semantic checks with host references for imported enum shadowing and
+declaration order. Native neoCLR was not executed.
+
 ## Resolve declaration order and contextual field access (2026-12-28)
 
 `IdentifierContext` checks declarations in the current group before

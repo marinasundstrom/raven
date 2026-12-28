@@ -80,7 +80,7 @@ internal static class IdentifierContext
         return false;
     }
 
-    internal static BoundFieldAccess? BackingField(Symbol owner, DiagnosticBag diagnostics, IdentifierNameSyntax usage)
+    internal static BoundFieldAccess? BackingField(Symbol? owner, DiagnosticBag diagnostics, IdentifierNameSyntax usage)
     {
         if (owner is MethodSymbol
             {

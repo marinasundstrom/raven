@@ -1,0 +1,208 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IdentifierServices : MemberAccessServices {
+    func LookupAt(syntax: IdentifierNameSyntax, name: string) -> Symbol?
+
+    func NeedsTypeArguments(type: NamedTypeSymbol) -> bool
+
+    func RebindLocal(declaration: VariableDeclaratorSyntax) -> LocalSymbol?
+
+    func Narrow(access: BoundExpression, symbol: Symbol) -> BoundExpression
+
+    func MethodCandidatesNamed(name: string) -> IEnumerable<Symbol>
+
+    func HasCase(name: string) -> bool
+
+    func CacheFailure(syntax: IdentifierNameSyntax, error: BoundErrorExpression) -> ()
+}
+
+internal static class IdentifierBinding {
+    internal static func Bind(host: IdentifierServices, syntax: IdentifierNameSyntax,
+        allowEventAccess: bool, applyFlowNarrowing: bool) -> BoundExpression {
+        let scope = host.Scope
+        let identifier = syntax.Identifier
+        let name = identifier.ValueText
+        if identifier.Text == "field" {
+            if let storage: BoundFieldAccess = IdentifierContext.BackingField(scope.ContainingSymbol, scope.Diagnostics, syntax) {
+                return storage
+            }
+            return Failure(host, syntax)
+        }
+
+        if IdentifierContext.UsedBeforeDeclaration(syntax, name) {
+            scope.Diagnostics.ReportVariableUsedBeforeDeclaration(name, identifier.GetLocation())
+            return Failure(host, syntax)
+        }
+
+        var symbol = host.LookupAt(syntax, name)
+        if symbol is NamedTypeSymbol named && !named.IsAlias && host.NeedsTypeArguments(named) {
+            let resolution = scope.BindTypeSyntax(syntax)
+            if resolution.Success {
+                symbol = resolution.ResolvedType
+            } else if resolution.IsAmbiguous {
+                return BoundTypeExpression(scope.BindTypeSyntaxAndReport(syntax))
+            }
+        }
+
+        // A constructor parameter must not read the property it initializes.
+        if let local: LocalSymbol = symbol {
+            let resolved = if local.Type.ContainsErrorType() then Recover(host, local) else local
+            if let function: SourceFunctionValueSymbol = resolved {
+                return Group(host, ImmutableArray.Create<MethodSymbol>(function.TargetMethod), identifier.GetLocation())
+            }
+
+            let access = BoundLocalAccess(resolved)
+            return if applyFlowNarrowing then host.Narrow(access, resolved) else access
+        }
+        if let parameter: ParameterSymbol = symbol {
+            let access = BoundParameterAccess(parameter)
+            return if applyFlowNarrowing then host.Narrow(access, parameter) else access
+        }
+
+        let target: TypeSymbol? = if let expected: TypeSymbol = host.Expected(syntax) {
+            host.ValueTarget(expected)
+        } else {
+            null
+        }
+        if target is NamedTypeSymbol enumeration && enumeration.TypeKind == TypeKind.Enum {
+            if let constant: FieldSymbol = EnumField(scope, enumeration, name) {
+                symbol = constant
+            }
+        }
+
+        if let member: BoundExpression = InstanceReceiverBinding.Member(scope, name, allowEventAccess) {
+            return member
+        }
+
+        let callee = syntax.Parent is InvocationExpressionSyntax invocation && ReferenceEquals(invocation.Expression, syntax)
+        if callee && (symbol is FieldSymbol or PropertySymbol) && symbol?.IsStatic == false &&
+            scope.ContainingSymbol is MethodSymbol owner && owner.IsStatic {
+            if let constructor: NamedTypeSymbol = MemberReceiverBinding.MatchingType(host, name, symbol) {
+                symbol = constructor
+            }
+        }
+
+        let location = identifier.GetLocation()
+        if symbol == null || (symbol is TypeSymbol && symbol is not AliasSymbol) {
+            if symbol is TypeSymbol known && HiddenCase(host, name, known) {
+                return Missing(host, syntax)
+            }
+            if target != null && !callee && host.HasCase(name) {
+                if let contextual: BoundExpression = UnionCaseValueBinding.Lookup(host, target, name, location) {
+                    return contextual
+                }
+            }
+
+            if let type: TypeSymbol = symbol {
+                return TypeValue(host, type, location)
+            }
+            if scope.LookupType(name) is TypeSymbol fallback && !HiddenCase(host, name, fallback) {
+                return TypeValue(host, fallback, location)
+            }
+            if let space: NamespaceSymbol = scope.LookupNamespace(name) {
+                return BoundNamespaceExpression(space)
+            }
+            return Missing(host, syntax)
+        }
+
+        match symbol {
+            MethodSymbol => {
+                let methods = MethodCandidates.Current(host.MethodCandidatesNamed(name).OfType<MethodSymbol>().ToImmutableArray())
+                return Group(host, methods, location)
+            }
+            AliasSymbol alias when alias.UnderlyingSymbol is TypeSymbol underlying => {
+                return if HiddenCase(host, name, underlying) then Missing(host, syntax) else TypeValue(host, underlying, location)
+            }
+            NamespaceSymbol space => {
+                return BoundNamespaceExpression(space)
+            }
+            FieldSymbol or PropertySymbol or EventSymbol => {
+                let candidate: Symbol = symbol else {
+                    return Failure(host, syntax)
+                }
+                if !host.CheckMember(candidate, location) {
+                    return BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.Inaccessible)
+                }
+                host.UseMember(candidate, location)
+                if let storage: FieldSymbol = candidate {
+                    return BoundFieldAccess(storage)
+                }
+                if let property: PropertySymbol = candidate {
+                    if let backing: FieldSymbol = MemberWriteAccess.FieldOnly(property) {
+                        return BoundFieldAccess(backing)
+                    }
+                    return BoundPropertyAccess(property)
+                }
+                return BoundMemberAccessExpression(null, candidate)
+            }
+            _ => {
+                return Failure(host, syntax)
+            }
+        }
+    }
+
+    private static func Recover(host: IdentifierServices, local: LocalSymbol) -> LocalSymbol {
+        for reference in local.DeclaringSyntaxReferences {
+            let root = reference.SyntaxTree.GetRoot()
+            let span = reference.Span
+            let declaration = root.FindNode(span, getInnermostNodeForTie: true).FirstAncestorOrSelf<VariableDeclaratorSyntax>() ??
+                root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<VariableDeclaratorSyntax>()
+            let node: VariableDeclaratorSyntax = declaration else {
+                continue
+            }
+            if host.RebindLocal(node) is LocalSymbol rebound && !rebound.Type.ContainsErrorType() {
+                return rebound
+            }
+        }
+        return local
+    }
+
+    private static func EnumField(scope: Binder, target: NamedTypeSymbol, name: string) -> FieldSymbol? {
+        for symbol in scope.LookupSymbols(name) {
+            let candidate: FieldSymbol = symbol else {
+                continue
+            }
+            let owner = candidate.ContainingType
+            if (candidate.IsConst || owner?.TypeKind == TypeKind.Enum) && SymbolEqualityComparer.Default.Equals(owner, target) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private static func Group(host: IdentifierServices, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression {
+        if methods.IsDefaultOrEmpty {
+            return BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.NotFound)
+        }
+        let receiver = InstanceReceiverBinding.MethodGroup(host.Scope, methods)
+        return if let error: BoundErrorExpression = receiver {
+            error
+        } else {
+            host.MemberGroup(receiver, methods, location)
+        }
+    }
+
+    private static func HiddenCase(host: IdentifierServices, name: string, type: TypeSymbol) -> bool =>
+        type is NamedTypeSymbol named && named.TryGetUnionCase() != null && !host.HasCase(name)
+
+    private static func TypeValue(host: IdentifierServices, type: TypeSymbol, location: Location) -> BoundExpression =>
+        UnionCaseValueBinding.FromType(type, null) ?? BoundTypeExpression(host.AccessibleType(type, location))
+
+    private static func Missing(host: IdentifierServices, syntax: IdentifierNameSyntax) -> BoundExpression {
+        host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(syntax.Identifier.ValueText, syntax.Identifier.GetLocation())
+        return Failure(host, syntax)
+    }
+
+    private static func Failure(host: IdentifierServices, syntax: IdentifierNameSyntax) -> BoundExpression {
+        let error = BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.NotFound)
+        host.CacheFailure(syntax, error)
+        return error
+    }
+}
