@@ -2621,14 +2621,14 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('raven.showMacroExpansion', async (_uri?: string, macroName?: string, expansionText?: string) => {
+    vscode.commands.registerCommand('raven.showMacroExpansion', async (_uri?: string, macroName?: string, expansionText?: string, invocationDisplay?: string) => {
       if (!expansionText || expansionText.trim().length === 0) {
         void vscode.window.showInformationMessage('No macro expansion is available at the current location.');
         return;
       }
 
       const header = macroName && macroName.trim().length > 0
-        ? `// Macro expansion for #[${macroName}]\n\n`
+        ? `// Macro expansion for ${invocationDisplay ?? macroName}\n\n`
         : '// Macro expansion\n\n';
 
       const document = await vscode.workspace.openTextDocument({
