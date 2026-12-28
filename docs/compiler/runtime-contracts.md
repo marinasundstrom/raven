@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Generic pipe targets.** For an unqualified generic name, the binder
+> resolves written type arguments in the caller's scope and passes them
+> to both argument inference and overload resolution. It retains the
+> extension constraint failure until ordinary candidates have been tried.
+> This lookup is shared by the .NET and neoCLR targets.
+
 > **Pipe inputs.** Static calls and delegate invocations convert the
 > piped value and the explicit arguments together. The first argument
 > retains the left expression as its source for caller information.

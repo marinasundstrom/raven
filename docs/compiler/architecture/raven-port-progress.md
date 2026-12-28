@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pipe target lookup (2026-12-28)
+
+`PipelineTargetBinding` looks up extension candidates, combines them
+with ordinary methods and records the inferred input of an inline lambda.
+Ordinary name binding, accessibility checks and the lambda target cache
+remain in the host. A name with no extension candidates goes directly
+to ordinary binding without a preliminary lookup. Both implementations
+use the host's method group builder to remove duplicates.
+
+Five new cases failed on the original compiler. An unqualified generic
+pipe target now keeps method definitions open, binds type arguments
+once in the caller's scope and passes them through callback inference
+and overload resolution. Partial lists fix trailing parameters. Implicit
+extension calls preserve explicit types, including source-defined types.
+A failed extension constraint now reports `RAV0320` when no candidate
+succeeds. The .NET and neoCLR binding tests also check that the constraint
+does not hide an applicable static function.
+
+Both Raven images passed IL verification. The host called Raven
+`PipelineBinding.Bind`, which called Raven `PipelineTargetBinding.Bind`.
+The neoCLR tests use host references. Native execution remains unverified.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+614 distinct focused and adjacent tests (371 and 308 with 65 in common)
+and 7,679 parity cases.
+
 ## Port pipe invocation and property writes (2026-12-28)
 
 `PipelineBinding` binds explicit and implicit calls, selects extension

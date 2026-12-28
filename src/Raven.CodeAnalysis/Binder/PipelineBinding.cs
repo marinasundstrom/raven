@@ -8,7 +8,10 @@ namespace Raven.CodeAnalysis;
 
 internal interface PipelineServices : InvocationArgumentServices, ArgumentConversionServices, MemberAssignmentServices
 {
-    BoundExpression Target(ExpressionSyntax target, BoundExpression value, bool implicitCall);
+    BoundExpression Ordinary(ExpressionSyntax expression);
+    ImmutableArray<TypeSymbol>? TypeArguments(GenericNameSyntax generic);
+    BoundExpression Group(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location);
+    void Remember(FunctionExpressionSyntax lambda, NamedTypeSymbol type);
     ImmutableArray<MethodSymbol> FilterExtensions(ImmutableArray<MethodSymbol> methods,
         SeparatedSyntaxList<ArgumentSyntax> arguments, BoundExpression receiver);
     void Record(ExpressionSyntax expression, ImmutableArray<MethodSymbol> methods, int index, TypeSymbol? receiver);
@@ -28,11 +31,11 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
         if (value is BoundErrorExpression)
             return value;
         var call = syntax.Right as InvocationExpressionSyntax;
-        var target = host.Target(call?.Expression ?? syntax.Right, value, call is null);
+        var target = PipelineTargetBinding.Bind(host, call?.Expression ?? syntax.Right, value, call is null, out var types);
         if (target is BoundErrorExpression)
             return target;
         if (target is BoundMethodGroupExpression group)
-            return Group(group, call);
+            return Group(group, call, types);
         if (target is BoundMemberAccessExpression { Member: MethodSymbol method } member)
             return Method(member, method, call);
 
@@ -56,23 +59,26 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression Group(BoundMethodGroupExpression group, InvocationExpressionSyntax? call)
+    private BoundExpression Group(BoundMethodGroupExpression group, InvocationExpressionSyntax? call,
+        ImmutableArray<TypeSymbol> types)
     {
         var extensions = Select(group.Methods, true, false);
-        var arguments = call is null ? [] : GroupArguments(group.Methods, extensions, call.ArgumentList.Arguments);
+        var arguments = call is null ? [] : GroupArguments(group.Methods, extensions, call.ArgumentList.Arguments, types);
         if (arguments is null)
             return FailedArguments();
 
         var name = group.Methods[0].Name;
         var scope = host.Scope;
+        OverloadResolutionResult? failedExtension = null;
         if (!extensions.IsEmpty && OverloadArgumentMapper.IsExtensionReceiver(value))
         {
             var result = OverloadResolver.ResolveOverload(extensions, arguments, scope.Compilation, binder: scope,
-                receiver: value, canBindLambda: host.Compatible, callSyntax: syntax.Right);
+                receiver: value, canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types);
             if (result.Success)
                 return Extension(result.Method!, group.Receiver, arguments);
             if (result.IsAmbiguous)
                 return Ambiguous(name, result);
+            failedExtension = result;
         }
 
         var methods = Select(group.Methods, false, true);
@@ -80,7 +86,7 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
         if (!methods.IsEmpty)
         {
             var result = OverloadResolver.ResolveOverload(methods, all, scope.Compilation, binder: scope,
-                canBindLambda: host.Compatible, callSyntax: syntax.Right);
+                canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types);
             if (result.Success)
                 return Invoke(result.Method!, group.Receiver, all, true);
             if (result.IsAmbiguous)
@@ -88,11 +94,13 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
             if (host.ConstraintFailure(result, syntax.Right.GetLocation()))
                 return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
         }
+        if (failedExtension is { } failure && host.ConstraintFailure(failure, syntax.Right.GetLocation()))
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
         return NoMatch(name, all);
     }
 
     private BoundArgument[]? GroupArguments(ImmutableArray<MethodSymbol> methods, ImmutableArray<MethodSymbol> extensions,
-        SeparatedSyntaxList<ArgumentSyntax> arguments)
+        SeparatedSyntaxList<ArgumentSyntax> arguments, ImmutableArray<TypeSymbol> types)
     {
         if (arguments.Count == 0)
             return [];
@@ -105,7 +113,7 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
                 candidates = LambdaCandidates.Filter(host, candidates, i, expression, true, arguments.Count);
                 host.Record(expression, candidates, i, value.Type);
             }
-            var bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out var failed, value, null, []);
+            var bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out var failed, value, null, types);
             if (!failed)
                 return bound;
             if (host.Arguments(arguments, null, value) is { } fallback)
@@ -118,12 +126,13 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
             return host.Arguments(arguments, null, value);
         for (var i = 0; i < arguments.Count; i++)
             ordinary = LambdaCandidates.Filter(host, ordinary, i + 1, arguments[i].Expression, false, arguments.Count + 1);
-        return StaticArguments(ordinary, arguments);
+        return StaticArguments(ordinary, arguments, types);
     }
 
-    private BoundArgument[]? StaticArguments(ImmutableArray<MethodSymbol> methods, SeparatedSyntaxList<ArgumentSyntax> arguments)
+    private BoundArgument[]? StaticArguments(ImmutableArray<MethodSymbol> methods, SeparatedSyntaxList<ArgumentSyntax> arguments,
+        ImmutableArray<TypeSymbol> types)
     {
-        var bound = InvocationArgumentBinding.Bind(host, methods, arguments, out var failed, null, value.Type, []);
+        var bound = InvocationArgumentBinding.Bind(host, methods, arguments, out var failed, null, value.Type, types);
         return failed ? null : bound;
     }
 
@@ -141,7 +150,7 @@ internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag di
                 bound = host.Arguments(arguments, method, value);
             }
             else
-                bound = StaticArguments(methods, arguments);
+                bound = StaticArguments(methods, arguments, []);
         }
         if (bound is null)
             return FailedArguments();

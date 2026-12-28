@@ -4568,12 +4568,22 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     private BoundExpression BindPipeExpression(BoundExpression left, InfixOperatorExpressionSyntax syntax)
         => ApplyConditionalCallPolicy(new PipelineBinding(this, _diagnostics, syntax, left).Bind(), syntax);
 
-    BoundExpression PipelineServices.Target(ExpressionSyntax target, BoundExpression value, bool implicitCall)
+    BoundExpression PipelineServices.Ordinary(ExpressionSyntax expression) => expression switch
     {
-        if (implicitCall)
-            RecordPipelineLambdaDelegateTarget(target, value);
-        return BindPipelineInvocationTargetExpression(target, value);
-    }
+        MemberAccessExpressionSyntax member => BindMemberAccessExpression(member),
+        MemberBindingExpressionSyntax binding => BindMemberBindingExpression(binding),
+        IdentifierNameSyntax identifier => BindIdentifierName(identifier),
+        GenericNameSyntax generic => BindTypeSyntaxAsExpression(generic),
+        _ => BindExpression(expression)
+    };
+
+    ImmutableArray<TypeSymbol>? PipelineServices.TypeArguments(GenericNameSyntax generic) => TryBindTypeArguments(generic);
+
+    BoundExpression PipelineServices.Group(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods,
+        Location location) => BindMethodGroup(receiver, methods, location);
+
+    void PipelineServices.Remember(FunctionExpressionSyntax lambda, NamedTypeSymbol type) =>
+        _lambdaDelegateTargets[lambda] = ImmutableArray.Create(type);
 
     ImmutableArray<MethodSymbol> PipelineServices.FilterExtensions(ImmutableArray<MethodSymbol> methods,
         SeparatedSyntaxList<ArgumentSyntax> arguments, BoundExpression receiver) =>
@@ -4603,165 +4613,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         ReportTypeArgumentConstraintFailureIfPresent(result, location);
 
     void PipelineServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
-
-    private void RecordPipelineLambdaDelegateTarget(ExpressionSyntax expression, BoundExpression pipelineValue)
-    {
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
-            expression = parenthesized.Expression;
-
-        if (expression is not FunctionExpressionSyntax lambda)
-            return;
-
-        var pipelineType = pipelineValue.Type?.UnwrapLiteralType() ?? pipelineValue.Type;
-        if (pipelineType is null || pipelineType.TypeKind == TypeKind.Error)
-            return;
-
-        var first = lambda switch
-        {
-            SimpleFunctionExpressionSyntax simple => simple.Parameter,
-            ParenthesizedFunctionExpressionSyntax { ParameterList.Parameters.Count: > 0 } list => list.ParameterList.Parameters[0],
-            _ => null
-        };
-
-        if (first is null || first.TypeAnnotation?.Type is not null)
-            return;
-
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-        var candidateDelegate = Compilation.CreateFunctionTypeSymbol([pipelineType], unitType);
-        if (candidateDelegate is NamedTypeSymbol namedDelegate)
-            _lambdaDelegateTargets[lambda] = ImmutableArray.Create(namedDelegate);
-    }
-
-    private BoundExpression BindPipelineInvocationTargetExpression(ExpressionSyntax expression, BoundExpression pipelineValue)
-    {
-        switch (expression)
-        {
-            case IdentifierNameSyntax identifier:
-                {
-                    var methodName = identifier.Identifier.ValueText;
-                    var hasRegularSymbols = LookupSymbol(methodName) is not null || LookupSymbols(methodName).Any();
-                    var hasExtensionCandidates = TryBindPipelineExtensionMethodGroup(methodName, pipelineValue, identifier.Identifier.GetLocation(), out var extensionGroup);
-
-                    if (!hasRegularSymbols)
-                        return hasExtensionCandidates
-                            ? extensionGroup!
-                            : BindIdentifierName(identifier);
-
-                    var regularTarget = BindIdentifierName(identifier);
-                    if (regularTarget is BoundErrorExpression && hasExtensionCandidates)
-                        return extensionGroup!;
-
-                    if (regularTarget is BoundMethodGroupExpression regularMethodGroup && hasExtensionCandidates)
-                        return MergePipelineMethodGroupCandidates(regularMethodGroup, extensionGroup!.Methods);
-
-                    return regularTarget;
-                }
-            case GenericNameSyntax generic:
-                {
-                    var methodName = generic.Identifier.ValueText;
-                    var hasRegularSymbols = LookupSymbols(methodName).Any();
-                    var hasExtensionCandidates = TryBindPipelineExtensionMethodGroup(methodName, pipelineValue, generic.Identifier.GetLocation(), out var extensionGroup);
-
-                    if (!hasRegularSymbols && hasExtensionCandidates)
-                        return extensionGroup!;
-
-                    var regularTarget = BindGenericInvocationTarget(generic);
-                    if (regularTarget is BoundErrorExpression && hasExtensionCandidates)
-                        return extensionGroup!;
-
-                    if (regularTarget is BoundMethodGroupExpression regularMethodGroup && hasExtensionCandidates)
-                    {
-                        return MergePipelineMethodGroupCandidates(regularMethodGroup, extensionGroup!.Methods);
-                    }
-
-                    return regularTarget;
-                }
-            default:
-                return BindPipelineTargetExpression(expression);
-        }
-    }
-
-    private BoundExpression BindPipelineTargetExpression(ExpressionSyntax expression)
-        => expression switch
-        {
-            MemberAccessExpressionSyntax memberAccess => BindMemberAccessExpression(memberAccess),
-            MemberBindingExpressionSyntax memberBinding => BindMemberBindingExpression(memberBinding),
-            GenericNameSyntax generic => BindGenericInvocationTarget(generic),
-            IdentifierNameSyntax identifier => BindIdentifierName(identifier),
-            _ => BindExpression(expression),
-        };
-
-    private bool TryBindPipelineExtensionMethodGroup(
-        string methodName,
-        BoundExpression pipelineValue,
-        Location location,
-        out BoundMethodGroupExpression? methodGroup)
-    {
-        methodGroup = null;
-
-        if (!IsExtensionReceiver(pipelineValue))
-            return false;
-
-        var receiverType = pipelineValue.Type.UnwrapLiteralType() ?? pipelineValue.Type;
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return false;
-
-        var extensionCandidates = LookupExtensionMethods(methodName, receiverType).ToImmutableArray();
-        if (extensionCandidates.IsDefaultOrEmpty)
-            extensionCandidates = LookupExtensionMethods(methodName, receiverType, includePartialMatches: true).ToImmutableArray();
-
-        if (extensionCandidates.IsDefaultOrEmpty)
-            return false;
-
-        var boundGroup = BindMethodGroup(null, extensionCandidates, location);
-        methodGroup = boundGroup as BoundMethodGroupExpression;
-        return methodGroup is not null;
-    }
-
-    private BoundMethodGroupExpression MergePipelineMethodGroupCandidates(
-        BoundMethodGroupExpression regularMethodGroup,
-        ImmutableArray<MethodSymbol> extensionMethods)
-    {
-        if (extensionMethods.IsDefaultOrEmpty)
-            return regularMethodGroup;
-
-        var merged = ImmutableArray.CreateBuilder<MethodSymbol>(regularMethodGroup.Methods.Length + extensionMethods.Length);
-        var seen = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var method in regularMethodGroup.Methods)
-        {
-            if (seen.Add(method))
-                merged.Add(method);
-        }
-
-        foreach (var method in extensionMethods)
-        {
-            if (seen.Add(method))
-                merged.Add(method);
-        }
-
-        return CreateMethodGroup(regularMethodGroup.Receiver, merged.ToImmutable());
-    }
-
-    private BoundExpression BindGenericInvocationTarget(GenericNameSyntax generic)
-    {
-        var boundTypeArguments = TryBindTypeArguments(generic);
-        if (boundTypeArguments is null)
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        var symbolCandidates = LookupSymbols(generic.Identifier.ValueText)
-            .OfType<MethodSymbol>()
-            .ToImmutableArray();
-
-        if (!symbolCandidates.IsDefaultOrEmpty)
-        {
-            var instantiated = InstantiateMethodCandidates(symbolCandidates, boundTypeArguments.Value, generic, generic.GetLocation());
-            if (!instantiated.IsDefaultOrEmpty)
-                return CreateMethodGroup(null, instantiated);
-        }
-
-        return BindTypeSyntaxAsExpression(generic);
-    }
 
     // Fold before synthesizing String.Concat so explicit calls remain calls.
     private BoundLiteralExpression? FoldStringConstants(BoundExpression left, BoundExpression right)

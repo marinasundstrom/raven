@@ -6,7 +6,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface PipelineServices : InvocationArgumentServices, ArgumentConversionServices, MemberAssignmentServices {
-    func Target(target: ExpressionSyntax, value: BoundExpression, implicitCall: bool) -> BoundExpression
+    func Ordinary(expression: ExpressionSyntax) -> BoundExpression
+
+    func TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>?
+
+    func Group(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression
+
+    func Remember(lambda: FunctionExpressionSyntax, type: NamedTypeSymbol) -> ()
 
     func FilterExtensions(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>,
         receiver: BoundExpression) -> ImmutableArray<MethodSymbol>
@@ -33,12 +39,12 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
             return value
         }
         let call = syntax.Right as InvocationExpressionSyntax
-        let target = host.Target(call?.Expression ?? syntax.Right, value, call is null)
+        let target = PipelineTargetBinding.Bind(host, call?.Expression ?? syntax.Right, value, call is null, out let types)
         if target is BoundErrorExpression {
             return target
         }
         if let group: BoundMethodGroupExpression = target {
-            return Group(group, call)
+            return Group(group, call, types)
         }
         if target is BoundMemberAccessExpression { Member: MethodSymbol method } member {
             return Method(member, method, call)
@@ -72,10 +78,11 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
     }
 
-    private func Group(group: BoundMethodGroupExpression, call: InvocationExpressionSyntax?) -> BoundExpression {
+    private func Group(group: BoundMethodGroupExpression, call: InvocationExpressionSyntax?,
+        types: ImmutableArray<TypeSymbol>) -> BoundExpression {
         let extensions = Select(group.Methods, true, false)
         let supplied: BoundArgument[]? = if let invocation: InvocationExpressionSyntax = call {
-            GroupArguments(group.Methods, extensions, invocation.ArgumentList.Arguments)
+            GroupArguments(group.Methods, extensions, invocation.ArgumentList.Arguments, types)
         } else {
             Array.Empty<BoundArgument>()
         }
@@ -85,22 +92,24 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
 
         let name = group.Methods[0].Name
         let scope = host.Scope
+        var failedExtension: OverloadResolutionResult? = null
         if !extensions.IsEmpty && OverloadArgumentMapper.IsExtensionReceiver(value) {
             let result = OverloadResolver.ResolveOverload(extensions, arguments, scope.Compilation, binder: scope,
-                receiver: value, canBindLambda: host.Compatible, callSyntax: syntax.Right)
+                receiver: value, canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types)
             if let method: MethodSymbol = result.Method {
                 return Extension(method, group.Receiver, arguments)
             }
             if result.IsAmbiguous {
                 return Ambiguous(name, result)
             }
+            failedExtension = result
         }
 
         let methods = Select(group.Methods, false, true)
         let all = Prepend(arguments)
         if !methods.IsEmpty {
             let result = OverloadResolver.ResolveOverload(methods, all, scope.Compilation, binder: scope,
-                canBindLambda: host.Compatible, callSyntax: syntax.Right)
+                canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types)
             if let method: MethodSymbol = result.Method {
                 return Invoke(method, group.Receiver, all, true)
             }
@@ -111,11 +120,16 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
                 return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
             }
         }
+        if let failure: OverloadResolutionResult = failedExtension {
+            if host.ConstraintFailure(failure, syntax.Right.GetLocation()) {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
+            }
+        }
         return NoMatch(name, all)
     }
 
     private func GroupArguments(methods: ImmutableArray<MethodSymbol>, extensions: ImmutableArray<MethodSymbol>,
-        arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[]? {
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, types: ImmutableArray<TypeSymbol>) -> BoundArgument[]? {
         if arguments.Count == 0 {
             return Array.Empty<BoundArgument>()
         }
@@ -126,7 +140,7 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
                 candidates = LambdaCandidates.Filter(host, candidates, i, expression, true, arguments.Count)
                 host.Record(expression, candidates, i, value.Type)
             }
-            let bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out let failed, value, null, [])
+            let bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out let failed, value, null, types)
             if !failed {
                 return bound
             }
@@ -143,11 +157,12 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
         for i in 0..arguments.Count {
             ordinary = LambdaCandidates.Filter(host, ordinary, i + 1, arguments[i].Expression, false, arguments.Count + 1)
         }
-        return StaticArguments(ordinary, arguments)
+        return StaticArguments(ordinary, arguments, types)
     }
 
-    private func StaticArguments(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[]? {
-        let bound = InvocationArgumentBinding.Bind(host, methods, arguments, out let failed, null, value.Type, [])
+    private func StaticArguments(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>,
+        types: ImmutableArray<TypeSymbol>) -> BoundArgument[]? {
+        let bound = InvocationArgumentBinding.Bind(host, methods, arguments, out let failed, null, value.Type, types)
         return if failed then null else bound
     }
 
@@ -162,7 +177,7 @@ internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: Di
                 }
                 supplied = host.Arguments(arguments, method, value)
             } else {
-                supplied = StaticArguments(methods, arguments)
+                supplied = StaticArguments(methods, arguments, [])
             }
         }
         let bound: BoundArgument[] = supplied else {

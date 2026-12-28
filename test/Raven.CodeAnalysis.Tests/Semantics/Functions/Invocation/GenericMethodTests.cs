@@ -12,6 +12,92 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class GenericMethodTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("Tag<string>()")]
+    [InlineData("Tag<string>")]
+    public void DotNet_PipeGeneric_UsesApplicableStaticFallback(string target) =>
+        CheckStaticFallback(TargetPlatform.DotNet, target);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("Tag<string>()")]
+    [InlineData("Tag<string>")]
+    public void NeoCLR_PipeGeneric_UsesApplicableStaticFallback(string target) =>
+        CheckStaticFallback(TargetPlatform.NeoCLR, target);
+
+    private static void CheckStaticFallback(TargetPlatform platform, string target)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            extension Numbers for int {
+                func Tag<T>() -> int where T: struct => self
+            }
+            func Tag<T>(source: int) -> int => source
+            func Test() -> int => 42 |> {{target}}
+            """);
+        var compilation = Compilation.Create("PipeFallback", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(platform));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.Empty(model.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var pipe = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(pipe));
+        Assert.False(bound.Method.IsExtensionMethod);
+        Assert.Equal(SpecialType.System_String, Assert.Single(bound.Method.TypeArguments).SpecialType);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("42 |> Project<object>(\"text\")")]
+    [InlineData("42 |> Project<int, object>(\"text\")")]
+    public void PipeGeneric_ExplicitTrailingArgumentAndInferredSource(string expression)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            func Project<T, U>(source: T, result: U) -> U => result
+            let result = {{expression}}
+            """);
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var pipe = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundInvocationExpression>(compilation.GetSemanticModel(tree).GetBoundNode(pipe));
+        Assert.Equal([SpecialType.System_Int32, SpecialType.System_Object],
+            bound.Method.TypeArguments.Select(t => t.SpecialType));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Tag<string>()")]
+    [InlineData("Tag<string>")]
+    [InlineData("Tag<Text>()")]
+    [InlineData("Tag<Text>")]
+    public void PipeGeneric_ExtensionKeepsExplicitTypeArgument(string target)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            class Text {}
+            extension Numbers for int {
+                func Tag<T>() -> int => self
+            }
+            let result = 42 |> {{target}}
+            """);
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var pipe = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundInvocationExpression>(compilation.GetSemanticModel(tree).GetBoundNode(pipe));
+        Assert.NotNull(bound.ExtensionReceiver);
+        Assert.Equal(target.Contains("Text") ? "Text" : "String", Assert.Single(bound.Method.TypeArguments).Name);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Tag<string>()")]
+    [InlineData("Tag<string>")]
+    public void PipeGeneric_ExtensionReportsUnsatisfiedConstraint(string target)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            extension Numbers for int {
+                func Tag<T>() -> int where T: struct => self
+            }
+            let result = 42 |> {{target}}
+            """);
+
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0320", error.Id);
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, true, false)]

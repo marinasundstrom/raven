@@ -42,6 +42,14 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `OverloadResolution.Resolve` asks for explicit type arguments inside
+  the candidate loop when the caller provides none. Generic pipe targets
+  now pass their bound arguments directly. Profile the remaining callers
+  with large overload groups. Consider resolving once on the first candidate
+  and reusing even an empty result within that call. Check cancellation,
+  empty groups, constraint diagnostics and query order. Keep the same
+  behavior in C# and Raven and avoid retaining syntax across compilations.
+
 - `TypeMemberBinder.BindPropertyDeclaration` looks up same-name members
   for declaration reuse and again for duplicate diagnostics. Measure the cost
   on partial types with generated properties. The first lookup can merge
