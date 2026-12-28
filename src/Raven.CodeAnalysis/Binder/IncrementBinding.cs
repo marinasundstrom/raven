@@ -7,6 +7,10 @@ namespace Raven.CodeAnalysis;
 
 internal interface IncrementServices : MemberAssignmentServices, CompoundOperatorServices
 {
+    bool DiscardsStatement(ExpressionStatementSyntax statement);
+    bool Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda);
+    BoundInvocationExpression? Invoke(MethodSymbol method, BoundArgument[] arguments, BoundExpression receiver,
+        SyntaxNode syntax, SyntaxNode call);
     LocalSymbol Temporary(string name, TypeSymbol type, SyntaxNode syntax);
     BoundExpression? Unary(SyntaxKind kind, BoundExpression value, ExpressionSyntax syntax);
     TypeSymbol Int32Type { get; }
@@ -15,6 +19,54 @@ internal interface IncrementServices : MemberAssignmentServices, CompoundOperato
 internal readonly struct IncrementBinding(IncrementServices host, DiagnosticBag diagnostics,
     ExpressionSyntax syntax, SyntaxToken token, bool postfix)
 {
+    internal bool IsDiscarded()
+    {
+        var operation = syntax.Parent;
+        while (operation?.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax)
+            operation = operation.Parent;
+        if (operation?.Parent is not ExpressionStatementSyntax statement)
+            return false;
+        if (statement.Parent is BlockSyntax block)
+            return block.Statements.Count > 0 && block.Statements[^1] != statement;
+        return host.DiscardsStatement(statement);
+    }
+
+    internal BoundExpression Prefix(BoundInvocationExpression invocation)
+    {
+        var statements = new List<BoundStatement>(4);
+        var target = Stable(statements, invocation.Receiver!);
+        var type = TargetType(target.Type!);
+        var value = Capture(statements, "increment", type, host.ConvertResult(target, type, syntax));
+        statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(invocation.Method, [], value)));
+        if (!type.IsReferenceType)
+            statements.Add(new BoundExpressionStatement(Store(target, value)));
+        statements.Add(new BoundExpressionStatement(value));
+        return new BoundBlockExpression(statements, type);
+    }
+
+    private BoundExpression Stable(List<BoundStatement> statements, BoundExpression storage)
+    {
+        switch (storage)
+        {
+            case BoundFieldAccess field:
+                return new BoundFieldAccess(StableReceiver(statements, field.Receiver), field.Field);
+            case BoundMemberAccessExpression { Member: FieldSymbol field } member:
+                return new BoundFieldAccess(StableReceiver(statements, member.Receiver), field);
+            case BoundArrayAccessExpression array:
+                var receiver = Capture(statements, "increment", array.Receiver.Type!, array.Receiver);
+                var indices = new List<BoundExpression>(1);
+                foreach (var index in array.Indices)
+                    indices.Add(Capture(statements, "increment", index.Type!, index));
+                return new BoundArrayAccessExpression(receiver, indices, array.ElementType);
+            default:
+                return storage;
+        }
+    }
+
+    private BoundExpression? StableReceiver(List<BoundStatement> statements, BoundExpression? receiver) =>
+        receiver is null ? null : receiver.Type!.IsValueType ? Stable(statements, receiver)
+            : Capture(statements, "increment", receiver.Type, receiver);
+
     internal BoundExpression Bind(BoundExpression operand)
     {
         switch (operand)

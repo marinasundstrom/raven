@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class InstanceOperatorBinding {
+    internal static func Bind(host: IncrementServices, scope: Binder, diagnostics: DiagnosticBag,
+        left: BoundExpression, rightSyntax: ExpressionSyntax?, syntax: SyntaxNode, token: SyntaxKind,
+        returnInvocation: bool) -> BoundExpression? {
+        // Accessor operations retain the ordinary operator and setter path.
+        if left is not (BoundLocalAccess or BoundParameterAccess or BoundArrayAccessExpression or BoundFieldAccess) &&
+            left is not BoundMemberAccessExpression { Member: FieldSymbol } {
+            return null
+        }
+        let metadataName = if rightSyntax is null {
+            OperatorFacts.GetInstanceIncrementMetadataName(token)
+        } else {
+            OperatorFacts.GetCompoundAssignmentMetadataName(token)
+        }
+        let name: string = metadataName else {
+            return null
+        }
+        let receiverType: TypeSymbol = left.Type else {
+            return null
+        }
+        let type = IncrementBinding.TargetType(receiverType)
+        let count = if rightSyntax is null then 0 else 1
+        let candidates = Candidates(scope, type, name, count)
+        if candidates.IsEmpty {
+            return null
+        }
+
+        let arguments: BoundArgument[] = if let expression: ExpressionSyntax = rightSyntax {
+            let right = scope.BindExpression(expression)
+            if right is BoundErrorExpression {
+                return right
+            }
+            [BoundArgument(right, RefKind.None, null, expression)]
+        } else {
+            []
+        }
+        let call = rightSyntax ?? syntax
+        let checkedName = if host.Checked(syntax) then OperatorFacts.GetCheckedMetadataName(name) else null
+        let checkedCandidates = if let checkedOperator: string = checkedName {
+            Candidates(scope, type, checkedOperator, count)
+        } else {
+            ImmutableArray<MethodSymbol>.Empty
+        }
+        let preferred = if checkedCandidates.IsEmpty then candidates else checkedCandidates
+        var resolution = OverloadResolver.ResolveOverload(preferred, arguments, scope.Compilation,
+            binder: scope, receiver: left, canBindLambda: host.Compatible, callSyntax: call)
+        if !checkedCandidates.IsEmpty && !resolution.Success && !resolution.IsAmbiguous {
+            resolution = OverloadResolver.ResolveOverload(candidates, arguments, scope.Compilation,
+                binder: scope, receiver: left, canBindLambda: host.Compatible, callSyntax: call)
+        }
+        if resolution.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, "operator " + OperatorFacts.GetDisplayText(token),
+                resolution.AmbiguousCandidates, syntax.GetLocation())
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Ambiguous,
+                candidates: ImmutableArray<Symbol>.CastUp<MethodSymbol>(resolution.AmbiguousCandidates))
+        }
+        if !resolution.Success {
+            return null
+        }
+        if left is BoundLocalAccess { Local.IsMutable: false } or BoundParameterAccess { Parameter.IsMutable: false } {
+            DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+        if let slot: FieldSymbol = left.Symbol {
+            if !host.CanWrite(slot, MemberAssignmentBinding.Receiver(left), syntax) {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+            }
+        }
+
+        let invocation: BoundInvocationExpression = host.Invoke(resolution.Method!, arguments, left, syntax, call) else {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+        }
+        if returnInvocation {
+            return invocation
+        }
+        // Assignments yield unit even when the imported operator returns CLI void.
+        return BoundBlockExpression([BoundExpressionStatement(invocation)], scope.Compilation.GetSpecialType(SpecialType.System_Unit))
+    }
+
+    private static func Candidates(scope: Binder, type: TypeSymbol, name: string, count: int) -> ImmutableArray<MethodSymbol> {
+        var matches: ImmutableArray<MethodSymbol>.Builder? = null
+        for method in SymbolQuery(name, type, IsStatic: false).LookupMethods(scope) {
+            if method.MethodKind != MethodKind.UserDefinedOperator || method.Parameters.Length != count ||
+                (count == 1 && method.Parameters[0].RefKind != RefKind.None) ||
+                method.ReturnType.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void) {
+                continue
+            }
+            matches ??= ImmutableArray.CreateBuilder<MethodSymbol>(1)
+            matches!.Add(method)
+        }
+        return matches?.DrainToImmutable() ?? ImmutableArray<MethodSymbol>.Empty
+    }
+}

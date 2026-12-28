@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Instance updates.** When binding a postfix expression statement
+> inside a value-producing block, only the last statement can supply
+> the block result. Earlier statements discard their results and prefer
+> a matching instance operator. A consumed prefix captures the receiver
+> and indices once and writes a mutated value type back to storage.
+
 > **Read-modify-write access.** Ordinary property updates check getter
 > accessibility as well as write access. For `++` and `--` on an indexer
 > returning a writable reference, the binder captures the address once

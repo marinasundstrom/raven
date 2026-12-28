@@ -512,6 +512,40 @@ public class CompoundOperatorTests
             """, 42);
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("counter++", 41)]
+    [InlineData("(counter++)", 41)]
+    [InlineData("counter--", 39)]
+    public void InstanceIncrement_InValueBlockOnlyFinalPostfixIsConsumed(string statement, int expected)
+    {
+        Run($$"""
+            class Counter {
+                public var Value: int = 40
+                func ++() { Value += 1 }
+                func --() { Value -= 1 }
+                static func ++(value: Counter) -> Counter {
+                    let result = Counter()
+                    result.Value = value.Value + 10
+                    return result
+                }
+            }
+            class Runner {
+                static func Run() -> int {
+                    var counter = Counter()
+                    let previous = if counter.Value == 40 {
+                        {{statement}}
+                        counter++
+                    } else {
+                        counter
+                    }
+                    if previous.Value != {{expected}} { return 1 }
+                    if counter.Value != {{expected + 10}} { return 2 }
+                    return 42
+                }
+            }
+            """, 42);
+    }
+
     [Fact]
     public void ConsumedPostfixUsesStaticOperator()
     {

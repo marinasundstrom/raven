@@ -295,6 +295,12 @@ instance operators. A consumed postfix expression uses the static one-parameter
 overload to preserve the previous value. Properties and indexers use the static
 overload and setter. Static and instance forms may coexist.
 
+In a block expression, a postfix expression statement before the final
+statement discards its result. For example, in `{ counter++; counter++ }`
+used as a value, the first update prefers an instance operator and the
+second uses the static operator to yield the previous value. Parentheses
+around either update do not change that choice.
+
 ### Truth and conditional logical operators
 
 Declare `static func true(value: T) -> bool` and `static func false(value: T) -> bool`

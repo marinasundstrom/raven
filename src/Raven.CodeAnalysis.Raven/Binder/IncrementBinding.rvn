@@ -5,6 +5,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface IncrementServices : MemberAssignmentServices, CompoundOperatorServices {
+    func DiscardsStatement(statement: ExpressionStatementSyntax) -> bool
+
+    func Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool
+
+    func Invoke(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression,
+        syntax: SyntaxNode, call: SyntaxNode) -> BoundInvocationExpression?
+
     func Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
 
     func Unary(kind: SyntaxKind, value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression?
@@ -14,6 +21,59 @@ internal interface IncrementServices : MemberAssignmentServices, CompoundOperato
 
 internal readonly struct IncrementBinding(host: IncrementServices, diagnostics: DiagnosticBag,
     syntax: ExpressionSyntax, token: SyntaxToken, postfix: bool) {
+    internal func IsDiscarded() -> bool {
+        var operation = syntax.Parent
+        while operation?.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax {
+            operation = operation?.Parent
+        }
+        let statement: ExpressionStatementSyntax = operation?.Parent else {
+            return false
+        }
+        if let block: BlockSyntax = statement.Parent {
+            let statements = block.Statements
+            return statements.Count > 0 && statements[statements.Count - 1] != statement
+        }
+        return host.DiscardsStatement(statement)
+    }
+
+    internal func Prefix(invocation: BoundInvocationExpression) -> BoundExpression {
+        let statements = List<BoundStatement>(4)
+        let target = Stable(statements, invocation.Receiver!)
+        let type = TargetType(target.Type!)
+        let value = Capture(statements, "increment", type, host.ConvertResult(target, type, syntax))
+        statements.Add(BoundExpressionStatement(BoundInvocationExpression(invocation.Method, [], value)))
+        if !type.IsReferenceType {
+            statements.Add(BoundExpressionStatement(Store(target, value)))
+        }
+        statements.Add(BoundExpressionStatement(value))
+        return BoundBlockExpression(statements, type)
+    }
+
+    private func Stable(statements: List<BoundStatement>, storage: BoundExpression) -> BoundExpression {
+        return match storage {
+            BoundFieldAccess access => BoundFieldAccess(StableReceiver(statements, access.Receiver), access.Field)
+            BoundMemberAccessExpression { Member: FieldSymbol slot } member =>
+                BoundFieldAccess(StableReceiver(statements, member.Receiver), slot)
+            BoundArrayAccessExpression array => {
+                let receiver = Capture(statements, "increment", array.Receiver.Type!, array.Receiver)
+                let indices = List<BoundExpression>(1)
+                for index in array.Indices {
+                    indices.Add(Capture(statements, "increment", index.Type!, index))
+                }
+                BoundArrayAccessExpression(receiver, indices, array.ElementType)
+            }
+            _ => storage
+        }
+    }
+
+    private func StableReceiver(statements: List<BoundStatement>, receiver: BoundExpression?) -> BoundExpression? {
+        let value: BoundExpression = receiver else {
+            return null
+        }
+        let type = value.Type!
+        return if type.IsValueType then Stable(statements, value) else Capture(statements, "increment", type, value)
+    }
+
     internal func Bind(operand: BoundExpression) -> BoundExpression {
         return match operand {
             BoundLocalAccess { Local.IsMutable: false } or BoundParameterAccess { Parameter.IsMutable: false } => {

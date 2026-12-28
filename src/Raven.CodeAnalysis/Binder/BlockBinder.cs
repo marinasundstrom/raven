@@ -1469,74 +1469,29 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         if (operand is BoundErrorExpression)
             return operand;
 
-        var discarded = IsIncrementResultDiscarded(operandSyntax);
+        var binding = new IncrementBinding(this, _diagnostics, operandSyntax, operatorToken, isPostfix);
+        var discarded = binding.IsDiscarded();
         if ((!isPostfix || discarded) &&
-            TryBindInstanceCompoundAssignment(operand, null, operandSyntax, operatorToken.Kind,
-                discarded ? null : invocation => BindInstancePrefixResult(invocation, operandSyntax)) is { } instance)
-            return instance;
+            TryBindInstanceCompoundAssignment(operand, null, operandSyntax, operatorToken.Kind, !discarded) is { } instance)
+            return instance is BoundInvocationExpression invocation ? binding.Prefix(invocation) : instance;
 
-        var result = new IncrementBinding(this, _diagnostics, operandSyntax, operatorToken, isPostfix).Bind(operand);
-        return StabilizeMutation(result, operand, operandSyntax);
+        return StabilizeMutation(binding.Bind(operand), operand, operandSyntax);
     }
 
-    private bool IsIncrementResultDiscarded(ExpressionSyntax operand)
-    {
-        SyntaxNode? operation = operand.Parent;
-        while (operation?.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax)
-            operation = operation.Parent;
-        if (operation?.Parent is not ExpressionStatementSyntax statement)
-            return false;
-        if (statement.Parent is BlockSyntax)
-            return false; // A block expression may supply its final value.
-        if (IsImplicitReturnTarget(statement))
-            return _containingSymbol is MethodSymbol method &&
-                GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void;
-        return true;
-    }
+    bool IncrementServices.DiscardsStatement(ExpressionStatementSyntax statement) =>
+        !IsImplicitReturnTarget(statement) || (_containingSymbol is MethodSymbol method &&
+            GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void);
 
-    private BoundExpression BindInstancePrefixResult(BoundInvocationExpression invocation, ExpressionSyntax syntax)
-    {
-        var statements = new List<BoundStatement>();
-        BoundExpression Capture(BoundExpression value)
-        {
-            var local = CreateTempLocal("increment", value.Type!, syntax);
-            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, value)]));
-            return new BoundLocalAccess(local);
-        }
-        BoundExpression Stable(BoundExpression storage) => storage switch
-        {
-            BoundFieldAccess field => new BoundFieldAccess(StableReceiver(field.Receiver), field.Field),
-            BoundMemberAccessExpression { Member: FieldSymbol field } member =>
-                new BoundFieldAccess(StableReceiver(member.Receiver), field),
-            BoundArrayAccessExpression array => new BoundArrayAccessExpression(Capture(array.Receiver),
-                array.Indices.Select(Capture).ToArray(), array.ElementType),
-            _ => storage,
-        };
-        BoundExpression? StableReceiver(BoundExpression? receiver) => receiver is null ? null :
-            receiver.Type!.IsValueType ? Stable(receiver) : Capture(receiver);
+    bool IncrementServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+        EnsureLambdaCompatible(parameter, lambda);
 
-        var target = Stable(invocation.Receiver!);
-        var type = IncrementBinding.TargetType(target.Type!);
-        var value = Capture(ConvertValueForAssignment(target, type, syntax));
-        statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(invocation.Method, [], value)));
-        if (!type.IsReferenceType)
-        {
-            BoundAssignmentExpression assignment = target switch
-            {
-                BoundLocalAccess local when local.Type is RefTypeSymbol reference =>
-                    BoundFactory.CreateByRefAssignmentExpression(local, reference.ElementType, value),
-                BoundLocalAccess local => BoundFactory.CreateLocalAssignmentExpression(local.Local, local, value),
-                BoundParameterAccess parameter when parameter.Parameter.RefKind is RefKind.Ref or RefKind.Out =>
-                    BoundFactory.CreateByRefAssignmentExpression(parameter, type, value),
-                BoundParameterAccess parameter => BoundFactory.CreateParameterAssignmentExpression(parameter.Parameter, parameter, value),
-                BoundFieldAccess field => CreateFieldAssignmentExpression(field.Receiver, field.Field, value),
-                BoundArrayAccessExpression array => BoundFactory.CreateArrayAssignmentExpression(array, value),
-                _ => throw new InvalidOperationException("Expected addressable increment storage"),
-            };
-            statements.Add(new BoundExpressionStatement(assignment));
-        }
-        statements.Add(new BoundExpressionStatement(value));
-        return new BoundBlockExpression(statements, type);
+    BoundInvocationExpression? IncrementServices.Invoke(MethodSymbol method, BoundArgument[] arguments,
+        BoundExpression receiver, SyntaxNode syntax, SyntaxNode call)
+    {
+        if (!EnsureMemberAccessible(method, syntax.GetLocation(), GetSymbolKindForDiagnostic(method)))
+            return null;
+        ReportMemberUseDiagnostics(method, syntax.GetLocation());
+        return new BoundInvocationExpression(method, ConvertArguments(method.Parameters, arguments, call), receiver);
     }
 
     LocalSymbol IncrementServices.Temporary(string name, TypeSymbol type, SyntaxNode syntax) =>
@@ -3167,86 +3122,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression? TryBindInstanceCompoundAssignment(
-        BoundExpression left,
-        ExpressionSyntax? rightSyntax,
-        SyntaxNode leftSyntax,
-        SyntaxKind operatorToken,
-        Func<BoundInvocationExpression, BoundExpression>? transform = null)
-    {
-        // Properties/indexers are accessor operations, not addressable variables.
-        // They retain the binary operator plus setter lowering.
-        if (left is not (BoundLocalAccess or BoundParameterAccess or BoundArrayAccessExpression or BoundFieldAccess) &&
-            left is not BoundMemberAccessExpression { Member: FieldSymbol })
-            return null;
-
-        var metadataName = rightSyntax is null
-            ? OperatorFacts.GetInstanceIncrementMetadataName(operatorToken)
-            : OperatorFacts.GetCompoundAssignmentMetadataName(operatorToken);
-        var parameterCount = rightSyntax is null ? 0 : 1;
-        if (metadataName is null || left.Type is null)
-            return null;
-
-        var receiverType = left.Type is RefTypeSymbol byRef ? byRef.ElementType : left.Type;
-        var candidates = new SymbolQuery(metadataName, receiverType, IsStatic: false)
-            .LookupMethods(this)
-            .Where(method => !method.IsStatic && method.MethodKind == MethodKind.UserDefinedOperator &&
-                method.Parameters.Length == parameterCount && method.Parameters.All(p => p.RefKind == RefKind.None) &&
-                method.ReturnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-            .ToImmutableArray();
-        if (candidates.IsDefaultOrEmpty)
-            return null;
-
-        var right = rightSyntax is null ? null : BindExpression(rightSyntax);
-        if (right is not null && IsErrorExpression(right))
-            return right;
-        BoundArgument[] arguments = right is null ? [] : [new BoundArgument(right, RefKind.None, null, rightSyntax!)];
-        var checkedCandidates = IsCheckedContext(leftSyntax) &&
-            OperatorFacts.GetCheckedMetadataName(metadataName) is { } checkedName
-                ? new SymbolQuery(checkedName, receiverType, IsStatic: false)
-                    .LookupMethods(this)
-                    .Where(method => !method.IsStatic && method.MethodKind == MethodKind.UserDefinedOperator &&
-                        method.Parameters.Length == parameterCount && method.Parameters.All(p => p.RefKind == RefKind.None) &&
-                        method.ReturnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-                    .ToImmutableArray()
-                : ImmutableArray<MethodSymbol>.Empty;
-        var resolution = OverloadResolver.ResolveOverload(
-            checkedCandidates.IsDefaultOrEmpty ? candidates : checkedCandidates, arguments, Compilation,
-            binder: this, receiver: left, canBindLambda: EnsureLambdaCompatible, callSyntax: rightSyntax ?? leftSyntax);
-        if (!checkedCandidates.IsDefaultOrEmpty && !resolution.Success && !resolution.IsAmbiguous)
-            resolution = OverloadResolver.ResolveOverload(candidates, arguments, Compilation,
-                binder: this, receiver: left, canBindLambda: EnsureLambdaCompatible, callSyntax: rightSyntax ?? leftSyntax);
-        if (resolution.IsAmbiguous)
-        {
-            _diagnostics.ReportCallIsAmbiguous($"operator {OperatorFacts.GetDisplayText(operatorToken)}",
-                resolution.AmbiguousCandidates, leftSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.Ambiguous,
-                candidates: AsSymbolCandidates(resolution.AmbiguousCandidates));
-        }
-        if (!resolution.Success)
-            return null;
-
-        if (left is BoundLocalAccess { Local.IsMutable: false } or
-            BoundParameterAccess { Parameter.IsMutable: false })
-        {
-            _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-        if (left.Symbol is FieldSymbol field && !CanAssignToField(field, GetReceiver(left), leftSyntax))
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-
-        var method = resolution.Method!;
-        if (!EnsureMemberAccessible(method, leftSyntax.GetLocation(), GetSymbolKindForDiagnostic(method)))
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-        ReportMemberUseDiagnostics(method, leftSyntax.GetLocation());
-        var invocation = new BoundInvocationExpression(method,
-            ConvertArguments(method.Parameters, arguments, rightSyntax ?? leftSyntax), left);
-        if (transform is not null)
-            return transform(invocation);
-        // Raven assignments yield unit, including when imported methods return CLI void.
-        return new BoundBlockExpression([new BoundExpressionStatement(invocation)],
-            Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
+    private BoundExpression? TryBindInstanceCompoundAssignment(BoundExpression left, ExpressionSyntax? rightSyntax,
+        SyntaxNode leftSyntax, SyntaxKind operatorToken, bool returnInvocation = false) =>
+        InstanceOperatorBinding.Bind(this, this, _diagnostics, left, rightSyntax, leftSyntax, operatorToken, returnInvocation);
 
     private BoundExpression BindCompoundAssignment(
         ExpressionSyntax leftSyntax,

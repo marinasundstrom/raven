@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port mutating instance operators (2026-12-28)
+
+`InstanceOperatorBinding` selects instance compound assignments and
+mutating increment and decrement operators. Checked and ordinary
+operators share one candidate filter. It allocates a builder only
+after finding a matching signature. The host checks accessibility,
+reports use diagnostics and converts arguments for the selected method.
+
+`IncrementBinding` identifies discarded postfix results and builds
+consumed prefix results. Prefix updates reuse the ordinary storage
+helpers, evaluating the receiver and indices once. The binder no
+longer allocates a callback to transform the invocation.
+
+Three .NET execution cases failed on the original compiler. A non-final
+postfix expression statement in a value block now prefers the instance
+operator, including inside parentheses. The final expression still
+uses the static operator to yield the previous value. The Raven source
+uses explicit typed bindings for nullable inputs in accordance with
+[the nullability rules](../../lang/nullability.md).
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+194 focused tests, 57 checked mutation and operator tests and 7,679
+parity cases. Both Raven images passed IL verification. The host called
+Raven for instance operator selection and prefix results. Native neoCLR
+execution remains unverified.
+
 ## Port increment and decrement binding (2026-12-28)
 
 `IncrementBinding` selects storage, binds the operator, converts the result
