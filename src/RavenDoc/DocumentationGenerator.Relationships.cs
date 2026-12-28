@@ -341,6 +341,12 @@ public static partial class DocumentationGenerator
                 (CurrentSiteOptions.ExtensionMembers is not { Count: > 0 } selected || selected.Contains(GetXrefId(member))))
             .Distinct(SymbolEqualityComparer.Default);
         foreach (var member in members.Where(IsFromDocumentedAssembly))
+        {
+            // Bottom converts to every receiver. Only an extension declared for
+            // bottom belongs in its API reference.
+            if (type.IsNever() && member.GetExtensionReceiverType()?.IsNever() != true)
+                continue;
             yield return member;
+        }
     }
 }

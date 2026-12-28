@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- RavenDoc lists extensions on the canonical Never type only when they declare it as their receiver.
+
 - 2026-12-28: On neoCLR, unions can implement interfaces using named associated-type bindings in the union body, including interfaces imported from another assembly.
 
 - Macro expansion preview headings use the invocation syntax shown in the editor, including freestanding macros such as `html! { ... }`.
