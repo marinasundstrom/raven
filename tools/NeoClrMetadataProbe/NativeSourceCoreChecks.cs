@@ -43,7 +43,13 @@ internal static class NativeSourceCoreChecks
                 func Equals(other: WrongSelf) -> bool => true
                 func GetHashCode() -> int => 7
             }
-            public record struct NativeKey(Value: int) {
+            public interface Measured {
+                type Unit
+                func Read(unit: Self::Unit) -> int
+            }
+            public record struct NativeKey(Value: int) : Measured {
+                type Unit = int
+                func Read(unit: int) -> int => Value + unit
                 val Doubled: int => Value + Value
                 static func +(left: NativeKey, right: NativeKey) -> NativeKey => NativeKey(left.Value + right.Value)
             }
@@ -287,6 +293,18 @@ internal static class NativeSourceCoreChecks
         NativeSelfChecks.Run(catalog.References.ToArray(), consumerOptions,
             assemblyName => new NeoClrEmissionBackend(new(new(assemblyName, new Version(1, 0, 0, 0)), identity, catalog.Dependencies)),
             directory, snapshot);
+        const string wrongUnitSource = """
+            func Read<T>(value: T, unit: T::Unit) -> int where T: System.Measured {
+                return value.Read(unit)
+            }
+            func Main() -> int => Read(System.NativeKey(1), true)
+            """;
+        var wrongUnit = Compilation.Create("WrongUnit", [SyntaxTree.ParseText(wrongUnitSource)],
+            catalog.References.ToArray(), consumerOptions);
+        var wrongUnitErrors = wrongUnit.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (wrongUnitErrors is not [var mismatch] || mismatch.Id != "RAV0481" ||
+            mismatch.GetMessage() != "'Read' expects 'int' for 'NativeKey::Unit', but received 'bool'")
+            throw new Exception("Unexpected associated type diagnostic: " + string.Join("\n", wrongUnitErrors.AsEnumerable()));
         const string copySource = """
             public open record CopyBase(Value: int)
             public record CopyValue(Value: int, Extra: int) : CopyBase(Value)

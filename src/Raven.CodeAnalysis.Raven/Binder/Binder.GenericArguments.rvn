@@ -21,6 +21,12 @@ internal abstract partial class Binder {
             return false
         }
 
+        if let mismatch: AssociatedArgumentMismatch = failure.AssociatedMismatch {
+            Diagnostics.Report(Diagnostic.Create(CompilerDiagnostics.AssociatedTypeMismatch, location, failure.GenericName,
+                mismatch.Expected, mismatch.Receiver, mismatch.Member, mismatch.Supplied))
+            return true
+        }
+
         DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(Diagnostics, failure.TypeArgument, failure.Constraint,
             failure.TypeParameter, failure.GenericName, location)
         return true

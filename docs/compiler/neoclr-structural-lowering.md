@@ -431,3 +431,8 @@ the unchanged client/server workflow passes JIT and AOT. Full editor
 and release-package qualification remain separate from these semantic API checks.
 
 Positional record structs on neoCLR can declare expression-bodied getters and binary operators alongside synthesized equality. Computed readings do not add record components.
+
+For a generic call with a unique associated type binding, diagnostic RAV0481
+names the type required by the receiver and the type supplied by the caller.
+For example, if `Length::Unit` binds to `LengthUnit`, passing a `SpeedUnit`
+to a parameter of type `T::Unit` reports both unit types.

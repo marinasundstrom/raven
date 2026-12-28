@@ -59,4 +59,9 @@ internal readonly record struct TypeArgumentConstraintFailure(
     string TypeArgument,
     string Constraint,
     string TypeParameter,
-    string GenericName);
+    string GenericName)
+{
+    internal AssociatedArgumentMismatch? AssociatedMismatch { get; init; }
+}
+
+internal readonly record struct AssociatedArgumentMismatch(string Expected, string Receiver, string Member, string Supplied);

@@ -201,7 +201,7 @@ internal static class Int32Emitter
                     if (model.GetDeclaredSymbol(recordSyntax) is not SourceNamedTypeSymbol recordSymbol ||
                         recordSyntax.Members.Any(m => m switch
                         {
-                            MethodDeclarationSyntax or RecordDeclarationSyntax => false,
+                            MethodDeclarationSyntax or RecordDeclarationSyntax or AssociatedTypeMemberSyntax => false,
                             PropertyDeclarationSyntax p => p.ExpressionBody is null,
                             OperatorDeclarationSyntax op => (op.Body is null && op.ExpressionBody is null) ||
                                 op.Modifiers.Any(modifier => modifier.Kind is not (SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword)),

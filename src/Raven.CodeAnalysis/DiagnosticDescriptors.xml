@@ -1443,6 +1443,9 @@
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0479" Identifier="InvalidAssociatedMember" Title="Invalid associated type declaration or binding"
     Message="{reason}" Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0481" Identifier="AssociatedTypeMismatch" Title="Associated type mismatch"
+    Message="'{method}' expects '{expected}' for '{receiver}::{member}', but received '{supplied}'"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0480" Identifier="InvalidNominalCallable" Title="Unsupported nominal callable declaration"
     Message="This experiment requires a neoCLR callable declaration with typed value parameters." Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
 </Diagnostics>
