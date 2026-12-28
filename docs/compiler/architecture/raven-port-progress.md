@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port type and name queries (2026-12-29)
+
+`TypeQueryBinding` binds `typeof`, `sizeof` and `nameof`. Dotted name
+lookup preserves lexical receivers, accessible instance members and macro
+aliases. The System fallback no longer accepts a method group before the
+final segment. `BoundConstantQuery` returns the bound name as a string.
+Four of five new tests failed on the original build.
+
+On .NET 11 the C# reference and both Raven hybrids passed the same 92
+focused cases and 7,709 parity cases. Verified both assemblies and calls
+from the binder and semantic model into Raven. The native neoCLR probe
+exposed NEOMETA001 for `BoundNameOfExpression` in portable lowering.
+
 ## Port parentheses, casts and reference tests (2026-12-29)
 
 `ConversionExpressionBinding` propagates the expected type through

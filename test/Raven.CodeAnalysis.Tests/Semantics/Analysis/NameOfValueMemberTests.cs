@@ -6,6 +6,32 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Analysis;
 public sealed class NameOfValueMemberTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Console.WriteLine.Missing")]
+    [InlineData("Console.WriteLine.ToString")]
+    [InlineData("System.Console.WriteLine.Missing")]
+    public void DotNet_NameOfRequiresACompleteMemberChain(string operand)
+    {
+        var (compilation, _) = CreateCompilation($"let name = nameof({operand})");
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, error.Descriptor);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Console.WriteLine", "WriteLine")]
+    [InlineData("String.Empty.Length", "Length")]
+    public void DotNet_NameOfSystemFallbackReturnsFinalMember(string operand, string expected)
+    {
+        var (compilation, tree) = CreateCompilation($"let name = nameof({operand})");
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<NameOfExpressionSyntax>().Single();
+        var value = compilation.GetSemanticModel(tree).GetConstantValue(syntax);
+        Assert.Equal(TypedConstantKind.Primitive, value.Kind);
+        Assert.Equal(expected, value.Value);
+    }
+
+    [Theory]
     [InlineData("import System.*\nlet name = nameof(AttributeUsageAttribute.AllowMultiple)", "AllowMultiple")]
     [InlineData("let name = nameof(System.AttributeUsageAttribute.AllowMultiple)", "AllowMultiple")]
     [InlineData("class Box { val Text: string = \"\" }\nlet name = nameof(Box.Text)", "Text")]

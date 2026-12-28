@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TypeQueryServices {
+    val Scope: Binder { get; }
+
+    func Resolve(syntax: TypeSyntax) -> TypeSymbol
+
+    func BindName(syntax: ExpressionSyntax) -> BoundExpression
+
+    func RememberMacro(syntax: ExpressionSyntax, macro: MacroSymbol) -> ()
+
+    func Member(receiver: BoundExpression, name: SyntaxToken, final: bool) -> BoundExpression
+}
+
+internal static class TypeQueryBinding {
+    private static readonly field s_macroUsedLikeAType: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM015", "Macro used as a type", "", "", "'{0}' is a macro, not a type.", "compiler",
+        DiagnosticSeverity.Error, true)
+
+    internal static func TypeOf(host: TypeQueryServices, syntax: TypeOfExpressionSyntax) -> BoundExpression {
+        let scope = host.Scope
+        let compilation = scope.Compilation
+        var operand = ProbeType(host, syntax.Type)
+        if operand.ContainsErrorType() {
+            if let macro: MacroSymbol = Macro(compilation, syntax.Type) {
+                scope.Diagnostics.Report(Diagnostic.Create(s_macroUsedLikeAType, syntax.Type.GetLocation(), macro.Name))
+                return compilation.BoundNodeFactory.ErrorExpression(compilation.ErrorTypeSymbol, macro,
+                    reason: BoundExpressionReason.TypeMismatch)
+            }
+
+            // Replay failed type lookup only when its diagnostic should be visible.
+            operand = host.Resolve(syntax.Type)
+            if operand.ContainsErrorType() {
+                return compilation.BoundNodeFactory.ErrorExpression(operand, reason: BoundExpressionReason.NotFound)
+            }
+        }
+
+        let result: TypeSymbol? = if compilation.Options.RuntimeTypeOfContract is null {
+            compilation.GetSpecialType(SpecialType.System_Type)
+        } else {
+            compilation.ResolveRuntimeTypeOfContract()?.Type
+        }
+        let systemType: TypeSymbol = result else {
+            return compilation.BoundNodeFactory.ErrorExpression(compilation.ErrorTypeSymbol, reason: BoundExpressionReason.NotFound)
+        }
+        return BoundTypeOfExpression(operand, systemType)
+    }
+
+    private static func ProbeType(host: TypeQueryServices, syntax: TypeSyntax) -> TypeSymbol {
+        use probe = host.Scope.Diagnostics.CreateNonReportingScope()
+        return host.Resolve(syntax)
+    }
+
+    internal static func SizeOf(host: TypeQueryServices, syntax: SizeOfExpressionSyntax) -> BoundExpression {
+        let operand = host.Resolve(syntax.Type)
+        let compilation = host.Scope.Compilation
+        return if operand.ContainsErrorType() {
+            compilation.BoundNodeFactory.ErrorExpression(operand, reason: BoundExpressionReason.NotFound)
+        } else {
+            BoundTypeOfExpression(operand, compilation.GetSpecialType(SpecialType.System_Int32))
+        }
+    }
+
+    internal static func NameOf(host: TypeQueryServices, syntax: NameOfExpressionSyntax) -> BoundExpression {
+        let scope = host.Scope
+        let operand = syntax.Operand
+        if let symbol: Symbol = ResolveName(host, operand) {
+            return BoundNameOfExpression(symbol, scope.Compilation.GetSpecialType(SpecialType.System_String))
+        }
+
+        var first: SyntaxNode = operand
+        loop {
+            match first {
+                MemberAccessExpressionSyntax access => first = access.Expression
+                QualifiedNameSyntax name => first = name.Left
+                ParenthesizedExpressionSyntax group => first = group.Expression
+                _ => {
+                    let text = if let simple: SimpleNameSyntax = first then simple.Identifier.ValueText else first.ToString()
+                    scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(text, first.GetLocation())
+                    return scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+                }
+            }
+        }
+    }
+
+    private static func Macro(compilation: Compilation, operand: ExpressionSyntax) -> MacroSymbol? =>
+        if compilation.GetMacroRegistry().TryResolveMacroSymbol(compilation, operand, operand.ToString(), out let macro, out _) then macro else null
+
+    private static func ResolveName(host: TypeQueryServices, operand: ExpressionSyntax) -> Symbol? {
+        let scope = host.Scope
+        use probe = scope.Diagnostics.CreateNonReportingScope()
+        // Dotted names can start with locals or parameters. Try the lexical receiver first.
+        if let qualified: QualifiedNameSyntax = operand {
+            if let access: MemberAccessExpressionSyntax = AsMemberAccess(qualified) {
+                if let member: Symbol = ResolveExpression(host, access) {
+                    return member
+                }
+            }
+            if scope.TryBindTypeSyntaxAsMemberAccessExpression(qualified, out let bound) &&
+                bound is BoundExpression expression && expression is not BoundErrorExpression {
+                if let symbol: Symbol = SymbolOf(expression) {
+                    return symbol
+                }
+            }
+        }
+
+        if let value: Symbol = ResolveExpression(host, operand) {
+            return value
+        }
+        if let macro: MacroSymbol = Macro(scope.Compilation, operand) {
+            host.RememberMacro(operand, macro)
+            return macro
+        }
+
+        if operand is TypeSyntax type && operand is not QualifiedNameSyntax &&
+            scope.TryBindTypeSyntaxAsMemberAccessExpression(type, out let resolved) && resolved is BoundExpression result {
+            return SymbolOf(result)
+        }
+        return null
+    }
+
+    private static func AsMemberAccess(name: QualifiedNameSyntax) -> MemberAccessExpressionSyntax? {
+        let left: ExpressionSyntax? = if let nested: QualifiedNameSyntax = name.Left then AsMemberAccess(nested) else name.Left
+        if left is ExpressionSyntax receiver && name.Right is SimpleNameSyntax right {
+            return SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, receiver, name.DotToken, right)
+        }
+        return null
+    }
+
+    private static func SymbolOf(expression: BoundExpression) -> Symbol? => match expression {
+        BoundMethodGroupExpression group => group.SelectedMethod ?? group.Methods[0]
+        BoundTypeExpression type => type.Type
+        BoundNamespaceExpression ns => ns.Namespace
+        _ => expression.GetSymbolInfo().Symbol
+    }
+
+    private static func ResolveExpression(host: TypeQueryServices, syntax: ExpressionSyntax) -> Symbol? {
+        if let symbol: Symbol = SymbolOf(host.BindName(syntax)) {
+            return symbol
+        }
+        let access: MemberAccessExpressionSyntax = syntax else {
+            return null
+        }
+
+        // Naming a type-qualified instance member does not read it.
+        if let receiver: BoundTypeExpression = host.BindName(access.Expression) {
+            let query = SymbolQuery(access.Name.Identifier.ValueText, receiver.Type)
+            for member in query.Lookup(host.Scope) {
+                if host.Scope.IsSymbolAccessible(member) {
+                    return member
+                }
+            }
+        }
+
+        return ResolveSystemMember(host, access)
+    }
+
+    private static func ResolveSystemMember(host: TypeQueryServices, access: MemberAccessExpressionSyntax) -> Symbol? {
+        let parts = List<SyntaxToken>()
+        var current: ExpressionSyntax = access
+        while let member: MemberAccessExpressionSyntax = current {
+            parts.Add(member.Name.Identifier)
+            current = member.Expression
+        }
+        let root: SimpleNameSyntax = current else {
+            return null
+        }
+        parts.Add(root.Identifier)
+        parts.Reverse()
+
+        // Try the longest type prefix first. A method group can only end the chain.
+        var prefix = parts.Count
+        while prefix > 1 {
+            prefix -= 1
+            let typeName = "System." + string.Join(".", parts.Take(prefix))
+            let type: NamedTypeSymbol = host.Scope.Compilation.GetTypeByMetadataName(typeName) else {
+                continue
+            }
+            if type.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            var receiver: BoundExpression = BoundTypeExpression(type)
+            for i in prefix..parts.Count {
+                let final = i == parts.Count - 1
+                let bound = host.Member(receiver, parts[i], final)
+                if bound is BoundErrorExpression || (!final && bound is BoundMethodGroupExpression) {
+                    break
+                }
+                let symbol: Symbol = SymbolOf(bound) else {
+                    break
+                }
+                if final {
+                    return symbol
+                }
+                receiver = bound
+            }
+        }
+        return null
+    }
+}

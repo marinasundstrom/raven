@@ -189,7 +189,7 @@ public partial class SemanticModel
             boundNode is not BoundExpression boundExpression)
             return TypedConstant.CreateError(null);
 
-        return CreateTypedConstantCore(boundExpression);
+        return BoundConstantQuery.Create(boundExpression);
     }
 
     /// <summary>
@@ -268,22 +268,5 @@ public partial class SemanticModel
     {
         typeInfo = GetTypeInfo(typeSyntax);
         return HasTypeInfo(typeInfo);
-    }
-
-    private static TypedConstant CreateTypedConstantCore(BoundExpression expression)
-    {
-        if (expression is BoundConversionExpression conversion)
-            expression = conversion.Expression;
-
-        return expression switch
-        {
-            BoundLiteralExpression literal when literal.Kind == BoundLiteralExpressionKind.NullLiteral
-                => TypedConstant.CreateNull(literal.GetConvertedType() ?? literal.Type),
-            BoundLiteralExpression literal
-                => TypedConstant.CreatePrimitive(literal.GetConvertedType() ?? literal.Type, literal.Value),
-            BoundFieldAccess fieldAccess when fieldAccess.Field is { IsConst: true } field
-                => TypedConstant.CreatePrimitive(fieldAccess.Type, field.GetConstantValue()),
-            _ => TypedConstant.CreateError(expression.Type)
-        };
     }
 }

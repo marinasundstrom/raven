@@ -149,7 +149,7 @@ public open partial class SemanticModel {
             return TypedConstant.CreateError(null)
         }
 
-        return CreateTypedConstantCore(bound)
+        return BoundConstantQuery.Create(bound)
     }
 
     func GetTypeInfo(typeSyntax: TypeSyntax) -> TypeInfo {
@@ -211,18 +211,5 @@ public open partial class SemanticModel {
     func TryGetTypeInfo(typeSyntax: TypeSyntax, out typeInfo: TypeInfo) -> bool {
         typeInfo = GetTypeInfo(typeSyntax)
         return HasTypeInfo(typeInfo)
-    }
-
-    private static func CreateTypedConstantCore(expression: BoundExpression) -> TypedConstant {
-        let operand = if let conversion: BoundConversionExpression = expression then conversion.Expression else expression
-        return operand match {
-            BoundLiteralExpression literal when literal.Kind == BoundLiteralExpressionKind.NullLiteral =>
-                TypedConstant.CreateNull(literal.GetConvertedType() ?? literal.Type)
-            BoundLiteralExpression literal =>
-                TypedConstant.CreatePrimitive(literal.GetConvertedType() ?? literal.Type, literal.Value)
-            BoundFieldAccess access when access.Field is FieldSymbol { IsConst: true } constantField =>
-                TypedConstant.CreatePrimitive(access.Type, constantField.GetConstantValue())
-            _ => TypedConstant.CreateError(operand.Type)
-        }
     }
 }

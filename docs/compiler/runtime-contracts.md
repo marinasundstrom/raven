@@ -1,3 +1,10 @@
+**Compile-time queries.** The binder resolves `nameof` in lexical scope
+before considering type and macro names. The fallback that searches
+`System` requires the entire chain to resolve. A bound name supplies
+its string value to semantic constant queries. The `typeof` result still
+uses the configured runtime contract or the default system type, and
+`sizeof` retains its integer result.
+
 **Conversion binding.** A method group carries a placeholder type until
 the binder resolves its callable target. Explicit casts select overloads
 before propagating operand errors. A non-callable cast or an `as` test on

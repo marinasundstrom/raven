@@ -105,6 +105,9 @@ The operand may refer to:
 * a qualified or member-accessed symbol
 
 The result of a `nameof` expression is always of type `string` and is a compile-time constant.
+Every segment must resolve. An overloaded method can end the chain, as in
+`nameof(Console.WriteLine)`. A method group cannot serve as the receiver
+of another segment, so `nameof(Console.WriteLine.Missing)` is invalid.
 
 An instance member may be named through its declaring type, for example
 `nameof(System.AttributeUsageAttribute.AllowMultiple)`. No instance is required

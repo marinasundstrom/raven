@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class BoundConstantQuery {
+    internal static func Create(expression: BoundExpression) -> TypedConstant {
+        let operand = if let conversion: BoundConversionExpression = expression then conversion.Expression else expression
+        return operand match {
+            BoundLiteralExpression literal when literal.Kind == BoundLiteralExpressionKind.NullLiteral =>
+                TypedConstant.CreateNull(literal.GetConvertedType() ?? literal.Type)
+            BoundLiteralExpression literal =>
+                TypedConstant.CreatePrimitive(literal.GetConvertedType() ?? literal.Type, literal.Value)
+            BoundNameOfExpression name => TypedConstant.CreatePrimitive(name.StringType, name.Name)
+            BoundFieldAccess access when access.Field is FieldSymbol { IsConst: true } constantField =>
+                TypedConstant.CreatePrimitive(access.Type, constantField.GetConstantValue())
+            _ => TypedConstant.CreateError(operand.Type)
+        }
+    }
+}

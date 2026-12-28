@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `nameof` accepting incomplete member chains such as
+  `nameof(Console.WriteLine.Missing)`. Constant queries now return the
+  resolved name for valid operands.
+
 - Fixed explicit casts ignoring the requested callable signature for
   method references. Invalid targets and unmatched overloads now report
   diagnostics. A reference test such as `null as string` now returns null.
