@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : LambdaReturnServices
+partial class BlockBinder : LambdaReturnServices, LambdaBindingServices
 {
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
@@ -365,7 +365,7 @@ partial class BlockBinder : LambdaReturnServices
             lambdaBodyTargetType = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, lambdaBodyTargetType) ?? lambdaBodyTargetType;
 
         var lambdaBodySyntax = GetLambdaBodyExpression(syntax);
-        var lambdaBodySyntaxNode = GetLambdaBodySyntaxNode(syntax);
+        var lambdaBodySyntaxNode = LambdaBinding.BodySyntax(syntax);
 
         BoundExpression bodyExpr;
         try
@@ -1541,100 +1541,18 @@ partial class BlockBinder : LambdaReturnServices
         return builder.Count == methods.Length ? methods : builder.ToImmutable();
     }
 
-    private bool EnsureLambdaCompatible(ParameterSymbol parameter, BoundFunctionExpression lambda)
-    {
-        var parameterType = parameter.Type is NullableTypeSymbol nullableParameterType
-            ? nullableParameterType.UnderlyingType
-            : parameter.Type;
+    private LambdaBinding? _lambdas;
+    private LambdaBinding Lambdas => _lambdas ??= new(this);
 
-        if (parameterType is not NamedTypeSymbol delegateType)
-            return false;
+    private bool EnsureLambdaCompatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+        Lambdas.Accepts(parameter, lambda);
 
-        if (ReplayLambda(lambda, delegateType) is not null)
-            return true;
+    FunctionExpressionServices LambdaBindingServices.Functions => Compilation;
+    LambdaReplayInstrumentation LambdaBindingServices.Counters => Compilation.PerformanceInstrumentation.LambdaReplay;
+    bool LambdaBindingServices.HasErrors(BoundFunctionExpression lambda) => HasFunctionExpressionErrors(lambda);
+    bool LambdaBindingServices.HasBinding(SyntaxNode syntax) => TryGetCachedBoundNode(syntax) is not null;
 
-        // If lambda body binding already produced diagnostics (e.g., unknown identifier in body),
-        // keep signature-compatible candidates so overload resolution can still pick a method and
-        // avoid cascading "no overload" diagnostics.
-        if (!HasFunctionExpressionErrors(lambda))
-            return false;
-
-        var invoke = delegateType.GetDelegateInvokeMethod();
-        if (invoke is null)
-            return false;
-
-        var lambdaParameterCount = lambda.Parameters.Count();
-        return invoke.Parameters.Length == lambdaParameterCount;
-    }
-
-    private BoundFunctionExpression? ReplayLambda(BoundFunctionExpression lambda, NamedTypeSymbol delegateType)
-    {
-        Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplayAttempt();
-
-        // Unwrap Expression<TDelegate> so the lambda can be replayed against the inner delegate type.
-        if (delegateType.TypeKind != TypeKind.Delegate)
-        {
-            if (TryGetExpressionTreeDelegateType(delegateType, out var innerDelegate))
-                delegateType = innerDelegate;
-            else
-            {
-                Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplayFailure();
-                return null;
-            }
-        }
-
-        var syntax = GetLambdaSyntax(lambda);
-
-        if (syntax is not null)
-        {
-            var key = new FunctionExpressionRebindKey(syntax, delegateType);
-            if (_reboundLambdaCache.TryGetValue(key, out var cached))
-            {
-                if (!HasCachedLambdaBodyBindings(syntax))
-                {
-                    _reboundLambdaCache.Remove(key);
-                }
-                else
-                {
-                    Compilation.PerformanceInstrumentation.LambdaReplay.RecordCacheHit();
-                    Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplaySuccess();
-                    return cached;
-                }
-            }
-
-            Compilation.PerformanceInstrumentation.LambdaReplay.RecordCacheMiss();
-        }
-
-        BoundFunctionExpression? rebound;
-        if (lambda.Unbound is { } unbound)
-        {
-            rebound = ReplayLambda(unbound, delegateType);
-            if (rebound is null)
-            {
-                Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplayFailure();
-                return null;
-            }
-
-            Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplaySuccess();
-        }
-        else if (lambda.IsCompatibleWithDelegate(delegateType, Compilation))
-        {
-            rebound = lambda;
-            Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplaySuccess();
-        }
-        else
-        {
-            Compilation.PerformanceInstrumentation.LambdaReplay.RecordReplayFailure();
-            return null;
-        }
-
-        if (syntax is not null && rebound is not null)
-            _reboundLambdaCache[new FunctionExpressionRebindKey(syntax, delegateType)] = rebound;
-
-        return rebound;
-    }
-
-    private BoundFunctionExpression? ReplayLambda(BoundUnboundFunctionExpression unbound, NamedTypeSymbol delegateType)
+    BoundFunctionExpression? LambdaBindingServices.BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol delegateType)
     {
         Compilation.PerformanceInstrumentation.LambdaReplay.RecordBindingInvocation();
 
@@ -2011,24 +1929,6 @@ partial class BlockBinder : LambdaReturnServices
             unionCase.Arguments);
     }
 
-    private ExpressionSyntax? GetLambdaSyntax(BoundFunctionExpression lambda)
-    {
-        if (lambda.Unbound is { Syntax: { } syntax })
-            return syntax;
-
-        if (lambda.Symbol is LambdaSymbol lambdaSymbol)
-        {
-            foreach (var reference in lambdaSymbol.DeclaringSyntaxReferences)
-            {
-                var declaration = reference.GetSyntax();
-                if (declaration is FunctionExpressionSyntax)
-                    return (ExpressionSyntax)declaration;
-            }
-        }
-
-        return null;
-    }
-
     private bool ShouldDiscardLambdaBodyResult(TypeSymbol expectedBodyType, TypeSymbol actualBodyType)
     {
         var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
@@ -2114,9 +2014,6 @@ partial class BlockBinder : LambdaReturnServices
         => syntax.Body ?? syntax.ExpressionBody?.Expression
             ?? throw new InvalidOperationException("Function expression is missing both block and expression bodies.");
 
-    private static SyntaxNode GetLambdaBodySyntaxNode(FunctionExpressionSyntax syntax)
-        => (SyntaxNode?)syntax.Body ?? (SyntaxNode?)syntax.ExpressionBody ?? syntax;
-
     private static Location GetLambdaBodyConversionDiagnosticLocation(
         FunctionExpressionSyntax syntax,
         SyntaxNode fallback)
@@ -2152,28 +2049,6 @@ partial class BlockBinder : LambdaReturnServices
             default:
                 return false;
         }
-    }
-
-    private bool HasCachedLambdaBodyBindings(ExpressionSyntax syntax)
-    {
-        var bodyNode = syntax is FunctionExpressionSyntax functionExpression
-            ? GetLambdaBodySyntaxNode(functionExpression)
-            : syntax;
-        if (TryGetCachedBoundNode(bodyNode) is null)
-            return false;
-
-        // Ensure semantic queries for leaf expressions (like `x` in `x.Result`) can
-        // resolve from cache after replay cache hits.
-        foreach (var child in bodyNode.DescendantNodes())
-        {
-            if (child is IdentifierNameSyntax or MemberAccessExpressionSyntax)
-            {
-                if (TryGetCachedBoundNode(child) is null)
-                    return false;
-            }
-        }
-
-        return true;
     }
 
     private void ClearCachedLambdaBodyNodes(SyntaxNode bodyNode)

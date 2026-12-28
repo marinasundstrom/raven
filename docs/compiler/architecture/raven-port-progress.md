@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda target binding and replay (2026-12-28)
+
+`LambdaBinding` selects delegate and expression-tree targets, replays a
+lambda for overload resolution and preserves candidates with matching
+arity when the body already has errors. The host still binds the body
+against the chosen signature and provides access to semantic bindings.
+A block binder creates the replay cache on first use. Keys use syntax
+identity and delegate symbol equality. A hit requires bindings for the
+body, member accesses and identifiers so subsequent semantic queries can
+still resolve those nodes.
+
+Two shared tests invalidate the member or identifier binding in
+`x => x.Value` and verify that replay replaces the stale entry. Two
+.NET runtime cases pass a capturing lambda through a nullable delegate
+or nullable expression-tree parameter and execute the result. Both
+runtime cases also passed before extraction. Raven explicitly checks
+the nullable delegate output because `NotNullWhen(true)` does not
+narrow it in Raven.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+7,679 parity cases, 207 focused cases and 557 overload cases (655
+distinct across the last two suites). Both Raven images passed IL
+verification. The host called Raven for binding, compatibility and
+replay. The first hybrid probes omitted `RAVEN_INSTRUMENTATION` and
+failed the replay counter test. Recompiling with the project's Debug
+symbol restored the calls. Tests covered neoCLR mixed lambda return
+inference with host references. Native neoCLR execution was outside
+this slice.
+
 ## Port argument compatibility checks (2026-12-28)
 
 The block binder now asks `OverloadArgumentMapper` whether a method

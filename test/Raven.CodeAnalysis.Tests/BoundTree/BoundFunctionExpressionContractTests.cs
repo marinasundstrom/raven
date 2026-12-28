@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +10,49 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class BoundFunctionExpressionContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplayRequiresCachedBindingsForBothMemberAndIdentifier(bool missingMember)
+    {
+        var syntax = SyntaxTree.ParseText("let f = x => x.Value").GetRoot()
+            .DescendantNodes().OfType<FunctionExpressionSyntax>().Single();
+        var type = Type("Value");
+        var target = Delegate(type, Param(type));
+        var symbol = new SourceLambdaSymbol([Param(type)], type, Named("App", "Owner"));
+        var lambda = Node(type);
+        lambda.AttachUnbound(new BoundUnboundFunctionExpression(symbol, syntax,
+            BoundUnboundFunctionExpression.GetParameterSyntaxes(syntax), [target], []));
+        var host = new ReplayHost(type);
+        var binding = new LambdaBinding(host);
+        var first = binding.Replay(lambda, target);
+        Assert.NotNull(first);
+        Assert.Same(first, binding.Replay(lambda, target));
+
+        host.Missing = missingMember ? typeof(MemberAccessExpressionSyntax) : typeof(IdentifierNameSyntax);
+        var refreshed = binding.Replay(lambda, target);
+        Assert.NotNull(refreshed);
+        Assert.NotSame(first, refreshed);
+        host.Missing = null;
+        Assert.Same(refreshed, binding.Replay(lambda, target));
+        Assert.Equal(2, host.Bindings);
+    }
+
+    private sealed class ReplayHost(TypeSymbol result) : LambdaBindingServices
+    {
+        public Type? Missing { get; set; }
+        public FunctionExpressionServices Functions { get; } = new Services();
+        public LambdaReplayInstrumentation Counters => PerformanceInstrumentation.Disabled.LambdaReplay;
+        public int Bindings { get; private set; }
+        public bool HasErrors(BoundFunctionExpression lambda) => false;
+        public bool HasBinding(SyntaxNode syntax) => Missing?.IsInstanceOfType(syntax) != true;
+        public BoundFunctionExpression BindBody(BoundUnboundFunctionExpression unbound, NamedTypeSymbol type)
+        {
+            Bindings++;
+            return Node(result);
+        }
+    }
+
     [Fact]
     public void NodePreservesStateAndUpdateIdentity()
     {
@@ -273,6 +317,9 @@ public sealed class BoundFunctionExpressionContractTests
     private static NamedTypeSymbol Delegate(TypeSymbol result, params ParameterSymbol[] parameters)
     {
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, "Callback" + Guid.NewGuid().ToString("N"), TypeKind.Delegate);
+        Set(type, "get_Arity", 0);
+        Set(type, "get_TypeArguments", ImmutableArray<TypeSymbol>.Empty);
+        Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
         var invoke = Make<MethodSymbol>(SymbolKind.Method, "Invoke");
         // Detached signatures exercise compatibility independently of declaration ownership.
         Set(invoke, "get_Parameters", parameters.ToImmutableArray());

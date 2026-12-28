@@ -57,7 +57,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     }
 
     private readonly Dictionary<ExpressionSyntax, ImmutableArray<NamedTypeSymbol>> _lambdaDelegateTargets = new(new ExpressionSyntaxStructuralComparer());
-    private readonly Dictionary<FunctionExpressionRebindKey, BoundFunctionExpression> _reboundLambdaCache = new();
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private readonly InvocationResolver _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
@@ -7812,51 +7811,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return false;
     }
 
-    protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType)
-    {
-        if (targetType is NullableTypeSymbol nullableTargetType)
-            targetType = nullableTargetType.UnderlyingType;
-
-        var lambda = expression as BoundFunctionExpression;
-        if (lambda is null &&
-            expression is BoundConversionExpression { Expression: BoundFunctionExpression convertedLambda, IsExplicit: false })
-        {
-            lambda = convertedLambda;
-        }
-
-        if (lambda is null)
-            return expression;
-
-        if (TryGetExpressionTreeDelegateType(targetType, out var expressionTreeDelegate))
-        {
-            // Stage 1: shape the lambda to the inner delegate signature so expression-tree
-            // lowering can consume stable parameter/return metadata in follow-up stages.
-            var replayed = ReplayLambda(lambda, expressionTreeDelegate);
-            var lambdaForTree = replayed;
-            if (lambdaForTree is null)
-            {
-                // Function-type-shaped lambdas can be compatible without symbol identity.
-                // Preserve existing lambda binding and still mark the expression-tree conversion.
-                if (!lambda.IsCompatibleWithDelegate(expressionTreeDelegate, Compilation))
-                    return expression;
-
-                lambdaForTree = lambda;
-            }
-
-            if (lambdaForTree.Symbol is SourceLambdaSymbol sourceLambda)
-                sourceLambda.MarkExpressionTreeLambda();
-
-            return new BoundConversionExpression(
-                lambdaForTree,
-                targetType,
-                new Conversion(isImplicit: true, isReference: true));
-        }
-
-        if (targetType is not NamedTypeSymbol delegateType || delegateType.TypeKind != TypeKind.Delegate)
-            return expression;
-
-        return ReplayLambda(lambda, delegateType) ?? expression;
-    }
+    protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType) =>
+        expression is BoundFunctionExpression or BoundConversionExpression { Expression: BoundFunctionExpression, IsExplicit: false }
+            ? Lambdas.Bind(expression, targetType)
+            : expression;
 
     protected override TypeSymbol GetIndexType() =>
         Compilation.GetTypeByMetadataName("System.Index") ?? Compilation.ErrorTypeSymbol;
@@ -8080,36 +8038,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         public void Dispose()
         {
             Monitor.Exit(_gate);
-        }
-    }
-
-    private readonly struct FunctionExpressionRebindKey : IEquatable<FunctionExpressionRebindKey>
-    {
-        public FunctionExpressionRebindKey(ExpressionSyntax syntax, NamedTypeSymbol delegateType)
-        {
-            Syntax = syntax;
-            DelegateType = delegateType;
-        }
-
-        public ExpressionSyntax Syntax { get; }
-        public NamedTypeSymbol DelegateType { get; }
-
-        public bool Equals(FunctionExpressionRebindKey other)
-        {
-            return ReferenceEquals(Syntax, other.Syntax) &&
-                   SymbolEqualityComparer.Default.Equals(DelegateType, other.DelegateType);
-        }
-
-        public override bool Equals(object? obj)
-        {
-            return obj is FunctionExpressionRebindKey other && Equals(other);
-        }
-
-        public override int GetHashCode()
-        {
-            var hash = ReferenceEqualityComparer.Instance.GetHashCode(Syntax);
-            hash = (hash * 397) ^ SymbolEqualityComparer.Default.GetHashCode(DelegateType);
-            return hash;
         }
     }
 

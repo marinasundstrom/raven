@@ -42,7 +42,7 @@ partial class BlockBinder : ArgumentConversionServices
     }
 
     BoundFunctionExpression? ArgumentConversionServices.Replay(BoundFunctionExpression lambda, NamedTypeSymbol type) =>
-        ReplayLambda(lambda, type);
+        Lambdas.Replay(lambda, type);
 
     bool ArgumentConversionServices.HasLambdaErrors(BoundFunctionExpression lambda) => HasExpressionErrors(lambda);
 

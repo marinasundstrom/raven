@@ -9,6 +9,41 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class ExpressionTreeCodeGenTests
 {
+    [Theory]
+    [InlineData("System.Func<int, int>", false)]
+    [InlineData("Expression<System.Func<int, int>>", true)]
+    public void DotNet_NullableCallableParameterPreservesCaptureAndTarget(string target, bool tree)
+    {
+        var code = $$"""
+            import System.*
+            import System.Linq.Expressions.*
+
+            class Factory {
+                static func Keep(value: {{target}}?) -> {{target}}? => value
+
+                static func Build(offset: int) -> {{target}}? {
+                    return Keep((x: int) => x + offset)
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("nullable-callable", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Factory", throwOnError: true)!.GetMethod("Build")!;
+        var value = build.Invoke(null, [5]);
+        var add = tree
+            ? Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int>>>(value).Compile()
+            : Assert.IsType<Func<int, int>>(value);
+        Assert.Equal(12, add(7));
+    }
+
     [Fact]
     public void DotNet_LambdaReturnedAsObjectRemainsCallable()
     {
