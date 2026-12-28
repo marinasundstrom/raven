@@ -199,7 +199,14 @@ internal static class Int32Emitter
                 else if (member is RecordDeclarationSyntax recordSyntax)
                 {
                     if (model.GetDeclaredSymbol(recordSyntax) is not SourceNamedTypeSymbol recordSymbol ||
-                        recordSyntax.Members.Any(m => m is not (MethodDeclarationSyntax or RecordDeclarationSyntax)) ||
+                        recordSyntax.Members.Any(m => m switch
+                        {
+                            MethodDeclarationSyntax or RecordDeclarationSyntax => false,
+                            PropertyDeclarationSyntax p => p.ExpressionBody is null,
+                            OperatorDeclarationSyntax op => (op.Body is null && op.ExpressionBody is null) ||
+                                op.Modifiers.Any(modifier => modifier.Kind is not (SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword)),
+                            _ => true
+                        }) ||
                         !SourceTypePlan.TryCreate(recordSymbol, out var recordPlan, bodyCapabilities))
                         throw Unsupported("positional records with ordinary methods");
                     declaredTypes.TryAdd(recordSymbol, recordPlan!);
@@ -220,6 +227,12 @@ internal static class Int32Emitter
                             equalityContractGetter = property.GetMethod;
                             continue;
                         }
+                        if (property.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { ExpressionBody: not null }) &&
+                            property.GetMethod is not null && property.BackingField is null)
+                        {
+                            properties.Add(property);
+                            continue;
+                        }
                         if (property.GetMethod is null || property.SetMethod?.MethodKind is not (MethodKind.InitOnly or MethodKind.PropertySet) || property.EmitAsFieldOnly)
                             throw Unsupported("positional val or var components");
                         properties.Add(property);
@@ -230,7 +243,8 @@ internal static class Int32Emitter
                             continue;
                         // Authored methods use the same callable/body contract as ordinary value types.
                         // Keep synthesis limited to compiler-generated record members.
-                        if (method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is MethodDeclarationSyntax))
+                        if (method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is MethodDeclarationSyntax or OperatorDeclarationSyntax) ||
+                            method.AssociatedSymbol is SourcePropertySymbol { BackingField: null } && method.MethodKind == MethodKind.PropertyGet)
                         {
                             plans.Add(GetPlan(method));
                             continue;
