@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StackAllocationEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundStackAllocExpression) {
+        let il = host.ILGenerator
+        host.EmitPreservedValue(node.Count)
+        var count: IILocal? = null
+        if node.AllocationType is not PointerTypeSymbol {
+            il.Emit(OpCodes.Dup)
+            count = AssignmentEmission.Save(host, typeof(int))
+        }
+
+        il.Emit(OpCodes.Conv_U)
+        il.Emit(OpCodes.Sizeof, host.ResolveClrType(node.ElementType))
+        il.Emit(OpCodes.Mul_Ovf_Un)
+        il.Emit(OpCodes.Localloc)
+        let length: IILocal = count else {
+            return
+        }
+
+        il.Emit(OpCodes.Ldloc, length)
+        let owner = host.ResolveClrType(node.AllocationType)
+        // A span over a type still being emitted cannot enumerate its own constructors.
+        let definition = owner.GetGenericTypeDefinition()
+        let open = definition.GetConstructor([typeof(System.Void).MakePointerType(), typeof(int)])
+        let constructor = if let method: System.Reflection.ConstructorInfo = open {
+            RuntimeMemberMapping.TryMapConstructor(owner, method)
+        } else {
+            null
+        }
+        il.Emit(OpCodes.Newobj, constructor ?? throw MissingMethodException(definition.FullName, ".ctor(void*, int)"))
+    }
+}

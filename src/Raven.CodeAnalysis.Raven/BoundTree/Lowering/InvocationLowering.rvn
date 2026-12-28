@@ -91,7 +91,7 @@ internal readonly struct InvocationLowering(visitor: BoundTreeRewriter, services
 
     private static func NeedsHoisting(arguments: BoundExpression[]) -> bool {
         for argument in arguments {
-            if argument is BoundBlockExpression || CollectionEvaluation.MayEnumerate(argument) {
+            if argument is BoundBlockExpression || BoundNodeFacts.RequiresEmptyStack(argument) {
                 return true
             }
         }

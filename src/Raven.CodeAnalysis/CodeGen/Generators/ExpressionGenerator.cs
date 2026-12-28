@@ -89,7 +89,7 @@ internal partial class ExpressionGenerator : Generator
 
         if (context.ResultKind == EmitResultKind.Address)
         {
-            var addressInfo = TryEmitAddress(expression);
+            var addressInfo = StorageAddressEmission.TryEmit(this, expression);
             if (addressInfo.Kind != EmitValueKind.None)
                 return addressInfo;
 
@@ -133,15 +133,15 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundAddressOfExpression addressOfExpression:
-                EmitAddressOfExpression(addressOfExpression);
+                StorageAddressEmission.Emit(this, addressOfExpression);
                 break;
 
             case BoundStackAllocExpression stackAllocExpression:
-                EmitStackAllocExpression(stackAllocExpression);
+                StackAllocationEmission.Emit(this, stackAllocExpression);
                 break;
 
             case BoundDereferenceExpression dereferenceExpression:
-                EmitDereferenceExpression(dereferenceExpression);
+                StorageAddressEmission.Load(this, dereferenceExpression);
                 break;
 
             case BoundParameterAccess parameterAccess:
@@ -362,82 +362,6 @@ internal partial class ExpressionGenerator : Generator
         finally
         {
             _preserveResult = saved;
-        }
-    }
-
-    private EmitInfo TryEmitAddress(BoundExpression expression)
-    {
-        switch (expression)
-        {
-            /*
-            case BoundDereferenceExpression dereference:
-                // Address-of for a dereference: the reference expression already produces the address.
-                // Critical for pointer-member assignments so we don't materialize a copy via ldobj.
-                EmitExpression(dereference.Reference);
-                return EmitInfo.ForAddress();*/
-
-            case BoundPointerMemberAccessExpression pointerMemberAccess:
-                // Address-of for `x->A` when A is a field: load the pointer (address) and take field address.
-                if (pointerMemberAccess.Member is not FieldSymbol pField)
-                    return EmitInfo.None;
-
-                EmitExpression(pointerMemberAccess.PointerReceiver);
-                ReceiverAddressEmission.EmitFieldAddress(this, pField);
-
-                return EmitInfo.ForAddress(pField);
-
-            case BoundLocalAccess localAccess:
-                return VariableAccessEmission.EmitLocal(this, localAccess.Local, address: true);
-
-            case BoundParameterAccess parameterAccess:
-                VariableAccessEmission.EmitParameterAddress(this, parameterAccess.Parameter);
-                return EmitInfo.ForAddress(parameterAccess.Parameter);
-
-            case BoundSelfExpression when !MethodSymbol.IsStatic && MethodSymbol.ContainingType?.IsValueType == true:
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                return EmitInfo.ForAddress();
-
-            case BoundFieldAccess fieldAccess:
-                // Static fields are always directly addressable.
-                if (fieldAccess.Field.IsStatic)
-                {
-                    ReceiverAddressEmission.EmitFieldAddress(this, fieldAccess.Field);
-                    return EmitInfo.ForAddress(fieldAccess.Field);
-                }
-
-                // Instance field: need an addressable receiver for ldflda.
-                if (fieldAccess.Receiver is not null)
-                {
-                    if (fieldAccess.Field.ContainingType?.IsReferenceType == true)
-                        ReceiverAddressEmission.EmitReferenceOwner(this, fieldAccess.Receiver, fieldAccess.Field);
-                    else if (!ReceiverAddressEmission.TryEmitValue(this, fieldAccess.Receiver, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType))
-                    {
-                        EmitExpression(fieldAccess.Receiver, emitAddress: fieldAccess.Field.ContainingType?.IsValueType == true);
-
-                        if (fieldAccess.Field.ContainingType?.IsValueType == true)
-                            ReceiverAddressEmission.SpillValue(this, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType);
-                    }
-                }
-                else
-                {
-                    if (MethodSymbol.IsStatic)
-                        throw new NotSupportedException($"Cannot take address of instance field '{fieldAccess.Field.Name}' in a static context.");
-
-                    ILGenerator.Emit(OpCodes.Ldarg_0);
-                }
-
-                ReceiverAddressEmission.EmitFieldAddress(this, fieldAccess.Field);
-                return EmitInfo.ForAddress(fieldAccess.Field);
-
-            case BoundArrayAccessExpression arrayAccess:
-                // Address of array element.
-                ArrayAccessEmission.Address(this, arrayAccess);
-                return EmitInfo.ForAddress();
-
-            // If you later introduce ref-return properties/indexers, handle them here.
-
-            default:
-                return EmitInfo.None;
         }
     }
 
@@ -871,122 +795,6 @@ internal partial class ExpressionGenerator : Generator
         builderField = builder;
         setResultMethod = setResult;
         return true;
-    }
-
-    internal void EmitAddressOfExpression(BoundAddressOfExpression addressOf)
-    {
-        switch (addressOf.Symbol)
-        {
-            case LocalSymbol local:
-                if (VariableAccessEmission.TryLoadCapture(this, local, address: true))
-                    break;
-                var localBuilder = GetLocal(local);
-                if (localBuilder is null)
-                {
-                    var localClrType = ResolveClrType(local.Type);
-                    localBuilder = ILGenerator.DeclareLocal(localClrType);
-                    localBuilder.SetLocalSymInfo(local.Name);
-                    AddLocal(local, localBuilder);
-                }
-
-                ILGenerator.Emit(OpCodes.Ldloca, localBuilder);
-
-                break;
-
-            case ParameterSymbol param:
-                VariableAccessEmission.EmitParameterAddress(this, param);
-                break;
-
-            case FieldSymbol field when field.IsStatic:
-                ReceiverAddressEmission.EmitFieldAddress(this, field);
-                break;
-
-            case FieldSymbol field:
-                if (addressOf.Receiver is not null)
-                {
-                    if (field.ContainingType?.IsValueType == true && addressOf.Receiver is BoundSelfExpression or BoundBaseExpression)
-                    {
-                        if (MethodSymbol.IsStatic)
-                            throw new NotSupportedException($"Cannot take address of instance field '{field.Name}' in a static context.");
-
-                        ILGenerator.Emit(OpCodes.Ldarg_0);
-                    }
-                    else if (field.ContainingType?.IsReferenceType == true)
-                        ReceiverAddressEmission.EmitReferenceOwner(this, addressOf.Receiver, field);
-                    else if (!ReceiverAddressEmission.TryEmitValue(this, addressOf.Receiver, addressOf.Receiver.Type, field.ContainingType))
-                    {
-                        EmitExpression(addressOf.Receiver);
-
-                        if (field.ContainingType?.IsValueType == true)
-                            ReceiverAddressEmission.SpillValue(this, addressOf.Receiver.Type, field.ContainingType);
-                    }
-                }
-                else
-                {
-                    if (MethodSymbol.IsStatic)
-                        throw new NotSupportedException($"Cannot take address of instance field '{field.Name}' in a static context.");
-
-                    ILGenerator.Emit(OpCodes.Ldarg_0);
-                }
-
-                ReceiverAddressEmission.EmitFieldAddress(this, field);
-                break;
-
-            case TypeSymbol:
-                if (MethodSymbol.IsStatic)
-                    throw new NotSupportedException("Cannot take the address of 'self' in a static context.");
-
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                break;
-
-            case null when addressOf.Storage is BoundArrayAccessExpression arrayAccess:
-                ArrayAccessEmission.Address(this, arrayAccess);
-                break;
-
-            default:
-                throw new NotSupportedException($"Cannot take address of: {addressOf.Symbol}");
-        }
-    }
-
-    private void EmitStackAllocExpression(BoundStackAllocExpression stackAlloc)
-    {
-        if (stackAlloc.Type is PointerTypeSymbol)
-        {
-            EmitStackAllocationPointer(stackAlloc);
-            return;
-        }
-
-        var countLocal = ILGenerator.DeclareLocal(typeof(int));
-        EmitExpression(stackAlloc.Count);
-        ILGenerator.Emit(OpCodes.Stloc, countLocal);
-        ILGenerator.Emit(OpCodes.Ldloc, countLocal);
-        ILGenerator.Emit(OpCodes.Conv_U);
-        ILGenerator.Emit(OpCodes.Sizeof, ResolveClrType(stackAlloc.ElementType));
-        ILGenerator.Emit(OpCodes.Mul_Ovf_Un);
-        ILGenerator.Emit(OpCodes.Localloc);
-        ILGenerator.Emit(OpCodes.Ldloc, countLocal);
-
-        var spanClrType = ResolveClrType(stackAlloc.Type);
-        var pointerClrType = typeof(void).MakePointerType();
-        var constructor = spanClrType.GetConstructor([pointerClrType, typeof(int)])
-            ?? throw new InvalidOperationException(
-                $"Missing pointer/count constructor on stack allocation target '{stackAlloc.Type.ToDisplayString()}'.");
-        ILGenerator.Emit(OpCodes.Newobj, constructor);
-    }
-
-    private void EmitStackAllocationPointer(BoundStackAllocExpression stackAlloc)
-    {
-        EmitExpression(stackAlloc.Count);
-        ILGenerator.Emit(OpCodes.Conv_U);
-        ILGenerator.Emit(OpCodes.Sizeof, ResolveClrType(stackAlloc.ElementType));
-        ILGenerator.Emit(OpCodes.Mul_Ovf_Un);
-        ILGenerator.Emit(OpCodes.Localloc);
-    }
-
-    private void EmitDereferenceExpression(BoundDereferenceExpression dereference)
-    {
-        EmitExpression(dereference.Reference);
-        IndirectAccessEmission.Load(this, dereference.ElementType);
     }
 
     internal void EmitPatternAssignment(BoundPattern? pattern, IILocal valueLocal, TypeSymbol valueType)

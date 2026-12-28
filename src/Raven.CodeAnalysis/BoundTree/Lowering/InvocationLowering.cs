@@ -90,7 +90,7 @@ internal readonly struct InvocationLowering(BoundTreeRewriter visitor, Invocatio
     private static bool NeedsHoisting(BoundExpression[] arguments)
     {
         foreach (var argument in arguments)
-            if (argument is BoundBlockExpression || CollectionEvaluation.MayEnumerate(argument))
+            if (argument is BoundBlockExpression || BoundNodeFacts.RequiresEmptyStack(argument))
                 return true;
         return false;
     }

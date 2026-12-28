@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET storage addresses and stack allocation (2026-12-28)
+
+`StorageAddressEmission` shares field addressing between explicit
+addresses and requests for addressable storage. Dereferences can reuse
+the original pointer. The shared runtime test writes through a pointer
+to a field of an array element and reads back the original field.
+
+`StackAllocationEmission` shares count evaluation and checked byte-size
+calculation across pointer and span targets. Both span cases originally
+failed to emit when the element type was still being built. Both now
+project the open constructor through `RuntimeMemberMapping`. Two further
+cases produced invalid CLI programs when a previous operand or argument
+was still on the stack. The existing empty-stack check now recognizes
+stack allocation and is shared by call and constructor lowering, binary
+operands and tuple values. The portable target has no corresponding
+stack allocation emitter.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 597
+distinct focused and adjacent tests and 7,673 parity tests by name.
+Both Raven assemblies passed IL verification and replaced the storage
+and allocation helpers, bound-node facts and both lowering helpers.
+Native neoCLR was not run.
+
 ## Port .NET tuple values, unary operations and conversions (2026-12-28)
 
 `TupleValueEmission` uses the tuple storage layout and walks the nested

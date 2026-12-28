@@ -66,7 +66,7 @@ internal static class ReceiverAddressEmission
                 return true;
 
             case BoundAddressOfExpression address:
-                host.EmitAddressOfExpression(address);
+                StorageAddressEmission.Emit(host, address);
                 return true;
 
             case BoundDereferenceExpression dereference:

@@ -112,27 +112,27 @@ internal static class BoundNodeFacts
 
     public static bool ContainsControlTransfer(BoundExpression expression)
     {
-        return ContainsTransfer(expression, includeProtectedRegions: false);
+        return ContainsTransfer(expression, includeStackBoundaries: false);
     }
 
     internal static bool RequiresEmptyStack(BoundExpression expression)
         => expression is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
-           ContainsTransfer(expression, includeProtectedRegions: true);
+           ContainsTransfer(expression, includeStackBoundaries: true);
 
-    private static bool ContainsTransfer(BoundExpression expression, bool includeProtectedRegions)
+    private static bool ContainsTransfer(BoundExpression expression, bool includeStackBoundaries)
     {
-        var finder = new ControlTransferFinder(includeProtectedRegions);
+        var finder = new ControlTransferFinder(includeStackBoundaries);
         finder.VisitExpression(expression);
         return finder.Found;
     }
 
-    private sealed class ControlTransferFinder(bool includeProtectedRegions) : BoundTreeWalker
+    private sealed class ControlTransferFinder(bool includeStackBoundaries) : BoundTreeWalker
     {
         public bool Found { get; private set; }
 
         public override void VisitStatement(BoundStatement statement)
         {
-            if (includeProtectedRegions && statement is BoundTryStatement or BoundForStatement)
+            if (includeStackBoundaries && statement is BoundTryStatement or BoundForStatement)
                 Found = true;
             else if (!Found)
                 base.VisitStatement(statement);
@@ -140,7 +140,7 @@ internal static class BoundNodeFacts
 
         public override void VisitExpression(BoundExpression node)
         {
-            if (includeProtectedRegions && (node is BoundTryExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
+            if (includeStackBoundaries && (node is BoundTryExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
                 node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)))
                 Found = true;
             else if (!Found)

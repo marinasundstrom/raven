@@ -176,7 +176,7 @@ internal static class InvocationArgumentEmission
         switch (argument)
         {
             case BoundAddressOfExpression address:
-                host.EmitAddressOfExpression(address);
+                StorageAddressEmission.Emit(host, address);
                 break;
             case BoundLocalAccess local:
                 VariableAccessEmission.EmitLocal(host, local.Local, address: local.Type is not AddressTypeSymbol);

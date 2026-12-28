@@ -61,7 +61,7 @@ internal static class ReceiverAddressEmission {
                 return true
             }
             BoundAddressOfExpression address => {
-                host.EmitAddressOfExpression(address)
+                StorageAddressEmission.Emit(host, address)
                 return true
             }
             BoundDereferenceExpression dereference => {

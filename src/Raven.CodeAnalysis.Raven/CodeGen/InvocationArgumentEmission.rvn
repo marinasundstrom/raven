@@ -186,7 +186,7 @@ internal static class InvocationArgumentEmission {
     private static func EmitAddress(host: ExpressionGenerator, argument: BoundExpression) {
         match argument {
             BoundAddressOfExpression address => {
-                host.EmitAddressOfExpression(address)
+                StorageAddressEmission.Emit(host, address)
             }
             BoundLocalAccess local => {
                 VariableAccessEmission.EmitLocal(host, local.Local, address: local.Type is not AddressTypeSymbol)

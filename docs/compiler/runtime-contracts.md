@@ -1,3 +1,11 @@
+> **Stack allocation (.NET only).** Evaluate the count once. The CLI
+> allocation instruction requires the byte count to be the only value on
+> the evaluation stack. Preserve earlier arguments and operands in
+> locals when needed. For `Span<T>` and `ReadOnlySpan<T>`, resolve the
+> pointer/count constructor on the generic definition and map it to the
+> constructed owner so that source-defined element types work before
+> their runtime types are complete. Pointer allocations skip this step.
+
 > **Tuple construction (.NET only).** If a later element can transfer
 > control or enter a protected region, store the prefix through that
 > element in typed locals. Reload it in source order before emitting the

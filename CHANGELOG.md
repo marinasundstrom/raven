@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET `stackalloc` for spans of source-defined structs and invalid
+  code when stack allocation follows an earlier argument or binary operand.
+
 - Fixed invalid .NET code when a later tuple element returns early or
   enumerates a spread or comprehension. Tuple elements still evaluate
   once from left to right.
