@@ -29,6 +29,41 @@ public sealed class RefIndexerMutabilityTests
         Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV0131");
     }
 
+    [Theory]
+    [InlineData("values[0]++", 40, 41)]
+    [InlineData("++values[0]", 41, 41)]
+    [InlineData("values[0]--", 40, 39)]
+    [InlineData("--values[0]", 39, 39)]
+    public void IncrementEvaluatesWritableReferenceOnce(string operation, int expected, int stored)
+    {
+        AssertRuns(Create($$"""
+            class Probe {
+                static func Run() -> int {
+                    let values = Raven.CodeAnalysis.Tests.CountedRefIndexer()
+                    let result = {{operation}}
+                    return if result == {{expected}} && values.Result == {{stored}} then 42 else -1
+                }
+            }
+            """));
+    }
+
+    [Theory]
+    [InlineData("++values[0]")]
+    [InlineData("values[0]--")]
+    public void IncrementRejectsReadonlyReference(string operation)
+    {
+        var compilation = Create($$"""
+            class Probe {
+                static func Run() {
+                    let values = Raven.CodeAnalysis.Tests.ReadonlyRefIndexer()
+                    {{operation}}
+                }
+            }
+            """);
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0131", error.Id);
+    }
+
     [Fact]
     public void NullCoalescingCapturesReferenceOncePerAccessAndSkipsSecondValue()
     {

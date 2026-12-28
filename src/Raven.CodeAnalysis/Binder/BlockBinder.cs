@@ -1267,11 +1267,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         if (unaryExpression.Kind == SyntaxKind.AwaitExpression)
             return BindAwaitExpression(unaryExpression);
 
-        if (unaryExpression.Kind == SyntaxKind.PreIncrementExpression)
-            return BindIncrementOrDecrement(unaryExpression.Expression, unaryExpression.OperatorToken, SyntaxKind.PlusToken, isPostfix: false);
-
-        if (unaryExpression.Kind == SyntaxKind.PreDecrementExpression)
-            return BindIncrementOrDecrement(unaryExpression.Expression, unaryExpression.OperatorToken, SyntaxKind.MinusToken, isPostfix: false);
+        if (unaryExpression.Kind is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression)
+            return BindIncrementOrDecrement(unaryExpression.Expression, unaryExpression.OperatorToken, isPostfix: false);
 
         var operand = BindExpression(unaryExpression.Expression);
 
@@ -1323,11 +1320,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         if (postfixUnary.OperatorToken.Kind == SyntaxKind.ExclamationToken)
             return BindSuppressNullableWarningExpression(postfixUnary);
 
-        var binaryOperatorKind = postfixUnary.OperatorToken.Kind == SyntaxKind.PlusPlusToken
-            ? SyntaxKind.PlusToken
-            : SyntaxKind.MinusToken;
-
-        return BindIncrementOrDecrement(postfixUnary.Expression, postfixUnary.OperatorToken, binaryOperatorKind, isPostfix: true);
+        return BindIncrementOrDecrement(postfixUnary.Expression, postfixUnary.OperatorToken, isPostfix: true);
     }
 
     private BoundExpression BindSuppressNullableWarningExpression(PostfixOperatorExpressionSyntax postfixUnary)
@@ -1469,7 +1462,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     private BoundExpression BindIncrementOrDecrement(
         ExpressionSyntax operandSyntax,
         SyntaxToken operatorToken,
-        SyntaxKind binaryOperatorKind,
         bool isPostfix)
     {
         var operand = BindExpression(operandSyntax);
@@ -1483,33 +1475,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
                 discarded ? null : invocation => BindInstancePrefixResult(invocation, operandSyntax)) is { } instance)
             return instance;
 
-        var result = operand switch
-        {
-            BoundLocalAccess local => BindIncrementForLocal(local, operandSyntax, binaryOperatorKind, isPostfix),
-            BoundParameterAccess parameter => BindIncrementForParameter(parameter, operandSyntax, binaryOperatorKind, isPostfix),
-            BoundArrayAccessExpression arrayAccess => BindIncrementCore(
-                operandSyntax,
-                operand,
-                arrayAccess.Type ?? Compilation.ErrorTypeSymbol,
-                binaryOperatorKind,
-                operatorToken.Kind,
-                isPostfix,
-                value => BoundFactory.CreateArrayAssignmentExpression(arrayAccess, value)),
-            BoundIndexerAccessExpression indexerAccess => BindIncrementCore(
-                operandSyntax,
-                operand,
-                indexerAccess.Type ?? Compilation.ErrorTypeSymbol,
-                binaryOperatorKind,
-                operatorToken.Kind,
-                isPostfix,
-                value => BoundFactory.CreateIndexerAssignmentExpression(indexerAccess, value)),
-            BoundFieldAccess fieldAccess => BindIncrementForField(fieldAccess, operandSyntax, binaryOperatorKind, isPostfix),
-            BoundMemberAccessExpression memberAccess when memberAccess.Symbol is PropertySymbol propertySymbol
-                => BindIncrementForProperty(memberAccess, propertySymbol, operandSyntax, binaryOperatorKind, isPostfix),
-            BoundPropertyAccess propertyAccess
-                => BindIncrementForProperty(propertyAccess, propertyAccess.Property, operandSyntax, binaryOperatorKind, isPostfix),
-            _ => BindInvalidIncrementOperand(operatorToken)
-        };
+        var result = new IncrementBinding(this, _diagnostics, operandSyntax, operatorToken, isPostfix).Bind(operand);
         return StabilizeMutation(result, operand, operandSyntax);
     }
 
@@ -1550,7 +1516,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
             receiver.Type!.IsValueType ? Stable(receiver) : Capture(receiver);
 
         var target = Stable(invocation.Receiver!);
-        var type = GetIncrementTargetType(target.Type!);
+        var type = IncrementBinding.TargetType(target.Type!);
         var value = Capture(ConvertValueForAssignment(target, type, syntax));
         statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(invocation.Method, [], value)));
         if (!type.IsReferenceType)
@@ -1573,306 +1539,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return new BoundBlockExpression(statements, type);
     }
 
-    private BoundExpression BindIncrementForLocal(
-        BoundLocalAccess localAccess,
-        ExpressionSyntax operandSyntax,
-        SyntaxKind binaryOperatorKind,
-        bool isPostfix)
-    {
-        var localSymbol = localAccess.Local;
-        var localType = localSymbol.Type ?? Compilation.ErrorTypeSymbol;
-        var targetType = GetIncrementTargetType(localType);
+    LocalSymbol IncrementServices.Temporary(string name, TypeSymbol type, SyntaxNode syntax) =>
+        CreateTempLocal(name, type, syntax);
 
-        if (!localSymbol.IsMutable)
-        {
-            _diagnostics.ReportThisValueIsNotMutable(operandSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
+    BoundExpression? IncrementServices.Unary(SyntaxKind kind, BoundExpression value, ExpressionSyntax syntax) =>
+        BindUserDefinedUnaryOperator(kind, value, syntax.GetLocation(), syntax, syntax);
 
-        return BindIncrementCore(
-            operandSyntax,
-            localAccess,
-            targetType,
-            binaryOperatorKind,
-            binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-            isPostfix,
-            value => localType is RefTypeSymbol refType
-                ? BoundFactory.CreateByRefAssignmentExpression(localAccess, refType.ElementType, value)
-                : BoundFactory.CreateLocalAssignmentExpression(localSymbol, localAccess, value));
-    }
-
-    private BoundExpression BindIncrementForParameter(
-        BoundParameterAccess parameterAccess,
-        ExpressionSyntax operandSyntax,
-        SyntaxKind binaryOperatorKind,
-        bool isPostfix)
-    {
-        var parameterSymbol = parameterAccess.Parameter;
-        var parameterType = parameterSymbol.Type ?? Compilation.ErrorTypeSymbol;
-        var targetType = GetIncrementTargetType(parameterType);
-
-        if (!parameterSymbol.IsMutable)
-        {
-            _diagnostics.ReportThisValueIsNotMutable(operandSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        return BindIncrementCore(
-            operandSyntax,
-            parameterAccess,
-            targetType,
-            binaryOperatorKind,
-            binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-            isPostfix,
-            value => parameterSymbol.RefKind is RefKind.Ref or RefKind.Out
-                ? BoundFactory.CreateByRefAssignmentExpression(parameterAccess, parameterSymbol.GetByRefElementType(), value)
-                : BoundFactory.CreateParameterAssignmentExpression(parameterSymbol, parameterAccess, value));
-    }
-
-    private BoundExpression BindIncrementForField(
-        BoundFieldAccess fieldAccess,
-        ExpressionSyntax operandSyntax,
-        SyntaxKind binaryOperatorKind,
-        bool isPostfix)
-    {
-        var fieldSymbol = fieldAccess.Field;
-
-        if (fieldSymbol.IsConst)
-        {
-            _diagnostics.ReportThisValueIsNotMutable(operandSyntax.GetLocation());
-            return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.NotFound);
-        }
-
-        if (!CanAssignToField(fieldSymbol, fieldAccess.Receiver, operandSyntax))
-            return new BoundErrorExpression(fieldSymbol.Type, fieldSymbol, BoundExpressionReason.NotFound);
-
-        var targetType = fieldSymbol.Type ?? Compilation.ErrorTypeSymbol;
-
-        return BindIncrementCore(
-            operandSyntax,
-            fieldAccess,
-            targetType,
-            binaryOperatorKind,
-            binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-            isPostfix,
-            value => CreateFieldAssignmentExpression(fieldAccess.Receiver, fieldSymbol, value));
-    }
-
-    private BoundExpression BindIncrementForProperty(
-        BoundMemberAccessExpression memberAccess,
-        PropertySymbol propertySymbol,
-        ExpressionSyntax operandSyntax,
-        SyntaxKind binaryOperatorKind,
-        bool isPostfix)
-    {
-        FieldSymbol? backingField = null;
-        var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-
-        if (!useFieldOnlyLowering && !HasAccessibleAssignmentSetter(propertySymbol, memberAccess.Receiver))
-        {
-            if (!TryGetWritableAutoPropertyBackingField(propertySymbol, memberAccess, out backingField))
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, operandSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            var backingAccess = new BoundFieldAccess(memberAccess.Receiver, backingField);
-
-            if (!CanAssignToField(backingField, memberAccess.Receiver, operandSyntax))
-                return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-            return BindIncrementCore(
-                operandSyntax,
-                backingAccess,
-                propertySymbol.Type,
-                binaryOperatorKind,
-                binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-                isPostfix,
-                value => CreateFieldAssignmentExpression(memberAccess.Receiver, backingField, value));
-        }
-
-        if (useFieldOnlyLowering && backingField is not null)
-        {
-            var backingAccess = new BoundFieldAccess(memberAccess.Receiver, backingField);
-
-            if (!CanAssignToField(backingField, memberAccess.Receiver, operandSyntax))
-                return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-            return BindIncrementCore(
-                operandSyntax,
-                backingAccess,
-                propertySymbol.Type,
-                binaryOperatorKind,
-                binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-                isPostfix,
-                value => CreateFieldAssignmentExpression(memberAccess.Receiver, backingField, value));
-        }
-
-        return BindIncrementCore(
-            operandSyntax,
-            memberAccess,
-            propertySymbol.Type,
-            binaryOperatorKind,
-            binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-            isPostfix,
-            value => BoundFactory.CreatePropertyAssignmentExpression(memberAccess.Receiver, propertySymbol, value));
-    }
-
-    private BoundExpression BindIncrementForProperty(
-        BoundPropertyAccess propertyAccess,
-        PropertySymbol propertySymbol,
-        ExpressionSyntax operandSyntax,
-        SyntaxKind binaryOperatorKind,
-        bool isPostfix)
-    {
-        FieldSymbol? backingField = null;
-        var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-
-        if (!useFieldOnlyLowering && !HasAccessibleAssignmentSetter(propertySymbol, receiver: null))
-        {
-            if (!TryGetWritableAutoPropertyBackingField(propertySymbol, propertyAccess, out backingField))
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, operandSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            if (!CanAssignToField(backingField, receiver: null, operandSyntax))
-                return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-            var backingAccess = new BoundFieldAccess(backingField);
-            return BindIncrementCore(
-                operandSyntax,
-                backingAccess,
-                propertySymbol.Type,
-                binaryOperatorKind,
-                binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-                isPostfix,
-                value => CreateFieldAssignmentExpression(receiver: null, backingField, value));
-        }
-
-        if (useFieldOnlyLowering && backingField is not null)
-        {
-            if (!CanAssignToField(backingField, receiver: null, operandSyntax))
-                return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-            var backingAccess = new BoundFieldAccess(backingField);
-            return BindIncrementCore(
-                operandSyntax,
-                backingAccess,
-                propertySymbol.Type,
-                binaryOperatorKind,
-                binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-                isPostfix,
-                value => CreateFieldAssignmentExpression(receiver: null, backingField, value));
-        }
-
-        return BindIncrementCore(
-            operandSyntax,
-            propertyAccess,
-            propertySymbol.Type,
-            binaryOperatorKind,
-            binaryOperatorKind == SyntaxKind.PlusToken ? SyntaxKind.PlusPlusToken : SyntaxKind.MinusMinusToken,
-            isPostfix,
-            value => BoundFactory.CreatePropertyAssignmentExpression(receiver: null, propertySymbol, value));
-    }
-
-    private BoundExpression BindIncrementCore(
-        ExpressionSyntax operandSyntax,
-        BoundExpression valueExpression,
-        TypeSymbol targetType,
-        SyntaxKind binaryOperatorKind,
-        SyntaxKind incrementOperatorKind,
-        bool isPostfix,
-        Func<BoundExpression, BoundAssignmentExpression> createAssignment)
-    {
-        if (targetType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        if (IsCheckedContext(operandSyntax) && targetType is NullableTypeSymbol or PointerTypeSymbol)
-        {
-            _diagnostics.ReportCheckedExpressionOperationNotSupported("increment or decrement", operandSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var initialValue = ConvertValueForAssignment(valueExpression, targetType, operandSyntax);
-
-        if (initialValue is BoundErrorExpression)
-            return initialValue;
-
-        var tempLocal = CreateTempLocal("inc", targetType, operandSyntax);
-        var tempAccess = new BoundLocalAccess(tempLocal);
-
-        var statements = new List<BoundStatement>
-        {
-            new BoundLocalDeclarationStatement([new BoundVariableDeclarator(tempLocal, initialValue)])
-        };
-
-        var updatedValue = BindUserDefinedUnaryOperator(
-            incrementOperatorKind,
-            tempAccess,
-            operandSyntax.GetLocation(),
-            operandSyntax,
-            operandSyntax);
-
-        if (updatedValue is null)
-        {
-            var stepLiteral = CreateStepLiteral();
-            var preparedStep = targetType.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Char
-                ? new BoundConversionExpression(stepLiteral, targetType, Compilation.ClassifyConversion(stepLiteral.Type!, targetType))
-                : PrepareRightForAssignment(stepLiteral, targetType, operandSyntax);
-
-            if (preparedStep is BoundErrorExpression)
-                return preparedStep;
-
-            updatedValue = BindBinaryExpression(binaryOperatorKind, tempAccess, preparedStep, operandSyntax.GetLocation(), callSyntax: operandSyntax.Parent);
-        }
-        else if (updatedValue is BoundErrorExpression)
-        {
-            return updatedValue;
-        }
-
-        var convertedUpdatedValue = updatedValue is BoundBinaryExpression { Operator.MethodSymbol: null } &&
-            targetType.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char
-            ? new BoundConversionExpression(updatedValue, targetType,
-                Compilation.ClassifyConversion(updatedValue.Type!, targetType), isChecked: IsCheckedContext(operandSyntax))
-            : ConvertValueForAssignment(updatedValue, targetType, operandSyntax);
-
-        if (convertedUpdatedValue is BoundErrorExpression)
-            return convertedUpdatedValue;
-
-        var updatedLocal = CreateTempLocal("incrementResult", targetType, operandSyntax);
-        statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(updatedLocal, convertedUpdatedValue)]));
-        var updatedAccess = new BoundLocalAccess(updatedLocal);
-        var assignment = createAssignment(updatedAccess);
-        statements.Add(new BoundExpressionStatement(assignment));
-
-        var resultExpression = isPostfix
-            ? (BoundExpression)new BoundLocalAccess(tempLocal)
-            : updatedAccess;
-
-        statements.Add(new BoundExpressionStatement(resultExpression));
-
-        return BoundFactory.CreateBlockExpression(statements);
-    }
-
-    private BoundExpression BindInvalidIncrementOperand(SyntaxToken operatorToken)
-    {
-        _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(operatorToken.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-    }
-
-    private TypeSymbol GetIncrementTargetType(TypeSymbol type)
-    {
-        return type is RefTypeSymbol refType ? refType.ElementType : type;
-    }
-
-    private BoundLiteralExpression CreateStepLiteral()
-    {
-        var intType = Compilation.GetSpecialType(SpecialType.System_Int32);
-        return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, intType);
-    }
+    TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 
     private BoundExpression BindAwaitExpression(PrefixOperatorExpressionSyntax awaitExpression)
     {

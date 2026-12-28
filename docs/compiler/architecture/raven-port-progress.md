@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port increment and decrement binding (2026-12-28)
+
+`IncrementBinding` selects storage, binds the operator, converts the result
+and stores it. The two implementations share the same service contract.
+`BlockBinder` still handles mutating instance operators and stabilizes
+receivers and indices. The ordinary path reuses its before and after
+temporaries and no longer allocates a store callback for each operand.
+
+Twelve new cases failed on the original C# compiler. Compound property
+assignments and ordinary updates now check for a missing getter
+(`RAV0154`) or inaccessible getter (`RAV0500`). Indexer updates reject
+an inaccessible setter (`RAV0200`). Simple assignment still supports a
+write-only property. A writable ref indexer supplies one address for
+both operations. Tests check the number of getter calls, stored value
+and prefix or postfix result for both operators. Readonly references
+still produce `RAV0131`.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+191 focused tests and 7,679 parity cases in each build.
+Both Raven images passed IL verification and the host called Raven
+`IncrementBinding.Bind` and `MemberAssignmentBinding.Bind` directly.
+The shared binder changes introduce no target policy. The imported
+accessor and reference execution cases exercise .NET only.
+
 ## Port member write access during initialization (2026-12-28)
 
 `MemberWriteAccess` checks the owner and receiver for init properties,

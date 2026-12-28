@@ -5,6 +5,7 @@ namespace Raven.CodeAnalysis;
 internal interface MemberAssignmentServices : AssignmentValueServices
 {
     BoundExpression ConvertInput(BoundExpression value, TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax);
+    bool CanRead(PropertySymbol property, SyntaxNode syntax);
     bool CanWrite(FieldSymbol member, BoundExpression? receiver, SyntaxNode syntax);
     bool InvalidInit(PropertySymbol property, BoundExpression? receiver);
     bool HasSetter(PropertySymbol property, BoundExpression? receiver);
@@ -76,6 +77,9 @@ internal static class MemberAssignmentBinding
                 return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound);
             }
         }
+
+        if (binary != SyntaxKind.None && backing is null && !host.CanRead(property, leftSyntax))
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible);
 
         var type = property.Type;
         var input = binary == SyntaxKind.None ? NullableMetadataFacts.GetInputType(property, type) : type;

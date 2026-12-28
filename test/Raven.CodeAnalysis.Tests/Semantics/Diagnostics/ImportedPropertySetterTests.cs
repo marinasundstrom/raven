@@ -6,6 +6,35 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Diagnostics;
 public class ImportedPropertySetterTests
 {
     [Theory]
+    [InlineData("value.WriteOnly = 1", null)]
+    [InlineData("value.WriteOnly += 1", "RAV0154")]
+    [InlineData("value.WriteOnly++", "RAV0154")]
+    [InlineData("--value.WriteOnly", "RAV0154")]
+    [InlineData("value.HiddenRead = 1", null)]
+    [InlineData("value.HiddenRead += 1", "RAV0500")]
+    [InlineData("value.HiddenRead--", "RAV0500")]
+    [InlineData("++value.HiddenRead", "RAV0500")]
+    [InlineData("value[0]++", "RAV0200")]
+    [InlineData("--value[0]", "RAV0200")]
+    [InlineData("value[\"key\"]++", null)]
+    public void DotNet_UpdateRequiresBothAccessors(string statement, string? expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Tests.Semantics.Diagnostics.*
+            func Update(value: ImportedPropertyFixture) {
+                {{statement}}
+            }
+            """);
+        var compilation = Compilation.Create("UpdateConsumer", [tree], s_references.Value,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (expected is null)
+            Assert.Empty(errors);
+        else
+            Assert.Equal(expected, Assert.Single(errors).Id);
+    }
+
+    [Theory]
     [InlineData("=", false)]
     [InlineData("+=", true)]
     public void DotNetWriteOnlyInitializerRequiresGetterOnlyForCompoundAssignment(string op, bool requiresGetter)
@@ -66,6 +95,7 @@ public class ImportedPropertySetterTests
                     public int this[int index] { get => 0; private set { } }
                     public int this[string index] { get => 0; set { } }
                     public int Restricted { get; private set; }
+                    public int HiddenRead { private get; set; }
                     public int WriteOnly { set { } }
                     public int Writable { get; set; }
                 }

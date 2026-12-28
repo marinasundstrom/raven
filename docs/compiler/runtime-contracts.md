@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Read-modify-write access.** Ordinary property updates check getter
+> accessibility as well as write access. For `++` and `--` on an indexer
+> returning a writable reference, the binder captures the address once
+> and uses it for both the load and store. This path requires no setter.
+> A readonly reference cannot be used for the store.
+
 > **Initialization writes.** The binder checks the receiver and the owning
 > method before granting access to readonly storage. An instance constructor
 > or `init` accessor may write a readonly field on the current instance of

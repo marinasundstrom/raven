@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : MemberAssignmentServices
+partial class BlockBinder : IncrementServices
 {
     BoundExpression MemberAssignmentServices.ConvertInput(BoundExpression value, TypeSymbol input,
         TypeSymbol storage, ExpressionSyntax syntax)
@@ -17,6 +17,14 @@ partial class BlockBinder : MemberAssignmentServices
             return new BoundErrorExpression(storage, null, BoundExpressionReason.TypeMismatch);
         }
         return ApplyConversion(right, storage, conversion, syntax);
+    }
+
+    bool MemberAssignmentServices.CanRead(PropertySymbol property, SyntaxNode syntax)
+    {
+        if (property.GetMethod is { } getter)
+            return EnsureMemberAccessible(getter, syntax.GetLocation(), "getter");
+        _diagnostics.ReportPropertyCannotBeReadWithoutGetter(property.Name, syntax.GetLocation());
+        return false;
     }
 
     bool MemberAssignmentServices.CanWrite(FieldSymbol member, BoundExpression? receiver, SyntaxNode syntax) =>

@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IncrementServices : MemberAssignmentServices, CompoundOperatorServices {
+    func Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+
+    func Unary(kind: SyntaxKind, value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression?
+
+    val Int32Type: TypeSymbol { get; }
+}
+
+internal readonly struct IncrementBinding(host: IncrementServices, diagnostics: DiagnosticBag,
+    syntax: ExpressionSyntax, token: SyntaxToken, postfix: bool) {
+    internal func Bind(operand: BoundExpression) -> BoundExpression {
+        return match operand {
+            BoundLocalAccess { Local.IsMutable: false } or BoundParameterAccess { Parameter.IsMutable: false } => {
+                DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
+                host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+            }
+            BoundLocalAccess or BoundParameterAccess or BoundArrayAccessExpression => Update(operand)
+            BoundDereferenceExpression { Reference: BoundIndexerAccessExpression address } read =>
+                if ElementAccessBinding.IsReadOnlyReference(address.Indexer) then Invalid() else Update(address, read.ElementType)
+            BoundIndexerAccessExpression indexer => Property(indexer, indexer.Indexer, indexer.Receiver)
+            BoundMemberAccessExpression { Member: FieldSymbol slot } member => Field(BoundFieldAccess(member.Receiver, slot))
+            BoundFieldAccess access => Field(access)
+            BoundMemberAccessExpression { Member: PropertySymbol property } member => Property(member, property, member.Receiver)
+            BoundPropertyAccess access => Property(access, access.Property, null)
+            _ => Invalid()
+        }
+    }
+
+    private func Invalid() -> BoundExpression {
+        DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, token.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+    }
+
+    private func Field(access: BoundFieldAccess) -> BoundExpression {
+        let slot = access.Field
+        if slot.IsConst {
+            DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
+            return BoundErrorExpression(slot.Type, null, BoundExpressionReason.NotFound)
+        }
+        if !host.CanWrite(slot, access.Receiver, syntax) {
+            return BoundErrorExpression(slot.Type, slot, BoundExpressionReason.NotFound)
+        }
+        return Update(access)
+    }
+
+    private func Property(access: BoundExpression, property: PropertySymbol, receiver: BoundExpression?) -> BoundExpression {
+        var backing = host.FieldOnly(property)
+        if backing is null && !host.HasSetter(property, receiver) {
+            backing = host.WritableBacking(property, access)
+            if backing is null {
+                DiagnosticBagExtensions.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(diagnostics, property.Name, syntax.GetLocation())
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+            }
+        }
+        if let slot: FieldSymbol = backing {
+            return Field(BoundFieldAccess(receiver, slot))
+        }
+        if !host.CanRead(property, syntax) {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+        }
+        return Update(access)
+    }
+
+    internal static func TargetType(type: TypeSymbol) -> TypeSymbol {
+        return if let reference: RefTypeSymbol = type then reference.ElementType else type
+    }
+
+    private func Update(storage: BoundExpression, referenceElement: TypeSymbol? = null) -> BoundExpression {
+        let type = referenceElement ?? TargetType(storage.Type ?? host.ErrorType)
+        if type.TypeKind == TypeKind.Error {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+        if type is (NullableTypeSymbol or PointerTypeSymbol) && host.Checked(syntax) {
+            DiagnosticBagExtensions.ReportCheckedExpressionOperationNotSupported(diagnostics, "increment or decrement", syntax.GetLocation())
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+        }
+
+        // A computed reference must supply the same address for the read and the write.
+        let statements = List<BoundStatement>(if referenceElement is null then 4 else 5)
+        var target = storage
+        var input = storage
+        if referenceElement is not null {
+            target = Capture(statements, "reference", storage.Type!, storage)
+            input = BoundDereferenceExpression(target, type)
+        }
+        let initial = host.ConvertResult(input, type, syntax)
+        if initial is BoundErrorExpression {
+            return initial
+        }
+        let before = Capture(statements, "inc", type, initial)
+        let result = host.Unary(token.Kind, before, syntax) ?? Step(before, type)
+        if result is BoundErrorExpression {
+            return result
+        }
+
+        let converted: BoundExpression = if result is BoundBinaryExpression { Operator.MethodSymbol: null } &&
+            type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
+                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char {
+            BoundConversionExpression(result, type, host.Classify(result.Type!, type), isChecked: host.Checked(syntax))
+        } else {
+            host.ConvertResult(result, type, syntax)
+        }
+        if converted is BoundErrorExpression {
+            return converted
+        }
+
+        let after = Capture(statements, "incrementResult", type, converted)
+        let store: BoundExpression = if referenceElement is null {
+            Store(target, after)
+        } else {
+            host.Factory.CreateByRefAssignmentExpression(target, type, after)
+        }
+        statements.Add(BoundExpressionStatement(store))
+        statements.Add(BoundExpressionStatement(if postfix then before else after))
+        return host.Factory.CreateBlockExpression(statements)
+    }
+
+    private func Capture(statements: List<BoundStatement>, name: string, type: TypeSymbol, value: BoundExpression) -> BoundLocalAccess {
+        let local = host.Temporary(name, type, syntax)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        return BoundLocalAccess(local)
+    }
+
+    private func Step(value: BoundExpression, type: TypeSymbol) -> BoundExpression {
+        let intType = host.Int32Type
+        let one = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, intType)
+        let step: BoundExpression = if type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_Char {
+            BoundConversionExpression(one, type, host.Classify(intType, type))
+        } else {
+            host.Prepare(one, type, syntax)
+        }
+        let binary = if token.Kind == SyntaxKind.PlusPlusToken then SyntaxKind.PlusToken else SyntaxKind.MinusToken
+        return if step is BoundErrorExpression then step else host.Binary(binary, value, step, syntax)
+    }
+
+    private func Store(storage: BoundExpression, value: BoundExpression) -> BoundExpression {
+        let factory = host.Factory
+        return match storage {
+            BoundLocalAccess local => if let reference: RefTypeSymbol = local.Type {
+                factory.CreateByRefAssignmentExpression(local, reference.ElementType, value)
+            } else {
+                factory.CreateLocalAssignmentExpression(local.Local, local, value)
+            }
+            BoundParameterAccess parameter => if parameter.Parameter.RefKind is RefKind.Ref or RefKind.Out {
+                factory.CreateByRefAssignmentExpression(parameter, parameter.Parameter.GetByRefElementType(), value)
+            } else {
+                factory.CreateParameterAssignmentExpression(parameter.Parameter, parameter, value)
+            }
+            BoundArrayAccessExpression array => factory.CreateArrayAssignmentExpression(array, value)
+            BoundIndexerAccessExpression indexer => factory.CreateIndexerAssignmentExpression(indexer, value)
+            BoundFieldAccess slot => factory.CreateFieldAssignmentExpression(slot.Receiver, slot.Field, value)
+            BoundMemberAccessExpression { Member: PropertySymbol property } member =>
+                factory.CreatePropertyAssignmentExpression(member.Receiver, property, value)
+            BoundPropertyAccess access => factory.CreatePropertyAssignmentExpression(null, access.Property, value)
+            _ => Invalid()
+        }
+    }
+}

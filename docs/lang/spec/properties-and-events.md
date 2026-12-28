@@ -132,6 +132,19 @@ A getter-only auto-property can be assigned by its declaring type's
 constructor. For a static auto-property, only that type's static
 constructor can make the assignment. Neither case adds a setter.
 
+## Reading and writing during an update
+
+A simple assignment can use a setter without a getter. A compound assignment
+such as `item.Count += 1` also reads the property. When an update uses
+accessors, both the getter and setter must be accessible. The same rule
+applies to ordinary prefix and postfix `++` and `--` on properties and indexers.
+
+An indexer that returns a writable reference needs no setter for these
+operations. For example, `items[i]++` evaluates the indexer once, stores
+the incremented value through that reference and yields the old value.
+`++items[i]` yields the new value. Neither form can write through a readonly
+reference.
+
 ## Input nullability on assignment
 
 Direct and conditional assignment use the same input type. For example,

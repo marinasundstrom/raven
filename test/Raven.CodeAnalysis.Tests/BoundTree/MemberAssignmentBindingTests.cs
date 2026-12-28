@@ -193,6 +193,8 @@ public sealed class MemberAssignmentBindingTests
             return value;
         }
 
+        public bool CanRead(PropertySymbol property, SyntaxNode syntax) => true;
+
         public bool CanWrite(FieldSymbol member, BoundExpression? receiver, SyntaxNode syntax)
         {
             Assert.Same(Owner, receiver);

@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
 
+- Fixed missing getter checks for compound property assignments and missing
+  accessor checks for `++` and `--`. These operators now update writable
+  ref-returning indexers in place and evaluate the indexer once.
+
 - An instance `init` accessor can initialize its declaring type's readonly
   instance fields. A static constructor can initialize its type's static
   getter-only auto-properties without exposing a setter.
