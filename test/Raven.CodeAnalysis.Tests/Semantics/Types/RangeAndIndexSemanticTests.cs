@@ -14,6 +14,22 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class RangeAndIndexSemanticTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("^true")]
+    [InlineData("true..3")]
+    [InlineData("1..=true")]
+    [InlineData("1..^true")]
+    public void RangeOrIndex_InvalidOperand_ReportsConversionAtOperand(string expression)
+    {
+        var source = $"let value = {expression}";
+        var (compilation, _) = CreateCompilation(source);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.CannotConvertFromTypeToType, diagnostic.Descriptor);
+        var span = diagnostic.Location.SourceSpan;
+        Assert.Equal("true", source.Substring(span.Start, span.Length));
+    }
+
     [Fact]
     public void IndexExpression_HasIndexTypeAndFromEndFlag()
     {

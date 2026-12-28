@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -320,7 +320,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             TypeSyntax type => BindTypeSyntaxAsExpression(type),
             InfixOperatorExpressionSyntax binary => BinaryExpressionBinding.Bind(this, binary),
             NullCoalesceExpressionSyntax coalesce => BindNullCoalesceExpression(coalesce),
-            RangeExpressionSyntax rangeExpression => BindRangeExpression(rangeExpression),
+            RangeExpressionSyntax rangeExpression => RangeExpressionBinding.Range(this, rangeExpression),
             InvocationExpressionSyntax invocation => BindInvocationExpression(invocation),
             WithExpressionSyntax withExpression => BindWithExpression(withExpression),
             MemberAccessExpressionSyntax memberAccess => BindMemberAccessExpression(memberAccess),
@@ -365,7 +365,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             InterpolatedStringExpressionSyntax interpolated => StringInterpolationBinding.Bind(this, interpolated),
             PrefixOperatorExpressionSyntax unaryExpression => UnaryExpressionBinding.Prefix(this, _diagnostics, unaryExpression),
             PostfixOperatorExpressionSyntax postfixUnary => UnaryExpressionBinding.Postfix(this, _diagnostics, postfixUnary),
-            IndexExpressionSyntax indexExpression => BindIndexExpression(indexExpression),
+            IndexExpressionSyntax indexExpression => RangeExpressionBinding.Index(this, indexExpression),
             SelfExpressionSyntax selfExpression => BindSelfExpression(selfExpression),
             BaseExpressionSyntax baseExpression => BindBaseExpression(baseExpression),
             ReceiverBindingExpressionSyntax receiverBindingExpression => BindReceiverBindingExpression(receiverBindingExpression),
@@ -678,85 +678,27 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         SyntaxKind kind, bool returnInvocation) =>
         TryBindInstanceCompoundAssignment(operand, null, syntax, kind, returnInvocation);
 
-    private BoundExpression BindIndexExpression(IndexExpressionSyntax indexExpression)
+    TypeSymbol RangeExpressionServices.IndexType => GetIndexType();
+
+    TypeSymbol RangeExpressionServices.RangeType => GetRangeType();
+
+    BoundExpression RangeExpressionServices.Operand(ExpressionSyntax syntax) => BindExpression(syntax);
+
+    BoundExpression RangeExpressionServices.ConvertOffset(BoundExpression value, ExpressionSyntax syntax)
     {
-        var value = BindExpression(indexExpression.Expression);
+        var target = Compilation.GetSpecialType(SpecialType.System_Int32);
+        if (target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value))
+            return value;
 
-        if (IsErrorExpression(value))
-            return AsErrorExpression(value);
+        var source = value.Type ?? Compilation.ErrorTypeSymbol;
+        if (IsAssignable(target, source, out var conversion))
+            return ApplyConversion(value, target, conversion, syntax);
 
-        var intType = Compilation.GetSpecialType(SpecialType.System_Int32);
-
-        if (intType.TypeKind != TypeKind.Error && ShouldAttemptConversion(value))
-        {
-            var sourceType = value.Type ?? Compilation.ErrorTypeSymbol;
-
-            if (!IsAssignable(intType, sourceType, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    sourceType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    intType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    indexExpression.Expression.GetLocation());
-
-                return new BoundErrorExpression(intType, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            value = ApplyConversion(value, intType, conversion, indexExpression.Expression);
-        }
-
-        return new BoundIndexExpression(value, isFromEnd: true, GetIndexType());
-    }
-
-    private BoundExpression BindRangeExpression(RangeExpressionSyntax rangeExpression)
-    {
-        var start = BindRangeEndpoint(rangeExpression.LeftExpression);
-        if (start is BoundErrorExpression errorStart)
-            return errorStart;
-
-        var end = BindRangeEndpoint(rangeExpression.RightExpression);
-        if (end is BoundErrorExpression errorEnd)
-            return errorEnd;
-
-        return new BoundRangeExpression(
-            start as BoundIndexExpression,
-            end as BoundIndexExpression,
-            GetRangeType(),
-            rangeExpression.EqualsToken.Kind != SyntaxKind.EqualsToken);
-    }
-
-    private BoundExpression? BindRangeEndpoint(ExpressionSyntax? endpointSyntax)
-    {
-        if (endpointSyntax is null)
-            return null;
-
-        var bound = BindExpression(endpointSyntax);
-
-        if (IsErrorExpression(bound))
-            return bound;
-
-        if (bound is BoundIndexExpression index)
-            return index;
-
-        var intType = Compilation.GetSpecialType(SpecialType.System_Int32);
-
-        if (intType.TypeKind != TypeKind.Error && ShouldAttemptConversion(bound))
-        {
-            var sourceType = bound.Type ?? Compilation.ErrorTypeSymbol;
-
-            if (!IsAssignable(intType, sourceType, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    sourceType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    intType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    endpointSyntax.GetLocation());
-
-                return new BoundErrorExpression(intType, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            bound = ApplyConversion(bound, intType, conversion, endpointSyntax);
-        }
-
-        return new BoundIndexExpression(bound, isFromEnd: false, GetIndexType());
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation());
+        return new BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch);
     }
 
     bool IncrementServices.DiscardsStatement(ExpressionStatementSyntax statement) =>

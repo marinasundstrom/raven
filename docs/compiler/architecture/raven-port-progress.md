@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port index and range expression binding (2026-12-29)
+
+`RangeExpressionBinding` binds standalone `^` expressions and range
+endpoints in source order. It retains omitted bounds, reuses an already
+bound from-end endpoint, and propagates binding errors. The host supplies
+the runtime types, operand binding and one shared integer conversion.
+Numeric iteration ranges keep their separate inference rules.
+
+Four new .NET tests check the diagnostic and source span for invalid
+offsets in `^true`, `true..3`, `1..=true` and `1..^true`. They passed
+on the original compiler before the extraction. The .NET 11 reference
+and both Raven hybrids passed the same 774 focused tests and 7,709
+parity tests. Verified both Raven assemblies and calls from `BlockBinder`
+into Raven for both expression forms.
+
+Each host compiled `6..^2` for native neoCLR. Resolving the end and
+start at length 10 produced 8 and 6 on both the interpreter and JIT.
+All three hosts compiled array slicing with `values[1..^1]` and direct
+access with `values[^1]` for native neoCLR. The interpreter printed 8
+then 6. The JIT rejected the reference slice because its memory views
+still require native ABI and GC support. Keep the existing native view
+semantics and retest slicing when that runtime support lands.
+
 ## Construct completed generic value tasks (2026-12-28)
 
 An async method without an `await` could return a raw payload from a
