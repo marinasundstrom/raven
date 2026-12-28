@@ -14,7 +14,7 @@ internal interface LambdaBodyServices
     Binder Parent { get; }
     TypeSymbol UnwrapTarget(TypeSymbol target);
     BoundExpression? ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax);
-    ImmutableArray<Symbol> Captures(FunctionExpressionBinder binder, BoundExpression body, SourceLambdaSymbol symbol, Location location);
+    DiagnosticBag Diagnostics { get; }
     void Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result);
 }
 
@@ -30,12 +30,10 @@ internal static class LambdaBodyReplay
             return null;
 
         var syntax = unbound.Syntax;
-        var owner = host.Owner;
         var location = syntax.GetLocation();
         var isAsync = unbound.LambdaSymbol.IsAsync;
         var resultType = invoke.ReturnType;
-        var symbol = new SourceLambdaSymbol([], resultType, owner, owner as NamedTypeSymbol ?? owner.ContainingType as NamedTypeSymbol,
-            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync);
+        var symbol = LambdaBodyBinding.CreateSymbol(host, syntax, location, resultType, isAsync);
         var symbols = ImmutableArray.CreateBuilder<ParameterSymbol>(inputs.Length);
         var optional = false;
         for (var i = 0; i < inputs.Length; i++)
@@ -111,18 +109,11 @@ internal static class LambdaBodyReplay
         }
 
         binder.CacheLambdaBodyBinders(bodySyntax);
-        var captures = host.Captures(binder, body, symbol, location);
-        symbol.SetCapturedVariables(captures);
-        symbol.SetClosureFrameType(captures.IsEmpty ? null : ClosureFrameSymbolFactory.Create(symbol));
+        var captures = LambdaBodyBinding.Captures(binder, body, symbol, location, host.Diagnostics);
         symbol.SetReturnType(resultType);
         symbol.SetDelegateType(target);
 
-        var candidates = unbound.CandidateDelegates;
-        if (candidates.IsDefaultOrEmpty)
-            candidates = [target];
-        else if (!candidates.Contains(target, SymbolEqualityComparer.Default))
-            candidates = candidates.Add(target);
-
+        var candidates = LambdaBodyBinding.IncludeTarget(unbound.CandidateDelegates, target);
         var result = new BoundFunctionExpression(symbol.Parameters, resultType, body, symbol, target, captures, candidates);
         result.AttachUnbound(unbound);
         host.Publish(syntax, result);

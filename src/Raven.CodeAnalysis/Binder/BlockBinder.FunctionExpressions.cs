@@ -8,309 +8,41 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaBodyServices, LambdaCandidateServices
+partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, InitialLambdaServices
 {
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
-        var parameterSyntaxes = BoundUnboundFunctionExpression.GetParameterSyntaxes(syntax);
-        var hasAnyExplicitParameterType = parameterSyntaxes.Any(p => p.TypeAnnotation?.Type is not null);
-
-        SyntaxToken? asyncKeywordToken = syntax switch
-        {
-            SimpleFunctionExpressionSyntax simple => simple.AsyncKeyword,
-            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.AsyncKeyword,
-            _ => null
-        };
-        SyntaxToken? staticKeywordToken = syntax switch
-        {
-            SimpleFunctionExpressionSyntax simple => simple.StaticKeyword,
-            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.StaticKeyword,
-            _ => null
-        };
-
-        var isAsyncLambda = asyncKeywordToken.HasValue &&
-            asyncKeywordToken.Value.Kind == SyntaxKind.AsyncKeyword &&
-            !asyncKeywordToken.Value.IsMissing;
-        var isStaticLambda = staticKeywordToken.HasValue &&
-            staticKeywordToken.Value.Kind == SyntaxKind.StaticKeyword &&
-            !staticKeywordToken.Value.IsMissing;
-
-        var targetType = GetTargetType(syntax);
-        if (targetType is NullableTypeSymbol nullableTargetType)
-            targetType = nullableTargetType.UnderlyingType;
-
-        if (targetType is NamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } callable)
-        {
-            targetType = callable;
-        }
-
-        // Minimal APIs have overloads that accept `RequestDelegate` and `Delegate`.
-        // If the lambda has explicit parameter type annotations, do not let the argument-binding
-        // phase force the lambda into `RequestDelegate` (which would rewrite parameters to HttpContext
-        // and hide real diagnostics like unknown identifiers inside the body).
-        // Leave it unshaped here; overload resolution will still be able to pick the correct overload.
-        if (hasAnyExplicitParameterType &&
-            targetType is NamedTypeSymbol tNamed &&
-            tNamed.TypeKind == TypeKind.Delegate &&
-            tNamed.Name == "RequestDelegate" &&
-            string.Equals(tNamed.ContainingNamespace?.ToDisplayString(), "Microsoft.AspNetCore.Http", StringComparison.Ordinal))
-        {
-            targetType = null;
-        }
-
-        var candidateDelegates = GetLambdaDelegateTargets(syntax);
-        if (candidateDelegates.IsDefaultOrEmpty)
-            candidateDelegates = ComputeLambdaDelegateTargets(syntax);
-
-        // If the target context is `System.Delegate` / `System.MulticastDelegate` (common when an API
-        // accepts an untyped handler), do NOT force the lambda to match any cached candidate delegate
-        // (like RequestDelegate). We only want those candidates for optional parameter-type inference,
-        // not for shaping the lambda's return type.
-        if (targetType is NamedTypeSymbol namedTarget &&
-            namedTarget.ContainingNamespace?.ToDisplayString() == "System" &&
-            (namedTarget.Name == "Delegate" || namedTarget.Name == "MulticastDelegate"))
-        {
-            candidateDelegates = ImmutableArray<NamedTypeSymbol>.Empty;
-        }
-
-        NamedTypeSymbol? targetDelegate = targetType as NamedTypeSymbol;
-        if (targetDelegate?.TypeKind != TypeKind.Delegate)
-            targetDelegate = null;
-
-        // Stage 1 expression trees: for Expression<TDelegate> targets, infer lambda shape
-        // from the inner delegate the same way we do for direct delegate targets.
-        if (targetDelegate is null &&
-            TryGetLambdaTargetDelegateFromContext(syntax, targetType, out var contextDelegate))
-        {
-            targetDelegate = contextDelegate;
-        }
-
-        if (targetDelegate is not null && candidateDelegates.IsDefault)
-        {
-            candidateDelegates = ImmutableArray.Create(targetDelegate);
-        }
-        else if (targetDelegate is not null && !candidateDelegates.Contains(targetDelegate, SymbolEqualityComparer.Default))
-        {
-            candidateDelegates = candidateDelegates.Add(targetDelegate);
-        }
-
-        if (candidateDelegates.IsDefault)
-            candidateDelegates = ImmutableArray<NamedTypeSymbol>.Empty;
-
-        NamedTypeSymbol? primaryDelegate = targetDelegate;
-        var targetSignature = primaryDelegate?.GetDelegateInvokeMethod();
-
-        var initialReturnType = targetSignature?.ReturnType ?? Compilation.ErrorTypeSymbol;
-        var lambdaSymbol = new SourceLambdaSymbol(
-            parameters: [],
-            initialReturnType,
-            _containingSymbol,
-            _containingSymbol as NamedTypeSymbol ?? _containingSymbol.ContainingType as NamedTypeSymbol,
-            _containingSymbol.ContainingNamespace,
-            [syntax.GetLocation()],
-            GetDeclaringSyntaxReferences(syntax),
-            isAsync: isAsyncLambda);
-        var lambdaBinder = new FunctionExpressionBinder(lambdaSymbol, this, syntax);
-
-        var suppressedDiagnostics = LambdaParameterBinding.Bind(this, _diagnostics, lambdaBinder, lambdaSymbol,
-            syntax, parameterSyntaxes, targetSignature, candidateDelegates);
-        var parameterSymbols = lambdaSymbol.Parameters;
-
-        var returnTypeSyntax = LambdaBodyReplay.ReturnAnnotation(syntax);
-
-        var context = LambdaReturnInference.Prepare(Compilation, _diagnostics, lambdaBinder, lambdaSymbol,
-            returnTypeSyntax, targetSignature?.ReturnType, candidateDelegates, out var annotatedReturnType, out var hasInvalidAsyncReturnType);
-
-        var lambdaBodySyntax = LambdaBodyReplay.BodyExpression(syntax);
-        var lambdaBodySyntaxNode = LambdaBinding.BodySyntax(syntax);
-        var bodyExpr = LambdaBodyBinding.BindInitial(this, _diagnostics, lambdaBinder, lambdaSymbol, parameterSyntaxes,
-            lambdaBodySyntax, context, returnTypeSyntax is null,
-            out var inferredIteratorReturn, out var hasIteratorBody);
-
-        var returnType = LambdaReturnInference.Select(Compilation, Compilation, lambdaSymbol, bodyExpr,
-            annotatedReturnType, inferredIteratorReturn, hasIteratorBody, primaryDelegate, candidateDelegates,
-            out var selected, out var inferred);
-        primaryDelegate = selected;
-        targetSignature = primaryDelegate?.GetDelegateInvokeMethod();
-
-        TypeSymbol? expectedBodyType = returnType;
-        if (isAsyncLambda && !hasIteratorBody)
-        {
-            expectedBodyType = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, returnType) ?? expectedBodyType;
-        }
-
-        if (!lambdaSymbol.IsIterator &&
-            expectedBodyType is not null &&
-            expectedBodyType is not TypeParameterSymbol &&
-            inferred is not null &&
-            inferred.TypeKind != TypeKind.Error &&
-            expectedBodyType.TypeKind != TypeKind.Error &&
-            !hasInvalidAsyncReturnType)
-        {
-            if (ShouldDiscardLambdaBodyResult(expectedBodyType, inferred))
-            {
-                bodyExpr = DiscardLambdaBodyResult(bodyExpr);
-            }
-            else if (!IsAssignable(expectedBodyType, inferred, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    inferred.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    expectedBodyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    GetLambdaBodyConversionDiagnosticLocation(syntax, lambdaBodySyntaxNode));
-            }
-            else
-            {
-                bodyExpr = ApplyConversion(bodyExpr, expectedBodyType, conversion, lambdaBodySyntax);
-            }
-        }
-
-        lambdaBinder.CacheLambdaBodyBinders(lambdaBodySyntaxNode);
-
-        var capturedVariables = LambdaBodyBinding.Captures(lambdaBinder, bodyExpr, lambdaSymbol);
-        RefSafetyDiagnosticReporter.ReportCaptures(
-            capturedVariables,
-            syntax.GetLocation(),
-            _diagnostics);
-        if (lambdaSymbol is SourceLambdaSymbol { IsIterator: true } iteratorLambda)
-            RefSafetyDiagnosticReporter.ReportIteratorStorage(bodyExpr, iteratorLambda, _diagnostics);
-        RefSafetyDiagnosticReporter.Report(
-            bodyExpr,
-            lambdaBodySyntaxNode.GetLocation(),
-            expressionResultEscapes: lambdaSymbol.ReturnType.SpecialType != SpecialType.System_Unit,
-            _diagnostics);
-
-        if (isStaticLambda)
-        {
-            foreach (var captured in capturedVariables)
-            {
-                var location = captured.Locations.FirstOrDefault() ?? syntax.GetLocation();
-                _diagnostics.ReportStaticFunctionExpressionCannotCapture(captured.Name, location);
-            }
-        }
-
-        if (lambdaSymbol is SourceLambdaSymbol sourceLambdaSymbol)
-        {
-            sourceLambdaSymbol.SetCapturedVariables(capturedVariables);
-            sourceLambdaSymbol.SetClosureFrameType(capturedVariables.Length != 0
-                ? ClosureFrameSymbolFactory.Create(sourceLambdaSymbol)
-                : null);
-        }
-
-        var lambdaHasBodyErrors = HasExpressionErrors(bodyExpr);
-
-        lambdaSymbol.SetReturnType(returnType);
-        var delegateType = primaryDelegate is not null &&
-            targetSignature is not null &&
-            (hasInvalidAsyncReturnType || SymbolEqualityComparer.Default.Equals(returnType, targetSignature.ReturnType)) &&
-            LambdaParameterBinding.Matches(parameterSymbols, targetSignature.Parameters)
-            ? primaryDelegate
-            : parameterSymbols.Any(static parameter => parameter.RefKind != RefKind.None)
-                ? Compilation.GetMethodReferenceDelegate(lambdaSymbol)
-                : Compilation.CreateFunctionTypeSymbol(parameterSymbols.Select(p => p.Type).ToArray(), returnType);
-
-        if (!lambdaHasBodyErrors &&
-            targetDelegate is not null &&
-            targetSignature is not null &&
-            targetSignature.Parameters.Length != parameterSymbols.Length)
-        {
-            ReportCannotConvertFromTypeToType(
-                delegateType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                targetDelegate.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.GetLocation());
-        }
-
-        lambdaSymbol.SetDelegateType(delegateType);
-
-        if (isAsyncLambda && lambdaSymbol is SourceLambdaSymbol asyncLambda)
-        {
-            var containsAwait = AsyncLowerer.ContainsAwait(bodyExpr) ||
-                Compilation.ContainsAwaitExpressionOutsideNestedFunctions(lambdaBodySyntaxNode);
-            asyncLambda.SetContainsAwait(containsAwait);
-
-            if (containsAwait)
-            {
-                RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bodyExpr, _diagnostics);
-                RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncLambda, _diagnostics);
-            }
-
-            if (!containsAwait && !asyncLambda.IsIterator)
-            {
-                var location = asyncKeywordToken?.GetLocation() ?? syntax.GetLocation();
-                _diagnostics.ReportAsyncLacksAwait("lambda expression", location);
-            }
-
-            AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncLambda, asyncLambda.IteratorKind, _diagnostics);
-        }
-
-        var boundLambda = new BoundFunctionExpression(parameterSymbols, returnType, bodyExpr, lambdaSymbol, delegateType, capturedVariables, candidateDelegates);
-
-        boundLambda.AttachUnbound(new BoundUnboundFunctionExpression(lambdaSymbol, syntax, parameterSyntaxes,
-            candidateDelegates, suppressedDiagnostics));
-
-        // This bind can be provisional while overload resolution is still exploring delegate candidates.
-        // Avoid leaking stale body-node bindings (e.g. x: Error) into the semantic cache; selected replay
-        // will rebind and repopulate body nodes with the final delegate shape.
-        var isProvisionalCandidateBind =
-            syntax.Parent is ArgumentSyntax &&
-            !candidateDelegates.IsDefaultOrEmpty &&
-            candidateDelegates.Length > 1;
-
-        if (!isProvisionalCandidateBind)
-            CacheBoundNode(syntax, boundLambda);
-
-        if (isProvisionalCandidateBind)
-            ClearCachedLambdaBodyNodes(lambdaBodySyntaxNode);
-
-        return boundLambda;
+        var result = InitialLambdaBinding.Bind(this, syntax, GetTargetType(syntax));
+        // A provisional body must not populate the semantic cache before overload replay.
+        if (syntax.Parent is ArgumentSyntax && result.CandidateDelegates.Length > 1)
+            ClearCachedLambdaBodyNodes(LambdaBinding.BodySyntax(syntax));
+        else
+            CacheBoundNode(syntax, result);
+        return result;
     }
 
-    private bool TryGetLambdaTargetDelegateFromContext(
-        FunctionExpressionSyntax syntax,
-        TypeSymbol? contextualTargetType,
-        out NamedTypeSymbol delegateType)
+    FunctionExpressionServices InitialLambdaServices.Conversions => Compilation;
+    AttributeValidationServices InitialLambdaServices.Attributes => Compilation;
+
+    ImmutableArray<NamedTypeSymbol> InitialLambdaServices.Candidates(FunctionExpressionSyntax syntax)
     {
-        delegateType = null!;
+        var existing = GetLambdaDelegateTargets(syntax);
+        return existing.IsDefaultOrEmpty ? ComputeLambdaDelegateTargets(syntax) : existing;
+    }
 
-        if (contextualTargetType is NamedTypeSymbol directDelegate &&
-            directDelegate.TypeKind == TypeKind.Delegate)
-        {
-            delegateType = directDelegate;
-            return true;
-        }
+    bool InitialLambdaServices.HasBodyErrors(BoundExpression body) => HasExpressionErrors(body);
 
-        if (contextualTargetType is not null &&
-            TryGetExpressionTreeDelegateType(contextualTargetType, out var expressionDelegate))
-        {
-            delegateType = expressionDelegate;
-            return true;
-        }
+    TypeSymbol InitialLambdaServices.NaturalDelegate(SourceLambdaSymbol symbol)
+    {
+        var parameters = symbol.Parameters;
+        foreach (var parameter in parameters)
+            if (parameter.RefKind != RefKind.None)
+                return Compilation.GetMethodReferenceDelegate(symbol);
 
-        // Fallback for local declaration initializers where contextual target typing can be missing.
-        if (syntax.Parent is EqualsValueClauseSyntax
-            {
-                Parent: VariableDeclaratorSyntax
-                {
-                    TypeAnnotation: { Type: { } annotatedTypeSyntax }
-                }
-            })
-        {
-            var annotatedType = ResolveTypeSyntaxOrError(annotatedTypeSyntax);
-
-            if (annotatedType is NamedTypeSymbol annotatedDelegate &&
-                annotatedDelegate.TypeKind == TypeKind.Delegate)
-            {
-                delegateType = annotatedDelegate;
-                return true;
-            }
-
-            if (TryGetExpressionTreeDelegateType(annotatedType, out expressionDelegate))
-            {
-                delegateType = expressionDelegate;
-                return true;
-            }
-        }
-
-        return false;
+        var types = parameters.IsEmpty ? Array.Empty<TypeSymbol>() : new TypeSymbol[parameters.Length];
+        for (var i = 0; i < parameters.Length; i++)
+            types[i] = parameters[i].Type;
+        return Compilation.CreateFunctionTypeSymbol(types, symbol.ReturnType);
     }
 
     private void ReportSelectedLambdaReturnDiagnostics(BoundFunctionExpression lambda, TypeSymbol targetType) =>
@@ -482,13 +214,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         return IsAssignable(target, source, out var conversion) ? ApplyConversion(body, target, conversion, syntax) : null;
     }
 
-    ImmutableArray<Symbol> LambdaBodyServices.Captures(FunctionExpressionBinder binder, BoundExpression body, SourceLambdaSymbol symbol, Location location)
-    {
-        var captures = LambdaBodyBinding.Captures(binder, body, symbol);
-        RefSafetyDiagnosticReporter.ReportCaptures(captures, location, _diagnostics);
-        return captures;
-    }
-
     void LambdaBodyServices.Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result)
     {
         _lambdaDelegateTargets[syntax] = result.CandidateDelegates;
@@ -514,22 +239,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         return new BoundBlockExpression(
             [new BoundExpressionStatement(body)],
             Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
-
-    private static Location GetLambdaBodyConversionDiagnosticLocation(
-        FunctionExpressionSyntax syntax,
-        SyntaxNode fallback)
-    {
-        var body = LambdaBodyReplay.BodyExpression(syntax);
-        if (body is not BlockSyntax block)
-            return body.GetLocation();
-
-        return block.Statements.LastOrDefault() switch
-        {
-            ReturnStatementSyntax { Expression: { } expression } => expression.GetLocation(),
-            ExpressionStatementSyntax expressionStatement => expressionStatement.Expression.GetLocation(),
-            _ => fallback.GetLocation(),
-        };
     }
 
     private void ClearCachedLambdaBodyNodes(SyntaxNode bodyNode)

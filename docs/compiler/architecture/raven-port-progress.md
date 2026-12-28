@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port initial function expression binding (2026-12-28)
+
+`InitialLambdaBinding` now drives the first bind from syntax through
+the bound function and its replay inputs. It handles contextual delegates,
+expression trees, typed minimal API handlers, body conversion diagnostics,
+static captures, reference safety and async checks. The host supplies
+contextual lookup, target services, conversion and natural callable
+construction. The block binder keeps provisional bodies out of the
+semantic cache until overload selection.
+
+Initial binding and replay share symbol creation, candidate inclusion,
+capture analysis and closure setup. Both ask the same conversion service
+to apply or discard a body result. Only the initial bind reports a
+conversion failure at the final expression. An incompatible replay
+declines the candidate. Checking the entire body for existing errors
+is only necessary when a parameter count mismatch would be reported.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+1,112 focused tests and 7,679 parity cases. These included the previous
+1,005 focused cases plus reference safety, stack allocation, scoped
+parameters and capture coverage. Both Raven images passed IL verification.
+Both hybrid hosts called Raven for the initial bind and both capture
+paths. neoCLR checks covered compiler semantics with host references.
+Native neoCLR execution remains unverified.
+
 ## Port lambda return inference (2026-12-28)
 
 `LambdaReturnInference.Prepare` checks the annotation and decides which

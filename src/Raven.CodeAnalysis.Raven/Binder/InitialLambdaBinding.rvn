@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InitialLambdaServices : LambdaBodyServices, LambdaCandidateServices {
+    val Conversions: FunctionExpressionServices { get; }
+
+    val Attributes: AttributeValidationServices { get; }
+
+    func Candidates(syntax: FunctionExpressionSyntax) -> ImmutableArray<NamedTypeSymbol>
+
+    func HasBodyErrors(body: BoundExpression) -> bool
+
+    func NaturalDelegate(symbol: SourceLambdaSymbol) -> TypeSymbol
+}
+
+internal static class InitialLambdaBinding {
+    internal static func Bind(host: InitialLambdaServices, syntax: FunctionExpressionSyntax, context: TypeSymbol?) -> BoundFunctionExpression {
+        let inputs = BoundUnboundFunctionExpression.GetParameterSyntaxes(syntax)
+        let (asyncToken, staticToken) = syntax match {
+            SimpleFunctionExpressionSyntax simple => (simple.AsyncKeyword, simple.StaticKeyword)
+            ParenthesizedFunctionExpressionSyntax group => (group.AsyncKeyword, group.StaticKeyword)
+        }
+        let isAsync = asyncToken.Kind == SyntaxKind.AsyncKeyword && !asyncToken.IsMissing
+        let isStatic = staticToken.Kind == SyntaxKind.StaticKeyword && !staticToken.IsMissing
+        let diagnostics = host.Diagnostics
+        let returns = host.Returns
+        let location = syntax.GetLocation()
+        let target = Target(host, syntax, inputs, context, out let candidates)
+        let signature = target?.GetDelegateInvokeMethod()
+        let symbol = LambdaBodyBinding.CreateSymbol(host, syntax, location, signature?.ReturnType ?? returns.ErrorTypeSymbol, isAsync)
+        let binder = FunctionExpressionBinder(symbol, host.Parent, syntax)
+        let suppressed = LambdaParameterBinding.Bind(host, diagnostics, binder, symbol, syntax, inputs, signature, candidates)
+        let annotation = LambdaBodyReplay.ReturnAnnotation(syntax)
+        let hint = LambdaReturnInference.Prepare(returns, diagnostics, binder, symbol, annotation, signature?.ReturnType,
+            candidates, out let declared, out let invalid)
+        let expression = LambdaBodyReplay.BodyExpression(syntax)
+        let bodySyntax = LambdaBinding.BodySyntax(syntax)
+        var body = LambdaBodyBinding.BindInitial(host, diagnostics, binder, symbol, inputs, expression, hint,
+            annotation is null, out let iteratorReturn, out let yields)
+        let result = LambdaReturnInference.Select(returns, host.Conversions, symbol, body, declared, iteratorReturn, yields,
+            target, candidates, out let selected, out let inferred)
+
+        if !invalid && !symbol.IsIterator && inferred is TypeSymbol { TypeKind: not TypeKind.Error } actual {
+            let expected = if isAsync && !yields then AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, result) ?? result else result
+            if expected is not TypeParameterSymbol && expected.TypeKind != TypeKind.Error {
+                if let converted: BoundExpression = host.ConvertResult(body, actual, expected, expression) {
+                    body = converted
+                } else {
+                    Mismatch(diagnostics, actual, expected, ResultLocation(expression, bodySyntax))
+                }
+            }
+        }
+
+        binder.CacheLambdaBodyBinders(bodySyntax)
+        let captures = LambdaBodyBinding.Captures(binder, body, symbol, location, diagnostics)
+        if symbol.IsIterator {
+            RefSafetyDiagnosticReporter.ReportIteratorStorage(body, symbol, diagnostics)
+        }
+        RefSafetyDiagnosticReporter.Report(body, bodySyntax.GetLocation(),
+            expressionResultEscapes: result.SpecialType != SpecialType.System_Unit, diagnostics: diagnostics)
+        if isStatic {
+            for captured in captures {
+                DiagnosticBagExtensions.ReportStaticFunctionExpressionCannotCapture(diagnostics, captured.Name,
+                    captured.Locations.FirstOrDefault() ?? location)
+            }
+        }
+
+        symbol.SetReturnType(result)
+        let parameters = symbol.Parameters
+        let invoke = selected?.GetDelegateInvokeMethod()
+        let callable: TypeSymbol = if selected is NamedTypeSymbol choice && invoke is MethodSymbol method &&
+            (invalid || SymbolEqualityComparer.Default.Equals(result, method.ReturnType)) &&
+            LambdaParameterBinding.Matches(parameters, method.Parameters) {
+            choice
+        } else {
+            host.NaturalDelegate(symbol)
+        }
+        if target is NamedTypeSymbol original && invoke is MethodSymbol selectedMethod &&
+            selectedMethod.Parameters.Length != parameters.Length && !host.HasBodyErrors(body) {
+            Mismatch(diagnostics, callable, original, location)
+        }
+        symbol.SetDelegateType(callable)
+        if isAsync {
+            CheckAsync(host.Attributes, diagnostics, symbol, body, bodySyntax, asyncToken)
+        }
+
+        let bound = BoundFunctionExpression(parameters, result, body, symbol, callable, captures, candidates)
+        bound.AttachUnbound(BoundUnboundFunctionExpression(symbol, syntax, inputs, candidates, suppressed))
+        return bound
+    }
+
+    private static func Target(host: InitialLambdaServices, syntax: FunctionExpressionSyntax,
+        inputs: ImmutableArray<ParameterSyntax>, context: TypeSymbol?, out candidates: ImmutableArray<NamedTypeSymbol>) -> NamedTypeSymbol? {
+        var hint = if let nullable: NullableTypeSymbol = context then nullable.UnderlyingType else context
+        if let named: NamedTypeSymbol = hint {
+            hint = host.NominalTarget(named) ?? named
+        }
+
+        // A minimal API may accept both RequestDelegate and Delegate. Respect an
+        // explicitly typed handler instead of forcing its parameter to HttpContext.
+        if hint is NamedTypeSymbol { TypeKind: TypeKind.Delegate, Name: "RequestDelegate" } request &&
+            request.ContainingNamespace?.ToDisplayString() == "Microsoft.AspNetCore.Http" &&
+            inputs.Any(input => input.TypeAnnotation?.Type is not null) {
+            hint = null
+        }
+
+        let available = if hint is NamedTypeSymbol type && OverloadSpecificity.IsSystemDelegateLike(type) {
+            ImmutableArray<NamedTypeSymbol>.Empty
+        } else {
+            host.Candidates(syntax)
+        }
+        var target = Delegate(hint)
+        if target is null && syntax.Parent is EqualsValueClauseSyntax
+            { Parent: VariableDeclaratorSyntax { TypeAnnotation.Type: TypeSyntax annotation } } {
+            target = Delegate(host.Resolve(annotation))
+        }
+        candidates = if let direct: NamedTypeSymbol = target then LambdaBodyBinding.IncludeTarget(available, direct) else available
+        return target
+    }
+
+    private static func Delegate(type: TypeSymbol?) -> NamedTypeSymbol? {
+        if type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } direct {
+            return direct
+        }
+        let candidate: TypeSymbol = type else {
+            return null
+        }
+        return if ExpressionTreeTypes.TryGetDelegateType(candidate, out let inner) then inner else null
+    }
+
+    private static func Mismatch(diagnostics: DiagnosticBag, source: TypeSymbol, target: TypeSymbol, location: Location) -> unit =>
+        DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics,
+            source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+
+    private static func ResultLocation(expression: ExpressionSyntax, fallback: SyntaxNode) -> Location {
+        let block: BlockSyntax = expression else {
+            return expression.GetLocation()
+        }
+        return block.Statements.LastOrDefault() match {
+            ReturnStatementSyntax { Expression: ExpressionSyntax value } => value.GetLocation()
+            ExpressionStatementSyntax statement => statement.Expression.GetLocation()
+            _ => fallback.GetLocation()
+        }
+    }
+
+    private static func CheckAsync(attributes: AttributeValidationServices, diagnostics: DiagnosticBag,
+        symbol: SourceLambdaSymbol, body: BoundExpression, syntax: SyntaxNode, token: SyntaxToken) -> unit {
+        let awaits = AsyncLowerer.ContainsAwait(body) || Compilation.ContainsAwaitExpressionOutsideNestedFunctions(syntax)
+        symbol.SetContainsAwait(awaits)
+        if awaits {
+            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(body, diagnostics)
+            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(symbol, diagnostics)
+        } else if !symbol.IsIterator {
+            DiagnosticBagExtensions.ReportAsyncLacksAwait(diagnostics, "lambda expression", token.GetLocation())
+        }
+        AsyncIteratorCancellationUtilities.ReportDiagnostics(attributes, symbol, symbol.IteratorKind, diagnostics)
+    }
+}

@@ -100,7 +100,23 @@ internal static class LambdaBodyBinding
         return new BoundBlockExpression(prologue, host.Returns.GetSpecialType(SpecialType.System_Unit));
     }
 
-    internal static ImmutableArray<Symbol> Captures(FunctionExpressionBinder binder, BoundExpression body, SourceLambdaSymbol symbol)
+    internal static SourceLambdaSymbol CreateSymbol(LambdaBodyServices host, FunctionExpressionSyntax syntax,
+        Location location, TypeSymbol result, bool isAsync)
+    {
+        var owner = host.Owner;
+        return new SourceLambdaSymbol([], result, owner, owner as NamedTypeSymbol ?? owner.ContainingType as NamedTypeSymbol,
+            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync);
+    }
+
+    internal static ImmutableArray<NamedTypeSymbol> IncludeTarget(ImmutableArray<NamedTypeSymbol> candidates, NamedTypeSymbol target)
+    {
+        if (candidates.IsDefaultOrEmpty)
+            return [target];
+        return candidates.Contains(target, SymbolEqualityComparer.Default) ? candidates : candidates.Add(target);
+    }
+
+    internal static ImmutableArray<Symbol> Captures(FunctionExpressionBinder binder, BoundExpression body,
+        SourceLambdaSymbol symbol, Location location, DiagnosticBag diagnostics)
     {
         var captures = binder.AnalyzeCapturedVariables(body);
         foreach (var nested in FunctionExpressionSelfCaptureCollector.Collect(body, symbol))
@@ -110,6 +126,10 @@ internal static class LambdaBodyBinding
                 continue;
             captures.Add(nested);
         }
-        return captures.ToImmutableArray();
+        var result = captures.ToImmutableArray();
+        RefSafetyDiagnosticReporter.ReportCaptures(result, location, diagnostics);
+        symbol.SetCapturedVariables(result);
+        symbol.SetClosureFrameType(result.IsEmpty ? null : ClosureFrameSymbolFactory.Create(symbol));
+        return result;
     }
 }

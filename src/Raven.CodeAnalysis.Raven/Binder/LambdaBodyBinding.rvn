@@ -104,7 +104,22 @@ internal static class LambdaBodyBinding {
         return BoundBlockExpression(statements, host.Returns.GetSpecialType(SpecialType.System_Unit))
     }
 
-    internal static func Captures(binder: FunctionExpressionBinder, body: BoundExpression, symbol: SourceLambdaSymbol) -> ImmutableArray<Symbol> {
+    internal static func CreateSymbol(host: LambdaBodyServices, syntax: FunctionExpressionSyntax,
+        location: Location, result: TypeSymbol, isAsync: bool) -> SourceLambdaSymbol {
+        let owner = host.Owner
+        return SourceLambdaSymbol([], result, owner, (owner as NamedTypeSymbol) ?? (owner.ContainingType as NamedTypeSymbol),
+            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync)
+    }
+
+    internal static func IncludeTarget(candidates: ImmutableArray<NamedTypeSymbol>, target: NamedTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
+        if candidates.IsDefaultOrEmpty {
+            return [target]
+        }
+        return if candidates.Contains(target, SymbolEqualityComparer.Default) then candidates else candidates.Add(target)
+    }
+
+    internal static func Captures(binder: FunctionExpressionBinder, body: BoundExpression,
+        symbol: SourceLambdaSymbol, location: Location, diagnostics: DiagnosticBag) -> ImmutableArray<Symbol> {
         let captures = binder.AnalyzeCapturedVariables(body)
         for nested in FunctionExpressionSelfCaptureCollector.Collect(body, symbol) {
             // A nested closure may capture a parameter or local owned by this function.
@@ -113,6 +128,10 @@ internal static class LambdaBodyBinding {
             }
             captures.Add(nested)
         }
-        return captures.ToImmutableArray()
+        let result = captures.ToImmutableArray()
+        RefSafetyDiagnosticReporter.ReportCaptures(result, location, diagnostics)
+        symbol.SetCapturedVariables(result)
+        symbol.SetClosureFrameType(if result.IsEmpty then null else ClosureFrameSymbolFactory.Create(symbol))
+        return result
     }
 }

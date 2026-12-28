@@ -21,7 +21,7 @@ internal interface LambdaBodyServices {
 
     func ConvertResult(body: BoundExpression, source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression?
 
-    func Captures(binder: FunctionExpressionBinder, body: BoundExpression, symbol: SourceLambdaSymbol, location: Location) -> ImmutableArray<Symbol>
+    val Diagnostics: DiagnosticBag { get; }
 
     func Publish(syntax: FunctionExpressionSyntax, result: BoundFunctionExpression) -> unit
 }
@@ -38,12 +38,10 @@ internal static class LambdaBodyReplay {
         }
 
         let syntax = unbound.Syntax
-        let owner = host.Owner
         let location = syntax.GetLocation()
         let isAsync = unbound.LambdaSymbol.IsAsync
         var resultType = invoke.ReturnType
-        let symbol = SourceLambdaSymbol([], resultType, owner, (owner as NamedTypeSymbol) ?? (owner.ContainingType as NamedTypeSymbol),
-            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync)
+        let symbol = LambdaBodyBinding.CreateSymbol(host, syntax, location, resultType, isAsync)
         let symbols = ImmutableArray.CreateBuilder<ParameterSymbol>(inputs.Length)
         var optional = false
         for i in 0..inputs.Length {
@@ -125,19 +123,11 @@ internal static class LambdaBodyReplay {
         }
 
         binder.CacheLambdaBodyBinders(bodySyntax)
-        let captures = host.Captures(binder, body, symbol, location)
-        symbol.SetCapturedVariables(captures)
-        symbol.SetClosureFrameType(if captures.IsEmpty then null else ClosureFrameSymbolFactory.Create(symbol))
+        let captures = LambdaBodyBinding.Captures(binder, body, symbol, location, host.Diagnostics)
         symbol.SetReturnType(resultType)
         symbol.SetDelegateType(target)
 
-        var candidates = unbound.CandidateDelegates
-        if candidates.IsDefaultOrEmpty {
-            candidates = ImmutableArray.Create(target)
-        } else if !candidates.Contains(target, SymbolEqualityComparer.Default) {
-            candidates = candidates.Add(target)
-        }
-
+        let candidates = LambdaBodyBinding.IncludeTarget(unbound.CandidateDelegates, target)
         let result = BoundFunctionExpression(symbol.Parameters, resultType, body, symbol, target, captures, candidates)
         result.AttachUnbound(unbound)
         host.Publish(syntax, result)
