@@ -944,87 +944,22 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return controlFlow is { Succeeded: true, EndPointIsReachable: false };
     }
 
-    private BoundExpression BindSelfExpression(SelfExpressionSyntax selfExpression)
+    private BoundExpression BindSelfExpression(SelfExpressionSyntax syntax)
     {
-        if (_containingSymbol is MethodSymbol method)
-        {
-            if (!method.IsStatic)
-            {
-                var containingType = method.ContainingType;
-                return new BoundSelfExpression(containingType);
-            }
+        if (InstanceReceiverBinding.Self(this) is { } receiver)
+            return receiver;
 
-            if (method.IsExtensionMethod && method.Parameters.Length > 0)
-            {
-                var receiver = method.Parameters[0];
-                return new BoundParameterAccess(receiver);
-            }
-
-            // Lambdas and local functions may be represented as static methods, so we
-            // can't rely on IsStatic here.  Walk the binder chain for an enclosing
-            // instance method — if one exists, self is reachable and will be lifted
-            // into the closure during capture analysis.
-            if (method is LambdaSymbol || IsLocalFunctionDeclaration(method))
-            {
-                var enclosing = FindEnclosingInstanceMethod();
-                if (enclosing is not null)
-                    return new BoundSelfExpression(enclosing.ContainingType);
-            }
-
-            _diagnostics.ReportSelfNotAvailableInStaticContext(selfExpression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        _diagnostics.ReportSelfNotAvailableInStaticContext(selfExpression.GetLocation());
+        _diagnostics.ReportSelfNotAvailableInStaticContext(syntax.GetLocation());
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression BindBaseExpression(BaseExpressionSyntax baseExpression)
+    private BoundExpression BindBaseExpression(BaseExpressionSyntax syntax)
     {
-        if (_containingSymbol is not MethodSymbol method || method.IsStatic)
-        {
-            _diagnostics.ReportBaseExpressionNotAvailable(baseExpression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
+        if (InstanceReceiverBinding.Base(this) is { } receiver)
+            return receiver;
 
-        if (method.ContainingType?.TypeKind == TypeKind.Interface)
-        {
-            _diagnostics.ReportBaseExpressionNotAvailable(baseExpression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        var baseType = method.ContainingType?.BaseType;
-        if (baseType is null)
-        {
-            _diagnostics.ReportBaseExpressionNotAvailable(baseExpression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        return new BoundBaseExpression(baseType);
-    }
-
-    private static bool IsLocalFunctionDeclaration(MethodSymbol method)
-        => method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax
-        {
-            Parent: not GlobalStatementSyntax
-        };
-
-    private MethodSymbol? FindEnclosingInstanceMethod()
-    {
-        var binder = ParentBinder;
-        while (binder is not null)
-        {
-            if (binder.ContainingSymbol is MethodSymbol m && m is not LambdaSymbol)
-            {
-                if (!IsLocalFunctionDeclaration(m))
-                    return m.IsStatic ? null : m;
-                if (m.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax function &&
-                    function.Modifiers.Any(token => token.Kind == SyntaxKind.StaticKeyword))
-                    return null;
-            }
-            binder = binder.ParentBinder;
-        }
-        return null;
+        _diagnostics.ReportBaseExpressionNotAvailable(syntax.GetLocation());
+        return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
     private BoundExpression PrepareRightForAssignment(BoundExpression right, TypeSymbol targetType, SyntaxNode syntax)
@@ -3487,7 +3422,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             if (localEarly is SourceFunctionValueSymbol functionValue)
             {
                 var methods = ImmutableArray.Create(functionValue.TargetMethod);
-                var receiver = BindImplicitMethodGroupReceiver(methods);
+                var receiver = InstanceReceiverBinding.MethodGroup(this, methods);
                 if (receiver is BoundErrorExpression error)
                     return error;
 
@@ -3507,7 +3442,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         if (TryGetTargetTypedEnumField(name, syntax, out var targetTypedEnumField))
             symbol = targetTypedEnumField;
 
-        if (TryBindImplicitInstanceMember(name, syntax, allowEventAccess, out var memberExpr))
+        if (InstanceReceiverBinding.Member(this, name, allowEventAccess) is { } memberExpr)
             return memberExpr;
 
         // Without an implicit receiver, an instance member cannot supply the callee.
@@ -3572,7 +3507,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             if (methods.IsDefaultOrEmpty)
                 return ErrorExpression(reason: BoundExpressionReason.NotFound);
 
-            var receiver = BindImplicitMethodGroupReceiver(methods);
+            var receiver = InstanceReceiverBinding.MethodGroup(this, methods);
 
             if (receiver is BoundErrorExpression error)
                 return error;
@@ -3678,61 +3613,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
            namedType.TryGetUnionCase() is not null &&
            !HasUnionCase(name);
 
-    private bool TryBindImplicitInstanceMember(string name, IdentifierNameSyntax syntax, bool allowEventAccess, out BoundExpression expr)
-    {
-        expr = null!;
-
-        if (_containingSymbol is not MethodSymbol m)
-            return false;
-        if (m.IsStatic)
-        {
-            if (m is not LambdaSymbol && !IsLocalFunctionDeclaration(m))
-                return false;
-            m = FindEnclosingInstanceMethod();
-            if (m is null)
-                return false;
-        }
-
-        var type = m.ContainingType;
-        if (type is null || type.TypeKind == TypeKind.Error)
-            return false;
-
-        var containingType = type;
-
-        // Walk the base-type chain so unqualified identifiers can bind to inherited members.
-        // Search most-derived first so derived members win.
-        for (NamedTypeSymbol? current = containingType; current is not null; current = current.BaseType)
-        {
-            var members = current.GetMembers(name).Where(static member => !SymbolQuery.IsExplicitInterfaceImplementation(member));
-
-            var field = members.OfType<FieldSymbol>().FirstOrDefault(f => !f.IsStatic);
-            if (field is not null && IsSymbolAccessible(field))
-            {
-                expr = new BoundFieldAccess(new BoundSelfExpression(containingType), field);
-                return true;
-            }
-
-            var property = members.OfType<PropertySymbol>().FirstOrDefault(p => !p.IsStatic);
-            if (property is not null && IsSymbolAccessible(property))
-            {
-                expr = new BoundMemberAccessExpression(new BoundSelfExpression(containingType), property);
-                return true;
-            }
-
-            if (allowEventAccess)
-            {
-                var @event = members.OfType<EventSymbol>().FirstOrDefault(e => !e.IsStatic);
-                if (@event is not null && IsSymbolAccessible(@event))
-                {
-                    expr = new BoundMemberAccessExpression(new BoundSelfExpression(containingType), @event);
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     private static bool IsIdentifierBoundByEnclosingLambdaParameter(IdentifierNameSyntax syntax, string name)
     {
         for (var current = syntax.Parent; current is not null; current = current.Parent)
@@ -3820,36 +3700,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             MethodKind: MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly,
             ContainingSymbol: PropertySymbol { IsExtensionProperty: true }
         };
-    }
-
-    private BoundExpression? BindImplicitMethodGroupReceiver(ImmutableArray<MethodSymbol> methods)
-    {
-        if (!methods.Any(static method => RequiresImplicitInstanceReceiver(method)))
-            return null;
-
-        if (_containingSymbol is MethodSymbol method)
-        {
-            var receiverMethod = !method.IsStatic
-                ? method
-                : method is LambdaSymbol || IsLocalFunctionDeclaration(method)
-                    ? FindEnclosingInstanceMethod()
-                    : null;
-            if (receiverMethod is not null)
-                return new BoundSelfExpression(receiverMethod.ContainingType ?? Compilation.ErrorTypeSymbol);
-        }
-
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
-    }
-
-    private static bool RequiresImplicitInstanceReceiver(MethodSymbol method)
-    {
-        if (method.IsStatic)
-            return false;
-
-        // Only type members use implicit `self`/`this` receivers.
-        // Local functions and lambdas are instance-like during lowering, but they do
-        // not require an implicit receiver at call sites.
-        return method.ContainingSymbol is NamedTypeSymbol;
     }
 
     private BoundExpression BindBinaryExpression(InfixOperatorExpressionSyntax syntax)

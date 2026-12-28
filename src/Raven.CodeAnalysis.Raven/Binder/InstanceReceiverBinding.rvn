@@ -1,0 +1,152 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class InstanceReceiverBinding {
+    internal static func Self(scope: Binder) -> BoundExpression? {
+        let method: MethodSymbol = scope.ContainingSymbol else {
+            return null
+        }
+        if method.IsStatic && method.IsExtensionMethod && !method.Parameters.IsDefaultOrEmpty {
+            return BoundParameterAccess(method.Parameters[0])
+        }
+
+        return if let type: NamedTypeSymbol = Instance(scope, method)?.ContainingType {
+            BoundSelfExpression(type)
+        } else {
+            null
+        }
+    }
+
+    internal static func Base(scope: Binder) -> BoundExpression? {
+        let method: MethodSymbol = scope.ContainingSymbol else {
+            return null
+        }
+        if method.IsStatic || method.ContainingType?.TypeKind == TypeKind.Interface {
+            return null
+        }
+        return if let parent: NamedTypeSymbol = method.ContainingType?.BaseType {
+            BoundBaseExpression(parent)
+        } else {
+            null
+        }
+    }
+
+    internal static func MethodGroup(scope: Binder, methods: ImmutableArray<MethodSymbol>) -> BoundExpression? {
+        for method in methods {
+            if !RequiresInstance(method) {
+                continue
+            }
+
+            let error = scope.Compilation.ErrorTypeSymbol
+            return if let owner: MethodSymbol = Instance(scope, scope.ContainingSymbol as MethodSymbol) {
+                BoundSelfExpression(owner.ContainingType ?? error)
+            } else {
+                BoundErrorExpression(error, reason: BoundExpressionReason.NotFound)
+            }
+        }
+        return null
+    }
+
+    internal static func MissingReceiver(scope: Binder, method: MethodSymbol) -> bool =>
+        RequiresInstance(method) && Instance(scope, scope.ContainingSymbol as MethodSymbol) == null
+
+    // Local functions and lambdas do not take an implicit receiver at the call site.
+    private static func RequiresInstance(method: MethodSymbol) -> bool =>
+        !method.IsStatic && method.ContainingSymbol is NamedTypeSymbol
+
+    private static func LocalDeclaration(method: MethodSymbol) -> FunctionStatementSyntax? {
+        let declarations = method.DeclaringSyntaxReferences
+        if declarations.IsDefaultOrEmpty {
+            return null
+        }
+        let local: FunctionStatementSyntax = declarations[0].GetSyntax() else {
+            return null
+        }
+        return if local.Parent is GlobalStatementSyntax then null else local
+    }
+
+    private static func Instance(scope: Binder, owner: MethodSymbol?) -> MethodSymbol? {
+        let method: MethodSymbol = owner else {
+            return null
+        }
+        if !method.IsStatic {
+            return method
+        }
+        if method is not LambdaSymbol && LocalDeclaration(method) == null {
+            return null
+        }
+
+        // A local function can be lowered as static without declaring a capture boundary.
+        var current = scope.ParentBinder
+        while let binder: Binder = current {
+            current = binder.ParentBinder
+            let candidate: MethodSymbol = binder.ContainingSymbol else {
+                continue
+            }
+            if candidate is LambdaSymbol {
+                continue
+            }
+            let local: FunctionStatementSyntax = LocalDeclaration(candidate) else {
+                return if candidate.IsStatic then null else candidate
+            }
+            if local.Modifiers.Any(static func(token) => token.Kind == SyntaxKind.StaticKeyword) {
+                return null
+            }
+        }
+        return null
+    }
+
+    internal static func Member(scope: Binder, name: string, allowEventAccess: bool) -> BoundExpression? {
+        let type: NamedTypeSymbol = Instance(scope, scope.ContainingSymbol as MethodSymbol)?.ContainingType else {
+            return null
+        }
+        if type.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        // Search derived types first. Preserve field, property, then event priority at each level.
+        var current: NamedTypeSymbol? = type
+        while let owner: NamedTypeSymbol = current {
+            var storage: FieldSymbol? = null
+            var property: PropertySymbol? = null
+            var handler: EventSymbol? = null
+            for member in owner.GetMembers(name) {
+                if member.IsStatic || SymbolQuery.IsExplicitInterfaceImplementation(member) {
+                    continue
+                }
+
+                member match {
+                    FieldSymbol item => storage = item
+                    PropertySymbol item when property == null => property = item
+                    EventSymbol item when allowEventAccess && handler == null => handler = item
+                    _ => ()
+                }
+                if storage != null {
+                    break
+                }
+            }
+
+            if let candidate: FieldSymbol = storage {
+                if scope.IsSymbolAccessible(candidate) {
+                    return BoundFieldAccess(BoundSelfExpression(type), candidate)
+                }
+            }
+            if let candidate: PropertySymbol = property {
+                if scope.IsSymbolAccessible(candidate) {
+                    return BoundMemberAccessExpression(BoundSelfExpression(type), candidate)
+                }
+            }
+            if let candidate: EventSymbol = handler {
+                if scope.IsSymbolAccessible(candidate) {
+                    return BoundMemberAccessExpression(BoundSelfExpression(type), candidate)
+                }
+            }
+            current = owner.BaseType
+        }
+        return null
+    }
+}

@@ -62,7 +62,7 @@ partial class BlockBinder : InvocationCalleeServices
                      MemberReceiverBinding.SameNamedType(this, memberAccess) is not null)
             {
                 if (LookupSymbol(sameNamedReceiver.Identifier.ValueText) is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
-                    BindImplicitMethodGroupReceiver([selectedCall.Method]) is BoundErrorExpression)
+                    InstanceReceiverBinding.MissingReceiver(this, selectedCall.Method))
                 {
                     _diagnostics.ReportSelfNotAvailableInStaticContext(sameNamedReceiver.GetLocation());
                     return ErrorExpression(reason: BoundExpressionReason.NotFound);

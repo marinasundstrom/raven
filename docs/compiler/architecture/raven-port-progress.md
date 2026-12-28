@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind instance receivers (2026-12-28)
+
+`InstanceReceiverBinding` selects explicit `self` and `base` receivers,
+the extension receiver parameter, and implicit receivers for method groups
+and unqualified instance members. The block binder keeps the diagnostics
+and resolves locals and parameters before falling back to instance members.
+
+The enclosing-method walk reads the local function syntax once per
+candidate to distinguish an explicit static boundary from a lowered static
+method. The member lookup scans each declaring type's candidates once,
+derived types first, retaining field, property and event precedence.
+The same-named invocation check can test a single selected method without
+allocating an array or constructing a discarded receiver.
+
+The Raven translation uses explicit captures for nullable symbols.
+Boolean null checks do not narrow mutable locals under Raven's
+[nullability rules](../../lang/spec/type-system.md#nullable-types).
+
+The .NET C# seed and both generations of the C# host with the Raven
+component passed the same 621 focused tests and 7,698 parity tests.
+Two additional .NET execution tests passed on all three builds and the
+previous seed. They exercise an inherited field or property, a method
+group capturing the derived instance, and a base call bypassing an
+override. Both component assemblies passed IL verification and all
+three drivers emitted verified programs that printed `42`. The two
+existing RAV0403 warnings remain in `AddressBinding` and
+`InvocationDispatch`. Native neoCLR was not executed.
+
 ## Filter member candidates and diagnose member uses (2026-12-28)
 
 `MemberCandidates` shares the visibility check for methods and properties.
