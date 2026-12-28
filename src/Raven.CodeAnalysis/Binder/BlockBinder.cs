@@ -3535,7 +3535,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             _containingSymbol is MethodSymbol { IsStatic: true } &&
             syntax.Parent is InvocationExpressionSyntax invocation &&
             ReferenceEquals(invocation.Expression, syntax) &&
-            TryGetSameNamedValueType(name, symbol, out var constructorType))
+            MemberReceiverBinding.MatchingType(this, name, symbol) is { } constructorType)
         {
             symbol = constructorType;
         }

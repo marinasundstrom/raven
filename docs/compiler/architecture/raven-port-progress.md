@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind member receivers (2026-12-28)
+
+`MemberReceiverBinding` first tries the complete access as a nested type
+or union case. A value and its type can share a name. Static data access
+uses the type without reading the value, while a call keeps both sets of
+overloads until selection. The target contract still supplies the nullable
+value lookup type. The binder defers a method group's nullable warning
+until it knows whether the chosen extension accepts a nullable receiver.
+
+Pointer access and pointer continuations share unsafe checks, diagnostics
+and dereference logic. The host still owns exact member declaration,
+receiver caching, lookup on a bound receiver and the surrounding scope.
+The Raven translation binds non-null values explicitly because a null
+check leaves the [storage type unchanged](../../lang/spec/type-system.md#handling-a-nullable-value).
+
+The .NET reference, Raven replacement and rebuild passed identical sets
+of 862 focused tests and 7,698 parity tests. Both Raven components passed
+IL verification and retained the two existing RAV0403 warnings in
+`AddressBinding` and `InvocationDispatch`. All three drivers produced
+verified programs that printed `42` after skipping the getter for a static
+overload and reading it once for an instance overload. The neoCLR cases
+covered compiler behavior on .NET. Native neoCLR was not run.
+
 ## Preserve unit values in property getters (2026-12-28)
 
 Matching `.Done` on a case declared as `Done(value: unit)` exposed a

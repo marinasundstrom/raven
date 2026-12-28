@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConstructorServices, MethodGroupServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : MemberReceiverServices, ConstructorServices, MethodGroupServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -237,7 +237,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             suppressNullWarning: conditional, receiverTypeForLookup: lookup, forceExtensionReceiver: conditional);
 
     BoundExpression ConditionalChainServices.Pointer(BoundExpression receiver, MemberAccessExpressionSyntax member, bool preferMethods)
-        => BindPointerMemberAccessExpression(member, preferMethods, !preferMethods, receiver);
+        => MemberReceiverBinding.Pointer(this, member, preferMethods, !preferMethods, receiver);
 
     BoundExpression ConditionalChainServices.Element(BoundExpression receiver, BracketedArgumentListSyntax arguments,
         ExpressionSyntax syntax, bool conditional)
@@ -449,248 +449,29 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         return flow is { Succeeded: true, EndPointIsReachable: false };
     }
 
-    private BoundExpression BindMemberAccessExpression(
-       MemberAccessExpressionSyntax memberAccess,
-       bool preferMethods = false,
-       bool allowEventAccess = false,
-       bool deferNullableMethodGroupCheck = false)
-    {
-        if (memberAccess.IsKind(SyntaxKind.PointerMemberAccessExpression))
-        {
-            return BindPointerMemberAccessExpression(memberAccess, preferMethods, allowEventAccess);
-        }
+    private BoundExpression BindMemberAccessExpression(MemberAccessExpressionSyntax memberAccess,
+        bool preferMethods = false, bool allowEventAccess = false, bool deferNullableMethodGroupCheck = false)
+        => MemberReceiverBinding.Bind(this, memberAccess, preferMethods, allowEventAccess, deferNullableMethodGroupCheck);
 
-        // First, attempt to treat the *entire* member access as a type name.
-        // This enables nested-type construction like `Outer<int>.Inner<string>` and `Foo<int>.Bar`.
-        // Avoid rewriting syntax trees; resolve directly in the binder.
-        if (TryBindMemberAccessExpressionAsType(memberAccess, out var resolvedType) &&
-            resolvedType.TypeKind != TypeKind.Error)
-        {
-            if (!EnsureMemberAccessible(resolvedType, memberAccess.Name.GetLocation(), "type"))
-                return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
+    Symbol? MemberReceiverServices.ReceiverSymbol(IdentifierNameSyntax identifier, string name)
+        => TryGetLaterLocalDeclaration(identifier, name, out _) ? null : LookupIdentifierSymbol(identifier, name);
 
-            // If the resolved type is a DU case type (e.g. Err.MissingName), promote it to a
-            // BoundUnionCaseExpression whose Type is the union root so that generic type
-            // inference infers Err rather than the individual case type MissingName.
-            if (UnionCaseValueBinding.FromType(resolvedType, null) is { } unionCaseExpr)
-                return unionCaseExpr;
+    TypeSymbol MemberReceiverServices.PrepareReceiver(TypeSymbol type, string name)
+        => EnsureSourceMemberSignatureDeclaredForExactLookup(type, name);
 
-            return new BoundTypeExpression(resolvedType);
-        }
+    ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol type, Location location, bool isStatic)
+        => isStatic ? LookupStaticMethodCandidates(name, type, location) : LookupInstanceMethodCandidates(name, type, location);
 
-        // A simple value name may also name its own type (for example,
-        // a Format property of type Format). Static data members use the type meaning;
-        // method invocations retain both meanings until overload selection.
-        // Do not evaluate an instance receiver or require a getter for static access.
-        if (TryBindSameNamedMemberAccess(memberAccess, preferMethods, allowEventAccess, out var sameNamedMember))
-            return sameNamedMember;
+    void MemberReceiverServices.RememberType(ExpressionSyntax syntax, BoundTypeExpression receiver)
+        => CacheBoundNode(syntax, receiver);
 
-        // Regular expression receiver binding.
-        // IMPORTANT: Many name nodes (IdentifierName/GenericName/QualifiedName) also implement TypeSyntax.
-        // We must NOT treat those as type receivers here, or ordinary member access like `handler.Handle`
-        // would be bound as a static type access.
-        BoundExpression receiver;
-        if (memberAccess.Expression is TypeSyntax ts && memberAccess.Expression is not NameSyntax)
-        {
-            receiver = BindTypeSyntaxAsExpression(ts);
-        }
-        else
-        {
-            receiver = BindExpression(memberAccess.Expression);
-        }
+    BoundExpression MemberReceiverServices.ReadMember(BoundExpression receiver, SimpleNameSyntax name,
+        bool preferMethods, bool allowEventAccess, TypeSymbol? lookup)
+        => BindMemberAccessOnReceiver(receiver, name, preferMethods, allowEventAccess,
+            suppressNullWarning: true, receiverTypeForLookup: lookup, forceExtensionReceiver: false);
 
-        if (IsErrorExpression(receiver))
-            return receiver is BoundErrorExpression boundError
-                ? boundError
-                : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-        if (receiver.Type is { } boundReceiverType && boundReceiverType.ContainsErrorType())
-            return new BoundErrorExpression(boundReceiverType, receiver.Symbol, BoundExpressionReason.OtherError);
-
-        if (memberAccess.OperatorToken.Kind == SyntaxKind.ArrowToken)
-        {
-            if (!IsUnsafeEnabled)
-            {
-                _diagnostics.ReportPointerOperationRequiresUnsafe(memberAccess.OperatorToken.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-            }
-
-            if (receiver.Type is not PointerTypeSymbol pointerReceiver)
-            {
-                var receiverTypeText = (receiver.Type ?? Compilation.ErrorTypeSymbol)
-                    .ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                _diagnostics.ReportPointerMemberAccessRequiresPointer(receiverTypeText, memberAccess.OperatorToken.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-            }
-
-            var dereferencedReceiver = new BoundDereferenceExpression(receiver, pointerReceiver.PointedAtType);
-            return BindMemberAccessOnReceiver(
-                dereferencedReceiver,
-                memberAccess.Name,
-                preferMethods,
-                allowEventAccess,
-                suppressNullWarning: true,
-                receiverTypeForLookup: pointerReceiver.PointedAtType,
-                forceExtensionReceiver: false);
-        }
-
-        var nullableMemberLookupType = receiver.Type is { } memberReceiverType
-            ? Compilation.GetNullableValueMemberLookupType(memberReceiverType, memberAccess.Name.Identifier.ValueText)
-            : null;
-        var result = BindMemberAccessOnReceiver(
-            receiver,
-            memberAccess.Name,
-            preferMethods,
-            allowEventAccess,
-            suppressNullWarning: true,
-            receiverTypeForLookup: nullableMemberLookupType,
-            forceExtensionReceiver: false);
-
-        if (nullableMemberLookupType is null && receiver.Type?.IsNullable == true &&
-            !(result is BoundMethodGroupExpression group &&
-              (deferNullableMethodGroupCheck || group.Methods.All(AcceptsNullableExtensionReceiver))))
-            ReportNullableValueMemberAccess(receiver, memberAccess.Expression);
-
-        return result;
-    }
-
-    private static bool AcceptsNullableExtensionReceiver(MethodSymbol method)
-        => method.IsExtensionMethod && method.Parameters.FirstOrDefault()?.Type.IsNullable == true;
-
-    private bool TryBindSameNamedMemberAccess(
-        MemberAccessExpressionSyntax syntax,
-        bool preferMethods,
-        bool allowEventAccess,
-        out BoundExpression result)
-    {
-        result = null!;
-        if (!TryGetSameNamedValueType(syntax, out var namedType))
-            return false;
-
-        var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(namedType, syntax.Name.Identifier.ValueText);
-        if (preferMethods)
-        {
-            var staticMethods = LookupStaticMethodCandidates(syntax.Name.Identifier.ValueText, lookupType, syntax.Name.GetLocation());
-            if (!staticMethods.IsDefaultOrEmpty)
-            {
-                // Keep both meanings until overload selection. Invocation binding
-                // materializes the value receiver only when an instance method wins.
-                var methods = staticMethods.AddRange(LookupInstanceMethodCandidates(syntax.Name.Identifier.ValueText, lookupType, syntax.Name.GetLocation()));
-                result = BindMethodGroup(new BoundTypeExpression(namedType), methods, syntax.Name.GetLocation());
-                return true;
-            }
-        }
-        if (!new SymbolQuery(syntax.Name.Identifier.ValueText, lookupType, IsStatic: true)
-            .Lookup(this).Any(static member => member is FieldSymbol or PropertySymbol))
-        {
-            return false;
-        }
-
-        var receiver = new BoundTypeExpression(namedType);
-        CacheBoundNode(syntax.Expression, receiver);
-        result = BindMemberAccessOnReceiver(receiver, syntax.Name, preferMethods, allowEventAccess,
-            suppressNullWarning: true, receiverTypeForLookup: null, forceExtensionReceiver: false);
-        return true;
-    }
-
-    private bool TryGetSameNamedValueType(MemberAccessExpressionSyntax syntax, out NamedTypeSymbol namedType)
-    {
-        namedType = null!;
-        if (syntax.Expression is not IdentifierNameSyntax identifier ||
-            TryGetLaterLocalDeclaration(identifier, identifier.Identifier.ValueText, out _))
-        {
-            return false;
-        }
-
-        var name = identifier.Identifier.ValueText;
-        return TryGetSameNamedValueType(name, LookupIdentifierSymbol(identifier, name), out namedType);
-    }
-
-    private bool TryGetSameNamedValueType(string name, Symbol? symbol, out NamedTypeSymbol namedType)
-    {
-        namedType = null!;
-        var valueType = symbol switch
-        {
-            LocalSymbol local => local.Type,
-            ParameterSymbol parameter => parameter.Type,
-            FieldSymbol field => field.Type,
-            PropertySymbol property => property.Type,
-            _ => null
-        };
-        // Nullable reference annotations do not create a different static type.
-        // Nullable value types remain distinct and cannot use this interpretation.
-        if (valueType?.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            valueType = valueType.GetNonNullableType();
-        if (valueType is null ||
-            LookupType(name) is not NamedTypeSymbol candidateType ||
-            !SymbolEqualityComparer.Default.Equals(valueType, candidateType))
-        {
-            return false;
-        }
-
-        namedType = candidateType;
-        return true;
-    }
-
-    private BoundExpression BindPointerMemberAccessExpression(
-        MemberAccessExpressionSyntax memberAccess,
-        bool preferMethods,
-        bool allowEventAccess,
-        BoundExpression? boundReceiver = null)
-    {
-        // Bind receiver expression (same pattern as normal member access).
-        BoundExpression receiver;
-        if (boundReceiver is not null)
-            receiver = boundReceiver;
-        else if (memberAccess.Expression is TypeSyntax ts && memberAccess.Expression is not NameSyntax)
-            receiver = BindTypeSyntaxAsExpression(ts);
-        else
-            receiver = BindExpression(memberAccess.Expression);
-
-        if (IsErrorExpression(receiver))
-            return receiver is BoundErrorExpression boundError
-                ? boundError
-                : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-        if (!IsUnsafeEnabled)
-        {
-            _diagnostics.ReportPointerOperationRequiresUnsafe(memberAccess.OperatorToken.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        if (receiver.Type is not PointerTypeSymbol pointerReceiver)
-        {
-            var receiverTypeText = (receiver.Type ?? Compilation.ErrorTypeSymbol)
-                .ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-
-            _diagnostics.ReportPointerMemberAccessRequiresPointer(receiverTypeText, memberAccess.OperatorToken.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        var lookupType = pointerReceiver.PointedAtType;
-
-        // Bind as if it were `(*receiver).Name` to reuse the proven lookup logic.
-        var dereferencedReceiver = new BoundDereferenceExpression(receiver, lookupType);
-
-        var bound = BindMemberAccessOnReceiver(
-            dereferencedReceiver,
-            memberAccess.Name,
-            preferMethods,
-            allowEventAccess,
-            suppressNullWarning: true,
-            receiverTypeForLookup: lookupType,
-            forceExtensionReceiver: false);
-
-        if (IsErrorExpression(bound))
-            return AsErrorExpression(bound);
-
-        // If it’s a plain member access, preserve the pointer nature explicitly.
-        if (bound is BoundMemberAccessExpression ma)
-            return new BoundPointerMemberAccessExpression(receiver, ma.Member, ma.Reason);
-
-        // Method groups / invocations / other special forms: return as-is for now.
-        return bound;
-    }
+    void MemberReceiverServices.CheckNullableReceiver(BoundExpression receiver, ExpressionSyntax syntax)
+        => ReportNullableValueMemberAccess(receiver, syntax);
 
     /// <summary>
     /// Shared member-access core used by both '.' and '?.' so conditional access can see extensions.

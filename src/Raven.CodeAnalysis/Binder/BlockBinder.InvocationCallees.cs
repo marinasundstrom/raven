@@ -59,7 +59,7 @@ partial class BlockBinder : InvocationCalleeServices
                 CacheBoundNode(memberAccess.Expression, typeReceiver);
             }
             else if (memberAccess.Expression is IdentifierNameSyntax sameNamedReceiver &&
-                     TryGetSameNamedValueType(memberAccess, out _))
+                     MemberReceiverBinding.SameNamedType(this, memberAccess) is not null)
             {
                 if (LookupSymbol(sameNamedReceiver.Identifier.ValueText) is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
                     BindImplicitMethodGroupReceiver([selectedCall.Method]) is BoundErrorExpression)
@@ -78,7 +78,7 @@ partial class BlockBinder : InvocationCalleeServices
             }
         }
         if (methodGroup.Receiver?.Type is { IsNullable: true } nullableType &&
-            !(invocation is BoundInvocationExpression call && AcceptsNullableExtensionReceiver(call.Method)) &&
+            !(invocation is BoundInvocationExpression call && MemberReceiverBinding.AcceptsNullableExtensionReceiver(call.Method)) &&
             Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null)
             ReportNullableValueMemberAccess(methodGroup.Receiver, memberAccess.Expression);
         return invocation;
