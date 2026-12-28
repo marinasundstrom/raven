@@ -70,7 +70,8 @@ internal partial class MatchExhaustivenessEvaluator {
     }
 
     private static func CreateUnionCaseDomain(unionSymbol: UnionSymbol) -> HashSet<UnionCaseTypeSymbol> =>
-        HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
+        HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes.Where(c => !NestedUnionPatternCoverage.RequiresNeverPayload(c)),
+            SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
 
     private static func GetEnumMembers(enumType: NamedTypeSymbol) -> IEnumerable<FieldSymbol> {
         let normalizedEnum = (NamedTypeSymbol)UnwrapAlias(enumType)

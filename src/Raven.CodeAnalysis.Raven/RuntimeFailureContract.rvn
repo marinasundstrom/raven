@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 
 /// <summary>Selects the neoCLR namespace function that terminates guest execution.</summary>
+/// <param name="FunctionName">Public static non-generic function taking one string and returning Never (or unit/void in earlier cores).</param>
 /// <remarks>A host assertion about runtime behavior, not an inference from a method name.</remarks>
 public record class RuntimeFailureContract(AssemblyName: string, NamespaceName: string = "System", FunctionName: string = "Panic") {
     internal func Matches(method: MethodSymbol) -> bool {
@@ -12,11 +13,12 @@ public record class RuntimeFailureContract(AssemblyName: string, NamespaceName: 
             method.MethodKind == MethodKind.Ordinary && method.DeclaredAccessibility == Accessibility.Public &&
             method.Parameters is [let parameter] && parameter.RefKind == RefKind.None &&
             parameter.Type.SpecialType == SpecialType.System_String &&
-            method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit &&
+            (method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit || method.ReturnType.IsNever()) &&
             (method.ContainingType is null || method.ContainingType is SynthesizedNamespaceMembersClassSymbol)
     }
 
     internal static func IsTerminal(method: MethodSymbol, options: CompilationOptions?) -> bool {
-        return options is { TargetPlatform: TargetPlatform.NeoCLR, RuntimeFailureContract: { } contract } && contract.Matches(method)
+        return options is { TargetPlatform: TargetPlatform.NeoCLR, RuntimeFailureContract: { } contract } &&
+            (method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit) && contract.Matches(method)
     }
 }

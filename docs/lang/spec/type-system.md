@@ -20,9 +20,15 @@ them differently in metadata.
 In type position, `!` denotes a computation with no possible value. A function
 declared `-> !` must never complete normally. A call to it can occupy an
 expression position that expects another type. For example, an integer-returning
-function can use `return Stop()` on a terminal path. In `Result<int, !>` the
-function can return a successful integer, and the error case has no possible
-payload. Prefix negation and postfix unwrap retain their expression meanings.
+function can use `return Stop()` on a terminal path. Code after an unconditional
+call is unreachable. Prefix negation and postfix unwrap retain their expression
+meanings.
+
+In `Result<int, !>`, constructing `Failure` would require a value of `!`.
+An exhaustive match can handle just `Ok`. With `Result<!, string>` it can
+handle just `Failure`. A wrapper can still have values. For example,
+`Optional<!>` has `None`, so a failure carrying that optional still needs
+handling.
 
 On neoCLR the canonical type is `System.Never`. On .NET a direct method return
 emits CLR `void` with `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute`

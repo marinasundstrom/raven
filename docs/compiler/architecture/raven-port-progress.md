@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recognize impossible case payloads and native terminal calls (2026-12-28)
+
+Main revision `63e05e6ab` removes union cases whose constructed
+constructor parameters require a `Never` value. The same rule now applies
+to nested finite domains and payload diagnostics. For example, with
+`Result<int, Optional<!>>`, a match on just `Ok` still lacks
+`Failure(.None)`. A .NET execution test returns 42 from the single
+possible case of `Result<int, !>`.
+
+Both sources accept a canonical `Never` return on the selected neoCLR
+failure function. Only legacy unit or void signatures need name-based
+terminal recognition. The portable lowerer handles implicit returns
+without a conversion node in `LinearBodyLowering.Values`.
+
+Five regression cases failed on the previous host. The .NET 11 reference,
+hybrid and rebuilt hybrid matched by name on 255 focused tests and
+7,682 parity cases. Both Raven images passed IL verification and supplied
+the match evaluator, nested coverage, failure lookup and policy, index
+emitter and values, portable body lowerer and Never identity check. The
+CLI configuration diagnostic remains hosted in C# in this harness. Native
+execution of the local hybrid remains unverified.
+
 ## Align the public Never type check with main (2026-12-28)
 
 Main revision `1bc12cda3` exposes `NeverTypeFacts.IsNever` to RavenDoc.

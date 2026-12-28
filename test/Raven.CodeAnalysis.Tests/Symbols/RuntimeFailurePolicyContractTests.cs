@@ -5,6 +5,23 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "NeoCLR")]
 public sealed class RuntimeFailurePolicyContractTests
 {
+    [Theory]
+    [InlineData("System.Runtime", true)]
+    [InlineData("Other", false)]
+    public void NeverReturnUsesTypeBasedTerminationInsteadOfLegacyNameMatching(string assembly, bool matches)
+    {
+        var method = CreateMethod();
+        var never = MetadataSymbolFixture.Named(assembly, "System.Never");
+        MetadataSymbolFixture.Set(never, "get_Arity", 0);
+        MetadataSymbolFixture.Set(never, "get_ContainingNamespace", method.ContainingNamespace);
+        MetadataSymbolFixture.Set(never, "get_ContainingAssembly", MetadataSymbolFixture.Make<AssemblySymbol>(SymbolKind.Assembly, assembly));
+        MetadataSymbolFixture.Set(method, "get_ReturnType", never);
+        var contract = new RuntimeFailureContract("Runtime");
+
+        Assert.Equal(matches, contract.Matches(method));
+        Assert.False(RuntimeFailureContract.IsTerminal(method, CompilationOptions.NeoCLR.WithRuntimeFailureContract(contract)));
+    }
+
     [Fact]
     public void TerminalPolicyRequiresExplicitNativeSelectionAndMatchingOwner()
     {

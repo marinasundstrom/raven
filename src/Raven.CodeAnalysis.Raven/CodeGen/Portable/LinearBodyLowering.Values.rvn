@@ -8,6 +8,20 @@ import Raven.CodeAnalysis.Syntax.*
 internal partial struct LinearBodyLowering {
     private func LowerValue(expression: BoundExpression, nullTarget: TypeSymbol? = null,
         atStatementBoundary: bool = false, materializeUnit: bool = true) -> bool {
+        // Implicit returns can reach lowering without a conversion node.
+        if nullTarget is {} resultType && expression.Type is {} bottom && bottom.IsNever() && !resultType.IsNever() &&
+            bottom.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is {} eliminate {
+            if !LowerValue(expression, atStatementBoundary: atStatementBoundary) {
+                return false
+            }
+            if resultType.SpecialType == SpecialType.System_Void || !materializeUnit {
+                instructions.Add(LinearInstruction(LinearInstructionKind.Pop, Syntax(expression)))
+            } else {
+                instructions.Add(LinearInstruction(LinearInstructionKind.Call, Syntax(expression), Method: eliminate.Construct(resultType)))
+            }
+            return true
+        }
+
         if capabilities?.AllowsDecimalValueContracts == true &&
             DecimalValueContracts.Rewrite(model.Compilation, expression) is {} rewrittenDecimal {
             return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit)

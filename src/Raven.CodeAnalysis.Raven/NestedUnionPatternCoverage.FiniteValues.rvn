@@ -70,6 +70,9 @@ internal static partial class NestedUnionPatternCoverage {
         }
         let builder = ImmutableArray.CreateBuilder<FiniteValue>()
         for caseSymbol in unionSymbol.DeclaredCaseTypes {
+            if RequiresNeverPayload(caseSymbol) {
+                continue
+            }
             let parameters = caseSymbol.ConstructorParameters
             if parameters.Length == 0 {
                 builder.Add(UnionCaseFiniteValue(caseSymbol, []))

@@ -104,7 +104,7 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
         }
         if Options.RuntimeFailureContract is { } failure {
             if RuntimeFailureLookup.Resolve(failure, compilation.GlobalNamespace) is null {
-                return "the failure contract requires one public namespace function with the configured owner and string-to-unit signature"
+                return "the failure contract requires one public namespace function with the configured owner, one string parameter and a Never (or legacy unit) return type"
             }
         }
         if Options.MetadataImportOptions?.AsyncAssemblyName is { } asyncProvider {

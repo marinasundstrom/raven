@@ -19,7 +19,7 @@ internal partial class MatchExhaustivenessEvaluator {
             (type, pattern) => IsTotalPattern(type, pattern), out let finiteValuesCovered, _includeUnnamedEnumValues) && finiteValuesCovered {
             return ImmutableArray<string>.Empty
         }
-        let remaining = HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
+        let remaining = CreateUnionCaseDomain(unionSymbol)
         let casePatterns = Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>(SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
         for arm in arms {
             if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
@@ -118,7 +118,10 @@ internal partial class MatchExhaustivenessEvaluator {
             return false
         }
         // Empty means successful complete coverage, not an unsupported domain.
-        missingPayloads = allPayloads.Where(payload => !patterns.Any(pattern => PatternCoversPayloadType(payload, pattern))).ToImmutableArray()
+        missingPayloads = allPayloads
+            .Where(payload => payload.TryGetUnionCase() is not {} nested || !NestedUnionPatternCoverage.RequiresNeverPayload(nested))
+            .Where(payload => !patterns.Any(pattern => PatternCoversPayloadType(payload, pattern)))
+            .ToImmutableArray()
         return true
     }
 

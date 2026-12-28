@@ -49,6 +49,19 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearInd
 
     private bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
     {
+        // Implicit returns can reach lowering without a conversion node.
+        if (nullTarget is not null && expression.Type is { } bottom && bottom.IsNever() && !nullTarget.IsNever() &&
+            bottom.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } eliminate)
+        {
+            if (!LowerValue(expression, atStatementBoundary: atStatementBoundary))
+                return false;
+            if (nullTarget.SpecialType == SpecialType.System_Void || !materializeUnit)
+                instructions.Add(new(LinearInstructionKind.Pop, Syntax(expression)));
+            else
+                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: eliminate.Construct(nullTarget)));
+            return true;
+        }
+
         if (capabilities?.AllowsDecimalValueContracts == true &&
             DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
             return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);

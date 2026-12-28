@@ -7023,7 +7023,10 @@ Multiple appearances of the same function count once. Missing or distinct
 matching functions fail resolution without throwing.
 
 This contract is NeoCLR-only. The resolved function must be a public static non-generic
-namespace function with one by-value string parameter and void/unit result. Source
+namespace function with one by-value string parameter and a `Never` result.
+Earlier cores may return unit or void. The compiler recognizes `Never` calls
+by their return type. Only the legacy signatures need the configured name
+and owner to establish that control cannot continue. Source
 namespace containers and native module functions qualify; arbitrary type members and
 CLI projection declarations do not. Configuration errors, a missing owner, or an
 incompatible signature reject before publication. Artifact identity/digest validation
