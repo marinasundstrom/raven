@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise event accessors through the combined Raven generators (2026-12-28)
+
+A shared .NET test subscribes one handler to two instances of
+`Publisher<int>`, removes it from the first and raises both events.
+Only the second subscription survives. The handler type depends on the
+publisher's type parameter. This covers the event backing field, generic
+delegate conversion, conditional invocation and receiver selection together.
+
+The .NET 11 hybrid replaces the C# type, method, method-body, statement
+and expression generators together. Both Raven images passed ownership
+checks from the C# type builder into Raven and from `MethodBodyEmission`
+to `EventAccessorEmission`. The C# reference, hybrid and rebuilt hybrid
+matched by name on 7,674 parity cases and 701 distinct focused and adjacent
+cases, including all eight event tests.
+
+The host still supplies the top-level code generator and method binder.
+Including the Raven method binder in this particular split produced
+CS7068 for `UserDefinedOperatorServices`. Revisit that assembly boundary
+when combining the binders. This is component bootstrap evidence on .NET,
+with no native neoCLR execution.
+
 ## Keep null constructor arguments target-typed (2026-12-28)
 
 Combining the Raven generators exposed invalid .NET code in

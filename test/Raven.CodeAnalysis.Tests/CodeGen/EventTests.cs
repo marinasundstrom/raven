@@ -169,6 +169,49 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_GenericEvent_RemovingHandlerOnlyAffectsSelectedReceiver()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Publisher<T> {
+                event Changed: System.Action<T>?
+
+                func Raise(value: T) -> unit {
+                    Changed?.Invoke(value)
+                }
+            }
+
+            class Program {
+                static func Run(handler: System.Action<int>) -> unit {
+                    let first = Publisher<int>()
+                    let second = Publisher<int>()
+                    first.Changed += handler
+                    second.Changed += handler
+                    first.Raise(1)
+                    first.Changed -= handler
+                    first.Raise(2)
+                    second.Raise(3)
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("GenericEvent", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var run = program.GetMethod("Run")!.CreateDelegate<Action<Action<int>>>();
+        var calls = new System.Collections.Generic.List<int>();
+        run(calls.Add);
+        Assert.Equal([1, 3], calls);
+    }
+
+    [Fact]
     public void GenericType_EventAddAndInvoke_WiresHandlers()
     {
         var code = """
