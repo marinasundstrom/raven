@@ -2425,9 +2425,19 @@ explicit-syntax type-argument fallback, candidate inference and applicability.
 The adapter preserves binder/compilation ownership; the pipeline owns candidate
 order, arity rejection, constraint-failure tracking and log construction. Logging
 remains optional and comparison collections are allocated only when enabled.
-Default/empty explicit arguments still invoke the fallback lazily per distinct
-candidate. Both source implementations share the algorithm; .NET defaults and
-native bridge encodings are unchanged.
+When explicit arguments are missing, the first distinct candidate resolves
+them from the call syntax after checking cancellation. All candidates of
+that call reuse the result, even if it is empty. A new resolution performs
+its own lookup. Empty candidate sets, cancellation before inference and
+nonempty caller-supplied type arguments skip the fallback.
+
+Method-group invocation keeps argument preparation and successful calls
+in separate binder-local caches. Both use the same syntax, receiver type
+and ordered candidate identities. Completed calls also include the target
+type and selected method. A speculative bind with diagnostics suppressed
+bypasses both caches. Prepared argument hints exclude incompatible
+extension receivers, but the full candidate list remains available to
+overload resolution.
 
 The resolver shares one inference service across the candidates and
 specificity comparisons for a single call. Bounds, constraint failures

@@ -58,7 +58,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     private readonly Dictionary<ExpressionSyntax, ImmutableArray<NamedTypeSymbol>> _lambdaDelegateTargets = new(new ExpressionSyntaxStructuralComparer());
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
-    private readonly InvocationResolver _invocationResolver;
+    private MethodGroupBinding? _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
@@ -67,8 +67,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     public BlockBinder(Symbol containingSymbol, Binder parent) : base(containingSymbol, parent)
     {
-        _invocationResolver = new InvocationResolver(this);
-
         if (parent is BlockBinder parentBlockBinder)
         {
             foreach (var targetType in parentBlockBinder._targetTypeStack.Reverse())
@@ -4601,18 +4599,18 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return failed ? null : bound;
     }
 
-    bool PipelineServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+    bool InvocationResolutionServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
         EnsureLambdaCompatible(parameter, lambda);
 
     bool PipelineServices.Accessible(MethodSymbol method, Location location) =>
         EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method));
 
-    void PipelineServices.ReportUse(MethodSymbol method, Location location) => ReportMemberUseDiagnostics(method, location);
+    void InvocationResolutionServices.ReportUse(MethodSymbol method, Location location) => ReportMemberUseDiagnostics(method, location);
 
-    bool PipelineServices.ConstraintFailure(OverloadResolutionResult result, Location location) =>
+    bool InvocationResolutionServices.ConstraintFailure(OverloadResolutionResult result, Location location) =>
         ReportTypeArgumentConstraintFailureIfPresent(result, location);
 
-    void PipelineServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
+    void InvocationResolutionServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
 
     // Fold before synthesizing String.Concat so explicit calls remain calls.
     private BoundLiteralExpression? FoldStringConstants(BoundExpression left, BoundExpression right)
@@ -6716,17 +6714,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         {
             Monitor.Exit(_gate);
         }
-    }
-
-    private static SyntaxNode? GetInvocationReceiverSyntax(InvocationExpressionSyntax invocation)
-    {
-        return invocation.Expression switch
-        {
-            MemberAccessExpressionSyntax memberAccess => memberAccess.Expression,
-            MemberBindingExpressionSyntax binding when invocation.Parent is ConditionalAccessExpressionSyntax conditional && conditional.WhenNotNull == invocation
-                => conditional.Expression,
-            _ => null
-        };
     }
 
     private BoundExpression BindCollectionExpression(CollectionExpressionSyntax syntax)

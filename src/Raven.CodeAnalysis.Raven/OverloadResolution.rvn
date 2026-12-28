@@ -15,14 +15,16 @@ internal static class OverloadResolution {
         } else {
             List<OverloadCandidateLog>()
         })
-        if explicitArguments.IsDefault {
-            explicitArguments = ImmutableArray<TypeSymbol>.Empty
-        }
+        var needsArguments = explicitArguments.IsDefaultOrEmpty
         var constraintFailure: TypeArgumentConstraintFailure? = null
         var constraintFailureCandidate: MethodSymbol? = null
         let applicableCandidates = List<ApplicableOverloadCandidate>()
         for candidate in DistinctCandidates(methods, services) {
             services.ThrowIfCancellationRequested()
+            if needsArguments {
+                explicitArguments = services.GetExplicitTypeArguments(callSyntax)
+                needsArguments = false
+            }
             var candidateStatus = OverloadCandidateStatus.Applicable
             var candidateScore: int? = null
             var constructed: MethodSymbol? = null
@@ -31,11 +33,7 @@ internal static class OverloadResolution {
             } else {
                 List<OverloadArgumentComparisonLog>()
             })
-            let inferred = services.InferCandidate(candidate, receiver, arguments, explicitTypeArguments: (if !explicitArguments.IsDefaultOrEmpty {
-                explicitArguments
-            } else {
-                services.GetExplicitTypeArguments(callSyntax)
-            }), out let constraintFailure: candidateConstraintFailure)
+            let inferred = services.InferCandidate(candidate, receiver, arguments, explicitTypeArguments: explicitArguments, out let constraintFailure: candidateConstraintFailure)
             let method: MethodSymbol = inferred else {
                 candidateStatus = OverloadCandidateStatus.TypeInferenceFailed
                 constraintFailure ??= candidateConstraintFailure

@@ -6,6 +6,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
 
+- Method-group binding reuses candidate identities across its two caches.
+  Overload resolution reads explicit type arguments from syntax at most
+  once per call, even when the list is empty.
 - Generic pipe targets preserve explicit type arguments with or without
   parentheses. A partial list fixes the trailing types, and Raven infers
   the remaining types from the call. Failed extension constraints now

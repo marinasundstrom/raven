@@ -136,13 +136,24 @@ public sealed class OverloadResolutionContractTests
         Assert.Same(type, Assert.Single(services.LastExplicit));
     }
 
-    [Fact]
-    public void MissingExplicitArgumentsUsesFallbackPerDistinctCandidate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExplicitArgumentsAreResolvedOncePerCallEvenWhenEmpty(bool hasArguments)
     {
         var a = Method("A");
-        var services = new Services();
-        Resolve([a, a, Method("B")], services);
+        var b = Method("B");
+        var services = new Services { Fallback = hasArguments ? [Make<TypeSymbol>(SymbolKind.Type, "T")] : [] };
+        Resolve([a, a, b], services);
+
+        Assert.Equal(1, services.FallbackCalls);
+        Assert.Equal([a, b], services.Inferred);
+        Assert.Equal(services.Fallback, services.LastExplicit);
+
+        services.Fallback = [Make<TypeSymbol>(SymbolKind.Type, "U")];
+        Resolve([b], services);
         Assert.Equal(2, services.FallbackCalls);
+        Assert.Equal(services.Fallback, services.LastExplicit);
     }
 
     [Fact]
@@ -185,6 +196,7 @@ public sealed class OverloadResolutionContractTests
         var services = new Services { Cancel = true };
         Assert.Throws<OperationCanceledException>(() => Resolve([Method("A")], services));
         Assert.Empty(services.Inferred);
+        Assert.Equal(0, services.FallbackCalls);
     }
 
     private static OverloadResolutionResult Resolve(MethodSymbol[] methods, Services services, BoundArgument[]? arguments = null, BoundExpression? receiver = null)
@@ -219,6 +231,7 @@ public sealed class OverloadResolutionContractTests
         public Logger? Log { get; init; }
         public IOverloadResolutionLogger? Logger => Log;
         public bool Cancel { get; init; }
+        public ImmutableArray<TypeSymbol> Fallback { get; set; } = [];
         public int FallbackCalls { get; private set; }
         public bool LastExtension { get; private set; }
         public ImmutableArray<TypeSymbol> LastExplicit { get; private set; }
@@ -234,7 +247,7 @@ public sealed class OverloadResolutionContractTests
         public string GetLookupIdentity(MethodSymbol method) => method.Name;
         public string? GetDeclaringTypeIdentity(MethodSymbol method) => "Default";
         public bool IsMoreSpecific(MethodSymbol candidate, MethodSymbol current) => false;
-        public ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax) { FallbackCalls++; return []; }
+        public ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax) { FallbackCalls++; return Fallback; }
         public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundExpression? receiver, BoundArgument[] arguments,
             ImmutableArray<TypeSymbol> explicitTypeArguments, out TypeArgumentConstraintFailure? constraintFailure)
         {

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port method group invocation (2026-12-28)
+
+`MethodGroupBinding` prepares argument hints, resolves calls and handles
+ambiguity, constraint diagnostics and constructor fallback. It shares
+invocation services with pipe binding. Each block binder creates the
+resolver on first use. Both caches reuse the same candidate identities
+and skip speculative binds when diagnostics are suppressed.
+
+Two regression cases reproduced repeated type argument lookup on the
+original compiler. C# and Raven now read the fallback once per resolution,
+even for an empty list. Cancellation still precedes lookup. A subsequent
+call resolves its own arguments.
+
+Both Raven images passed IL verification. The host called Raven
+`MethodGroupBinding.Bind` and `Filter`, and the resolver called Raven
+`InvocationArgumentBinding.Bind`. The .NET 11 reference, hybrid and
+rebuilt hybrid matched by name on 361 focused tests, 327 adjacent
+tests and 7,680 parity cases. Native neoCLR execution remains unverified.
+
 ## Port pipe target lookup (2026-12-28)
 
 `PipelineTargetBinding` looks up extension candidates, combines them

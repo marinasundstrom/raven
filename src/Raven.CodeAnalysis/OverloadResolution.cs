@@ -15,8 +15,7 @@ internal static class OverloadResolution
         var logger = services.Logger;
         List<OverloadCandidateLog>? candidateLogs = logger is null ? null : new();
 
-        if (explicitArguments.IsDefault)
-            explicitArguments = ImmutableArray<TypeSymbol>.Empty;
+        var needsArguments = explicitArguments.IsDefaultOrEmpty;
 
         TypeArgumentConstraintFailure? constraintFailure = null;
         MethodSymbol? constraintFailureCandidate = null;
@@ -26,6 +25,12 @@ internal static class OverloadResolution
         {
             services.ThrowIfCancellationRequested();
 
+            if (needsArguments)
+            {
+                explicitArguments = services.GetExplicitTypeArguments(callSyntax);
+                needsArguments = false;
+            }
+
             var candidateStatus = OverloadCandidateStatus.Applicable;
             int? candidateScore = null;
             MethodSymbol? constructed = null;
@@ -34,9 +39,7 @@ internal static class OverloadResolution
                 candidate,
                 receiver,
                 arguments,
-                explicitTypeArguments: !explicitArguments.IsDefaultOrEmpty
-                    ? explicitArguments
-                    : services.GetExplicitTypeArguments(callSyntax),
+                explicitTypeArguments: explicitArguments,
                 constraintFailure: out var candidateConstraintFailure);
             if (method is null)
             {

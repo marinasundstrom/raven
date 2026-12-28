@@ -5,7 +5,7 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface PipelineServices : InvocationArgumentServices, ArgumentConversionServices, MemberAssignmentServices {
+internal interface PipelineServices : InvocationResolutionServices, ArgumentConversionServices, MemberAssignmentServices {
     func Ordinary(expression: ExpressionSyntax) -> BoundExpression
 
     func TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>?
@@ -21,15 +21,7 @@ internal interface PipelineServices : InvocationArgumentServices, ArgumentConver
 
     func Arguments(arguments: SeparatedSyntaxList<ArgumentSyntax>, method: MethodSymbol?, receiver: BoundExpression) -> BoundArgument[]?
 
-    func Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool
-
     func Accessible(method: MethodSymbol, location: Location) -> bool
-
-    func ReportUse(method: MethodSymbol, location: Location) -> ()
-
-    func ConstraintFailure(result: OverloadResolutionResult, location: Location) -> bool
-
-    func ReportSuppressed(arguments: BoundArgument[]) -> ()
 }
 
 internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: DiagnosticBag,

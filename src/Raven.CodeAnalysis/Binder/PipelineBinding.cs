@@ -6,7 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface PipelineServices : InvocationArgumentServices, ArgumentConversionServices, MemberAssignmentServices
+internal interface PipelineServices : InvocationResolutionServices, ArgumentConversionServices, MemberAssignmentServices
 {
     BoundExpression Ordinary(ExpressionSyntax expression);
     ImmutableArray<TypeSymbol>? TypeArguments(GenericNameSyntax generic);
@@ -16,11 +16,7 @@ internal interface PipelineServices : InvocationArgumentServices, ArgumentConver
         SeparatedSyntaxList<ArgumentSyntax> arguments, BoundExpression receiver);
     void Record(ExpressionSyntax expression, ImmutableArray<MethodSymbol> methods, int index, TypeSymbol? receiver);
     BoundArgument[]? Arguments(SeparatedSyntaxList<ArgumentSyntax> arguments, MethodSymbol? method, BoundExpression receiver);
-    bool Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda);
     bool Accessible(MethodSymbol method, Location location);
-    void ReportUse(MethodSymbol method, Location location);
-    bool ConstraintFailure(OverloadResolutionResult result, Location location);
-    void ReportSuppressed(BoundArgument[] arguments);
 }
 
 internal readonly struct PipelineBinding(PipelineServices host, DiagnosticBag diagnostics,
