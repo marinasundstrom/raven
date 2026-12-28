@@ -126,6 +126,15 @@
 > remain eligible for inference. A concrete contextual task type determines
 > the async builder. Iterator bodies use their sequence type instead.
 
+> **Invocation receiver inference.** Before binding a callback, use exact
+> matching to infer input types from an extension receiver, a pipe source
+> or a constructed containing type. A failed match restores the previous
+> substitutions. Arrays must agree on rank and vector shape. An earlier
+> argument's type stays fixed during this step. Extension applicability
+> can still use the compilation's conversion rules to widen a match.
+> Binding and semantic queries use the same recursive substitution for
+> nested types, retaining unchanged symbols and array shapes.
+
 > **Lambda candidate selection.** Count the implicit source exactly once.
 > For a non-extension pipe, the source occupies parameter zero and the
 > first written argument maps to parameter one. For an implicit extension

@@ -170,12 +170,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, Initial
 
     NamedTypeSymbol? LambdaCandidateServices.NominalTarget(NamedTypeSymbol type) => Compilation.GetNominalCallableTarget(type);
 
-    bool LambdaCandidateServices.Unify(TypeSymbol pattern, TypeSymbol receiver, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
-        TryUnifyExtensionReceiverType(pattern, receiver, substitutions);
-
-    TypeSymbol LambdaCandidateServices.Substitute(TypeSymbol type, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
-        SubstituteTypeParameters(type, substitutions);
-
     private LambdaBinding? _lambdas;
     private LambdaBinding Lambdas => _lambdas ??= new(this);
 

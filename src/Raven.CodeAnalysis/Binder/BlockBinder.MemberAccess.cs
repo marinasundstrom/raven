@@ -646,7 +646,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             // discard the target type if it still contains unresolved type parameters —
             // passing an open generic as a hint causes wrong inference.
             if (targetType is not null && preInferredSubstitutions.Count > 0)
-                targetType = SubstituteTypeParameters(targetType, preInferredSubstitutions);
+                targetType = InvocationTypeInference.Substitute(targetType, preInferredSubstitutions);
 
             // For lambda arguments, only null out the target type when the DELEGATE INPUT
             // PARAMETER TYPES still contain unresolved type parameters.  The return-type
@@ -784,7 +784,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
                     return null;
 
-                var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, invocationReceiver, pipeReceiverType);
+                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver, pipeReceiverType);
                 if (ShouldUseExpandedParamsElementTarget(method, parameterIndex, arguments.Count, pipeReceiverType) &&
                     TryGetVarParamsElementTypeForArgumentBinding(type, out var elementType))
                 {
@@ -904,7 +904,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 if (parameterIndex < 0)
                     return null;
 
-                var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, invocationReceiver);
+                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver);
 
                 if (!hasCommon)
                 {
@@ -957,7 +957,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
                     continue;
 
-                var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, invocationReceiver, pipeSourceType);
+                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver, pipeSourceType);
                 var targetType = type.UnwrapLiteralType() ?? type;
                 targetType = UnwrapAlias(UnwrapTaskLikeTargetType(targetType));
 
@@ -1009,57 +1009,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
     }
 
-    private TypeSymbol GetInvocationParameterTypeForArgumentBinding(
-        MethodSymbol method,
-        int parameterIndex,
-        BoundExpression? receiver,
-        TypeSymbol? pipeReceiverType = null)
-    {
-        var parameterType = method.Parameters[parameterIndex].Type;
-
-        if (method.IsExtensionMethod)
-        {
-            if (receiver is null || receiver.Type is null || method.Parameters.IsDefaultOrEmpty)
-                return parameterType;
-
-            var extensionReceiverType = method.GetExtensionReceiverType() ?? method.Parameters[0].Type;
-            if (extensionReceiverType is null || extensionReceiverType.TypeKind == TypeKind.Error)
-                return parameterType;
-
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (!TryUnifyExtensionReceiverType(extensionReceiverType, receiver.Type, substitutions))
-                return parameterType;
-
-            return SubstituteTypeParameters(parameterType, substitutions);
-        }
-
-        // For non-extension pipe methods with unbound type parameters, infer the substitution
-        // by unifying parameter[0] (the implicit pipe source parameter) with the actual pipe
-        // receiver type — mirroring the extension-method path above.
-        if (pipeReceiverType is not null && !method.TypeParameters.IsDefaultOrEmpty && !method.Parameters.IsDefaultOrEmpty)
-        {
-            var firstParamType = method.Parameters[0].Type;
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (TryUnifyExtensionReceiverType(firstParamType, pipeReceiverType, substitutions))
-                return SubstituteTypeParameters(parameterType, substitutions);
-        }
-
-        // For ordinary instance methods on generic receivers, partially bind the method's
-        // containing type from the concrete receiver so higher-order arguments like
-        // `Result<T, E>.MapError(error => ...)` can see `E` as the lambda input type.
-        if (receiver?.Type is not null &&
-            !method.IsExtensionMethod &&
-            method.ContainingType is NamedTypeSymbol containingType &&
-            !TypeSubstitution.GetShallowTypeArguments(containingType).IsDefaultOrEmpty)
-        {
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (TryUnifyExtensionReceiverType(containingType, receiver.Type, substitutions))
-                return SubstituteTypeParameters(parameterType, substitutions);
-        }
-
-        return parameterType;
-    }
-
     private static bool TryGetTargetTypedUnionCaseName(ExpressionSyntax expression, out string caseName)
     {
         switch (expression)
@@ -1082,251 +1031,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
     }
 
-    private static bool TryUnifyExtensionReceiverType(
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        parameterType = NormalizeTypeForExtensionInference(parameterType);
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (parameterType is TypeParameterSymbol typeParameter)
-            return TryRecordExtensionSubstitution(typeParameter, argumentType, substitutions);
-
-        if (parameterType is NamedTypeSymbol paramNamed)
-        {
-            if (argumentType is NamedTypeSymbol argNamed)
-            {
-                if (TryUnifyNamedType(paramNamed, argNamed, substitutions))
-                    return true;
-
-                foreach (var iface in argNamed.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                for (var baseType = argNamed.BaseType; baseType is not null; baseType = baseType.BaseType)
-                {
-                    if (TryUnifyNamedType(paramNamed, baseType, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-
-            if (argumentType is ArrayTypeSymbol arrayArgument)
-            {
-                if (TryUnifyArrayLike(paramNamed, arrayArgument, substitutions))
-                    return true;
-
-                foreach (var iface in arrayArgument.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-
-            if (Conversion.IsNullable(argumentType))
-            {
-                var plainArgument = argumentType.GetNonNullableType();
-                if (plainArgument is NamedTypeSymbol plainNamed && TryUnifyNamedType(paramNamed, plainNamed, substitutions))
-                    return true;
-
-                foreach (var iface in plainArgument.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-        }
-
-        if (parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray)
-            return TryUnifyExtensionReceiverType(paramArray.ElementType, argArray.ElementType, substitutions);
-
-        if (Conversion.IsNullable(parameterType))
-        {
-            var plainParameter = parameterType.GetNonNullableType();
-
-            if (Conversion.IsNullable(argumentType))
-                return TryUnifyExtensionReceiverType(plainParameter, argumentType.GetNonNullableType(), substitutions);
-
-            if (!argumentType.IsValueType)
-                return TryUnifyExtensionReceiverType(plainParameter, argumentType, substitutions);
-
-            return false;
-        }
-
-        return SymbolEqualityComparer.Default.Equals(parameterType, argumentType);
-
-        static bool TryUnifyNamedType(
-            NamedTypeSymbol parameterNamed,
-            NamedTypeSymbol argumentNamed,
-            Dictionary<TypeParameterSymbol, TypeSymbol> map)
-        {
-            var parameterDefinition = TypeSubstitution.GetDefinitionForSubstitution(parameterNamed);
-            var argumentDefinition = TypeSubstitution.GetDefinitionForSubstitution(argumentNamed);
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition))
-                return false;
-
-            var parameterArguments = TypeSubstitution.GetShallowTypeArguments(parameterNamed);
-            var argumentArguments = TypeSubstitution.GetShallowTypeArguments(argumentNamed);
-
-            if (parameterArguments.IsDefault || argumentArguments.IsDefault || parameterArguments.Length != argumentArguments.Length)
-                return false;
-
-            for (int i = 0; i < parameterArguments.Length; i++)
-            {
-                if (!TryUnifyExtensionReceiverType(parameterArguments[i], argumentArguments[i], map))
-                    return false;
-            }
-
-            return true;
-        }
-
-        static bool TryUnifyArrayLike(
-            NamedTypeSymbol parameterNamed,
-            ArrayTypeSymbol argumentArray,
-            Dictionary<TypeParameterSymbol, TypeSymbol> map)
-        {
-            var constructedFrom = parameterNamed.ConstructedFrom ?? parameterNamed;
-
-            if (constructedFrom.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or
-                SpecialType.System_Collections_Generic_ICollection_T or
-                SpecialType.System_Collections_Generic_IList_T ||
-                IsGenericCollectionInterface(parameterNamed, "IReadOnlyCollection") ||
-                IsGenericCollectionInterface(parameterNamed, "IReadOnlyList"))
-            {
-                return TryUnifyExtensionReceiverType(parameterNamed.TypeArguments[0], argumentArray.ElementType, map);
-            }
-
-            return false;
-        }
-
-        static bool IsGenericCollectionInterface(NamedTypeSymbol parameterNamed, string interfaceName)
-        {
-            var definition = parameterNamed.ConstructedFrom ?? parameterNamed;
-
-            if (!string.Equals(definition.Name, interfaceName, StringComparison.Ordinal))
-                return false;
-
-            var ns = definition.ContainingNamespace?.ToDisplayString();
-            return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal);
-        }
-    }
-
-    private static bool TryRecordExtensionSubstitution(
-        TypeParameterSymbol typeParameter,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (substitutions.TryGetValue(typeParameter, out var existing))
-        {
-            existing = NormalizeTypeForExtensionInference(existing);
-
-            if (SymbolEqualityComparer.Default.Equals(existing, argumentType))
-                return true;
-
-            return false;
-        }
-
-        substitutions[typeParameter] = argumentType;
-        return true;
-    }
-
-    private static TypeSymbol NormalizeTypeForExtensionInference(TypeSymbol type)
-    {
-        return type switch
-        {
-            LiteralTypeSymbol literal => literal.UnderlyingType,
-            AddressTypeSymbol addressType => NormalizeTypeForExtensionInference(addressType.ReferencedType),
-            RefTypeSymbol refType => NormalizeTypeForExtensionInference(refType.ElementType),
-            _ => type
-        };
-    }
-
-    private static TypeSymbol SubstituteTypeParameters(
-        TypeSymbol type,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        if (type is StructuralFunctionTypeSymbol function)
-            return function.Substitute(t => SubstituteTypeParameters(t, substitutions));
-
-        if (type is TypeParameterSymbol parameter &&
-            substitutions.TryGetValue(parameter, out var replacement))
-        {
-            return replacement;
-        }
-
-        if (type is TypeParameterSymbol unmatchedParameter &&
-            TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(unmatchedParameter, substitutions, out var equivalentReplacement))
-        {
-            return equivalentReplacement;
-        }
-
-        if (type is NullableTypeSymbol nullableType)
-        {
-            var substituted = SubstituteTypeParameters(nullableType.UnderlyingType, substitutions);
-            return SymbolEqualityComparer.Default.Equals(substituted, nullableType.UnderlyingType)
-                ? type
-                : substituted.ApplySubstitutedNullability(nullableType);
-        }
-
-        if (type is RefTypeSymbol refTypeType)
-        {
-            var substituted = SubstituteTypeParameters(refTypeType.ElementType, substitutions);
-            return SymbolEqualityComparer.Default.Equals(substituted, refTypeType.ElementType)
-                ? type
-                : new RefTypeSymbol(substituted);
-        }
-
-        if (type is AddressTypeSymbol addressType)
-        {
-            var substituted = SubstituteTypeParameters(addressType.ReferencedType, substitutions);
-            return SymbolEqualityComparer.Default.Equals(substituted, addressType.ReferencedType)
-                ? type
-                : new AddressTypeSymbolImplementation(substituted);
-        }
-
-        if (type is ArrayTypeSymbol arrayType)
-        {
-            var substituted = SubstituteTypeParameters(arrayType.ElementType, substitutions);
-            return SymbolEqualityComparer.Default.Equals(substituted, arrayType.ElementType)
-                ? type
-                : ArrayTypeSymbolImplementation.WithElement(arrayType, substituted);
-        }
-
-        if (type is NamedTypeSymbol namedType)
-        {
-            var typeArguments = TypeSubstitution.GetShallowTypeArguments(namedType);
-            if (typeArguments.IsDefaultOrEmpty)
-                return type;
-
-            var substituted = new TypeSymbol[typeArguments.Length];
-            var changed = false;
-
-            for (int i = 0; i < typeArguments.Length; i++)
-            {
-                substituted[i] = SubstituteTypeParameters(typeArguments[i], substitutions);
-                changed |= !SymbolEqualityComparer.Default.Equals(substituted[i], typeArguments[i]);
-            }
-
-            if (changed)
-            {
-                var definition = TypeSubstitution.GetDefinitionForSubstitution(namedType);
-                return definition.Construct(substituted);
-            }
-        }
-
-        return type;
-    }
     /// <summary>
     /// Phase-1 generic type inference: bind every non-lambda argument naturally (no target type)
     /// and unify its type against the corresponding parameter type to build a
@@ -1382,7 +1086,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             // Seed from the implicit first argument (pipe source or extension receiver).
             if (pipeReceiverType is not null && !method.Parameters.IsDefaultOrEmpty)
             {
-                TryUnifyExtensionReceiverType(method.Parameters[0].Type, pipeReceiverType, substitutions);
+                ExtensionReceiverInference.Exact.TryUnify(method.Parameters[0].Type, pipeReceiverType, substitutions);
             }
             else if (method.IsExtensionMethod && receiver is not null && !method.Parameters.IsDefaultOrEmpty)
             {
@@ -1392,7 +1096,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                     receiver.Type is not null &&
                     receiver.Type.TypeKind != TypeKind.Error)
                 {
-                    TryUnifyExtensionReceiverType(extensionReceiverType, receiver.Type, substitutions);
+                    ExtensionReceiverInference.Exact.TryUnify(extensionReceiverType, receiver.Type, substitutions);
                 }
             }
 
@@ -1463,11 +1167,11 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                     // A collection expression's natural collection is provisional.
                     // Infer its elements so the actual argument can bind against
                     // the closed collector type (for example int[] instead of T[]).
-                    TryUnifyExtensionReceiverType(parameterElementType, argumentElementType, substitutions);
+                    ExtensionReceiverInference.Exact.TryUnify(parameterElementType, argumentElementType, substitutions);
                 }
                 else
                 {
-                    TryUnifyExtensionReceiverType(parameterType, argumentType, substitutions);
+                    ExtensionReceiverInference.Exact.TryUnify(parameterType, argumentType, substitutions);
                 }
             }
 
@@ -1557,7 +1261,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
                 continue;
 
-            var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, receiver, pipeReceiverType);
+            var type = InvocationTypeInference.ParameterType(method, parameterIndex, receiver, pipeReceiverType);
 
             if (type is NamedTypeSymbol namedType)
             {
@@ -1605,7 +1309,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
                 continue;
 
-            var type = GetInvocationParameterTypeForArgumentBinding(method, parameterIndex, receiver, pipeReceiverType);
+            var type = InvocationTypeInference.ParameterType(method, parameterIndex, receiver, pipeReceiverType);
             var plainType = type.GetNonNullableType();
 
             if (plainType is ArrayTypeSymbol { IsSZArray: true })
@@ -1640,7 +1344,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
                 continue;
 
-            var parameterType = GetInvocationParameterTypeForArgumentBinding(
+            var parameterType = InvocationTypeInference.ParameterType(
                 method,
                 parameterIndex,
                 receiver,

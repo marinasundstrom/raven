@@ -9,10 +9,6 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal interface LambdaCandidateServices {
     func NominalTarget(type: NamedTypeSymbol) -> NamedTypeSymbol?
-
-    func Unify(pattern: TypeSymbol, receiver: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool
-
-    func Substitute(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol
 }
 
 internal static class LambdaCandidates {
@@ -85,10 +81,10 @@ internal static class LambdaCandidates {
                 continue
             }
             if inferred is Dictionary<TypeParameterSymbol, TypeSymbol> { Count: > 0 } known {
-                target = Substitute(host, target, known)
+                target = Substitute(target, known)
             }
-            if receiver is TypeSymbol source && Infer(host, method, source, implicitExtension, pipe) is Dictionary<TypeParameterSymbol, TypeSymbol> substitutions {
-                target = Substitute(host, target, substitutions)
+            if receiver is TypeSymbol source && Infer(method, source, implicitExtension, pipe) is Dictionary<TypeParameterSymbol, TypeSymbol> substitutions {
+                target = Substitute(target, substitutions)
             }
             if let builder: ImmutableArray<NamedTypeSymbol>.Builder = targets {
                 if builder.IndexOf(target, 0, builder.Count, SymbolEqualityComparer.Default) < 0 {
@@ -103,17 +99,17 @@ internal static class LambdaCandidates {
         return targets?.ToImmutable() ?? existing
     }
 
-    private static func Substitute(host: LambdaCandidateServices, target: NamedTypeSymbol,
+    private static func Substitute(target: NamedTypeSymbol,
         substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> NamedTypeSymbol {
-        return if host.Substitute(target, substitutions) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } result then result else target
+        return if InvocationTypeInference.Substitute(target, substitutions) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } result then result else target
     }
 
-    private static func Infer(host: LambdaCandidateServices, method: MethodSymbol,
+    private static func Infer(method: MethodSymbol,
         receiver: TypeSymbol, implicitExtension: bool, pipe: bool) -> Dictionary<TypeParameterSymbol, TypeSymbol>? {
         if !method.IsExtensionMethod && method.ContainingType is NamedTypeSymbol owner &&
             !TypeSubstitution.GetShallowTypeArguments(owner).IsDefaultOrEmpty {
             let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
-            return if host.Unify(owner, receiver, map) then map else null
+            return if ExtensionReceiverInference.Exact.TryUnify(owner, receiver, map) then map else null
         }
 
         let implicitSource = if method.IsExtensionMethod then implicitExtension else pipe
@@ -139,7 +135,8 @@ internal static class LambdaCandidates {
                     substitutions.TryAdd(canonical, argument)
                 }
             }
-            ArrayTypeSymbol array when argument is ArrayTypeSymbol actual => {
+            ArrayTypeSymbol array when argument is ArrayTypeSymbol actual &&
+                array.Rank == actual.Rank && array.IsSZArray == actual.IsSZArray => {
                 Match(array.ElementType, actual.ElementType, substitutions, method)
             }
             NamedTypeSymbol named when argument is NamedTypeSymbol source => {

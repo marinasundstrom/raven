@@ -9,8 +9,6 @@ namespace Raven.CodeAnalysis;
 internal interface LambdaCandidateServices
 {
     NamedTypeSymbol? NominalTarget(NamedTypeSymbol type);
-    bool Unify(TypeSymbol pattern, TypeSymbol receiver, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions);
-    TypeSymbol Substitute(TypeSymbol type, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions);
 }
 
 internal static class LambdaCandidates
@@ -88,9 +86,9 @@ internal static class LambdaCandidates
             if (Target(host, input) is not { } target)
                 continue;
             if (inferred is { Count: > 0 })
-                target = Substitute(host, target, inferred);
-            if (receiver is not null && Infer(host, method, receiver, implicitExtension, pipe) is { } substitutions)
-                target = Substitute(host, target, substitutions);
+                target = Substitute(target, inferred);
+            if (receiver is not null && Infer(method, receiver, implicitExtension, pipe) is { } substitutions)
+                target = Substitute(target, substitutions);
             if (targets is null)
             {
                 if (existing.Contains(target, SymbolEqualityComparer.Default))
@@ -104,18 +102,18 @@ internal static class LambdaCandidates
         return targets?.ToImmutable() ?? existing;
     }
 
-    private static NamedTypeSymbol Substitute(LambdaCandidateServices host, NamedTypeSymbol target,
+    private static NamedTypeSymbol Substitute(NamedTypeSymbol target,
         Dictionary<TypeParameterSymbol, TypeSymbol> substitutions) =>
-        host.Substitute(target, substitutions) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } result ? result : target;
+        InvocationTypeInference.Substitute(target, substitutions) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } result ? result : target;
 
-    private static Dictionary<TypeParameterSymbol, TypeSymbol>? Infer(LambdaCandidateServices host, MethodSymbol method,
+    private static Dictionary<TypeParameterSymbol, TypeSymbol>? Infer(MethodSymbol method,
         TypeSymbol receiver, bool implicitExtension, bool pipe)
     {
         if (!method.IsExtensionMethod && method.ContainingType is NamedTypeSymbol owner &&
             !TypeSubstitution.GetShallowTypeArguments(owner).IsDefaultOrEmpty)
         {
             var map = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            return host.Unify(owner, receiver, map) ? map : null;
+            return ExtensionReceiverInference.Exact.TryUnify(owner, receiver, map) ? map : null;
         }
 
         if (!(method.IsExtensionMethod ? implicitExtension : pipe) || method.TypeParameters.IsDefaultOrEmpty || method.Parameters.IsDefaultOrEmpty)
@@ -140,7 +138,8 @@ internal static class LambdaCandidates
                 if (canonical.Name == parameter.Name || SymbolEqualityComparer.Default.Equals(canonical, parameter))
                     substitutions.TryAdd(canonical, argument);
                 break;
-            case ArrayTypeSymbol array when argument is ArrayTypeSymbol actual:
+            case ArrayTypeSymbol array when argument is ArrayTypeSymbol actual &&
+                array.Rank == actual.Rank && array.IsSZArray == actual.IsSZArray:
                 Match(array.ElementType, actual.ElementType, substitutions, method);
                 break;
             case NamedTypeSymbol named when argument is NamedTypeSymbol source:

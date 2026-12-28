@@ -4,8 +4,11 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly struct ExtensionReceiverInference(TypeInferenceServices compilation, bool includeUserDefined)
+internal readonly struct ExtensionReceiverInference(TypeInferenceServices? compilation, bool includeUserDefined)
 {
+    // Contextual argument hints must not widen a type fixed by an earlier argument.
+    internal static ExtensionReceiverInference Exact => new(null, false);
+
     internal bool TryUnify(TypeSymbol parameter, TypeSymbol argument, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
     {
         parameter = Normalize(parameter);
@@ -70,7 +73,7 @@ internal readonly struct ExtensionReceiverInference(TypeInferenceServices compil
 
     private bool TryNamed(NamedTypeSymbol parameter, NamedTypeSymbol argument, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
     {
-        if (!SymbolEqualityComparer.Default.Equals(parameter.OriginalDefinition ?? parameter, argument.OriginalDefinition ?? argument))
+        if (!SymbolEqualityComparer.Default.Equals(Definition(parameter), Definition(argument)))
             return false;
 
         var expected = Arguments(parameter);
@@ -106,8 +109,11 @@ internal readonly struct ExtensionReceiverInference(TypeInferenceServices compil
         if (substitutions.TryGetValue(parameter, out var previous))
         {
             var existing = Normalize(previous);
-            if (SymbolEqualityComparer.Default.Equals(existing, argument) ||
-                compilation.ClassifyConversion(argument, existing, includeUserDefined).IsImplicit)
+            if (SymbolEqualityComparer.Default.Equals(existing, argument))
+                return true;
+            if (compilation is null)
+                return false;
+            if (compilation.ClassifyConversion(argument, existing, includeUserDefined).IsImplicit)
                 return true;
             if (!compilation.ClassifyConversion(existing, argument, includeUserDefined).IsImplicit)
                 return false;
@@ -117,11 +123,23 @@ internal readonly struct ExtensionReceiverInference(TypeInferenceServices compil
         return true;
     }
 
-    private static TypeSymbol Normalize(TypeSymbol type)
-        => type is LiteralTypeSymbol literal ? literal.UnderlyingType : type;
-
-    private static ImmutableArray<TypeSymbol> Arguments(NamedTypeSymbol type)
+    private TypeSymbol Normalize(TypeSymbol type) => type switch
     {
+        LiteralTypeSymbol literal => literal.UnderlyingType,
+        AddressTypeSymbol address when compilation is null => Normalize(address.ReferencedType),
+        RefTypeSymbol reference when compilation is null => Normalize(reference.ElementType),
+        _ => type
+    };
+
+    private TypeSymbol Definition(NamedTypeSymbol type) => compilation is null
+        ? TypeSubstitution.GetDefinitionForSubstitution(type)
+        : type.OriginalDefinition ?? type;
+
+    private ImmutableArray<TypeSymbol> Arguments(NamedTypeSymbol type)
+    {
+        if (compilation is null)
+            return TypeSubstitution.GetShallowTypeArguments(type);
+
         var arguments = type is ConstructedNamedTypeSymbol constructed
             ? constructed.GetExplicitTypeArgumentsForInference()
             : type.TypeArguments;

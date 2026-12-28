@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation receiver hints and type substitution (2026-12-28)
+
+`InvocationTypeInference` applies extension, pipe and instance receiver
+types to argument hints. The semantic model and the binder now use
+the same recursive substitution for arrays, pointers, nullable types,
+function results, tuples, structural unions and intersections. Unchanged
+named types retain their symbols without a new type argument array.
+Lambda candidate collection calls substitution directly. Its host still
+supplies the target-specific nominal callable lookup.
+
+The old C# invocation matcher retained the first binding after failing
+to match `Pair<T, T>` against `Pair<string, int>`. It also matched an
+array of the wrong rank. Exact mode in `ExtensionReceiverInference`
+reuses the existing rollback and array checks without permitting
+conversion-based widening. The regression tests check both failures,
+preservation of earlier bindings and the argument hint for a pipe.
+The separate partial matcher for generic lambda candidates still needs
+review when porting inference from ordinary arguments.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+1,283 focused cases and 7,679 parity cases. Both Raven images passed
+IL verification. Both hosts called the Raven parameter hint provider,
+receiver matcher and substitution implementation. The tests included
+neoCLR function type contracts with host references. No native neoCLR
+runtime was exercised.
+
 ## Port initial function expression binding (2026-12-28)
 
 `InitialLambdaBinding` now drives the first bind from syntax through
