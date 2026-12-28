@@ -25854,3 +25854,10 @@ plugin and a generated static method calling the target's HtmlWriter.
 ### Named associated types on native unions
 
 A union can implement a neoCLR interface by naming it in the base list and binding its associated types in the body. For example, `Result<T, E>: Propagatable` declares `type Output = T` and `type Residual = E`. The compiler matches each binding to its requirement by name, including when the interface comes from another assembly. The emitted interface instantiation uses the existing metadata slots in interface declaration order. The runtime contract selection and .NET propagation behavior are unchanged.
+
+`UnionInterfaceBinding` validates declarations before resolving bases.
+A binding with no matching requirement is diagnosed even on a union
+without a base list. On .NET the same declaration receives the target
+diagnostic only. `NativeSelfContractTests` checks both diagnostic paths
+and the mapping of qualified and unqualified names in reverse order.
+These checks exercise compiler semantics on a .NET host.

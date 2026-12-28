@@ -38,8 +38,9 @@ internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol con
         ImmutableArray<NamedTypeSymbol> defaultInterfaces)
     {
         EnsureTypeParameterConstraintTypesResolved(ContainingSymbol.TypeParameters);
-        var associatedBindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
-        var usedBindings = new HashSet<AssociatedTypeMemberSyntax>();
+        var native = Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR;
+        var associatedBindings = native ? declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray() : [];
+        var usedBindings = associatedBindings.Length > 0 ? new HashSet<AssociatedTypeMemberSyntax>() : null;
         var typeName = ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
             ContainingSymbol.TypeParameters,
@@ -60,7 +61,7 @@ internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol con
             for (var index = 0; index < baseTypes.Count; index++)
             {
                 var baseTypeSyntax = baseTypes[index];
-                var resolved = BindBaseTypeWithAssociations(baseTypeSyntax.Type, associatedBindings, usedBindings);
+                var resolved = ResolveBase(baseTypeSyntax.Type, native, associatedBindings, usedBindings);
                 if (resolved is null)
                     continue;
 
@@ -113,22 +114,25 @@ internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol con
         return new NominalTypeShape(baseType, interfaces);
     }
 
-    internal NamedTypeSymbol? BindBaseTypeWithAssociations(TypeSyntax syntax,
-        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    internal NamedTypeSymbol? ResolveBase(TypeSyntax syntax, bool native,
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
-        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            OpenAssociatedInterface(syntax) is { } requirement)
+        if (native && OpenAssociatedInterface(syntax) is { } requirement)
             return BindAssociatedInterface(requirement, syntax, bindings, used);
 
         return TryBindNamedTypeFromTypeSyntax(syntax, out var resolved, reportDiagnostics: true) ? resolved : null;
     }
 
-    internal void ReportUnusedAssociatedBindings(AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    internal void ReportUnusedAssociatedBindings(AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
-        if (Compilation.Options.TargetPlatform != TargetPlatform.NeoCLR)
+        if (used is null)
             return;
-        foreach (var binding in bindings.Where(b => !used.Contains(b)))
-            Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
+
+        foreach (var binding in bindings)
+        {
+            if (!used.Contains(binding))
+                Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
+        }
     }
 
     private NamedTypeSymbol? OpenAssociatedInterface(TypeSyntax syntax)
@@ -147,7 +151,7 @@ internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol con
     }
 
     private NamedTypeSymbol? BindAssociatedInterface(NamedTypeSymbol owner, TypeSyntax baseSyntax,
-        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
         var targets = new List<TypeSymbol>();
         foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
@@ -169,13 +173,14 @@ internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol con
             }).ToArray();
             if (matches.Length != 1 || matches[0].Target is null)
             {
-                foreach (var match in matches) used.Add(match);
+                foreach (var match in matches)
+                    used!.Add(match);
                 var reason = matches.Length > 1 ? "Multiple bindings" : "Missing binding";
                 Diagnostics.ReportInvalidAssociatedMember($"{reason} for {owner.Name}::{member}.", baseSyntax.GetLocation());
                 return null;
             }
             var binding = matches[0];
-            if (!used.Add(binding))
+            if (!used!.Add(binding))
             {
                 Diagnostics.ReportInvalidAssociatedMember($"Ambiguous binding '{member}'. Qualify the declaring interface.", binding.Name.GetLocation());
                 return null;

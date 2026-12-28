@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class UnionInterfaceBinding {
+    internal static func Resolve(declaration: UnionDeclarationSyntax,
+        binder: UnionDeclarationBinder) -> ImmutableArray<NamedTypeSymbol> {
+        let bindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray()
+        let target = binder.Compilation.Options.TargetPlatform
+        AssociatedTypeBinding.ValidateMembers(bindings, target, binder.Diagnostics)
+        let native = target == TargetPlatform.NeoCLR
+        let used: HashSet<AssociatedTypeMemberSyntax>? = if native && bindings.Length > 0 {
+            HashSet<AssociatedTypeMemberSyntax>()
+        } else {
+            null
+        }
+        let bases: BaseListSyntax = declaration.BaseList else {
+            binder.ReportUnusedAssociatedBindings(bindings, used)
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for item in bases.Types {
+            let resolved: NamedTypeSymbol = binder.ResolveBase(item.Type, native, bindings, used) else {
+                continue
+            }
+
+            if resolved.TypeKind != TypeKind.Interface {
+                binder.Diagnostics.ReportUnionBaseTypeMustBeInterface(declaration.Identifier.ValueText,
+                    resolved.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    item.GetLocation())
+                continue
+            }
+
+            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved)
+            builder.Add(resolved)
+        }
+
+        binder.ReportUnusedAssociatedBindings(bindings, used)
+        return builder.DrainToImmutable()
+    }
+}

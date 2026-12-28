@@ -147,21 +147,24 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
                 _ => false
             }).ToArray()
             if matches.Length != 1 || matches[0].Target is null {
-                for binding in matches {
-                    used!.Add(binding)
+                for candidate in matches {
+                    used?.Add(candidate)
                 }
                 let reason = if matches.Length > 1 then "Multiple bindings" else "Missing binding"
                 Diagnostics.ReportInvalidAssociatedMember("${reason} for ${owner.Name}::${member}.", baseSyntax.GetLocation())
                 return null
             }
             let binding = matches[0]
-            if !used!.Add(binding) {
+            if used?.Add(binding) != true {
                 Diagnostics.ReportInvalidAssociatedMember("Ambiguous binding '${member}'. Qualify the declaring interface.", binding.Name.GetLocation())
                 return null
             }
-            let target = BindTypeSyntax(binding.Target!)
+            let syntax: TypeSyntax = binding.Target else {
+                return null
+            }
+            let target = BindTypeSyntax(syntax)
             if !target.Success {
-                ReportResolveTypeResultDiagnostics(target, binding.Target!)
+                ReportResolveTypeResultDiagnostics(target, syntax)
                 return null
             }
             targets.Add(target.ResolvedType)

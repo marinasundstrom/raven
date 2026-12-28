@@ -1,7 +1,6 @@
 namespace Raven.CodeAnalysis
 
 import System.*
-import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
@@ -100,7 +99,7 @@ public open partial class SemanticModel {
         ValidateTypeDeclarationConstraintAccessibility(symbol, "union", binder.Diagnostics)
         CacheBinder(declaration, binder)
 
-        let interfaces = ResolveUnionInterfaceTypes(shape, binder)
+        let interfaces = UnionInterfaceBinding.Resolve(shape, binder)
         if !interfaces.IsDefaultOrEmpty {
             symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces))
         }
@@ -116,34 +115,6 @@ public open partial class SemanticModel {
 
         RegisterUnionSymbol(declaration, symbol)
         return binder
-    }
-
-    private func ResolveUnionInterfaceTypes(declaration: UnionDeclarationSyntax,
-        binder: UnionDeclarationBinder) -> ImmutableArray<NamedTypeSymbol> {
-        let bindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray()
-        AssociatedTypeBinding.ValidateMembers(bindings, Compilation.Options.TargetPlatform, binder.Diagnostics)
-        let used = HashSet<AssociatedTypeMemberSyntax>()
-        let native = Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR
-        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
-        let bases = declaration.BaseList?.Types ?? default(SeparatedSyntaxList<BaseTypeSyntax>)
-        for item in bases {
-            let resolved: NamedTypeSymbol = binder.ResolveBase(item.Type, native, bindings, used) else {
-                continue
-            }
-
-            if resolved.TypeKind != TypeKind.Interface {
-                binder.Diagnostics.ReportUnionBaseTypeMustBeInterface(declaration.Identifier.ValueText,
-                    resolved.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    item.GetLocation())
-                continue
-            }
-
-            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved)
-            builder.Add(resolved)
-        }
-
-        binder.ReportUnusedAssociatedBindings(bindings, used)
-        return builder.DrainToImmutable()
     }
 
     private static func GetUnionTypeKind(declaration: UnionDeclarationSyntax) -> TypeKind =>

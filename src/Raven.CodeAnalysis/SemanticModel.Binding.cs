@@ -3381,7 +3381,7 @@ public partial class SemanticModel
         ValidateTypeDeclarationConstraintAccessibility(symbol, "union", binder.Diagnostics);
         CacheBinder(declaration, binder);
 
-        var interfaces = ResolveUnionInterfaceTypes(shape, binder);
+        var interfaces = UnionInterfaceBinding.Resolve(shape, binder);
         if (!interfaces.IsDefaultOrEmpty)
             symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces));
 
@@ -3397,39 +3397,6 @@ public partial class SemanticModel
 
         RegisterUnionSymbol(declaration, symbol);
         return binder;
-    }
-
-    private ImmutableArray<NamedTypeSymbol> ResolveUnionInterfaceTypes(
-        UnionDeclarationSyntax unionDecl,
-        UnionDeclarationBinder unionBinder)
-    {
-        var bindings = unionDecl.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
-        AssociatedTypeBinding.ValidateMembers(bindings, Compilation.Options.TargetPlatform, unionBinder.Diagnostics);
-        var used = new HashSet<AssociatedTypeMemberSyntax>();
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        foreach (var baseTypeSyntax in unionDecl.BaseList?.Types ?? default)
-        {
-            var resolved = unionBinder.BindBaseTypeWithAssociations(baseTypeSyntax.Type, bindings, used);
-            if (resolved is null)
-                continue;
-
-            if (resolved.TypeKind != TypeKind.Interface)
-            {
-                unionBinder.Diagnostics.ReportUnionBaseTypeMustBeInterface(
-                    unionDecl.Identifier.ValueText,
-                    resolved.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    baseTypeSyntax.GetLocation());
-                continue;
-            }
-
-            unionBinder.ReportInvalidInheritedInterfaceType(unionDecl, baseTypeSyntax, resolved);
-            builder.Add(resolved);
-        }
-
-        unionBinder.ReportUnusedAssociatedBindings(bindings, used);
-        return builder.Count == 0
-            ? ImmutableArray<NamedTypeSymbol>.Empty
-            : builder.ToImmutable();
     }
 
     private static TypeKind GetUnionTypeKind(UnionDeclarationSyntax declaration)

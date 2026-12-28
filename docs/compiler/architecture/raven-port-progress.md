@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile union associated types (2026-12-28)
+
+Integrated main `eb5ac702c` and published port `b0988e1df`. The port
+keeps union member registration in its separate partial semantic model.
+`UnionInterfaceBinding` validates associated members even if the union
+has no base list. Only neoCLR tracks consumed bindings, and only when
+the declaration has bindings. This prevents a second unused-binding
+diagnostic on .NET and avoids allocating an empty set for ordinary types.
+
+The pre-merge compiler failed both qualified and unqualified cases
+with reversed binding order, the unmatched neoCLR binding, and the .NET
+target diagnostic. Compiling the Raven type binder separately also
+exposed a loop variable colliding with a later local. The loop now uses
+a distinct name and binding resolution checks nullable inputs explicitly.
+
+The .NET 11 reference and two hybrids, each also rebuilt with its own
+Raven components, matched 346 focused and 7,669 parity tests by name.
+One rebuilt hybrid needed a full focused rerun after the nested C#
+consumer build exited without diagnostics. It passed unchanged. Both
+hybrids forwarded union resolution and associated type helpers to Raven.
+One included the field and invocation emitters, the other included
+`TypeDeclarationBinder` and `UnionDeclarationBinder`. All four Raven
+components passed IL verification. These tests cover neoCLR binding
+on a .NET host. Native execution was outside this reconciliation.
+
 ## Port .NET field assignments (2026-12-28)
 
 `FieldAccessEmission.Write` shares receiver selection with reads and
