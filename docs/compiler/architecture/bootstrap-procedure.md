@@ -681,6 +681,13 @@ Keep the direct translations and parity tests running on .NET. Begin shim
 implementation and rewriting in stage 2, once the Raven compiler can
 rebuild itself reproducibly on .NET.
 
+Use the shim only in the portable compiler core. Write that code as a
+neoCLR application so the same source can use the native BCL on neoCLR
+and the shim on .NET. Keep .NET conversions at the boundary. Code generators,
+metadata backends and other platform-specific implementations stay outside
+the shim and use their platform APIs directly. The compiler host selects
+the BCL implementation independently of the requested output target.
+
 The native neoCLR BCL defines the contract. The shim exposes that API to
 Raven code running on .NET and maps it onto .NET libraries. Start with
 the subset the compiler consumes. For each dependency record the caller,
