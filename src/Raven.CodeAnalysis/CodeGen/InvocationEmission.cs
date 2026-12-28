@@ -16,7 +16,7 @@ internal static class InvocationEmission
             // The CLR does not enforce DoesNotReturn on foreign implementations.
             host.EmitUnexpectedNeverReturn();
         }
-        else if (InvocationFacts.ReturnsGenericUnit(host.Compilation, invocation))
+        else if (InvocationFacts.ReturnsStoredUnit(host.Compilation, invocation))
         {
             if (!preserveResult)
                 host.ILGenerator.Emit(OpCodes.Pop);

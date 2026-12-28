@@ -90,7 +90,8 @@ internal class MethodBodyGenerator {
     }
 
     // Runtime-async generic tasks store unit as a payload, unlike ordinary unit methods.
-    internal val RequiresUnitReturnValue: bool => Compilation.IsRuntimeAsyncEnabled &&
+    internal val RequiresUnitReturnValue: bool => UnitReturn.IsGetter(MethodSymbol) ||
+        Compilation.IsRuntimeAsyncEnabled &&
         MethodSymbol.IsAsync &&
         !AsyncReturnTypeUtilities.IsNonGenericTaskLike(MethodSymbol.ReturnType) &&
         GetEffectiveReturnTypeForEmission().SpecialType == SpecialType.System_Unit

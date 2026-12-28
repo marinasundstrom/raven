@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- On .NET, getters for `unit` properties now return the property value.
+  Matching a union case with a unit payload no longer throws
+  `InvalidProgramException`. Ordinary unit methods still return `void`.
+
 - A bare union case missing a required payload now reports RAV1501 during
   binding instead of failing during emission. A single unit payload can
   still be omitted. Leading-dot generic calls stop after an arity or

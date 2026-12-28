@@ -73,7 +73,8 @@ internal class MethodBodyGenerator
 
     // Runtime-async generic tasks return their logical payload directly. Unit is
     // a stored generic payload here, unlike the void ABI of ordinary unit methods.
-    internal bool RequiresUnitReturnValue => Compilation.IsRuntimeAsyncEnabled &&
+    internal bool RequiresUnitReturnValue => UnitReturn.IsGetter(MethodSymbol) ||
+        Compilation.IsRuntimeAsyncEnabled &&
         MethodSymbol.IsAsync &&
         !AsyncReturnTypeUtilities.IsNonGenericTaskLike(MethodSymbol.ReturnType) &&
         GetEffectiveReturnTypeForEmission().SpecialType == SpecialType.System_Unit;

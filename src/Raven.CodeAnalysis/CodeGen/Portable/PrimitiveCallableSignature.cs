@@ -12,7 +12,7 @@ internal sealed record PrimitiveCallableSignature(EmissionPrimitiveType ReturnTy
     internal static bool TryCreate(MethodSymbol method, [NotNullWhen(true)] out PrimitiveCallableSignature? signature)
     {
         signature = null;
-        if (method.IsGenericMethod || method.IsExtensionMethod || method.IsAsync ||
+        if (method.IsGenericMethod || method.IsExtensionMethod || method.IsAsync || UnitReturn.IsGetter(method) ||
             !EmissionPrimitiveTypes.TryGetReturnType(method.ReturnType, out var result))
             return false;
         var parameters = System.Collections.Immutable.ImmutableArray.CreateBuilder<EmissionPrimitiveType>(method.Parameters.Length);

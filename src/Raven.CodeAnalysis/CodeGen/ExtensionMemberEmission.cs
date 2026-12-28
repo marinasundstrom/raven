@@ -109,7 +109,7 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
         for (var i = 0; i < types.Length; i++)
             types[i] = host.GetParameterClrType(parameters[i + offset]);
 
-        builder.SetSignature(host.GetMethodReturnClrType(method.ReturnType), null, null, types, null, null);
+        builder.SetSignature(host.GetMethodReturnClrType(method), null, null, types, null, null);
         ParameterMetadataEmission.DefineReturn(host.CodeGen, builder, method);
         for (var i = 0; i < types.Length; i++)
             ParameterMetadataEmission.Define(host.CodeGen, builder, i + 1, parameters[i + offset]);

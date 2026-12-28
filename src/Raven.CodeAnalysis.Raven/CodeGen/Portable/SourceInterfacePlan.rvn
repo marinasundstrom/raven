@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import Raven.CodeAnalysis.CodeGen.*
 import Raven.CodeAnalysis.*
 import System.*
 import System.Collections.Generic.*
@@ -72,7 +73,7 @@ internal record SourceInterfacePlan(
             if !seen.Add(method) {
                 return true
             }
-            if method.IsStatic && !capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod) || method.IsGenericMethod && (!capabilities.AllowsGenericInterfaceMethods || method.IsStatic || method.TypeParameters.Any(func(p) => p.ConstraintKind != TypeParameterConstraintKind.None || !p.ConstraintTypes.IsEmpty)) || !method.IsAbstract && !(method.IsStatic && type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody)) || method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.UserDefinedOperator) || method.DeclaredAccessibility != Accessibility.Public || !CallableSignature.TryType(method.ReturnType, true, out let result, capabilities) {
+            if method.IsStatic && !capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod) || method.IsGenericMethod && (!capabilities.AllowsGenericInterfaceMethods || method.IsStatic || method.TypeParameters.Any(func(p) => p.ConstraintKind != TypeParameterConstraintKind.None || !p.ConstraintTypes.IsEmpty)) || !method.IsAbstract && !(method.IsStatic && type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody)) || method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.UserDefinedOperator) || method.DeclaredAccessibility != Accessibility.Public || !CallableSignature.TryType(method.ReturnType, !UnitReturn.IsGetter(method), out let result, capabilities) {
                 return false
             }
             let parameters = ImmutableArray.CreateBuilder<EmissionType>()

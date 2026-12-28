@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import Raven.CodeAnalysis.CodeGen.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.*
@@ -29,7 +30,7 @@ internal partial class LinearMethodBody(
         CallableSignature.TryCreate(method, out _)
 
     internal static func ReturnsValue(method: MethodSymbol) -> bool =>
-        LinearBodyTypes.HasGenericValueReturn(method) ||
+        LinearBodyTypes.HasGenericValueReturn(method) || UnitReturn.IsGetter(method) ||
         CallableSignature.TryType(method.ReturnType, true, out let result) && result.Primitive != EmissionPrimitiveType.NoResult
 
     // Keep every label identity, including labels in unreachable arms.

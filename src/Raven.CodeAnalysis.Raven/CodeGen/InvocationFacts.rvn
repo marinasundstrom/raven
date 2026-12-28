@@ -176,11 +176,11 @@ internal static class InvocationFacts {
 
     // A generic CLI return still carries a value when instantiated with unit.
     // Imports can expose the configured representation instead of the source symbol.
-    internal static func ReturnsGenericUnit(compilation: Compilation, invocation: BoundInvocationExpression) -> bool {
+    internal static func ReturnsStoredUnit(compilation: Compilation, invocation: BoundInvocationExpression) -> bool {
         let result: TypeSymbol = invocation.Type else {
             return false
         }
-        return (result.SpecialType == SpecialType.System_Unit ||
+        return UnitReturn.IsGetter(invocation.Method) || (result.SpecialType == SpecialType.System_Unit ||
                 compilation.Options.RuntimeUnitContract is not null &&
                     SymbolEqualityComparer.Default.Equals(result, compilation.UnitTypeSymbol)) &&
             (invocation.Method.OriginalDefinition ?? invocation.Method).ReturnType is TypeParameterSymbol

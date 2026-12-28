@@ -32,7 +32,7 @@ internal sealed class LinearMethodBody(
         => CallableSignature.TryCreate(method, out _);
 
     internal static bool ReturnsValue(MethodSymbol method)
-        => LinearBodyTypes.HasGenericValueReturn(method) ||
+        => LinearBodyTypes.HasGenericValueReturn(method) || UnitReturn.IsGetter(method) ||
             CallableSignature.TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult;
 
     // Lowered match/conditional bodies can retain jumps after a terminating arm.

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve unit values in property getters (2026-12-28)
+
+Matching `.Done` on a case declared as `Done(value: unit)` exposed a
+signature mismatch. The property held a unit value but its getter returned
+void. Consuming the result produced invalid IL. The shared `UnitReturn`
+decision in C# and Raven keeps the getter signature, body and call site in
+agreement. Portable signatures distinguish stored unit from a no-result
+method. The primitive-only path rejects an unsupported getter.
+
+All three new tests failed on the previous compiler. They cover execution
+of the match, reflection and invocation of a unit property, the ordinary
+void convention and the portable return contract.
+
+The .NET reference and separate Raven replacements for the emitter and
+portable code each passed the same 197 focused and 7,698 parity cases.
+The rebuilt Raven emitter passed both sets again. The reference and
+both emitter generations produced verified programs that printed `42`.
+The metadata test fixture now defaults simulated methods to ordinary
+methods so portable tests can distinguish getters. All methods in the
+portable replacement passed IL verification. The emitter retains the
+known verification limitation for `stackalloc` in
+`LiteralEmission.EmitDecimal`. Native neoCLR was not run.
+
 ## Bind leading-dot members and standalone union cases (2026-12-28)
 
 `ImplicitMemberBinding` finds the expected value type, including async

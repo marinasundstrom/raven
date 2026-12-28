@@ -25,6 +25,13 @@ because the bottom type converts to every type.
 > delegate path retains its invoke signature. Neither behavior requires a
 > change to the target runtime contract.
 
+> **Unit property getters.** A property accessor that reads a unit value
+> must return the same representation as the property, including a union
+> payload. On .NET the caller consumes that value directly. Ordinary unit
+> methods still use a void return. Portable signatures and linear bodies
+> also require a value for the getter. A backend limited to primitive
+> signatures declines this case when it cannot represent a stored unit.
+
 > **Standalone union cases.** A case used as a value needs a constructor
 > before lowering. Binding supplies a single unit payload by its special
 > type or its identity under the compilation’s unit contract. Other missing

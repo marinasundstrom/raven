@@ -287,8 +287,6 @@ internal sealed class TypeGenerator(CodeGenerator codeGen, TypeSymbol typeSymbol
             : parameterType;
     }
 
-    internal Type GetMethodReturnClrType(TypeSymbol returnType)
-        => returnType.SpecialType == SpecialType.System_Unit
-            ? typeof(void)
-            : ResolveClrType(returnType);
+    internal Type GetMethodReturnClrType(MethodSymbol method)
+        => UnitReturn.UsesVoid(method) ? typeof(void) : ResolveClrType(method.ReturnType);
 }

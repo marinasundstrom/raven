@@ -34,7 +34,7 @@ internal static class DelegateMetadataEmission
 
         var method = builder.DefineMethod(invoke.Name,
             MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
-            host.GetMethodReturnClrType(invoke.ReturnType), ParameterTypes(host, invoke));
+            host.GetMethodReturnClrType(invoke), ParameterTypes(host, invoke));
         method.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed);
         ParameterMetadataEmission.DefineReturn(codeGen, method, invoke);
         var parameters = invoke.Parameters;

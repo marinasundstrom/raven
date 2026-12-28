@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import Raven.CodeAnalysis.CodeGen.*
 import Raven.CodeAnalysis.*
 import System.*
 import System.Diagnostics.CodeAnalysis.*
@@ -225,7 +226,7 @@ internal record CallableSignature(
             }
             return !bounds.IsDefault && bounds.All(func(t) => t is NamedTypeSymbol { IsReferenceType: true } named && ClosedCompositionBound(named))
         }
-        if method.IsGenericMethod && method.TypeParameters.Any(UnsupportedConstraint) || method.IsExtensionMethod && (capabilities?.AllowsLoweredExtensionCalls != true || !method.IsStatic) || method.IsAsync && capabilities?.Allows(EmissionDeclarationKind.AsyncMethod) != true || !TryCallType(method.ReturnType, true, out let result) {
+        if method.IsGenericMethod && method.TypeParameters.Any(UnsupportedConstraint) || method.IsExtensionMethod && (capabilities?.AllowsLoweredExtensionCalls != true || !method.IsStatic) || method.IsAsync && capabilities?.Allows(EmissionDeclarationKind.AsyncMethod) != true || !TryCallType(method.ReturnType, !UnitReturn.IsGetter(method), out let result) {
             return false
         }
         if method.ContainingType is { Arity: > 0 } owner && ((!SourceTypePlan.TryCreate(owner, out _, capabilities) && !(capabilities?.AllowsConstructedInterfaceInheritance == true && SourceInterfacePlan.HasSupportedIdentity(owner, capabilities)) && !(capabilities?.AllowsExternalReferenceSignatures == true && IsExternalReference(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true)) && !(capabilities?.AllowsExternalValueSignatures == true && IsExternalValue(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true))) || owner.TypeArguments.Any(func(t) => !TryType(t, false, out _, capabilities))) {

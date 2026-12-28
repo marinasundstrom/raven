@@ -301,6 +301,6 @@ internal class TypeGenerator(val CodeGen: CodeGenerator, val TypeSymbol: TypeSym
         }
     }
 
-    internal func GetMethodReturnClrType(returnType: TypeSymbol) -> Type =>
-        if returnType.SpecialType == SpecialType.System_Unit then typeof(System.Void) else ResolveClrType(returnType)
+    internal func GetMethodReturnClrType(method: MethodSymbol) -> Type =>
+        if UnitReturn.UsesVoid(method) then typeof(System.Void) else ResolveClrType(method.ReturnType)
 }

@@ -88,7 +88,7 @@ internal class MethodGenerator(val TypeGenerator: TypeGenerator, val MethodSymbo
                         codeGen.RegisterGenericParameters(typeParameters, builders)
                     }
                     if !sharedSignatureDefined {
-                        let returnType = if MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid {
+                        let returnType = if UnitReturn.UsesVoid(MethodSymbol) || neverReturnsVoid {
                             ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Void))
                         } else {
                             ResolveClrType(MethodSymbol.ReturnType)

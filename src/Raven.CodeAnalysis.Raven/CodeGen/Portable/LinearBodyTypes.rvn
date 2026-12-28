@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import Raven.CodeAnalysis.CodeGen.*
 import System.Diagnostics.CodeAnalysis.*
 import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
@@ -30,7 +31,7 @@ internal readonly struct LinearBodyTypes(
             return callableShape is { ReturnsValue: true }
         }
 
-        return HasGenericValueReturn(method) ||
+        return HasGenericValueReturn(method) || UnitReturn.IsGetter(method) ||
             TryType(method.ReturnType, true, out let result) && result.Primitive != EmissionPrimitiveType.NoResult ||
             capabilities?.AllowsImportedCompositionCalls == true && method.ReturnType is (IntersectionTypeSymbol or StructuralUnionTypeSymbol) &&
                 TrySignature(method, out let signature) && signature is { ReturnsValue: true }

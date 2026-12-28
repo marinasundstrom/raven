@@ -168,7 +168,7 @@ internal static class OverrideEmission {
 
         let parameters = method.Parameters
         try {
-            bridge.SetReturnType(host.GetMethodReturnClrType(method.ReturnType))
+            bridge.SetReturnType(host.GetMethodReturnClrType(method))
             let types = Type[](parameters.Length)
             for i in 0..types.Length {
                 types[i] = host.GetParameterClrType(parameters[i])

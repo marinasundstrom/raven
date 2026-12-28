@@ -90,7 +90,7 @@ internal sealed record SourceInterfacePlan(NamedTypeSymbol Symbol, string Namesp
             if (!seen.Add(method)) return true;
             if (method.IsStatic && !capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod) || method.IsGenericMethod && (!capabilities.AllowsGenericInterfaceMethods || method.IsStatic || method.TypeParameters.Any(p => p.ConstraintKind != TypeParameterConstraintKind.None || !p.ConstraintTypes.IsEmpty)) || !method.IsAbstract && !(method.IsStatic && type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody)) ||
                 method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.UserDefinedOperator) ||
-                method.DeclaredAccessibility != Accessibility.Public || !CallableSignature.TryType(method.ReturnType, true, out var result, capabilities)) return false;
+                method.DeclaredAccessibility != Accessibility.Public || !CallableSignature.TryType(method.ReturnType, !UnitReturn.IsGetter(method), out var result, capabilities)) return false;
             var parameters = ImmutableArray.CreateBuilder<EmissionType>();
             foreach (var parameter in method.Parameters)
             {

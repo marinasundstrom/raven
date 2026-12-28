@@ -46,6 +46,8 @@ public static class MetadataSymbolFixture
     {
         var value = DispatchProxy.Create<T, IdentityProxy>();
         Set(value, "get_Kind", kind);
+        if (value is MethodSymbol)
+            Set(value, "get_MethodKind", MethodKind.Ordinary);
         Set(value, "get_Name", name);
         Set(value, "get_MetadataName", name);
         Set(value, "get_TypeKind", typeKind);

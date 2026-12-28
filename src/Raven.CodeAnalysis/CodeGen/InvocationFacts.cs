@@ -144,12 +144,12 @@ internal static class InvocationFacts
         => type.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T && type.TypeArguments.Length == 1
             ? type.TypeArguments[0] : null;
 
-    // A generic return remains a value-bearing CLI signature when instantiated
+    // A unit getter returns the property value. A generic return remains a value-bearing CLI signature when instantiated
     // with unit. Imported signatures can expose the configured representation
     // rather than the source Unit symbol (including an inhabited System.Void).
     // Only an actual no-result call needs a synthesized unit value.
-    internal static bool ReturnsGenericUnit(Compilation compilation, BoundInvocationExpression invocation)
-        => (invocation.Type.SpecialType == SpecialType.System_Unit
+    internal static bool ReturnsStoredUnit(Compilation compilation, BoundInvocationExpression invocation)
+        => UnitReturn.IsGetter(invocation.Method) || (invocation.Type.SpecialType == SpecialType.System_Unit
                 || compilation.Options.RuntimeUnitContract is not null
                     && SymbolEqualityComparer.Default.Equals(invocation.Type, compilation.UnitTypeSymbol))
             && (invocation.Method.OriginalDefinition ?? invocation.Method).ReturnType is TypeParameterSymbol;

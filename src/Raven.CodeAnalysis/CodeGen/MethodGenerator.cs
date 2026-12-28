@@ -102,7 +102,7 @@ internal class MethodGenerator(TypeGenerator typeGenerator, MethodSymbol methodS
 
                     if (!sharedSignatureDefined)
                     {
-                        var returnType = (MethodSymbol.ReturnType.SpecialType == SpecialType.System_Unit || neverReturnsVoid)
+                        var returnType = (UnitReturn.UsesVoid(MethodSymbol) || neverReturnsVoid)
                             ? TypeSymbolExtensionsForCodeGen.GetClrType(Compilation.GetSpecialType(SpecialType.System_Void), TypeGenerator.CodeGen)
                             : ResolveClrType(MethodSymbol.ReturnType);
 

@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis.CodeGen.Portable
 
+import Raven.CodeAnalysis.CodeGen.*
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 
@@ -11,7 +12,7 @@ internal record PrimitiveCallableSignature(val ReturnType: EmissionPrimitiveType
 
     internal static func TryCreate(method: MethodSymbol, [NotNullWhen(true)] out signature: PrimitiveCallableSignature?) -> bool {
         signature = null
-        if method.IsGenericMethod || method.IsExtensionMethod || method.IsAsync ||
+        if method.IsGenericMethod || method.IsExtensionMethod || method.IsAsync || UnitReturn.IsGetter(method) ||
             !EmissionPrimitiveTypes.TryGetReturnType(method.ReturnType, out let result) {
             return false
         }

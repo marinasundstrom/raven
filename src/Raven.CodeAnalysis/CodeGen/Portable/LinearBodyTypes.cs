@@ -28,7 +28,7 @@ internal readonly struct LinearBodyTypes(LoweringContext context, EmissionCapabi
             CallableSignature.TryFunction(callable, out var callableShape, capabilities))
             return callableShape.ReturnsValue;
 
-        return HasGenericValueReturn(method) ||
+        return HasGenericValueReturn(method) || UnitReturn.IsGetter(method) ||
             TryType(method.ReturnType, true, out var result) && result.Primitive != EmissionPrimitiveType.NoResult ||
             capabilities?.AllowsImportedCompositionCalls == true && method.ReturnType is (IntersectionTypeSymbol or StructuralUnionTypeSymbol) &&
                 TrySignature(method, out var signature) && signature.ReturnsValue;

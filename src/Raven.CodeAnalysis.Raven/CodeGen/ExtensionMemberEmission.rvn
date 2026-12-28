@@ -108,7 +108,7 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
             types[i] = host.GetParameterClrType(parameters[i + offset])
         }
 
-        builder.SetSignature(host.GetMethodReturnClrType(method.ReturnType), null, null, types, null, null)
+        builder.SetSignature(host.GetMethodReturnClrType(method), null, null, types, null, null)
         ParameterMetadataEmission.DefineReturn(host.CodeGen, builder, method)
         for i in 0..types.Length {
             ParameterMetadataEmission.Define(host.CodeGen, builder, i + 1, parameters[i + offset])
