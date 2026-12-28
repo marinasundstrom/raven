@@ -198,9 +198,17 @@ hover, completion, navigation, and diagnostics therefore own splice positions,
 while an embedded-language service can own the surrounding data syntax. The
 macros validate the masked literal with the platform JSON/XML parser during
 compilation, so malformed escapes, entities, delimiters, and nesting are
-reported at the authored body instead of becoming runtime string failures. The
-initial XML grammar deliberately diagnoses qualified names; namespace support
-is a follow-up requiring an explicit `XNamespace` mapping contract.
+reported at the authored body. A binding error inside a JSON splice points to the
+expression in the literal.
+
+`xml!` resolves names against literal `xmlns` declarations on the element and
+its ancestors. The default namespace applies to unprefixed element names.
+Unprefixed attributes keep the empty namespace. LINQ to XML preserves the
+declarations, so you can also look up a prefix with `GetNamespaceOfPrefix`.
+
+JSON property names such as `"$schema"` are literal. In XML text or attribute
+values, write `&#36;name` for the literal text `$name` and `$name` to splice
+the Raven variable.
 
 ## Authoring model
 

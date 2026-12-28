@@ -1,6 +1,7 @@
 namespace Raven.Macros
 
 import System.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Net.*
 import System.Text.*
@@ -113,7 +114,9 @@ class XmlDslParser {
 
     func Parse() -> XmlDslExpansion {
         SkipWhitespace()
-        let expression = ParseElement()
+        let namespaces = ImmutableDictionary<string, string>.Empty
+            .Add("", "").Add("xml", XNamespace.Xml.NamespaceName)
+        let expression = ParseElement(namespaces)
         SkipWhitespace()
         if _error is null && !IsEnd() {
             ErrorAt(_position, 1, "Expected a single XML root element.")
@@ -130,68 +133,86 @@ class XmlDslParser {
             _projection.ToString())
     }
 
-    private func ParseElement() -> string {
-        let builder = StringBuilder()
+    private func ParseElement(inherited: ImmutableDictionary<string, string>) -> string {
+        var namespaces = inherited
+        var attributes: ImmutableArray<KeyValuePair<string, string>> = []
+        var content: ImmutableArray<string> = []
         let openingPosition = _position
         if !Consume("<") {
             ErrorAt(_position, 1, "Expected '<' to start an XML element.")
-            return "System.Xml.Linq.XElement(System.Xml.Linq.XName.Get(\"invalid\"))"
+            return ""
         }
 
         let nameStart = _position
         let name = ReadName()
         if name.Length == 0 {
             ErrorAt(nameStart, 0, "Expected an XML element name.")
-            return "System.Xml.Linq.XElement(System.Xml.Linq.XName.Get(\"invalid\"))"
+            return ""
         }
-        if name.Contains(":") {
-            ErrorAt(nameStart, name.Length, "XML namespaces are not supported by this macro version.")
-            return "System.Xml.Linq.XElement(System.Xml.Linq.XName.Get(\"invalid\"))"
-        }
-
-        _ = builder.Append(
-            "System.Xml.Linq.XElement(System.Xml.Linq.XName.Get(\"" +
-            EscapeRavenString(name) + "\"), [null")
         SkipWhitespace()
 
         while _error is null && !IsEnd() && !At(">") && !At("/>") {
-            let attributeStart = _position
             let attributeName = ReadName()
             if attributeName.Length == 0 {
                 ErrorAt(_position, 1, "Expected an XML attribute name or '>'.")
-                return builder.Append("])").ToString()
-            }
-            if attributeName.Contains(":") {
-                ErrorAt(attributeStart, attributeName.Length, "XML namespaces are not supported by this macro version.")
-                return builder.Append("])").ToString()
+                return ""
             }
             SkipWhitespace()
             if !Consume("=") {
                 ErrorAt(_position, 0, "Expected '=' after the XML attribute name.")
-                return builder.Append("])").ToString()
+                return ""
             }
             SkipWhitespace()
 
+            let declaration = attributeName == "xmlns" || attributeName.StartsWith("xmlns:", StringComparison.Ordinal)
+            let valueStart = _position
+            let previousFragments = _fragments.Length
             var value = "\"\""
-            if At("\"") {
+            if At("\"") || At("'") {
                 value = ParseQuotedValue()
             } else if At("$") {
-                value = ParseSplice(inQuotedValue: false)
+                let start = _position
+                value = ParseSplice(inQuotedValue: true)
+                if _error is null {
+                    _projection[start] = '"'
+                    _projection[_position - 1] = '"'
+                }
             } else {
                 ErrorAt(_position, 1, "Expected a quoted value or Raven splice for the XML attribute.")
             }
-            _ = builder.Append(
-                ", System.Xml.Linq.XAttribute(System.Xml.Linq.XName.Get(\"" +
-                EscapeRavenString(attributeName) + "\"), " + value + ")")
+            if declaration && _error is null {
+                if previousFragments != _fragments.Length {
+                    ErrorAt(valueStart, _position - valueStart, "Namespace declarations require a literal URI.")
+                    return ""
+                }
+                // Read the attribute with XML entity and whitespace normalization.
+                let literal = _source.Substring(valueStart, _position - valueStart)
+                try {
+                    let uri = XElement.Parse("<n uri=" + literal + "/>").Attribute(XName.Get("uri"))!.Value
+                    let prefix = if attributeName == "xmlns" { "" } else { attributeName.Substring(6) }
+                    namespaces = namespaces.SetItem(prefix, uri)
+                    attributes = attributes.Add(KeyValuePair<string, string>(attributeName, "\"" + EscapeRavenString(uri) + "\""))
+                } catch (XmlException exception) {
+                    ErrorAt(valueStart, literal.Length, exception.Message)
+                }
+            } else {
+                attributes = attributes.Add(KeyValuePair<string, string>(attributeName, value))
+            }
             SkipWhitespace()
         }
 
+        // Declarations apply to every name in this start tag, including earlier attributes.
+        let elementName = NameExpression(name, namespaces, false)
+        for attribute in attributes {
+            let attributeName = NameExpression(attribute.Key, namespaces, true)
+            content = content.Add("System.Xml.Linq.XAttribute(" + attributeName + ", " + attribute.Value + ")")
+        }
         if Consume("/>") {
-            return builder.Append("])").ToString()
+            return ElementExpression(elementName, content)
         }
         if !Consume(">") {
             ErrorAt(openingPosition, Math.Max(1, _position - openingPosition), "Expected '>' after the XML element.")
-            return builder.Append("])").ToString()
+            return ElementExpression(elementName, content)
         }
 
         while _error is null && !IsEnd() {
@@ -208,18 +229,18 @@ class XmlDslParser {
                         closingName.Length,
                         "Closing XML element '" + closingName + "' does not match '" + name + "'.")
                 }
-                return builder.Append("])").ToString()
+                return ElementExpression(elementName, content)
             }
 
             if At("<") {
-                _ = builder.Append(", " + ParseElement())
+                content = content.Add(ParseElement(namespaces))
             } else if At("$") && IsSpliceStart() {
-                _ = builder.Append(", " + ParseSplice(inQuotedValue: false))
+                content = content.Add(ParseSplice(inQuotedValue: false))
             } else {
                 let text = ReadText()
-                let content = NormalizeXmlText(DecodeXml(text))
-                if content.Length > 0 {
-                    _ = builder.Append(", \"" + EscapeRavenString(content) + "\"")
+                let textValue = NormalizeXmlText(DecodeXml(text))
+                if textValue.Length > 0 {
+                    content = content.Add("\"" + EscapeRavenString(textValue) + "\"")
                 }
             }
         }
@@ -227,7 +248,22 @@ class XmlDslParser {
         if _error is null {
             ErrorAt(openingPosition, name.Length + 1, "XML element '" + name + "' is missing a closing tag.")
         }
-        builder.Append("])").ToString()
+        ElementExpression(elementName, content)
+    }
+
+    private static func NameExpression(raw: string, namespaces: ImmutableDictionary<string, string>, attribute: bool) -> string {
+        let colon = raw.IndexOf(":")
+        let prefix = if colon < 0 { "" } else { raw.Substring(0, colon) }
+        let local = raw.Substring(colon + 1)
+        // The projected document reports unbound and reserved prefixes at their source spans.
+        let uri = if attribute && prefix == "xmlns" { XNamespace.Xmlns.NamespaceName } else if (attribute && colon < 0) || !namespaces.ContainsKey(prefix) { "" } else { namespaces[prefix] }
+        "System.Xml.Linq.XName.Get(\"" + EscapeRavenString(local) + "\", \"" + EscapeRavenString(uri) + "\")"
+    }
+
+    private static func ElementExpression(name: string, content: ImmutableArray<string>) -> string {
+        let start = "System.Xml.Linq.XElement(" + name
+        if content.Length == 0 { return start + ")" }
+        start + ", [null, " + String.Join(", ", content) + "])"
     }
 
     private func ParseQuotedValue() -> string {
@@ -414,6 +450,7 @@ class XmlDslParser {
         value
             .Replace("\\", "\\\\")
             .Replace("\"", "\\\"")
+            .Replace("$", "\\$")
             .Replace("\r", "\\r")
             .Replace("\n", "\\n")
     }

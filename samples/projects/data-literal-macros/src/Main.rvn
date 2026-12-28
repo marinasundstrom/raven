@@ -9,6 +9,7 @@ func Main() -> unit {
     let nextAge = age + 1
 
     let jsonDocument = json! {
+        "$schema": "urn:people:v1",
         "name": "$name",
         "age": $age,
         "nextAge": ${age + 1},
@@ -18,7 +19,7 @@ func Main() -> unit {
 
     let status = XElement.Parse("<status>ready</status>")
     let xmlDocument = xml! {
-        <person age="$age">
+        <person xmlns="urn:people" xmlns:m="urn:metadata" m:age="$age">
             <name>$name</name>
             <nextAge>$nextAge</nextAge>
             $status
