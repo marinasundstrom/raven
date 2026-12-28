@@ -17,8 +17,7 @@ internal static class BinaryExpressionEmission
             return;
         }
 
-        if (host.TryEmitLiftedNullableValueEquality(binary, kind) ||
-            host.TryEmitLiftedNullableValueRelational(binary, kind))
+        if (LiftedComparisonEmission.TryEmit(host, binary, kind))
             return;
 
         if (kind is BinaryOperatorKind.Addition or BinaryOperatorKind.Subtraction &&
@@ -36,7 +35,7 @@ internal static class BinaryExpressionEmission
         ConvertOperand(host, binary.Right.Type, op.RightType);
         if (left is not null)
             RestorePair(host, left, host.ResolveClrType(op.RightType));
-        host.EmitBinaryOperation(op);
+        BinaryOperationEmission.Emit(host, op);
     }
 
     private static IILocal? SpillIfNeeded(ExpressionGenerator host, BoundExpression right, TypeSymbol type)

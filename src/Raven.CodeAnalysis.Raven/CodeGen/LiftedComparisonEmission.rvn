@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LiftedComparisonEmission {
+    internal static func TryEmit(host: ExpressionGenerator, binary: BoundBinaryExpression, kind: BinaryOperatorKind) -> bool {
+        let token = kind match {
+            BinaryOperatorKind.Equality => SyntaxKind.EqualsEqualsToken
+            BinaryOperatorKind.Inequality => SyntaxKind.NotEqualsToken
+            BinaryOperatorKind.LessThan => SyntaxKind.LessThanToken
+            BinaryOperatorKind.GreaterThan => SyntaxKind.GreaterThanToken
+            BinaryOperatorKind.LessThanOrEqual => SyntaxKind.LessThanOrEqualsToken
+            BinaryOperatorKind.GreaterThanOrEqual => SyntaxKind.GreaterThanOrEqualsToken
+            _ => SyntaxKind.None
+        }
+        let equality = kind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality
+        if token == SyntaxKind.None || binary.Operator.MethodSymbol is not null ||
+            (!equality && (binary.Operator.OperatorKind & BinaryOperatorKind.Lifted) == BinaryOperatorKind.None) {
+            return false
+        }
+
+        let left = binary.Left.Type?.UnwrapLiteralType() ?? binary.Operator.LeftType
+        let right = binary.Right.Type?.UnwrapLiteralType() ?? binary.Operator.RightType
+        let leftValue = Underlying(left)
+        let rightValue = Underlying(right)
+        if leftValue is null && rightValue is null {
+            return false
+        }
+        if !BoundBinaryOperator.TryLookup(host.Compilation, token, leftValue ?? left, rightValue ?? right, out let comparison) {
+            return false
+        }
+
+        // Both operands run once in source order, even when the first is absent.
+        let il = host.ILGenerator
+        let leftClr = host.ResolveClrType(left)
+        let rightClr = host.ResolveClrType(right)
+        host.EmitExpression(binary.Left)
+        let leftLocal = AssignmentEmission.Save(host, leftClr)
+        host.EmitExpression(binary.Right)
+        let rightLocal = AssignmentEmission.Save(host, rightClr)
+        let absent = il.DefineLabel()
+        let done = il.DefineLabel()
+        let unequal = kind == BinaryOperatorKind.Inequality
+        if leftValue is not null {
+            HasValue(host, leftLocal, leftClr)
+            if equality && rightValue is not null {
+                let present = il.DefineLabel()
+                il.Emit(OpCodes.Brtrue, present)
+                // With no left value, inequality is exactly right.HasValue.
+                HasValue(host, rightLocal, rightClr)
+                if !unequal {
+                    il.Emit(OpCodes.Ldc_I4_0)
+                    il.Emit(OpCodes.Ceq)
+                }
+                il.Emit(OpCodes.Br, done)
+                il.MarkLabel(present)
+            } else {
+                il.Emit(OpCodes.Brfalse, absent)
+            }
+        }
+
+        if rightValue is not null {
+            HasValue(host, rightLocal, rightClr)
+            il.Emit(OpCodes.Brfalse, absent)
+        }
+
+        Load(host, leftLocal, leftClr, left, leftValue, comparison.LeftType)
+        Load(host, rightLocal, rightClr, right, rightValue, comparison.RightType)
+        BinaryOperationEmission.Emit(host, comparison)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(absent)
+        il.Emit(if unequal then OpCodes.Ldc_I4_1 else OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+        return true
+    }
+
+    private static func Underlying(type: TypeSymbol) -> TypeSymbol? =>
+        if type is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullable then nullable.UnderlyingType else null
+
+    private static func HasValue(host: ExpressionGenerator, local: IILocal, owner: Type) {
+        host.ILGenerator.Emit(OpCodes.Ldloca, local)
+        host.ILGenerator.Emit(OpCodes.Call, ValueConversionEmission.GetNullableHasValueGetter(owner))
+    }
+
+    private static func Load(host: ExpressionGenerator, local: IILocal, owner: Type, type: TypeSymbol,
+        underlying: TypeSymbol?, target: TypeSymbol) {
+        if underlying is null {
+            host.ILGenerator.Emit(OpCodes.Ldloc, local)
+        } else {
+            host.ILGenerator.Emit(OpCodes.Ldloca, local)
+            host.ILGenerator.Emit(OpCodes.Call, ValueConversionEmission.GetNullableGetValueOrDefault(owner))
+        }
+        BinaryExpressionEmission.ConvertOperand(host, underlying ?? type, target)
+    }
+}

@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET binary operations and lifted comparisons (2026-12-28)
+
+`BinaryOperationEmission` selects primitive instructions, constrained
+operator calls and decimal methods. A nested cache resolves the decimal
+signatures once. Both implementations distinguish unsigned operations
+from unordered floating-point comparisons so NaN remains false for
+inclusive comparisons.
+
+`LiftedComparisonEmission` captures the two operands before testing
+either for presence. Equality, inequality and relational comparisons
+now share operand extraction, conversion and ordinary operator emission.
+The both-absent case only needs one presence test per operand. A bound
+method receives its arguments directly. The shared binder handles
+user-defined lifting before this .NET-specific step.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 1,794
+distinct focused and adjacent tests and 7,673 parity tests by name.
+Both IL-verified Raven assemblies replaced all three binary emission
+helpers and the user-defined operator binder. Native neoCLR was not run.
+
 ## Preserve explicitly nullable equality operators (2026-12-28)
 
 During the binary emission port, two runtime cases showed that binding

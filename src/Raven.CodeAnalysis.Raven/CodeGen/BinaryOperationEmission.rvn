@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class BinaryOperationEmission {
+    internal static func Emit(host: ExpressionGenerator, op: BoundBinaryOperator) {
+        let il = host.ILGenerator
+        let kind = op.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked)
+        if op.LeftType.SpecialType == SpecialType.System_Decimal && op.RightType.SpecialType == SpecialType.System_Decimal {
+            il.Emit(OpCodes.Call, DecimalMethods.Get(kind))
+            return
+        }
+
+        if let method: MethodSymbol = op.MethodSymbol {
+            if method is { IsStatic: true, IsAbstract: true, ContainingType.TypeKind: TypeKind.Interface } &&
+                op.LeftType is TypeParameterSymbol {
+                il.Emit(OpCodes.Constrained, host.ResolveClrType(op.LeftType))
+            }
+            il.Emit(OpCodes.Call, host.GetMethodInfo(method))
+            return
+        }
+
+        let type = (op.LeftType as NamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? op.LeftType.SpecialType
+        let unsignedOperand = op.LeftType is PointerTypeSymbol || type is (SpecialType.System_Byte or
+            SpecialType.System_UInt16 or SpecialType.System_Char or
+            SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr)
+        // Invert unordered floating comparisons so inclusive comparisons with NaN stay false.
+        let unordered = unsignedOperand || type is (SpecialType.System_Single or SpecialType.System_Double)
+        let checkedInteger = (op.OperatorKind & BinaryOperatorKind.Checked) != BinaryOperatorKind.None
+        let code: OpCode = kind match {
+            BinaryOperatorKind.Addition when checkedInteger => if unsignedOperand then OpCodes.Add_Ovf_Un else OpCodes.Add_Ovf
+            BinaryOperatorKind.Addition => OpCodes.Add
+            BinaryOperatorKind.Subtraction when checkedInteger => if unsignedOperand then OpCodes.Sub_Ovf_Un else OpCodes.Sub_Ovf
+            BinaryOperatorKind.Subtraction => OpCodes.Sub
+            BinaryOperatorKind.Multiplication when checkedInteger => if unsignedOperand then OpCodes.Mul_Ovf_Un else OpCodes.Mul_Ovf
+            BinaryOperatorKind.Multiplication => OpCodes.Mul
+            BinaryOperatorKind.Division => if unsignedOperand then OpCodes.Div_Un else OpCodes.Div
+            BinaryOperatorKind.Modulo => if unsignedOperand then OpCodes.Rem_Un else OpCodes.Rem
+            BinaryOperatorKind.BitwiseAnd => OpCodes.And
+            BinaryOperatorKind.BitwiseOr => OpCodes.Or
+            BinaryOperatorKind.BitwiseXor => OpCodes.Xor
+            BinaryOperatorKind.ShiftLeft => OpCodes.Shl
+            BinaryOperatorKind.ShiftRight => if unsignedOperand then OpCodes.Shr_Un else OpCodes.Shr
+            BinaryOperatorKind.UnsignedShiftRight => OpCodes.Shr_Un
+            BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality => OpCodes.Ceq
+            BinaryOperatorKind.GreaterThan => if unsignedOperand then OpCodes.Cgt_Un else OpCodes.Cgt
+            BinaryOperatorKind.LessThan => if unsignedOperand then OpCodes.Clt_Un else OpCodes.Clt
+            BinaryOperatorKind.GreaterThanOrEqual => if unordered then OpCodes.Clt_Un else OpCodes.Clt
+            BinaryOperatorKind.LessThanOrEqual => if unordered then OpCodes.Cgt_Un else OpCodes.Cgt
+            _ => throw InvalidOperationException("Invalid operator kind '${kind}'")
+        }
+        il.Emit(code)
+        if kind is BinaryOperatorKind.Inequality or BinaryOperatorKind.GreaterThanOrEqual or BinaryOperatorKind.LessThanOrEqual {
+            il.Emit(OpCodes.Ldc_I4_0)
+            il.Emit(OpCodes.Ceq)
+        }
+    }
+
+    private static class DecimalMethods {
+        private static readonly field Addition: MethodInfo = Resolve("op_Addition")
+
+        private static readonly field Subtraction: MethodInfo = Resolve("op_Subtraction")
+
+        private static readonly field Multiplication: MethodInfo = Resolve("op_Multiply")
+
+        private static readonly field Division: MethodInfo = Resolve("op_Division")
+
+        private static readonly field Modulo: MethodInfo = Resolve("op_Modulus")
+
+        private static readonly field Equality: MethodInfo = Resolve("op_Equality")
+
+        private static readonly field Inequality: MethodInfo = Resolve("op_Inequality")
+
+        private static readonly field LessThan: MethodInfo = Resolve("op_LessThan")
+
+        private static readonly field GreaterThan: MethodInfo = Resolve("op_GreaterThan")
+
+        private static readonly field LessThanOrEqual: MethodInfo = Resolve("op_LessThanOrEqual")
+
+        private static readonly field GreaterThanOrEqual: MethodInfo = Resolve("op_GreaterThanOrEqual")
+
+        private static func Resolve(name: string) -> MethodInfo =>
+            typeof(decimal).GetMethod(name, [typeof(decimal), typeof(decimal)])
+                ?? throw MissingMethodException(typeof(decimal).FullName, name)
+
+        internal static func Get(kind: BinaryOperatorKind) -> MethodInfo => kind match {
+            BinaryOperatorKind.Addition => Addition
+            BinaryOperatorKind.Subtraction => Subtraction
+            BinaryOperatorKind.Multiplication => Multiplication
+            BinaryOperatorKind.Division => Division
+            BinaryOperatorKind.Modulo => Modulo
+            BinaryOperatorKind.Equality => Equality
+            BinaryOperatorKind.Inequality => Inequality
+            BinaryOperatorKind.LessThan => LessThan
+            BinaryOperatorKind.GreaterThan => GreaterThan
+            BinaryOperatorKind.LessThanOrEqual => LessThanOrEqual
+            BinaryOperatorKind.GreaterThanOrEqual => GreaterThanOrEqual
+            _ => throw InvalidOperationException("Invalid decimal operator '${kind}'")
+        }
+    }
+}
