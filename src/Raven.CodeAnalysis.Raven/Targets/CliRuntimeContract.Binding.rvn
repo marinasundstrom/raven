@@ -14,6 +14,8 @@ internal abstract partial class CliRuntimeContract {
 
     internal virtual func InterpolationWriter(compilation: RuntimeContractServices) -> NamedTypeSymbol? => null
 
+    internal virtual func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? => null
+
     internal virtual func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? => null
 
     internal virtual func ResolveLockMethods(compilation: RuntimeContractServices) -> LockMethods? =>

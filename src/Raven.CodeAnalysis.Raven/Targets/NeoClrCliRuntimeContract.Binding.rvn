@@ -22,6 +22,9 @@ internal partial class NeoClrCliRuntimeContract {
         return if writer?.ContainingAssembly?.Name == provider then writer else null
     }
 
+    internal override func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
+        MapLiteralBinding.ResolveNeoClr(target, Options.RuntimeIterationContract?.AssemblyName)
+
     internal override func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? {
         let name = if keyed {
             "System.Collections.Map`2"

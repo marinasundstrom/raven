@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis.Targets
 
 import System.*
 import System.Linq.*
+import Raven.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 

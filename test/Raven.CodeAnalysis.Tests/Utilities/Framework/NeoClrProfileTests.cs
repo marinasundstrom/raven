@@ -7,29 +7,33 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class NeoClrProfileTests
 {
-    [Theory]
-    [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
-    [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]
-    [InlineData(TargetPlatform.DotNet, "MapFixture", false)]
-    public void StringMapLiteralRequiresSelectedCollectionOwner(TargetPlatform platform, string owner, bool expected)
-    {
-        var tree = SyntaxTree.ParseText("""
+    private const string MapSource = """
             namespace System.Collections {
                 public interface Map<K, V> {}
+                public interface MutableMap<K, V> : Map<K, V> {}
                 public interface Iterable<T> {}
                 public interface EqualityComparer<T> {}
                 public class KeyValuePair<K, V>(key: K, value: V) {}
                 public class ArrayList<T> : Iterable<T> {
                     func Add(value: T) {}
                 }
-                public class HashMap<K, V>(pairs: Iterable<KeyValuePair<K, V>>, comparer: EqualityComparer<K>) : Map<K, V> {}
+                public class HashMap<K, V>(pairs: Iterable<KeyValuePair<K, V>>, comparer: EqualityComparer<K>) : MutableMap<K, V> {}
             }
             namespace System {
                 public class StringComparer : Collections.EqualityComparer<string> {
                     static val Ordinal: StringComparer => StringComparer()
                 }
             }
-            """);
+            """;
+
+    [Theory]
+    [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
+    [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]
+    [InlineData(TargetPlatform.DotNet, "MapFixture", false)]
+    [Trait("Target", "Shared")]
+    public void StringMapLiteralRequiresSelectedCollectionOwner(TargetPlatform platform, string owner, bool expected)
+    {
+        var tree = SyntaxTree.ParseText(MapSource);
         var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             runtimeIterationContract: new RuntimeIterationContract(owner, "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
             .WithTargetPlatform(platform);
@@ -41,6 +45,39 @@ public sealed class NeoClrProfileTests
         Assert.Equal(expected, binding is not null);
         if (binding is not null) Assert.Equal("Ordinal", binding.Comparer.Name);
         Assert.Null(compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(number, text)));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("key: K, value: V", "key: K, value: K")]
+    [InlineData("func Add(value: T)", "func Add(value: int)")]
+    [InlineData("func Add(value: T)", "private func Add(value: T)")]
+    [InlineData("Iterable<KeyValuePair<K, V>>", "Iterable<KeyValuePair<V, K>>")]
+    [InlineData("comparer: EqualityComparer<K>", "comparer: EqualityComparer<V>")]
+    [InlineData("static val Ordinal: StringComparer => StringComparer()", "static val Ordinal: int => 0")]
+    public void NeoClrStringMapLiteralRejectsIncompatibleProviders(string original, string replacement)
+    {
+        Assert.Null(ResolveMutableMap(MapSource.Replace(original, replacement)));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrMutableStringMapLiteralSelectsTypedPairOverload()
+    {
+        var binding = ResolveMutableMap(MapSource.Replace("func Add(value: T)", "func Add(value: int) {}\nfunc Add(value: T)"));
+        Assert.NotNull(binding);
+        Assert.True(SymbolEqualityComparer.Default.Equals(binding.PairConstructor.ContainingType, binding.AddPair.Parameters.Single().Type));
+    }
+
+    private static MapLiteralBinding? ResolveMutableMap(string source)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            runtimeIterationContract: new RuntimeIterationContract("MapFixture", "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
+            .WithTargetPlatform(TargetPlatform.NeoCLR);
+        var compilation = Compilation.Create("MapFixture", [SyntaxTree.ParseText(source)], TestMetadataReferences.Default, options);
+        var map = compilation.GetTypeByMetadataName("System.Collections.MutableMap`2")!;
+        return compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(
+            compilation.GetSpecialType(SpecialType.System_String), compilation.GetSpecialType(SpecialType.System_Int32)));
     }
 
     [Theory]

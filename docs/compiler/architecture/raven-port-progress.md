@@ -16,16 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port target-typed string map resolution (2026-12-28)
+
+`ResolveMapLiteral` now connects the Raven compilation adapter to the
+base and neoCLR contracts. The default .NET implementation returns null.
+The neoCLR override selects the configured iteration assembly's typed
+pair list, ordinal comparer and checked map constructor. The C# binder
+still builds the expression that evaluates each entry once.
+
+All seven added cases failed on the previous host. Both implementations
+now reject a mismatched pair constructor, private or unrelated insertion
+method, incompatible bulk constructor and incorrectly typed comparer
+property. A mutable map with an unrelated first overload still binds the
+typed insertion method. Compiling the targets together also exposed a
+missing namespace import for the .NET interpolation nullability helper.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+254 focused tests, 98 adjacent tests and 7,682 parity cases. Both Raven
+images passed IL verification and supplied the base, .NET and neoCLR
+contracts, map binding and runtime type binding. The map fixture uses
+source symbols on .NET. Native execution remains unverified.
+
 ## Reconcile the published bootstrap branch (2026-12-28)
 
 The published changes through `6ee5de6c4` correspond to the three main
 revisions below. The merge retains the separate `NeverTypeFacts` source,
 the port's instruction builder and a single nested-case filter. Compiler
 and test sources are unchanged from the verified local integration.
-
-The next target contract gap is `ResolveMapLiteral`. The Raven compilation
-adapter already calls it, but the Raven base contract, binding record and
-neoCLR override still need to match their C# counterparts.
 
 ## Check path-sensitive Never reachability (2026-12-28)
 

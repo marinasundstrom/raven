@@ -25550,10 +25550,19 @@ This binding covers target-typed entries, including single-entry spreads.
 Whole-collection spreads, comprehensions and comparer arguments are outside
 this binding. The ordinary .NET dictionary path remains independent.
 
-On the published bootstrap branch, the Raven collection binder delegates this
-target-specific operation to the BlockBinder service. The current concrete
-adapter is C#. The native compiler built and ran the contacts sample on both
-engines. The Raven-language binding slice emitted against the compiler-port
+The Raven collection binder delegates expression construction to the C#
+`BlockBinder` adapter. Both versions of the neoCLR target contract now
+select the pair constructor, list constructor, typed `Add`, checked map
+constructor and public static `StringComparer.Ordinal` getter. Matching
+the parameter count alone can select an unrelated overload. The resolver
+checks the constructed parameter types and requires public instance
+members with by-value parameters. .NET uses the base contract and returns
+no native map binding.
+
+The compiler port verified both target contracts with source symbols on
+.NET, including wrong-owner and incompatible-member fixtures. Earlier
+validation used the published bootstrap branch. The native compiler built
+and ran the contacts sample on both engines. The Raven-language binding slice emitted against the compiler-port
 snapshot, passed ILVerify and passed 21 collection-expression tests. This is
 focused bootstrap evidence, not a full self-host compilation.
 

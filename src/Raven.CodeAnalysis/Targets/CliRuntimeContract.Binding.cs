@@ -1,8 +1,5 @@
 namespace Raven.CodeAnalysis.Targets;
 
-internal sealed record MapLiteralBinding(MethodSymbol PairConstructor, MethodSymbol ListConstructor,
-    MethodSymbol AddPair, MethodSymbol MapConstructor, PropertySymbol Comparer);
-
 internal abstract partial class CliRuntimeContract
 {
     internal virtual LockMethods? ResolveLockMethods(RuntimeContractServices compilation)

@@ -1615,6 +1615,17 @@ instance `Add` with one parameter for items or two for key/value entries.
 The binder retains the selected method on the bound expression. A missing
 or unusable provider produces a conversion diagnostic at the literal.
 
+For a target-typed neoCLR `Map<string, V>` or `MutableMap<string, V>`,
+`ResolveMapLiteral` looks up the checked bulk construction path in the
+selected iteration assembly. It selects a public `KeyValuePair<string, V>`
+constructor and a parameterless list constructor, then an instance
+`Add` taking exactly that pair and returning unit or void. The map
+constructor must accept `Iterable<KeyValuePair<string, V>>` and
+`EqualityComparer<string>`. The comparer comes from the public static
+`StringComparer.Ordinal` getter. An incompatible signature or ambiguous
+method leaves this path unavailable. The default .NET contract does
+not supply this binding.
+
 Native interface mutability, comparer selection and construction/insertion gaps
 remain documented in [the CLI bridge](neoclr-cli-bridge.md). Readonly interfaces
 do not promise immutable storage. No new public runtime configuration or native
