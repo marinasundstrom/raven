@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pipe invocation and property writes (2026-12-28)
+
+`PipelineBinding` binds explicit and implicit calls, selects extension
+or static overloads, and handles bound methods, delegates and property
+targets. It shares candidate filtering and argument conversion with
+ordinary calls. Lookup and conditional-call policy stay in the host.
+Extension candidate selection runs once per group. A matching group
+can reuse its original array. Inline lambda target inference reads the
+first parameter without copying the parameter list.
+
+Seven new cases failed on the original compiler. Static calls now reuse
+the full argument array from resolution for conversion, so a first
+`params` parameter receives the piped element and any explicit elements.
+The normal array form still passes through. Property writes use the
+member binder, which checks the setter's input contract. The tests
+exercise source and imported calls, implicit calls, `AllowNull` and
+`DisallowNull`. The neoCLR semantic test checks the bound array argument
+using host references. Native execution remains unverified.
+
+Both Raven images passed IL verification. The host called Raven
+`PipelineBinding.Bind`, which called the Raven implementations of
+`InvocationArgumentBinding`, `ArgumentConversion` and `MemberAssignmentBinding`.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+499 distinct focused and adjacent tests (256 and 308 with 65 in common)
+and 7,679 parity cases.
+
 ## Port assignment dispatch and event updates (2026-12-28)
 
 `AssignmentBinding` routes simple and compound writes to the storage

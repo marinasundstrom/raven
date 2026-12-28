@@ -6,6 +6,11 @@ public sealed class NamedParamsArgumentTests
 {
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("1 |> SourceCount()", 1)]
+    [InlineData("1 |> SourceCount(2, 3)", 3)]
+    [InlineData("1 |> SourceCount", 1)]
+    [InlineData("1 |> NamedParamsFixture.Count(2)", 2)]
+    [InlineData("NamedParamsFixture.Array() |> SourceCount()", 2)]
     [InlineData("SourceCount(values: 1)", 1)]
     [InlineData("SourceCount(values: [1, 2])", 2)]
     [InlineData("SourceCount()", 0)]
@@ -65,6 +70,7 @@ public sealed class NamedParamsArgumentTests
 
     [Theory]
     [Trait("Target", "NeoCLR")]
+    [InlineData("1 |> SourceCount(2, 3)")]
     [InlineData("SourceCount(values: 1)")]
     [InlineData("SourceCount(values: [1, 2])")]
     [InlineData("SourceGeneric(values: 1)")]
@@ -74,9 +80,13 @@ public sealed class NamedParamsArgumentTests
         var tree = compilation.SyntaxTrees.Single();
         var model = compilation.GetSemanticModel(tree);
         Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var root = tree.GetRoot();
+        ExpressionSyntax invocation = root.DescendantNodes().OfType<InfixOperatorExpressionSyntax>()
+            .SingleOrDefault(node => node.OperatorToken.Kind == SyntaxKind.PipeToken)
+            ?? (ExpressionSyntax)root.DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
         var bound = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocation));
-        Assert.Single(bound.Arguments);
+        var argument = Assert.Single(bound.Arguments);
+        Assert.IsAssignableFrom<ArrayTypeSymbol>(argument.Type);
         Assert.Contains(bound.Method.Name, new[] { "SourceCount", "SourceGeneric" });
     }
 

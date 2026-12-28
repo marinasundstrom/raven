@@ -14,7 +14,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -4566,166 +4566,43 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     }
 
     private BoundExpression BindPipeExpression(BoundExpression left, InfixOperatorExpressionSyntax syntax)
-        => ApplyConditionalCallPolicy(BindPipeExpressionCore(left, syntax), syntax);
+        => ApplyConditionalCallPolicy(new PipelineBinding(this, _diagnostics, syntax, left).Bind(), syntax);
 
-    private BoundExpression BindPipeExpressionCore(BoundExpression left, InfixOperatorExpressionSyntax syntax)
+    BoundExpression PipelineServices.Target(ExpressionSyntax target, BoundExpression value, bool implicitCall)
     {
-        if (left is BoundErrorExpression)
-            return left;
-
-        if (syntax.Right is InvocationExpressionSyntax invocation)
-        {
-            var target = BindPipelineInvocationTargetExpression(invocation.Expression, left);
-
-            if (target is BoundErrorExpression error)
-                return error;
-
-            if (target is BoundMethodGroupExpression methodGroup)
-            {
-                var extensionCandidates = FilterInvocationCandidatesForArgumentBinding(
-                    methodGroup.Methods.Where(static method => method.IsExtensionMethod).ToImmutableArray(),
-                    invocation.ArgumentList.Arguments,
-                    left);
-
-                if (!extensionCandidates.IsDefaultOrEmpty)
-                {
-                    var extensionCandidatesForBinding = extensionCandidates;
-                    for (var argumentIndex = 0; argumentIndex < invocation.ArgumentList.Arguments.Count; argumentIndex++)
-                    {
-                        var argumentExpression = invocation.ArgumentList.Arguments[argumentIndex].Expression;
-                        extensionCandidatesForBinding = LambdaCandidates.Filter(this,
-                            extensionCandidatesForBinding,
-                            argumentIndex,
-                            argumentExpression,
-                            implicitExtension: true,
-                            argumentCount: invocation.ArgumentList.Arguments.Count);
-
-                        RecordLambdaTargets(
-                            argumentExpression,
-                            extensionCandidatesForBinding,
-                            argumentIndex,
-                            extensionReceiverImplicit: true,
-                            receiverType: left.Type);
-                    }
-
-                    var boundExtensionArguments = BindInvocationArgumentsWithCandidateTargetTypes(
-                        extensionCandidatesForBinding,
-                        invocation.ArgumentList.Arguments,
-                        out var hasExtensionErrors,
-                        left);
-
-                    if (hasExtensionErrors)
-                    {
-                        boundExtensionArguments = BindInvocationArguments(invocation.ArgumentList.Arguments, out hasExtensionErrors);
-                    }
-
-                    if (!hasExtensionErrors)
-                        return BindPipelineInvocationOnMethodGroup(methodGroup, invocation, syntax.Left, left, boundExtensionArguments);
-                }
-
-                // The pipe supplies parameter zero. Filter explicit arguments at the same
-                // offset used when binding their candidate target types.
-                var nonExtensionCandidates = methodGroup.Methods
-                    .Where(static m => !m.IsExtensionMethod)
-                    .ToImmutableArray();
-
-                BoundArgument[] boundArguments;
-                bool hasErrors;
-
-                if (!nonExtensionCandidates.IsDefaultOrEmpty)
-                {
-                    var nonExtensionCandidatesForBinding = nonExtensionCandidates;
-                    for (var argumentIndex = 0; argumentIndex < invocation.ArgumentList.Arguments.Count; argumentIndex++)
-                    {
-                        var argumentExpression = invocation.ArgumentList.Arguments[argumentIndex].Expression;
-                        nonExtensionCandidatesForBinding = LambdaCandidates.Filter(this,
-                            nonExtensionCandidatesForBinding,
-                            argumentIndex + 1,
-                            argumentExpression,
-                            implicitExtension: false,
-                            argumentCount: invocation.ArgumentList.Arguments.Count + 1);
-                    }
-
-                    boundArguments = BindInvocationArgumentsWithCandidateTargetTypes(
-                        nonExtensionCandidatesForBinding,
-                        invocation.ArgumentList.Arguments,
-                        out hasErrors,
-                        pipeReceiverType: left.Type);
-                }
-                else
-                {
-                    boundArguments = BindInvocationArguments(invocation.ArgumentList.Arguments, out hasErrors);
-                }
-
-                if (hasErrors)
-                    return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-
-                return BindPipelineInvocationOnMethodGroup(methodGroup, invocation, syntax.Left, left, boundArguments);
-            }
-
-            if (target is BoundMemberAccessExpression { Member: MethodSymbol method } memberExpr)
-            {
-                BoundArgument[] boundArguments;
-                bool hasErrors;
-
-                if (method.IsExtensionMethod)
-                {
-                    for (var argumentIndex = 0; argumentIndex < invocation.ArgumentList.Arguments.Count; argumentIndex++)
-                    {
-                        var argumentExpression = invocation.ArgumentList.Arguments[argumentIndex].Expression;
-                        RecordLambdaTargets(
-                            argumentExpression,
-                            ImmutableArray.Create(method),
-                            argumentIndex,
-                            extensionReceiverImplicit: true,
-                            receiverType: left.Type);
-                    }
-
-                    boundArguments = BindInvocationArguments(invocation.ArgumentList.Arguments, method, left, out hasErrors);
-                }
-                else
-                {
-                    // Non-extension pipe: method's parameter[0] is the implicit pipe source.
-                    // Use pipeReceiverType so the +1 offset and generic inference are applied.
-                    boundArguments = BindInvocationArgumentsWithCandidateTargetTypes(
-                        ImmutableArray.Create(method),
-                        invocation.ArgumentList.Arguments,
-                        out hasErrors,
-                        pipeReceiverType: left.Type);
-                }
-
-                if (hasErrors)
-                    return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-
-                return BindPipelineInvocationOnBoundMethod(memberExpr, invocation, syntax.Left, left, boundArguments);
-            }
-
-            var delegateArguments = BindInvocationArguments(invocation.ArgumentList.Arguments, out var delegateArgumentErrors);
-            if (delegateArgumentErrors)
-                return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-
-            if (BindPipelineInvocationOnDelegate(target, invocation, syntax.Left, left, delegateArguments) is { } delegateInvocation)
-                return delegateInvocation;
-
-            _diagnostics.ReportInvalidInvocation(invocation.Expression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        RecordPipelineLambdaDelegateTarget(syntax.Right, left);
-        var propertyTarget = BindPipelineInvocationTargetExpression(syntax.Right, left);
-
-        if (propertyTarget is BoundErrorExpression propertyError)
-            return propertyError;
-
-        if (TryBindPipelineImplicitInvocation(propertyTarget, syntax.Left, left, syntax.Right, out var implicitInvocation))
-            return implicitInvocation;
-
-        if (propertyTarget is BoundMemberAccessExpression { Member: PropertySymbol } or BoundPropertyAccess)
-            return BindPipelinePropertyAssignment(propertyTarget, syntax.Left, left, syntax.Right);
-
-        _diagnostics.ReportPipeRequiresInvocation(syntax.OperatorToken.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
+        if (implicitCall)
+            RecordPipelineLambdaDelegateTarget(target, value);
+        return BindPipelineInvocationTargetExpression(target, value);
     }
+
+    ImmutableArray<MethodSymbol> PipelineServices.FilterExtensions(ImmutableArray<MethodSymbol> methods,
+        SeparatedSyntaxList<ArgumentSyntax> arguments, BoundExpression receiver) =>
+        FilterInvocationCandidatesForArgumentBinding(methods, arguments, receiver);
+
+    void PipelineServices.Record(ExpressionSyntax expression, ImmutableArray<MethodSymbol> methods,
+        int index, TypeSymbol? receiver) =>
+        RecordLambdaTargets(expression, methods, index, extensionReceiverImplicit: true, receiverType: receiver);
+
+    BoundArgument[]? PipelineServices.Arguments(SeparatedSyntaxList<ArgumentSyntax> arguments,
+        MethodSymbol? method, BoundExpression receiver)
+    {
+        var bound = method is null ? BindInvocationArguments(arguments, out var failed)
+            : BindInvocationArguments(arguments, method, receiver, out failed);
+        return failed ? null : bound;
+    }
+
+    bool PipelineServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+        EnsureLambdaCompatible(parameter, lambda);
+
+    bool PipelineServices.Accessible(MethodSymbol method, Location location) =>
+        EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method));
+
+    void PipelineServices.ReportUse(MethodSymbol method, Location location) => ReportMemberUseDiagnostics(method, location);
+
+    bool PipelineServices.ConstraintFailure(OverloadResolutionResult result, Location location) =>
+        ReportTypeArgumentConstraintFailureIfPresent(result, location);
+
+    void PipelineServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
 
     private void RecordPipelineLambdaDelegateTarget(ExpressionSyntax expression, BoundExpression pipelineValue)
     {
@@ -4739,14 +4616,14 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         if (pipelineType is null || pipelineType.TypeKind == TypeKind.Error)
             return;
 
-        var parameters = lambda switch
+        var first = lambda switch
         {
-            SimpleFunctionExpressionSyntax simple => new[] { simple.Parameter },
-            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ParameterList.Parameters.ToArray(),
-            _ => Array.Empty<ParameterSyntax>(),
+            SimpleFunctionExpressionSyntax simple => simple.Parameter,
+            ParenthesizedFunctionExpressionSyntax { ParameterList.Parameters.Count: > 0 } list => list.ParameterList.Parameters[0],
+            _ => null
         };
 
-        if (parameters.Length == 0 || parameters[0].TypeAnnotation?.Type is not null)
+        if (first is null || first.TypeAnnotation?.Type is not null)
             return;
 
         var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
@@ -4866,62 +4743,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return CreateMethodGroup(regularMethodGroup.Receiver, merged.ToImmutable());
     }
 
-    private BoundExpression BindPipelinePropertyAssignment(
-        BoundExpression target,
-        ExpressionSyntax pipelineSyntax,
-        BoundExpression pipelineValue,
-        ExpressionSyntax propertySyntax)
-    {
-        PropertySymbol? propertySymbol = target switch
-        {
-            BoundMemberAccessExpression { Member: PropertySymbol property } => property,
-            BoundPropertyAccess propertyAccess => propertyAccess.Property,
-            _ => null,
-        };
-
-        if (propertySymbol is null)
-        {
-            _diagnostics.ReportPipeRequiresInvocation(propertySyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        FieldSymbol? backingField = null;
-        var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-
-        if (!useFieldOnlyLowering &&
-            !HasAccessibleAssignmentSetter(propertySymbol, GetReceiver(target)) &&
-            !TryGetWritableAutoPropertyBackingField(propertySymbol, target, out backingField))
-        {
-            _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, propertySyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (pipelineValue.Type is { } pipelineType &&
-            propertySymbol.Type.TypeKind != TypeKind.Error &&
-            ShouldAttemptConversion(pipelineValue))
-        {
-            if (!IsAssignable(propertySymbol.Type, pipelineType, out var conversion))
-            {
-                ReportCannotAssignFromTypeToType(pipelineType, propertySymbol.Type, pipelineSyntax.GetLocation());
-                return new BoundErrorExpression(propertySymbol.Type, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            pipelineValue = ApplyConversion(pipelineValue, propertySymbol.Type, conversion, pipelineSyntax);
-        }
-
-        var receiver = GetReceiver(target);
-
-        if (backingField is not null)
-        {
-            if (!CanAssignToField(backingField, receiver, pipelineSyntax))
-                return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-            return CreateFieldAssignmentExpression(receiver, backingField, pipelineValue);
-        }
-
-        return BoundFactory.CreatePropertyAssignmentExpression(receiver, propertySymbol, pipelineValue);
-    }
-
     private BoundExpression BindGenericInvocationTarget(GenericNameSyntax generic)
     {
         var boundTypeArguments = TryBindTypeArguments(generic);
@@ -4940,232 +4761,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         }
 
         return BindTypeSyntaxAsExpression(generic);
-    }
-
-    private BoundExpression BindPipelineInvocationOnMethodGroup(
-        BoundMethodGroupExpression methodGroup,
-        SyntaxNode callSyntax,
-        ExpressionSyntax pipelineSyntax,
-        BoundExpression pipelineValue,
-        BoundArgument[] boundArguments)
-    {
-        var methodName = methodGroup.Methods[0].Name;
-        var extensionCandidates = methodGroup.Methods
-            .Where(static m => m.IsExtensionMethod)
-            .ToImmutableArray();
-        var staticCandidates = methodGroup.Methods
-            .Where(static m => m.IsStatic && !m.IsExtensionMethod)
-            .ToImmutableArray();
-
-        if (!extensionCandidates.IsDefaultOrEmpty && IsExtensionReceiver(pipelineValue))
-        {
-            var resolution = OverloadResolver.ResolveOverload(extensionCandidates, boundArguments, Compilation, binder: this, receiver: pipelineValue, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
-            if (resolution.Success)
-            {
-                var method = resolution.Method!;
-                ReportMemberUseDiagnostics(method, callSyntax.GetLocation());
-                var converted = ConvertInvocationArguments(
-                    method,
-                    boundArguments,
-                    pipelineValue,
-                    pipelineSyntax,
-                    callSyntax,
-                    out var convertedExtensionReceiver);
-                return new BoundInvocationExpression(method, converted, methodGroup.Receiver, convertedExtensionReceiver);
-            }
-
-            if (resolution.IsAmbiguous)
-            {
-                _diagnostics.ReportCallIsAmbiguous(methodName, resolution.AmbiguousCandidates, callSyntax.GetLocation());
-                return ErrorExpression(
-                    reason: BoundExpressionReason.Ambiguous,
-                    candidates: AsSymbolCandidates(resolution.AmbiguousCandidates));
-            }
-        }
-
-        if (!staticCandidates.IsDefaultOrEmpty)
-        {
-            var totalArguments = new BoundArgument[boundArguments.Length + 1];
-            totalArguments[0] = new BoundArgument(pipelineValue, RefKind.None, Name: null, pipelineSyntax);
-            Array.Copy(boundArguments, 0, totalArguments, 1, boundArguments.Length);
-
-            var resolution = OverloadResolver.ResolveOverload(staticCandidates, totalArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
-            if (resolution.Success)
-            {
-                var method = resolution.Method!;
-                ReportMemberUseDiagnostics(method, callSyntax.GetLocation());
-                var convertedArguments = ConvertPipelineStaticInvocationArguments(method, pipelineValue, pipelineSyntax, boundArguments, callSyntax);
-                return new BoundInvocationExpression(method, convertedArguments, methodGroup.Receiver);
-            }
-
-            if (resolution.IsAmbiguous)
-            {
-                _diagnostics.ReportCallIsAmbiguous(methodName, resolution.AmbiguousCandidates, callSyntax.GetLocation());
-                return ErrorExpression(
-                    reason: BoundExpressionReason.Ambiguous,
-                    candidates: AsSymbolCandidates(resolution.AmbiguousCandidates));
-            }
-
-            if (ReportTypeArgumentConstraintFailureIfPresent(resolution, callSyntax.GetLocation()))
-                return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-
-            ReportSuppressedLambdaDiagnostics(totalArguments);
-            _diagnostics.ReportNoOverloadForMethod("method", methodName, totalArguments.Length, callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-        }
-
-        ReportSuppressedLambdaDiagnostics(PrependPipelineArgument(pipelineValue, pipelineSyntax, boundArguments));
-        _diagnostics.ReportNoOverloadForMethod("method", methodName, boundArguments.Length + 1, callSyntax.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-    }
-
-    private BoundExpression BindPipelineInvocationOnBoundMethod(
-        BoundMemberAccessExpression memberExpr,
-        SyntaxNode callSyntax,
-        ExpressionSyntax pipelineSyntax,
-        BoundExpression pipelineValue,
-        BoundArgument[] boundArguments)
-    {
-        if (memberExpr.Member is not MethodSymbol method)
-        {
-            _diagnostics.ReportInvalidInvocation(callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (method.IsExtensionMethod && IsExtensionReceiver(pipelineValue))
-        {
-            ReportMemberUseDiagnostics(method, callSyntax.GetLocation());
-            var converted = ConvertInvocationArguments(
-                method,
-                boundArguments,
-                pipelineValue,
-                pipelineSyntax,
-                callSyntax,
-                out var convertedExtensionReceiver);
-            return new BoundInvocationExpression(method, converted, memberExpr.Receiver, convertedExtensionReceiver);
-        }
-
-        if (!method.IsStatic)
-        {
-            _diagnostics.ReportInvalidInvocation(callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        var totalCount = boundArguments.Length + 1;
-        if (!SupportsArgumentCount(method.Parameters, totalCount))
-        {
-            ReportSuppressedLambdaDiagnostics(PrependPipelineArgument(pipelineValue, pipelineSyntax, boundArguments));
-            _diagnostics.ReportNoOverloadForMethod("method", method.Name, totalCount, callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-        }
-
-        var convertedArguments = ConvertPipelineStaticInvocationArguments(method, pipelineValue, pipelineSyntax, boundArguments, callSyntax);
-        ReportMemberUseDiagnostics(method, callSyntax.GetLocation());
-        return new BoundInvocationExpression(method, convertedArguments, memberExpr.Receiver);
-    }
-
-    private BoundExpression? BindPipelineInvocationOnDelegate(
-        BoundExpression target,
-        SyntaxNode callSyntax,
-        ExpressionSyntax pipelineSyntax,
-        BoundExpression pipelineValue,
-        BoundArgument[] boundArguments)
-    {
-        var rawType = target.Type;
-        var targetType = rawType.UnwrapLiteralType() ?? rawType;
-
-        if (targetType is not NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType)
-            return null;
-
-        var invokeMethod = delegateType.GetDelegateInvokeMethod();
-        if (invokeMethod is null)
-        {
-            _diagnostics.ReportInvalidInvocation(callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        if (!EnsureMemberAccessible(invokeMethod, callSyntax.GetLocation(), GetSymbolKindForDiagnostic(invokeMethod)))
-            return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
-
-        var totalCount = boundArguments.Length + 1;
-        if (!SupportsArgumentCount(invokeMethod.Parameters, totalCount))
-        {
-            ReportSuppressedLambdaDiagnostics(PrependPipelineArgument(pipelineValue, pipelineSyntax, boundArguments));
-            _diagnostics.ReportNoOverloadForMethod("method", invokeMethod.Name, totalCount, callSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-        }
-
-        var convertedArguments = ConvertPipelineStaticInvocationArguments(invokeMethod, pipelineValue, pipelineSyntax, boundArguments, callSyntax);
-        return new BoundInvocationExpression(invokeMethod, convertedArguments, target);
-    }
-
-    private BoundExpression[] ConvertPipelineStaticInvocationArguments(
-        MethodSymbol method,
-        BoundExpression pipelineValue,
-        ExpressionSyntax pipelineSyntax,
-        BoundArgument[] remainingArguments,
-        SyntaxNode callSyntax)
-    {
-        var parameters = method.Parameters;
-        var converted = new BoundExpression[parameters.Length];
-
-        if (parameters.Length == 0)
-            return converted;
-
-        converted[0] = ConvertSingleArgument(pipelineValue, parameters[0], pipelineSyntax);
-
-        if (parameters.Length == 1)
-            return converted;
-
-        var rest = ConvertArguments(parameters.RemoveAt(0), remainingArguments, callSyntax, parameters[0], pipelineSyntax);
-        Array.Copy(rest, 0, converted, 1, rest.Length);
-        for (int i = 1 + rest.Length; i < converted.Length; i++)
-            converted[i] = CreateOptionalArgument(parameters[i], callSyntax);
-
-        return converted;
-    }
-
-    private bool TryBindPipelineImplicitInvocation(
-        BoundExpression target,
-        ExpressionSyntax pipelineSyntax,
-        BoundExpression pipelineValue,
-        ExpressionSyntax targetSyntax,
-        out BoundExpression result)
-    {
-        var emptyArguments = Array.Empty<BoundArgument>();
-
-        if (target is BoundMethodGroupExpression methodGroup)
-        {
-            result = BindPipelineInvocationOnMethodGroup(methodGroup, targetSyntax, pipelineSyntax, pipelineValue, emptyArguments);
-            return true;
-        }
-
-        if (target is BoundMemberAccessExpression { Member: MethodSymbol } memberExpr)
-        {
-            result = BindPipelineInvocationOnBoundMethod(memberExpr, targetSyntax, pipelineSyntax, pipelineValue, emptyArguments);
-            return true;
-        }
-
-        var delegateInvocation = BindPipelineInvocationOnDelegate(target, targetSyntax, pipelineSyntax, pipelineValue, emptyArguments);
-        if (delegateInvocation is not null)
-        {
-            result = delegateInvocation;
-            return true;
-        }
-
-        result = null!;
-        return false;
-    }
-
-    private static IEnumerable<BoundArgument> PrependPipelineArgument(
-        BoundExpression pipelineValue,
-        ExpressionSyntax pipelineSyntax,
-        IEnumerable<BoundArgument> remainingArguments)
-    {
-        yield return new BoundArgument(pipelineValue, RefKind.None, null, pipelineSyntax);
-
-        foreach (var argument in remainingArguments)
-            yield return argument;
     }
 
     // Fold before synthesizing String.Concat so explicit calls remain calls.
@@ -6920,13 +6515,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver) =>
         MemberWriteAccess.HasSetter(this, property, receiver);
 
-    private bool TryGetWritableAutoPropertyBackingField(PropertySymbol property, BoundExpression left,
-        [NotNullWhen(true)] out FieldSymbol? backingField)
-    {
-        backingField = MemberWriteAccess.WritableBacking(_containingSymbol, property, GetReceiver(left));
-        return backingField is not null;
-    }
-
     private static bool TryGetFieldOnlyPropertyBackingField(PropertySymbol property,
         [NotNullWhen(true)] out FieldSymbol? backingField)
     {
@@ -6990,14 +6578,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         }
 
         return new BoundFieldAccess(eventAccess.Receiver, backingField);
-    }
-
-    private BoundAssignmentExpression CreateFieldAssignmentExpression(
-        BoundExpression? receiver,
-        FieldSymbol fieldSymbol,
-        BoundExpression value)
-    {
-        return BoundFactory.CreateFieldAssignmentExpression(receiver, fieldSymbol, value);
     }
 
     private bool CanAssignToField(FieldSymbol fieldSymbol, BoundExpression? receiver, SyntaxNode syntax)

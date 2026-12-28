@@ -184,15 +184,25 @@ NullableFlowFixture.{{propertyName}} = null
     [InlineData("RequiredField", true, false)]
     [InlineData("OptionalField", false, true)]
     [InlineData("OptionalField", true, true)]
-    public void MemberAssignmentUsesInputContract(string member, bool conditional, bool rejectsNull)
+    public void MemberAssignmentUsesInputContract(string member, bool conditional, bool rejectsNull) =>
+        CheckInput(member, conditional, rejectsNull, pipe: false);
+
+    [Theory]
+    [InlineData("Required", false)]
+    [InlineData("Optional", true)]
+    public void PipeUsesInputContract(string member, bool rejectsNull) =>
+        CheckInput(member, conditional: false, rejectsNull, pipe: true);
+
+    private static void CheckInput(string member, bool conditional, bool rejectsNull, bool pipe)
     {
         var references = TestMetadataReferences.Default.Append(
             MetadataReference.CreateFromFile(typeof(AssignmentInputFixture).Assembly.Location)).ToArray();
         var nullable = conditional ? "?" : "";
+        var assignment = pipe ? $"null |> target.{member}" : $"target{nullable}.{member} = null";
         var source = $$"""
             import Raven.CodeAnalysis.Semantics.Tests.*
             func Set(target: AssignmentInputFixture{{nullable}}) {
-                target{{nullable}}.{{member}} = null
+                {{assignment}}
             }
             """;
         var compilation = Compilation.Create("AssignmentInputs", [SyntaxTree.ParseText(source)], references,

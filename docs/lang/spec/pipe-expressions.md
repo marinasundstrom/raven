@@ -105,7 +105,16 @@ class Container {
 }
 ```
 
+A pipe into a property uses the same setter input contract as direct
+assignment. For example, a property annotated with `AllowNull` can accept
+`null` through a pipe even when its getter returns a non-nullable string.
+
 ## Lookup, overloads, and generics
+
+For an ordinary call, the piped value and the explicit arguments form one
+argument list. Given `func Count(params values: int[]) -> int => values.Length`,
+`1 |> Count(2, 3)` passes three elements and returns `3`. Piping an existing
+`int[]` into `Count()` passes that array directly.
 
 Pipeline targets participate in normal name lookup, so the operator can call
 members brought into scope by `import` directives (including static imports) as

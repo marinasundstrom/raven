@@ -143,6 +143,12 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Pipe inputs.** Static calls and delegate invocations convert the
+> piped value and the explicit arguments together. The first argument
+> retains the left expression as its source for caller information.
+> Extension methods still use a separate receiver. Property targets
+> reuse the member assignment binder and its input nullability checks.
+
 > **Event assignment.** Direct and conditional event updates use the same
 > operator check, delegate conversion and accessor accessibility checks.
 > For a conditional update the accessor invocation and its argument stay

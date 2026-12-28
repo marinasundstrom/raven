@@ -6,6 +6,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
 
+- A piped value can now supply the first element of a `params` argument
+  alongside explicit arguments. Piping into a property honors the setter's
+  `AllowNull` and `DisallowNull` annotations.
 - Conditional event assignment such as `button?.Clicked = handler` now
   reports `RAV0201`, explaining that events require `+=` or `-=`.
 - Fixed postfix operator selection in block expressions. A non-final
