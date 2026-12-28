@@ -73,22 +73,34 @@ internal static class BoundNodeFacts {
     }
 
     static func ContainsControlTransfer(expression: BoundExpression) -> bool {
-        let finder = ControlTransferFinder()
+        return ContainsTransfer(expression, includeProtectedRegions: false)
+    }
+
+    internal static func RequiresEmptyStack(expression: BoundExpression) -> bool =>
+        ContainsTransfer(expression, includeProtectedRegions: true)
+
+    private static func ContainsTransfer(expression: BoundExpression, includeProtectedRegions: bool) -> bool {
+        let finder = ControlTransferFinder(includeProtectedRegions)
         finder.VisitExpression(expression)
         return finder.Found
     }
 
-    private class ControlTransferFinder : BoundTreeWalker {
+    private class ControlTransferFinder(private val includeProtectedRegions: bool) : BoundTreeWalker {
         val Found: bool { get; private set; }
 
         override func VisitStatement(statement: BoundStatement) {
-            if !Found {
+            if includeProtectedRegions && statement is (BoundTryStatement or BoundForStatement) {
+                Found = true
+            } else if !Found {
                 base.VisitStatement(statement)
             }
         }
 
         override func VisitExpression(node: BoundExpression) {
-            if !Found {
+            if includeProtectedRegions && (node is (BoundTryExpression or BoundSpreadElement or BoundCollectionComprehensionExpression) ||
+                node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)) {
+                Found = true
+            } else if !Found {
                 base.VisitExpression(node)
             }
         }

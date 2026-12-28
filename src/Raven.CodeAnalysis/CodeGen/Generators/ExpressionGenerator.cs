@@ -117,7 +117,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundBinaryExpression binaryExpression:
-                EmitBinaryExpression(binaryExpression);
+                BinaryExpressionEmission.Emit(this, binaryExpression);
                 break;
 
             case BoundUnaryExpression unaryExpression:
@@ -1124,54 +1124,7 @@ internal partial class ExpressionGenerator : Generator
         return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol);
     }
 
-    private void EmitBinaryExpression(BoundBinaryExpression binaryExpression)
-    {
-        var op = binaryExpression.Operator;
-        var operatorKind = op.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-
-        if (operatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr)
-        {
-            EmitShortCircuitLogical(operatorKind, binaryExpression.Left, binaryExpression.Right);
-            return;
-        }
-
-        if (TryEmitLiftedNullableValueEquality(binaryExpression, operatorKind) ||
-            TryEmitLiftedNullableValueRelational(binaryExpression, operatorKind))
-            return;
-
-        if (TryEmitPointerArithmeticBinary(binaryExpression, operatorKind))
-            return;
-
-        // Evaluate operands (and ensure they are converted to the operator's expected operand types).
-        // Raven's binder may represent operand conversions on the BoundBinaryOperator rather than by
-        // injecting explicit BoundConversion nodes into Left/Right.
-        EmitPreservedValue(binaryExpression.Left);
-        EmitBinaryOperandConversionIfNeeded(binaryExpression.Left.Type, op.LeftType);
-
-        // A return in the right operand must leave only its own result on the stack.
-        // Save the converted left value rather than evaluating its side effects again.
-        IILocal? left = null;
-        if (binaryExpression.Right is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
-            BoundNodeFacts.ContainsControlTransfer(binaryExpression.Right))
-        {
-            left = ILGenerator.DeclareLocal(ResolveClrType(op.LeftType));
-            ILGenerator.Emit(OpCodes.Stloc, left);
-        }
-
-        EmitPreservedValue(binaryExpression.Right);
-        EmitBinaryOperandConversionIfNeeded(binaryExpression.Right.Type, op.RightType);
-        if (left is not null)
-        {
-            var right = ILGenerator.DeclareLocal(ResolveClrType(op.RightType));
-            ILGenerator.Emit(OpCodes.Stloc, right);
-            ILGenerator.Emit(OpCodes.Ldloc, left);
-            ILGenerator.Emit(OpCodes.Ldloc, right);
-        }
-
-        EmitBinaryOperation(op);
-    }
-
-    private void EmitBinaryOperation(BoundBinaryOperator op)
+    internal void EmitBinaryOperation(BoundBinaryOperator op)
     {
         var operatorKind = op.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
         // DECIMAL PATH
@@ -1242,94 +1195,7 @@ internal partial class ExpressionGenerator : Generator
         }
     }
 
-    private bool TryEmitPointerArithmeticBinary(BoundBinaryExpression binaryExpression, BinaryOperatorKind operatorKind)
-    {
-        if (operatorKind is not (BinaryOperatorKind.Addition or BinaryOperatorKind.Subtraction))
-            return false;
-
-        var leftType = binaryExpression.Left.Type;
-        var rightType = binaryExpression.Right.Type;
-
-        var leftPointer = leftType as PointerTypeSymbol;
-        var rightPointer = rightType as PointerTypeSymbol;
-
-        if (leftPointer is null && rightPointer is null)
-            return false;
-
-        if (operatorKind == BinaryOperatorKind.Addition && leftPointer is not null && IsIntegralType(rightType))
-        {
-            EmitExpression(binaryExpression.Left);
-            EmitScaledPointerOffset(binaryExpression.Right, leftPointer.PointedAtType);
-            ILGenerator.Emit(OpCodes.Add);
-            return true;
-        }
-
-        if (operatorKind == BinaryOperatorKind.Addition && rightPointer is not null && IsIntegralType(leftType))
-        {
-            EmitExpression(binaryExpression.Right);
-            EmitScaledPointerOffset(binaryExpression.Left, rightPointer.PointedAtType);
-            ILGenerator.Emit(OpCodes.Add);
-            return true;
-        }
-
-        if (operatorKind == BinaryOperatorKind.Subtraction && leftPointer is not null && IsIntegralType(rightType))
-        {
-            EmitExpression(binaryExpression.Left);
-            EmitScaledPointerOffset(binaryExpression.Right, leftPointer.PointedAtType);
-            ILGenerator.Emit(OpCodes.Sub);
-            return true;
-        }
-
-        if (operatorKind == BinaryOperatorKind.Subtraction && leftPointer is not null && rightPointer is not null)
-        {
-            EmitExpression(binaryExpression.Left);
-            EmitExpression(binaryExpression.Right);
-            ILGenerator.Emit(OpCodes.Sub);
-
-            ILGenerator.Emit(OpCodes.Sizeof, ResolveClrType(leftPointer.PointedAtType));
-            ILGenerator.Emit(OpCodes.Conv_I);
-            ILGenerator.Emit(OpCodes.Div);
-            return true;
-        }
-
-        return false;
-    }
-
-    private void EmitScaledPointerOffset(BoundExpression offsetExpression, TypeSymbol elementType)
-    {
-        EmitExpression(offsetExpression);
-        ILGenerator.Emit(OpCodes.Conv_I);
-        ILGenerator.Emit(OpCodes.Sizeof, ResolveClrType(elementType));
-        ILGenerator.Emit(OpCodes.Conv_I);
-        ILGenerator.Emit(OpCodes.Mul);
-    }
-
-    private static bool IsIntegralType(TypeSymbol? type)
-    {
-        if (type is null)
-            return false;
-
-        if (type is LiteralTypeSymbol literal)
-            type = literal.UnderlyingType;
-
-        return type.SpecialType switch
-        {
-            SpecialType.System_SByte => true,
-            SpecialType.System_Byte => true,
-            SpecialType.System_Int16 => true,
-            SpecialType.System_UInt16 => true,
-            SpecialType.System_Int32 => true,
-            SpecialType.System_UInt32 => true,
-            SpecialType.System_Int64 => true,
-            SpecialType.System_UInt64 => true,
-            SpecialType.System_Char => true,
-            SpecialType.System_IntPtr => true,
-            SpecialType.System_UIntPtr => true,
-            _ => false,
-        };
-    }
-
-    private bool TryEmitLiftedNullableValueRelational(BoundBinaryExpression binary, BinaryOperatorKind kind)
+    internal bool TryEmitLiftedNullableValueRelational(BoundBinaryExpression binary, BinaryOperatorKind kind)
     {
         var syntaxKind = kind switch
         {
@@ -1386,7 +1252,7 @@ internal partial class ExpressionGenerator : Generator
         return true;
     }
 
-    private bool TryEmitLiftedNullableValueEquality(BoundBinaryExpression binaryExpression, BinaryOperatorKind operatorKind)
+    internal bool TryEmitLiftedNullableValueEquality(BoundBinaryExpression binaryExpression, BinaryOperatorKind operatorKind)
     {
         if (operatorKind is not (BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality))
             return false;
@@ -1524,28 +1390,12 @@ internal partial class ExpressionGenerator : Generator
         {
             ILGenerator.Emit(OpCodes.Ldloca, local);
             ILGenerator.Emit(OpCodes.Call, GetNullableGetValueOrDefault(ResolveClrType(runtimeType)));
-            EmitBinaryOperandConversionIfNeeded(nullable.UnderlyingType, targetType);
+            BinaryExpressionEmission.ConvertOperand(this, nullable.UnderlyingType, targetType);
             return;
         }
 
         ILGenerator.Emit(OpCodes.Ldloc, local);
-        EmitBinaryOperandConversionIfNeeded(runtimeType, targetType);
-    }
-
-    private void EmitBinaryOperandConversionIfNeeded(TypeSymbol? fromType, TypeSymbol toType)
-    {
-        if (fromType is null)
-            return;
-
-        // Most operators already get operands of the expected type.
-        if (SymbolEqualityComparer.Default.Equals(fromType, toType))
-            return;
-
-        var conversion = Compilation.ClassifyConversion(fromType, toType);
-        if (!conversion.Exists)
-            return;
-
-        EmitConversion(fromType, toType, conversion);
+        BinaryExpressionEmission.ConvertOperand(this, runtimeType, targetType);
     }
 
     private bool IsDecimalBinary(BoundBinaryOperator op)
@@ -1591,53 +1441,6 @@ internal partial class ExpressionGenerator : Generator
             throw new InvalidOperationException($"Missing decimal.{name}(decimal, decimal)");
 
         ILGenerator.Emit(OpCodes.Call, mi);
-    }
-
-    private void EmitShortCircuitLogical(
-        BinaryOperatorKind operatorKind,
-        BoundExpression left,
-        BoundExpression right)
-    {
-        var skipLabel = ILGenerator.DefineLabel();
-        var endLabel = ILGenerator.DefineLabel();
-
-        switch (operatorKind)
-        {
-            case BinaryOperatorKind.LogicalAnd:
-                // if (!left) result = false; else result = right;
-                EmitPreservedValue(left);                 // stack: [left]
-                ILGenerator.Emit(OpCodes.Brfalse, skipLabel);
-
-                // left == true → evaluate right, result = right
-                EmitPreservedValue(right);                // stack: [right]
-                ILGenerator.Emit(OpCodes.Br, endLabel);
-
-                // left == false → push false
-                ILGenerator.MarkLabel(skipLabel);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-
-                ILGenerator.MarkLabel(endLabel);
-                break;
-
-            case BinaryOperatorKind.LogicalOr:
-                // if (left) result = true; else result = right;
-                EmitPreservedValue(left);                 // stack: [left]
-                ILGenerator.Emit(OpCodes.Brtrue, skipLabel);
-
-                // left == false → evaluate right, result = right
-                EmitPreservedValue(right);                // stack: [right]
-                ILGenerator.Emit(OpCodes.Br, endLabel);
-
-                // left == true → push true
-                ILGenerator.MarkLabel(skipLabel);
-                ILGenerator.Emit(OpCodes.Ldc_I4_1);
-
-                ILGenerator.MarkLabel(endLabel);
-                break;
-
-            default:
-                throw new InvalidOperationException($"Unexpected logical operator kind '{operatorKind}'.");
-        }
     }
 
     private void EmitMemberAccessExpression(BoundMemberAccessExpression memberAccessExpression, bool receiverAlreadyLoaded = false)

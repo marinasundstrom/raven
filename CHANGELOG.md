@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET pointer addition evaluating the pointer first in
+  `offset + pointer`. Binary expressions also preserve the left operand
+  when a spread or comprehension on the right needs enumerator cleanup,
+  preventing an `InvalidProgramException`.
+
 - Fixed .NET constructor calls with a `ref` or `out` argument followed
   by a spread. They now preserve the caller’s storage when lowering saves
   the arguments in temporaries.

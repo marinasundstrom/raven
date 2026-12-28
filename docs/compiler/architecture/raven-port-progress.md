@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET binary operand evaluation (2026-12-28)
+
+`BinaryExpressionEmission` handles evaluation order, conversions recorded
+on the operator, short-circuit branches and scaled pointer arithmetic.
+`ExpressionGenerator` still owns the operator instructions and lifted
+comparisons. The portable emitter already visits operands in source order.
+
+Three of eight new C# cases failed before the change. The offset in
+`offset + pointer` ran second. Spreads and comprehensions nested in a
+right-hand call both produced invalid CLI programs because the left
+operand was live on entry to the cleanup region. Both implementations
+now save it when the right subtree can transfer control or enter a
+protected region. The existing control-transfer query keeps its original
+meaning. The remaining cases cover the reverse pointer order and lifted
+decimal comparisons with present and absent operands.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid matched
+1,788 distinct focused and adjacent tests and 7,673 parity tests by
+name. Both Raven assemblies passed IL verification and replaced the
+C# binary emitter and bound-node helper. Native neoCLR was not run.
+
 ## Diagnose incomplete dictionary entries (2026-12-28)
 
 An indexer regression exposed an independent parser bug. The malformed

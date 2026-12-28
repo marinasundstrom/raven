@@ -112,24 +112,37 @@ internal static class BoundNodeFacts
 
     public static bool ContainsControlTransfer(BoundExpression expression)
     {
-        var finder = new ControlTransferFinder();
+        return ContainsTransfer(expression, includeProtectedRegions: false);
+    }
+
+    internal static bool RequiresEmptyStack(BoundExpression expression)
+        => ContainsTransfer(expression, includeProtectedRegions: true);
+
+    private static bool ContainsTransfer(BoundExpression expression, bool includeProtectedRegions)
+    {
+        var finder = new ControlTransferFinder(includeProtectedRegions);
         finder.VisitExpression(expression);
         return finder.Found;
     }
 
-    private sealed class ControlTransferFinder : BoundTreeWalker
+    private sealed class ControlTransferFinder(bool includeProtectedRegions) : BoundTreeWalker
     {
         public bool Found { get; private set; }
 
         public override void VisitStatement(BoundStatement statement)
         {
-            if (!Found)
+            if (includeProtectedRegions && statement is BoundTryStatement or BoundForStatement)
+                Found = true;
+            else if (!Found)
                 base.VisitStatement(statement);
         }
 
         public override void VisitExpression(BoundExpression node)
         {
-            if (!Found)
+            if (includeProtectedRegions && (node is BoundTryExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
+                node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)))
+                Found = true;
+            else if (!Found)
                 base.VisitExpression(node);
         }
 

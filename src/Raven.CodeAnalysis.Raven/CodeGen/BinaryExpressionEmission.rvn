@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class BinaryExpressionEmission {
+    internal static func Emit(host: ExpressionGenerator, binary: BoundBinaryExpression) {
+        let op = binary.Operator
+        let kind = op.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked)
+        if kind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr {
+            ShortCircuit(host, binary, kind == BinaryOperatorKind.LogicalAnd)
+            return
+        }
+
+        if host.TryEmitLiftedNullableValueEquality(binary, kind) ||
+            host.TryEmitLiftedNullableValueRelational(binary, kind) {
+            return
+        }
+
+        if kind is (BinaryOperatorKind.Addition or BinaryOperatorKind.Subtraction) &&
+            (binary.Left.Type is PointerTypeSymbol || binary.Right.Type is PointerTypeSymbol) {
+            PointerArithmetic(host, binary, kind)
+            return
+        }
+
+        // The binder can record conversions on the operator instead of the operands.
+        host.EmitPreservedValue(binary.Left)
+        ConvertOperand(host, binary.Left.Type, op.LeftType)
+        let left = SpillIfNeeded(host, binary.Right, op.LeftType)
+        host.EmitPreservedValue(binary.Right)
+        ConvertOperand(host, binary.Right.Type, op.RightType)
+        if let saved: IILocal = left {
+            RestorePair(host, saved, host.ResolveClrType(op.RightType))
+        }
+        host.EmitBinaryOperation(op)
+    }
+
+    private static func SpillIfNeeded(host: ExpressionGenerator, right: BoundExpression, type: TypeSymbol) -> IILocal? {
+        // Both early exits and protected regions need an empty evaluation stack.
+        if right is BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression {
+            return null
+        }
+
+        return if BoundNodeFacts.RequiresEmptyStack(right) {
+            AssignmentEmission.Save(host, host.ResolveClrType(type))
+        } else {
+            null
+        }
+    }
+
+    private static func RestorePair(host: ExpressionGenerator, left: IILocal, rightType: Type) {
+        let right = AssignmentEmission.Save(host, rightType)
+        host.ILGenerator.Emit(OpCodes.Ldloc, left)
+        host.ILGenerator.Emit(OpCodes.Ldloc, right)
+    }
+
+    internal static func ConvertOperand(host: ExpressionGenerator, source: TypeSymbol?, target: TypeSymbol) {
+        let actual: TypeSymbol = source else {
+            return
+        }
+        if SymbolEqualityComparer.Default.Equals(actual, target) {
+            return
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(actual, target)
+        if conversion.Exists {
+            host.EmitConversion(actual, target, conversion)
+        }
+    }
+
+    private static func ShortCircuit(host: ExpressionGenerator, binary: BoundBinaryExpression, conjunction: bool) {
+        let il = host.ILGenerator
+        let skip = il.DefineLabel()
+        let done = il.DefineLabel()
+        host.EmitPreservedValue(binary.Left)
+        il.Emit(if conjunction { OpCodes.Brfalse } else { OpCodes.Brtrue }, skip)
+        host.EmitPreservedValue(binary.Right)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(skip)
+        il.Emit(if conjunction { OpCodes.Ldc_I4_0 } else { OpCodes.Ldc_I4_1 })
+        il.MarkLabel(done)
+    }
+
+    private static func PointerArithmetic(host: ExpressionGenerator, binary: BoundBinaryExpression, kind: BinaryOperatorKind) {
+        let il = host.ILGenerator
+        let first = binary.Left.Type as PointerTypeSymbol
+        let second = binary.Right.Type as PointerTypeSymbol
+        let element = host.ResolveClrType((first ?? second!).PointedAtType)
+
+        // Scale the offset in place so even integer + pointer evaluates left to right.
+        host.EmitExpression(binary.Left)
+        if first is null {
+            Scale(host, element)
+        }
+
+        var left: IILocal? = null
+        if BoundNodeFacts.RequiresEmptyStack(binary.Right) {
+            left = AssignmentEmission.Save(host, if let pointer: PointerTypeSymbol = first { host.ResolveClrType(pointer) } else { typeof(IntPtr) })
+        }
+
+        host.EmitExpression(binary.Right)
+        if second is null {
+            Scale(host, element)
+        }
+        if let saved: IILocal = left {
+            RestorePair(host, saved, if let pointer: PointerTypeSymbol = second { host.ResolveClrType(pointer) } else { typeof(IntPtr) })
+        }
+
+        il.Emit(if kind == BinaryOperatorKind.Addition { OpCodes.Add } else { OpCodes.Sub })
+        if first is not null && second is not null {
+            il.Emit(OpCodes.Sizeof, element)
+            il.Emit(OpCodes.Conv_I)
+            il.Emit(OpCodes.Div)
+        }
+    }
+
+    private static func Scale(host: ExpressionGenerator, element: Type) {
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Conv_I)
+        il.Emit(OpCodes.Sizeof, element)
+        il.Emit(OpCodes.Conv_I)
+        il.Emit(OpCodes.Mul)
+    }
+}

@@ -1,3 +1,10 @@
+> **Binary operands (.NET only).** Evaluate operands once from left
+> to right, including the offset in `offset + pointer`. A protected
+> region for enumerator cleanup must start with an empty CLI evaluation
+> stack. Save the converted left operand before entering such a region
+> in the right operand, then reload both values in their original order.
+> Short-circuit operators consume the left value before evaluating the right.
+
 > **Expanded collection builders (.NET only).** Ordinary literals normally
 > bind to a factory call. For expanded `params` collections that reach
 > emission without a factory call, use compiler symbols to discover the
