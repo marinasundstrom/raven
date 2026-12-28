@@ -28,6 +28,13 @@ internal static class BlockValueEmission {
                 count--
             }
 
+            // Forward branches need their destination scope before any statement runs.
+            for i in 0..count {
+                if let labeled: BoundLabeledStatement = statements[i] {
+                    host.MethodBodyGenerator.RegisterLabelScope(labeled.Label, scope)
+                }
+            }
+
             for i in 0..count {
                 StatementGenerator(scope, statements[i]).Emit()
             }

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET try expression emission (2026-12-28)
+
+TryExpressionEmission shares case construction and conversion between
+success and failure in both sources. Block operands now follow the usual
+block emission path, avoiding a statement array copy and a second
+implementation of label handling, value storage and cleanup. Both ports
+register forward labels before emitting the block's statements.
+
+The new shared C# runtime test passed on the original compiler. It checks
+that a resource is disposed exactly once before observing a success or a
+captured exception and on early return from the enclosing method.
+
+The .NET 11 C# host and both hybrid builds passed the same 77 focused
+and 7,666 parity tests. The first hybrid compiled the Raven try, block
+and statement branch helpers again. Both sets of helpers passed IL
+verification and dispatch checks. The rest of the host remained C#.
+Native neoCLR execution was outside this slice.
+
 ## Port .NET conditional and block values (2026-12-28)
 
 ConditionalValueEmission handles `if` expressions and `??` in C# and Raven.

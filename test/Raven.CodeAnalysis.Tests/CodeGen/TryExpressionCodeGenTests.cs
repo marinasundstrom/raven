@@ -14,6 +14,61 @@ public sealed class TryExpressionCodeGenTests
 {
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_TryBlock_DisposesBeforeSuccessFailureAndEarlyReturn()
+    {
+        const string code = """
+            import System.*
+            import System.Text.*
+
+            class Resource(log: StringBuilder) : IDisposable {
+                func Dispose() -> unit {
+                    log.Append("disposed")
+                }
+            }
+
+            class Runner {
+                static func Run(log: StringBuilder, mode: int) -> string {
+                    let result = try {
+                        use resource = Resource(log)
+                        if mode == 2 {
+                            return "early"
+                        }
+                        if mode == 1 {
+                            throw InvalidOperationException("bad")
+                        }
+                        42
+                    }
+                    return result match {
+                        .Ok(let value) => "$log:$value"
+                        .Failure(let error) => "$log:${error.Message}"
+                    }
+                }
+            }
+            """;
+
+        var references = GetReferencesWithRavenCore();
+        var compilation = Compilation.Create(
+            "try-block-disposal",
+            [SyntaxTree.ParseText(code)],
+            references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        var log = new System.Text.StringBuilder();
+        Assert.Equal("disposed:42", run.Invoke(null, [log, 0]));
+        Assert.Equal("disposed:bad", run.Invoke(null, [log.Clear(), 1]));
+        Assert.Equal("early", run.Invoke(null, [log.Clear(), 2]));
+        Assert.Equal("disposed", log.ToString());
+    }
+
+    [Fact]
     public void TryPropagation_AdaptsThrowingApiOnSuccessAndFailure()
     {
         const string code = """

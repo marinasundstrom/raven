@@ -30,6 +30,11 @@ internal static class BlockValueEmission
                 count--;
             }
 
+            // Forward branches need their destination scope before any statement runs.
+            for (var i = 0; i < count; i++)
+                if (statements[i] is BoundLabeledStatement labeled)
+                    host.MethodBodyGenerator.RegisterLabelScope(labeled.Label, scope);
+
             for (var i = 0; i < count; i++)
                 new StatementGenerator(scope, statements[i]).Emit();
 

@@ -8667,6 +8667,19 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Try expression emission (.NET only)
+
+TryExpressionEmission evaluates the operand in a protected region and
+constructs the bound success or failure case. A requested catch type
+must derive from System.Exception. The emitter falls back to System.Exception
+for error symbols and unrelated types. If the failure constructor cannot
+accept the caught exception, the handler rethrows it.
+
+Block operands use BlockValueEmission. It registers forward labels before
+emitting statements and preserves the trailing value across cleanup.
+An early return leaves the protected region through the method return label.
+This exception capture is distinct from a cleanup-only try/finally region.
+
 ## Conditional and block values (.NET only)
 
 ConditionalValueEmission shares the false branch operation across
