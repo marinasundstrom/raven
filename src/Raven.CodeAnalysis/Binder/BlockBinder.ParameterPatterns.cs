@@ -11,9 +11,6 @@ internal partial class BlockBinder : ParameterPatternServices
 
     PatternAssignmentServices ParameterPatternServices.Assignments => this;
 
-    private void ValidateParameterPattern(PatternSyntax syntax, TypeSymbol inputType, BoundPattern pattern)
-        => ParameterPatternCoverage.Validate(this, _diagnostics, syntax, inputType, pattern);
-
     SequencePatternServices ParameterPatternServices.Sequence => this;
 
     PositionalPatternServices ParameterPatternServices.Positional => this;

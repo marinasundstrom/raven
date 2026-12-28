@@ -15,8 +15,9 @@ internal interface LambdaBodyServices {
 
     func Resolve(syntax: TypeSyntax, kind: RefKind) -> TypeSymbol
 
-    func BindScoped(symbol: SourceLambdaSymbol, unbound: BoundUnboundFunctionExpression,
-        body: ExpressionSyntax, out binder: FunctionExpressionBinder) -> BoundExpression
+    val Parent: Binder { get; }
+
+    func UnwrapTarget(target: TypeSymbol) -> TypeSymbol
 
     func ConvertResult(body: BoundExpression, source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression?
 
@@ -77,7 +78,8 @@ internal static class LambdaBodyReplay {
         symbol.SetParameters(symbols.MoveToImmutable())
 
         let bodySyntax = BodyExpression(syntax)
-        var body = host.BindScoped(symbol, unbound, bodySyntax, out let binder)
+        let binder = FunctionExpressionBinder(symbol, host.Parent, syntax)
+        var body = LambdaBodyBinding.BindReplay(host, binder, symbol, inputs, bodySyntax)
         if ReturnAnnotation(syntax) is TypeSyntax annotationType && !Matches(host.Resolve(annotationType, RefKind.None), resultType) {
             return null
         }

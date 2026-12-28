@@ -610,6 +610,37 @@ class Container {
         Assert.NotEmpty(lambdaSymbol.TypeParameters[0].ConstraintTypes);
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecursiveNameRemainsInBodyScopeAfterBinding(bool replay)
+    {
+        const string lambda = "func Step(n: int) -> int => Step(n)";
+        var value = replay ? $"Keep({lambda})" : lambda;
+        var (compilation, tree) = CreateCompilation($$"""
+            class Container {
+                func Keep(callback: (int) -> int) -> (int) -> int => callback
+
+                func Run() -> int {
+                    let f: (int) -> int = {{value}}
+                    return f(0)
+                }
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        var model = compilation.GetSemanticModel(tree);
+        var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        var recursive = calls.Single(call => call.Expression is IdentifierNameSyntax { Identifier.ValueText: "Step" });
+        var outside = calls.Single(call => call.Expression is IdentifierNameSyntax { Identifier.ValueText: "f" });
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(recursive).Symbol);
+        Assert.Equal(MethodKind.LambdaMethod, symbol.MethodKind);
+        Assert.Empty(model.GetBinder(outside).LookupSymbols("Step"));
+        var lookup = Assert.Single(model.GetBinder(recursive).LookupSymbols("Step"));
+        Assert.True(SymbolEqualityComparer.Default.Equals(symbol, lookup));
+    }
+
     [Fact]
     public void FuncLambda_WithIdentifier_BindsSelfReferenceInsideBody()
     {

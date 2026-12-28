@@ -8269,6 +8269,14 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 foreach (var param in lambdaBinder.GetParameters())
                     if (param.Name == name && seen.Add(GetLookupKey(param)))
                         yield return param;
+
+                // A named lambda owns its recursive name for the lifetime of the body binder.
+                if (lambdaBinder.LookupRecursiveFunction(name) is { } recursive)
+                {
+                    if (seen.Add(GetLookupKey(recursive)))
+                        yield return recursive;
+                    yield break;
+                }
             }
 
             // Previous submission declarations behave as script-class members, not

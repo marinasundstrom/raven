@@ -124,31 +124,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
             [syntax.GetLocation()],
             GetDeclaringSyntaxReferences(syntax),
             isAsync: isAsyncLambda);
-        var lambdaBinder = new FunctionExpressionBinder(lambdaSymbol, this);
-
-        if (syntax is ParenthesizedFunctionExpressionSyntax
-            {
-                Identifier: { Kind: not SyntaxKind.None } identifierToken
-            })
-        {
-            lambdaBinder.DeclareFunction(identifierToken.ValueText, lambdaSymbol);
-        }
-
-        var hasScopedFunctionName = false;
-        string? scopedFunctionName = null;
-        var hadPreviousScopedFunction = false;
-        List<MethodSymbol>? previousScopedFunctions = null;
-
-        if (syntax is ParenthesizedFunctionExpressionSyntax
-            {
-                Identifier: { Kind: not SyntaxKind.None } scopedIdentifierToken
-            })
-        {
-            hasScopedFunctionName = true;
-            scopedFunctionName = scopedIdentifierToken.ValueText;
-            hadPreviousScopedFunction = _functions.TryGetValue(scopedFunctionName, out previousScopedFunctions);
-            _functions[scopedFunctionName] = [lambdaSymbol];
-        }
+        var lambdaBinder = new FunctionExpressionBinder(lambdaSymbol, this, syntax);
 
         if (lambdaTypeParameterList is not null && lambdaTypeParameterList.Parameters.Count > 0)
         {
@@ -344,63 +320,11 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
             asyncLambdaSymbol.SetShouldDeferAsyncReturnDiagnostics(shouldDeferAsyncReturnDiagnostics);
         }
 
-        foreach (var param in parameterSymbols)
-            lambdaBinder.DeclareParameter(param);
-
-        var destructuringPrologue = BindLambdaDestructuringPrologue(lambdaBinder, parameterSyntaxes, parameterSymbols);
-
-        TypeSymbol? lambdaBodyTargetType = inferBodyReturn ? null : targetSignature?.ReturnType;
-        if (isAsyncLambda && lambdaBodyTargetType is not null)
-            lambdaBodyTargetType = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, lambdaBodyTargetType) ?? lambdaBodyTargetType;
-
         var lambdaBodySyntax = LambdaBodyReplay.BodyExpression(syntax);
         var lambdaBodySyntaxNode = LambdaBinding.BodySyntax(syntax);
-
-        BoundExpression bodyExpr;
-        try
-        {
-            if (lambdaBodyTargetType is not null)
-            {
-                using var _ = lambdaBinder.PushTargetType(lambdaBodyTargetType, lambdaBodySyntax);
-                bodyExpr = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
-            }
-            else
-            {
-                bodyExpr = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
-            }
-
-            if (lambdaBodyTargetType is not null)
-                bodyExpr = RetargetLambdaBodyUnionCase(bodyExpr, lambdaBodyTargetType);
-
-            ReportLambdaBodyDiagnostics(lambdaBinder);
-        }
-        finally
-        {
-            if (hasScopedFunctionName && scopedFunctionName is not null)
-            {
-                if (hadPreviousScopedFunction && previousScopedFunctions is not null)
-                    _functions[scopedFunctionName] = previousScopedFunctions;
-                else
-                    _functions.Remove(scopedFunctionName);
-            }
-        }
-
-        var inferIterator = returnTypeSyntax is null && !lambdaSymbol.IsIterator;
-        var inferredIteratorReturn = inferIterator
-            ? IteratorAnalysis.InferLambdaReturnType(Compilation, bodyExpr, isAsyncLambda)
-            : null;
-        if (inferredIteratorReturn is not null)
-        {
-            lambdaSymbol.SetReturnType(inferredIteratorReturn);
-            bodyExpr = lambdaBinder.BindExpression(lambdaBodySyntax, allowReturn: true);
-            if (lambdaBodyTargetType is not null)
-                bodyExpr = RetargetLambdaBodyUnionCase(bodyExpr, lambdaBodyTargetType);
-        }
-
-        // Only the final body belongs after the parameter assignments.
-        bodyExpr = CompleteLambdaBody(destructuringPrologue, bodyExpr);
-
-        var hasIteratorBody = (!inferIterator || inferredIteratorReturn is not null) && IteratorAnalysis.ContainsYield(bodyExpr);
+        var bodyExpr = LambdaBodyBinding.BindInitial(this, _diagnostics, lambdaBinder, lambdaSymbol, parameterSyntaxes,
+            lambdaBodySyntax, inferBodyReturn ? null : targetSignature?.ReturnType, returnTypeSyntax is null,
+            out var inferredIteratorReturn, out var hasIteratorBody);
 
         var inferred = bodyExpr.Type;
         var collectedReturn = ReturnTypeCollector.Infer(bodyExpr);
@@ -718,7 +642,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
 
         lambdaBinder.CacheLambdaBodyBinders(lambdaBodySyntaxNode);
 
-        var capturedVariables = CollectFunctionExpressionCaptures(lambdaBinder, bodyExpr, lambdaSymbol);
+        var capturedVariables = LambdaBodyBinding.Captures(lambdaBinder, bodyExpr, lambdaSymbol);
         RefSafetyDiagnosticReporter.ReportCaptures(
             capturedVariables,
             syntax.GetLocation(),
@@ -871,12 +795,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         }
 
         return false;
-    }
-
-    private void ReportLambdaBodyDiagnostics(FunctionExpressionBinder lambdaBinder)
-    {
-        foreach (var diagnostic in lambdaBinder.Diagnostics.AsEnumerable())
-            _diagnostics.Report(diagnostic);
     }
 
     private void ReportSelectedLambdaReturnDiagnostics(BoundFunctionExpression lambda, TypeSymbol targetType) =>
@@ -1538,40 +1456,8 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
     SyntaxReference[] LambdaBodyServices.References(SyntaxNode syntax) => GetDeclaringSyntaxReferences(syntax);
     TypeSymbol LambdaBodyServices.Resolve(TypeSyntax syntax, RefKind kind) => ResolveTypeSyntaxOrError(syntax, kind);
 
-    BoundExpression LambdaBodyServices.BindScoped(SourceLambdaSymbol symbol, BoundUnboundFunctionExpression unbound,
-        ExpressionSyntax body, out FunctionExpressionBinder binder)
-    {
-        binder = new FunctionExpressionBinder(symbol, this);
-        string? name = null;
-        List<MethodSymbol>? previous = null;
-        if (unbound.Syntax is ParenthesizedFunctionExpressionSyntax { Identifier: { Kind: not SyntaxKind.None } identifier })
-        {
-            name = identifier.ValueText;
-            binder.DeclareFunction(name, symbol);
-            _functions.TryGetValue(name, out previous);
-            _functions[name] = [symbol];
-        }
-
-        try
-        {
-            var parameters = symbol.Parameters;
-            foreach (var parameter in parameters)
-                binder.DeclareParameter(parameter);
-            var prologue = BindLambdaDestructuringPrologue(binder, unbound.ParameterSyntaxes, parameters);
-            var expression = binder.BindExpression(body, allowReturn: true);
-            return CompleteLambdaBody(prologue, RetargetLambdaBodyUnionCase(expression, symbol.ReturnType));
-        }
-        finally
-        {
-            if (name is not null)
-            {
-                if (previous is null)
-                    _functions.Remove(name);
-                else
-                    _functions[name] = previous;
-            }
-        }
-    }
+    Binder LambdaBodyServices.Parent => this;
+    TypeSymbol LambdaBodyServices.UnwrapTarget(TypeSymbol target) => UnwrapTaskLikeTargetType(UnwrapAlias(target));
 
     BoundExpression? LambdaBodyServices.ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax)
     {
@@ -1582,7 +1468,7 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
 
     ImmutableArray<Symbol> LambdaBodyServices.Captures(FunctionExpressionBinder binder, BoundExpression body, SourceLambdaSymbol symbol, Location location)
     {
-        var captures = CollectFunctionExpressionCaptures(binder, body, symbol);
+        var captures = LambdaBodyBinding.Captures(binder, body, symbol);
         RefSafetyDiagnosticReporter.ReportCaptures(captures, location, _diagnostics);
         return captures;
     }
@@ -1591,26 +1477,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
     {
         _lambdaDelegateTargets[syntax] = result.CandidateDelegates;
         CacheBoundNode(syntax, result);
-    }
-
-    private BoundExpression RetargetLambdaBodyUnionCase(BoundExpression expression, TypeSymbol targetType)
-    {
-        targetType = UnwrapAlias(targetType);
-        targetType = UnwrapTaskLikeTargetType(targetType);
-
-        if (expression is not BoundUnionCaseExpression unionCase ||
-            targetType is not NamedTypeSymbol targetUnion ||
-            !SymbolEqualityComparer.Default.Equals(unionCase.UnionType.OriginalDefinition, targetUnion.OriginalDefinition) ||
-            SymbolEqualityComparer.Default.Equals(unionCase.UnionType, targetUnion))
-        {
-            return expression;
-        }
-
-        return new BoundUnionCaseExpression(
-            targetUnion,
-            unionCase.CaseType,
-            unionCase.CaseConstructor,
-            unionCase.Arguments);
     }
 
     private bool ShouldDiscardLambdaBodyResult(TypeSymbol expectedBodyType, TypeSymbol actualBodyType)
@@ -1638,51 +1504,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
     {
         var name = parameterSyntax.Identifier.ValueText;
         return string.IsNullOrEmpty(name) ? $"parameter{index + 1}" : name;
-    }
-
-    private BoundExpression CompleteLambdaBody(List<BoundStatement>? prologue, BoundExpression body)
-    {
-        if (prologue is null)
-            return body;
-
-        prologue.Add(new BoundExpressionStatement(body));
-        return new BoundBlockExpression(prologue, Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
-
-    private List<BoundStatement>? BindLambdaDestructuringPrologue(
-        FunctionExpressionBinder lambdaBinder,
-        ImmutableArray<ParameterSyntax> parameterSyntaxes,
-        IReadOnlyList<ParameterSymbol> parameterSymbols)
-    {
-        List<BoundStatement>? prologue = null;
-
-        for (var index = 0; index < parameterSyntaxes.Length; index++)
-        {
-            var parameterSyntax = parameterSyntaxes[index];
-            if (parameterSyntax.Pattern is not PatternSyntax pattern)
-                continue;
-
-            var declarationBindingKeywordKind = parameterSyntax.BindingKeyword.Kind switch
-            {
-                SyntaxKind.VarKeyword => SyntaxKind.VarKeyword,
-                SyntaxKind.LetKeyword => SyntaxKind.LetKeyword,
-                _ => SyntaxKind.ValKeyword
-            };
-
-            var assignment = lambdaBinder.BindPatternAssignment(
-                pattern,
-                new BoundParameterAccess(parameterSymbols[index]),
-                pattern,
-                declarationBindingKeywordKind);
-
-            if (assignment is BoundPatternAssignmentExpression patternAssignment)
-                lambdaBinder.ValidateParameterPattern(pattern, parameterSymbols[index].Type, patternAssignment.Pattern);
-
-            prologue ??= new List<BoundStatement>();
-            prologue.Add(new BoundExpressionStatement(assignment));
-        }
-
-        return prologue;
     }
 
     private static Location GetLambdaBodyConversionDiagnosticLocation(
@@ -1728,24 +1549,6 @@ partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, LambdaB
         }
 
         return false;
-    }
-
-    private static ImmutableArray<Symbol> CollectFunctionExpressionCaptures(
-        FunctionExpressionBinder lambdaBinder,
-        BoundExpression body,
-        Symbol lambdaSymbol)
-    {
-        var capturedSet = lambdaBinder.AnalyzeCapturedVariables(body);
-        foreach (var nestedCapture in FunctionExpressionSelfCaptureCollector.Collect(body, lambdaSymbol))
-        {
-            // A nested closure may capture a parameter or local owned by this function.
-            if (nestedCapture is LocalSymbol or ParameterSymbol && lambdaBinder.IsDeclaredInLambda(nestedCapture))
-                continue;
-
-            capturedSet.Add(nestedCapture);
-        }
-
-        return capturedSet.ToImmutableArray();
     }
 
     private bool HasExistingArgumentErrors(SeparatedSyntaxList<ArgumentSyntax> arguments)

@@ -7,10 +7,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
-internal class FunctionExpressionBinder(containingSymbol: Symbol, parent: Binder) : BlockBinder(containingSymbol, parent) {
+internal class FunctionExpressionBinder(containingSymbol: SourceLambdaSymbol, parent: Binder, syntax: FunctionExpressionSyntax) : BlockBinder(containingSymbol, parent) {
     private readonly field _parameters = Dictionary<string, ParameterSymbol>()
 
-    private readonly field _declaredFunctions = Dictionary<string, MethodSymbol>()
+    private val _recursiveName: string? = syntax match {
+        ParenthesizedFunctionExpressionSyntax { Identifier: { Kind: not SyntaxKind.None } identifier } => identifier.ValueText
+        _ => null
+    }
 
     private readonly field _declaredLocals = List<LocalSymbol>()
 
@@ -25,9 +28,8 @@ internal class FunctionExpressionBinder(containingSymbol: Symbol, parent: Binder
 
     func GetParameters() -> IEnumerable<ParameterSymbol> => _parameters.Values
 
-    func DeclareFunction(name: string, method: MethodSymbol) {
-        _declaredFunctions[name] = method
-    }
+    internal func LookupRecursiveFunction(name: string) -> MethodSymbol? =>
+        if name == _recursiveName then ContainingSymbol as MethodSymbol else null
 
     protected override func OnLocalDeclared(local: LocalSymbol, declaringSyntax: SyntaxNode) {
         base.OnLocalDeclared(local, declaringSyntax)
@@ -41,7 +43,7 @@ internal class FunctionExpressionBinder(containingSymbol: Symbol, parent: Binder
             return LookupShadowableParameter(param, usage)
         }
 
-        if _declaredFunctions.TryGetValue(name, out let function) {
+        if let function: MethodSymbol = LookupRecursiveFunction(name) {
             return function
         }
 

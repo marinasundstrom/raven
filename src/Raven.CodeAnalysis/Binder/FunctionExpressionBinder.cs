@@ -7,10 +7,11 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class FunctionExpressionBinder(Symbol containingSymbol, Binder parent) : BlockBinder(containingSymbol, parent)
+internal sealed class FunctionExpressionBinder(SourceLambdaSymbol containingSymbol, Binder parent, FunctionExpressionSyntax syntax) : BlockBinder(containingSymbol, parent)
 {
     private readonly Dictionary<string, ParameterSymbol> _parameters = new();
-    private readonly Dictionary<string, MethodSymbol> _declaredFunctions = new();
+    private readonly string? _recursiveName = syntax is ParenthesizedFunctionExpressionSyntax
+    { Identifier: { Kind: not SyntaxKind.None } identifier } ? identifier.ValueText : null;
     private readonly List<LocalSymbol> _declaredLocals = [];
 
     public void DeclareParameter(ParameterSymbol param)
@@ -24,10 +25,8 @@ internal sealed class FunctionExpressionBinder(Symbol containingSymbol, Binder p
 
     public IEnumerable<ParameterSymbol> GetParameters() => _parameters.Values;
 
-    public void DeclareFunction(string name, MethodSymbol method)
-    {
-        _declaredFunctions[name] = method;
-    }
+    internal MethodSymbol? LookupRecursiveFunction(string name) =>
+        name == _recursiveName ? (MethodSymbol)ContainingSymbol : null;
 
     protected override void OnLocalDeclared(LocalSymbol local, SyntaxNode declaringSyntax)
     {
@@ -42,7 +41,7 @@ internal sealed class FunctionExpressionBinder(Symbol containingSymbol, Binder p
         if (_parameters.TryGetValue(name, out var param))
             return LookupShadowableParameter(param, usage);
 
-        if (_declaredFunctions.TryGetValue(name, out var function))
+        if (LookupRecursiveFunction(name) is { } function)
             return function;
 
         return base.LookupSymbol(name);

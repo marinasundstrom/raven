@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed lookup of recursive names inside named function expressions.
+  Queries in the body can still find the function after binding or overload
+  resolution, while the name stays local to the expression.
 - Fixed optional arguments with boxed enum defaults. The compiler preserves
   the enum's underlying integer type, including unsigned 64-bit values above
   `long.MaxValue` that previously caused an overflow.

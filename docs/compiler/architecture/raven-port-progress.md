@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port scoped lambda body binding and capture collection (2026-12-28)
+
+`LambdaBodyBinding` declares parameters, binds destructuring assignments,
+applies contextual types, retargets union cases and collects captures.
+When iterator inference changes the return type, the second binding uses
+the same scope. Only the final body follows the destructuring assignments.
+The block binder still selects candidate delegates, binds the initial
+signature and finalizes return conversions.
+
+Named function expressions previously installed a temporary method list
+in the parent binder. Once restored, a later lookup from the function
+body could no longer find its recursive name. The function expression
+binder now stores the name directly. Initial binding and replay use
+the same constructor, without a separate dictionary per lambda or
+mutation of the parent scope. Two shared regression cases failed on
+the C# seed before this change. They check the recursive symbol after
+binding and its absence outside the function.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+7,679 parity cases, 279 focused cases, 561 overload cases and 100
+async, iterator, capture and logging cases (805 distinct across the
+last three suites). Both Raven images passed IL verification. The
+hybrid used the Raven function expression binder and capture walkers
+alongside initial body binding and replay. Coverage included neoCLR
+mixed lambda return inference with host references. Native neoCLR
+execution was outside this slice.
+
 ## Port lambda body replay (2026-12-28)
 
 `LambdaBodyReplay` reconstructs a candidate's parameters, checks explicit

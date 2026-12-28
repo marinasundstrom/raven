@@ -11,8 +11,8 @@ internal interface LambdaBodyServices
     AsyncReturnTypeServices Returns { get; }
     SyntaxReference[] References(SyntaxNode syntax);
     TypeSymbol Resolve(TypeSyntax syntax, RefKind kind);
-    BoundExpression BindScoped(SourceLambdaSymbol symbol, BoundUnboundFunctionExpression unbound,
-        ExpressionSyntax body, out FunctionExpressionBinder binder);
+    Binder Parent { get; }
+    TypeSymbol UnwrapTarget(TypeSymbol target);
     BoundExpression? ConvertResult(BoundExpression body, TypeSymbol source, TypeSymbol target, ExpressionSyntax syntax);
     ImmutableArray<Symbol> Captures(FunctionExpressionBinder binder, BoundExpression body, SourceLambdaSymbol symbol, Location location);
     void Publish(FunctionExpressionSyntax syntax, BoundFunctionExpression result);
@@ -69,7 +69,8 @@ internal static class LambdaBodyReplay
         symbol.SetParameters(symbols.MoveToImmutable());
 
         var bodySyntax = BodyExpression(syntax);
-        var body = host.BindScoped(symbol, unbound, bodySyntax, out var binder);
+        var binder = new FunctionExpressionBinder(symbol, host.Parent, syntax);
+        var body = LambdaBodyBinding.BindReplay(host, binder, symbol, inputs, bodySyntax);
         if (ReturnAnnotation(syntax) is { } annotationType && !Matches(host.Resolve(annotationType, RefKind.None), resultType))
             return null;
 

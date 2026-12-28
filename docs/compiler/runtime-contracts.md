@@ -117,6 +117,13 @@
 > the portable adapter selects original, lowered or synthesized nodes
 > through the semantic model. The model itself has no emission interface.
 
+> **Named function expressions.** The function expression binder keeps
+> the recursive source name alongside its own parameters. Lookup by name
+> inside the body resolves to the lambda method during initial binding,
+> overload replay and later semantic queries. The enclosing binder keeps
+> its own declarations throughout. The recursive source name is independent
+> of the generated method name.
+
 > **Nested lambda captures, 2026-12-20.** Capture analysis follows calls
 > and selected method groups to local functions. A lambda retains the
 > outer variables those functions need, including through forward and
