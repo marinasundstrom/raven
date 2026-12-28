@@ -642,21 +642,28 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
     }
 
-    BoundExpression TupleExpressionServices.BindElement(ArgumentSyntax argument, TypeSymbol? expected)
-    {
-        if (expected is null)
-            return BindExpression(argument.Expression);
+    BoundExpression TupleExpressionServices.BindElement(ExpressionSyntax syntax, TypeSymbol? expected) =>
+        expected is null ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, expected);
 
-        var value = BindExpressionWithTargetType(argument.Expression, expected);
-        if (expected.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value))
+    BoundExpression TupleExpressionServices.BindMethodGroup(BoundMethodGroupExpression group, TypeSymbol target, ExpressionSyntax syntax)
+    {
+        var converted = ConvertMethodGroupToDelegate(group, target, syntax);
+        return converted is BoundMethodGroupExpression unresolved
+            ? ReportMethodGroupRequiresDelegate(unresolved, syntax)
+            : converted;
+    }
+
+    BoundExpression TupleExpressionServices.ConvertElement(BoundExpression value, TypeSymbol target, ArgumentSyntax argument)
+    {
+        if (!ShouldAttemptConversion(value))
             return value;
 
-        if (IsAssignable(expected, value.Type!, out var conversion))
-            return ApplyConversion(value, expected, conversion, argument.Expression);
+        if (IsAssignable(target, value, out var conversion))
+            return ApplyConversion(value, target, conversion, argument.Expression);
 
         ReportCannotConvertFromTypeToType(
             value.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            expected.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
             argument.GetLocation());
         return value;
     }

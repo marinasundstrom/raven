@@ -7,7 +7,9 @@ namespace Raven.CodeAnalysis;
 
 internal interface TupleExpressionServices
 {
-    BoundExpression BindElement(ArgumentSyntax argument, TypeSymbol? expected);
+    BoundExpression BindElement(ExpressionSyntax syntax, TypeSymbol? expected);
+    BoundExpression BindMethodGroup(BoundMethodGroupExpression group, TypeSymbol target, ExpressionSyntax syntax);
+    BoundExpression ConvertElement(BoundExpression value, TypeSymbol target, ArgumentSyntax argument);
 }
 
 internal static class TupleExpressionBinding
@@ -22,7 +24,7 @@ internal static class TupleExpressionBinding
         {
             var fields = tuple.TupleElements;
             for (var i = 0; i < count; i++)
-                elements.Add(host.BindElement(arguments[i], fields[i].Type));
+                elements.Add(BindTargeted(host, arguments[i], fields[i].Type));
 
             return new BoundTupleExpression(elements.MoveToImmutable(), tuple);
         }
@@ -32,7 +34,7 @@ internal static class TupleExpressionBinding
         for (var i = 0; i < count; i++)
         {
             var argument = arguments[i];
-            var value = host.BindElement(argument, null);
+            var value = host.BindElement(argument.Expression, null);
             elements.Add(value);
 
             var name = argument.NameColon?.Name.ToValueString() ?? InferName(argument.Expression);
@@ -58,6 +60,18 @@ internal static class TupleExpressionBinding
         }
 
         return new BoundTupleExpression(elements.MoveToImmutable(), compilation.CreateTupleTypeSymbol(inferred));
+    }
+
+    private static BoundExpression BindTargeted(TupleExpressionServices host, ArgumentSyntax argument, TypeSymbol target)
+    {
+        var value = host.BindElement(argument.Expression, target);
+        if (target.ContainsErrorType())
+            return value;
+
+        // A method group needs a callable signature. Other conversions may depend on the constant value.
+        return value is BoundMethodGroupExpression group
+            ? host.BindMethodGroup(group, target, argument.Expression)
+            : host.ConvertElement(value, target, argument);
     }
 
     private static string? InferName(ExpressionSyntax expression)

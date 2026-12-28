@@ -6,6 +6,28 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class TupleNameInferenceCodeGenTests
 {
     [Fact]
+    public void TargetTypedTuple_StoresNarrowedConstantAndCallable()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static func Read() -> int => 42
+
+                static func Run() -> int {
+                    let pair: (amount: byte, read: () -> int) = (250 + 5, Read)
+                    return pair.read() + pair.amount
+                }
+            }
+            """);
+        var compilation = Compilation.Create("TupleConversions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(297, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void InferredNames_SurviveGenericLinqCalls()
     {
         var tree = SyntaxTree.ParseText("""

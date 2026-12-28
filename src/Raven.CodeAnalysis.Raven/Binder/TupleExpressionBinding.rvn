@@ -7,7 +7,11 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal interface TupleExpressionServices {
-    func BindElement(argument: ArgumentSyntax, expected: TypeSymbol?) -> BoundExpression
+    func BindElement(syntax: ExpressionSyntax, expected: TypeSymbol?) -> BoundExpression
+
+    func BindMethodGroup(group: BoundMethodGroupExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+
+    func ConvertElement(value: BoundExpression, target: TypeSymbol, argument: ArgumentSyntax) -> BoundExpression
 }
 
 internal static class TupleExpressionBinding {
@@ -19,7 +23,7 @@ internal static class TupleExpressionBinding {
         if target is NamedTypeSymbol { TypeKind: TypeKind.Tuple } tuple && tuple.TupleElements.Length == count {
             let fields = tuple.TupleElements
             for i in 0..count {
-                elements.Add(host.BindElement(arguments[i], fields[i].Type))
+                elements.Add(BindTargeted(host, arguments[i], fields[i].Type))
             }
 
             return BoundTupleExpression(elements.MoveToImmutable(), tuple)
@@ -29,7 +33,7 @@ internal static class TupleExpressionBinding {
         let positions: Dictionary<string, int>? = if count > 2 then Dictionary<string, int>(count, StringComparer.Ordinal) else null
         for i in 0..count {
             let argument = arguments[i]
-            let value = host.BindElement(argument, null)
+            let value = host.BindElement(argument.Expression, null)
             elements.Add(value)
 
             var name = argument.NameColon?.Name.ToValueString() ?? InferName(argument.Expression)
@@ -57,6 +61,20 @@ internal static class TupleExpressionBinding {
         }
 
         return BoundTupleExpression(elements.MoveToImmutable(), compilation.CreateTupleTypeSymbol(inferred))
+    }
+
+    private static func BindTargeted(host: TupleExpressionServices, argument: ArgumentSyntax, target: TypeSymbol) -> BoundExpression {
+        let value = host.BindElement(argument.Expression, target)
+        if target.ContainsErrorType() {
+            return value
+        }
+
+        // A method group needs a callable signature. Other conversions may depend on the constant value.
+        return if let group: BoundMethodGroupExpression = value {
+            host.BindMethodGroup(group, target, argument.Expression)
+        } else {
+            host.ConvertElement(value, target, argument)
+        }
     }
 
     private static func InferName(expression: ExpressionSyntax) -> string? {

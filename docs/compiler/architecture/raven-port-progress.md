@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Check target-typed tuple conversions (2026-12-28)
+
+The tuple binder now uses the bound expression for implicit conversions
+and resolves method references against the slot's callable signature.
+The previous type-only check lost the value of an integer constant and
+could silently accept a method group for a string slot.
+
+Four of eight new C# tests failed before the change. The .NET 11 reference
+and both verified Raven hybrids passed all 771 focused cases and 7,709
+parity cases after the fix. Executed a tuple containing a folded byte
+constant and a function reference on .NET. Each host compiled the numeric
+tuple for neoCLR and both execution engines printed 8 then 6.
+The native metadata writer excludes function elements in structural tuples.
+The combined example reached that restriction on all three hosts.
+
 ## Port tuple expression binding (2026-12-28)
 
 `TupleExpressionBinding` binds elements in source order. A matching target

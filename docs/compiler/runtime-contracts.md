@@ -1,3 +1,10 @@
+**Tuple element conversions.** For matching tuple arity, the shared binder
+checks each expression against its target element before constructing the
+tuple. Integer constant conversions use the value of the expression.
+Method groups use the slot's callable signature for overload resolution.
+A non-callable target reports RAV2201 at the method reference. This applies
+to .NET tuple storage and neoCLR structural tuples.
+
 **Indexer lookup.** Both targets try instance indexers before extensions.
 If neither group matches a read, the binder formats the visible signatures
 from that lookup. A separate integer probe for an implicit from-end index

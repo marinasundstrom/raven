@@ -285,6 +285,41 @@ let value: (id: int, name: string) = (1, "Raven")
         Assert.Equal(SpecialType.System_Int32, age.Type.SpecialType);
     }
 
+    [Theory]
+    [InlineData("byte", "255", null)]
+    [InlineData("byte", "250 + 5", null)]
+    [InlineData("byte", "256", "RAV1503")]
+    [InlineData("byte", "input", "RAV1503")]
+    [InlineData("string", "Read", "RAV2201")]
+    [InlineData("() -> string", "Read", "RAV2203")]
+    [InlineData("() -> int", "Read", null)]
+    [Trait("Target", "Shared")]
+    public void TupleExpression_ConvertsEachValueAgainstItsSlot(string target, string value, string? error)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Read() -> int => 42
+
+                static func Run(input: int) {
+                    let pair: (first: {{target}}, second: int) = ({{value}}, 0)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("TupleConversions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (error is null)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+
+        var diagnostic = Assert.Single(errors);
+        Assert.Equal(error, diagnostic.Id);
+        var tuple = tree.GetRoot().DescendantNodes().OfType<TupleExpressionSyntax>().Single();
+        Assert.Equal(tuple.Arguments[0].Expression.Span, diagnostic.Location.SourceSpan);
+    }
+
     [Fact]
     public void TupleExpression_TargetTypedMismatch_ReportsDiagnostic()
     {
