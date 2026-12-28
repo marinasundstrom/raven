@@ -6,10 +6,10 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests;
 
-public sealed class TimerMacroCodeGenTests
+public sealed class StopwatchMacroCodeGenTests
 {
     [Fact]
-    public void TimerMacro_ExecutesBlockStatements()
+    public void StopwatchMacro_ExecutesBlockStatements()
     {
         var result = InvokeRun("""
             import System.Collections.Generic.*
@@ -18,7 +18,7 @@ public sealed class TimerMacroCodeGenTests
             class Harness {
                 public static func Run() -> int {
                     let values = List<int>()
-                    timer! {
+                    stopwatch! {
                         values.Add(1)
                         values.Add(42)
                     }
@@ -31,7 +31,7 @@ public sealed class TimerMacroCodeGenTests
     }
 
     [Fact]
-    public void TimerMacro_MessageTemplate_UsesElapsedTimeAndCallerInterpolation()
+    public void StopwatchMacro_MessageTemplate_UsesElapsedTimeAndCallerInterpolation()
     {
         var output = InvokeRun("""
             import System.*
@@ -44,7 +44,7 @@ public sealed class TimerMacroCodeGenTests
                     let writer = IO.StringWriter()
                     Console.SetOut(writer)
                     try {
-                        timer! "$operation succeeded in {time}" {
+                        stopwatch! "$operation succeeded in {time}" {
                             let value = 42
                         }
                     } finally {
@@ -61,13 +61,13 @@ public sealed class TimerMacroCodeGenTests
     }
 
     [Fact]
-    public void TimerMacro_ReportsOrdinaryRavenBlockDiagnostics()
+    public void StopwatchMacro_ReportsOrdinaryRavenBlockDiagnostics()
     {
         var syntaxTree = SyntaxTree.ParseText("""
             import Raven.Macros.*
 
             func Main() -> unit {
-                timer! {
+                stopwatch! {
                     System.Console.Write(
                 }
             }
@@ -81,13 +81,13 @@ public sealed class TimerMacroCodeGenTests
     }
 
     [Fact]
-    public void TimerMacro_WarnsInReleaseCode()
+    public void StopwatchMacro_WarnsInReleaseCode()
     {
         var syntaxTree = SyntaxTree.ParseText("""
             import Raven.Macros.*
 
             func Main() -> unit {
-                timer! {
+                stopwatch! {
                     System.Console.Write("")
                 }
             }
@@ -100,7 +100,7 @@ public sealed class TimerMacroCodeGenTests
 
         var diagnostic = Assert.Single(
             compilation.GetDiagnostics().Where(static diagnostic =>
-                diagnostic.GetMessage().Contains("TIMER002", StringComparison.Ordinal)));
+                diagnostic.GetMessage().Contains("STOPWATCH002", StringComparison.Ordinal)));
 
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
     }

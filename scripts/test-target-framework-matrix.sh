@@ -37,13 +37,13 @@ echo
 echo "Building representative projects with the net11.0 repository compiler host"
 BUILD_CONFIG="$BUILD_CONFIG" "$ROOT_DIR/scripts/build-project-samples.sh" \
   data-literal-macros \
-  timer-macro \
+  stopwatch-macro \
   runtime-async-net11
 
 echo
 echo "Running representative net10.0 projects"
 dotnet "$ROOT_DIR/samples/projects/data-literal-macros/bin/$BUILD_CONFIG/net10.0/DataLiteralMacros.dll"
-dotnet "$ROOT_DIR/samples/projects/timer-macro/bin/$BUILD_CONFIG/net10.0/TimerMacro.dll"
+dotnet "$ROOT_DIR/samples/projects/stopwatch-macro/bin/$BUILD_CONFIG/net10.0/StopwatchMacro.dll"
 
 echo
 echo "Running representative net11.0 project"
