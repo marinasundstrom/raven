@@ -40,6 +40,17 @@ internal static class ReceiverAddressEmission {
         return type?.IsValueType == true && TryEmit(host, receiver)
     }
 
+    // An open T can be a struct or a reference in a covariant array.
+    internal static func TryEmitConstrained(host: ExpressionGenerator, receiver: BoundExpression?) -> bool {
+        if let element: BoundArrayAccessExpression = receiver {
+            ArrayAccessEmission.Address(host, element, constrainedReceiver: true)
+            return true
+        }
+
+        return receiver is not BoundParameterAccess { Parameter.RefKind: RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter } &&
+            TryEmit(host, receiver)
+    }
+
     internal static func TryEmit(host: ExpressionGenerator, receiver: BoundExpression?) -> bool {
         match receiver {
             null or BoundSelfExpression or BoundBaseExpression => {

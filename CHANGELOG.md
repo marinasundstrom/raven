@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET property and indexer reads and writes through constrained
+  generic array elements. A derived class array viewed as an interface
+  array no longer throws `ArrayTypeMismatchException` during access.
+
 - Fixed portable lowering of interface-constrained calls on instance
   fields and array elements. The neoCLR interpreter preserves struct
   element mutations. The tested neoCLR JIT still rejects named struct

@@ -42,6 +42,19 @@ internal static class ReceiverAddressEmission
         return type?.IsValueType == true && TryEmit(host, receiver);
     }
 
+    // An open T can be a struct or a reference in a covariant array.
+    internal static bool TryEmitConstrained(ExpressionGenerator host, BoundExpression? receiver)
+    {
+        if (receiver is BoundArrayAccessExpression element)
+        {
+            ArrayAccessEmission.Address(host, element, constrainedReceiver: true);
+            return true;
+        }
+
+        return receiver is not BoundParameterAccess { Parameter.RefKind: RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter } &&
+            TryEmit(host, receiver);
+    }
+
     internal static bool TryEmit(ExpressionGenerator host, BoundExpression? receiver)
     {
         switch (receiver)

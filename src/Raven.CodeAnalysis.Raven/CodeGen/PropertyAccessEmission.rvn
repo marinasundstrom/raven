@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PropertyAccessEmission {
+    internal static func Read(host: ExpressionGenerator, property: PropertySymbol, receiver: BoundExpression?,
+        receiverAlreadyLoaded: bool, discard: bool) {
+        let constraint = EmitReceiver(host, receiver, property, receiverAlreadyLoaded)
+        if receiver?.Type is ArrayTypeSymbol { IsSZArray: true } &&
+            property.ContainingType?.SpecialType == SpecialType.System_Array && property.Name == "Length" {
+            host.ILGenerator.Emit(OpCodes.Ldlen)
+            host.ILGenerator.Emit(OpCodes.Conv_I4)
+        } else {
+            EmitAccessorCall(host, property, Getter(property), receiver, constraint)
+        }
+
+        if discard {
+            host.ILGenerator.Emit(OpCodes.Pop)
+        }
+    }
+
+    internal static func Write(host: ExpressionGenerator, assignment: BoundPropertyAssignmentExpression) {
+        let property = assignment.Property
+        let constraint = EmitReceiver(host, assignment.Receiver, property, false)
+        EmitValue(host, property, assignment.Right)
+        EmitAccessorCall(host, property, Setter(property), assignment.Receiver, constraint)
+    }
+
+    internal static func EmitIndexer(host: ExpressionGenerator, access: BoundIndexerAccessExpression,
+        value: BoundExpression?, receiverAlreadyLoaded: bool) {
+        let property = access.Indexer
+        let constraint = EmitReceiver(host, access.Receiver, property, receiverAlreadyLoaded)
+        for argument in access.Arguments {
+            host.EmitRequiredValue(argument)
+        }
+
+        if let right: BoundExpression = value {
+            EmitValue(host, property, right)
+        }
+
+        let accessor = if value is null then Getter(property) else Setter(property)
+        EmitAccessorCall(host, property, accessor, access.Receiver, constraint)
+    }
+
+    private static func EmitValue(host: ExpressionGenerator, property: PropertySymbol, value: BoundExpression) {
+        host.EmitRequiredValue(value)
+        if let type: TypeSymbol = value.Type {
+            if ValueConversionEmission.ShouldBoxForReferenceTarget(type, property.Type) {
+                host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(type))
+            }
+        }
+    }
+
+    private static func Getter(property: PropertySymbol) -> MethodSymbol
+        => property.GetMethod ?? throw InvalidOperationException("Property '${property.Name}' does not have a getter.")
+
+    private static func Setter(property: PropertySymbol) -> MethodSymbol
+        => property.SetMethod ?? throw InvalidOperationException("Property '${property.Name}' does not have a setter.")
+
+    // A constrained call needs the address before the arguments, and the prefix immediately before the call.
+    private static func EmitReceiver(host: ExpressionGenerator, receiver: BoundExpression?, property: PropertySymbol,
+        receiverAlreadyLoaded: bool) -> Type? {
+        if property.IsExtensionProperty {
+            if !receiverAlreadyLoaded {
+                host.EmitPreservedValue(receiver ?? throw InvalidOperationException("Extension property '${property.Name}' requires a receiver."))
+            }
+            return null
+        }
+
+        if property.IsStatic {
+            return null
+        }
+
+        if receiver is { Type: TypeParameterSymbol parameter } value && !BoundReceiverFacts.IsBaseReceiver(value) {
+            let type = Generator.InstantiateType(host.ResolveClrType(parameter))
+            if property.ContainingType?.TypeKind != TypeKind.Interface ||
+                (parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0 {
+                ReceiverAddressEmission.EmitReceiver(host, receiver, property, receiverAlreadyLoaded)
+                host.ILGenerator.Emit(OpCodes.Box, type)
+                return null
+            }
+
+            if !receiverAlreadyLoaded && ReceiverAddressEmission.TryEmitConstrained(host, receiver) {
+                return type
+            }
+
+            if !receiverAlreadyLoaded {
+                host.EmitPreservedValue(value)
+            }
+
+            let temporary = host.ILGenerator.DeclareLocal(type)
+            host.ILGenerator.Emit(OpCodes.Stloc, temporary)
+            host.ILGenerator.Emit(OpCodes.Ldloca, temporary)
+            return type
+        }
+
+        if property.ContainingType?.IsValueType == true {
+            if !receiverAlreadyLoaded {
+                if ReceiverAddressEmission.TryEmit(host, receiver) {
+                    return null
+                }
+                host.EmitPreservedValue(receiver ?? throw InvalidOperationException("Instance property '${property.Name}' requires a receiver."))
+            }
+
+            ReceiverAddressEmission.SpillValue(host, receiver?.Type, property.ContainingType)
+            return null
+        }
+
+        ReceiverAddressEmission.EmitReceiver(host, receiver, property, receiverAlreadyLoaded)
+        return null
+    }
+
+    private static func EmitAccessorCall(host: ExpressionGenerator, property: PropertySymbol, accessor: MethodSymbol,
+        receiver: BoundExpression?, constraint: Type?) {
+        var method = host.GetMethodInfo(accessor)
+        if property.IsStatic && accessor.IsAbstract && property.ContainingType?.TypeKind == TypeKind.Interface &&
+            receiver?.Type is TypeParameterSymbol parameter {
+            host.ILGenerator.Emit(OpCodes.Constrained, host.ResolveClrType(parameter))
+        } else if let type: Type = constraint {
+            host.ILGenerator.Emit(OpCodes.Constrained, type)
+        }
+
+        let baseCall = BoundReceiverFacts.IsBaseReceiver(receiver)
+        if baseCall {
+            method = host.ResolveBaseCall(accessor, method)
+        }
+        let direct = property.IsExtensionProperty || property.IsStatic || property.ContainingType?.IsValueType == true || baseCall
+        host.ILGenerator.Emit(if direct then OpCodes.Call else OpCodes.Callvirt, method)
+    }
+}

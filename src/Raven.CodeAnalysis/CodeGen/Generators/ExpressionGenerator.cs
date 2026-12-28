@@ -153,7 +153,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundPropertyAccess propertyAccess:
-                EmitPropertyAccess(propertyAccess, context);
+                PropertyAccessEmission.Read(this, propertyAccess.Property, null, receiverAlreadyLoaded: false, discard: false);
                 break;
 
             case BoundFieldAccess fieldAccess:
@@ -257,7 +257,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundIndexerAccessExpression boundIndexerAccessExpression:
-                EmitIndexerAccessExpression(boundIndexerAccessExpression);
+                PropertyAccessEmission.EmitIndexer(this, boundIndexerAccessExpression, null, receiverAlreadyLoaded: false);
                 break;
 
             case BoundIsPatternExpression isPatternExpression:
@@ -2531,26 +2531,6 @@ internal partial class ExpressionGenerator : Generator
         return true;
     }
 
-    private void EmitIndexerAccessExpression(BoundIndexerAccessExpression boundIndexerAccessExpression, bool receiverAlreadyLoaded = false)
-    {
-        var indexerProperty = boundIndexerAccessExpression.Symbol as PropertySymbol;
-
-        if (indexerProperty is null)
-            throw new InvalidOperationException("Indexer symbol is not a property.");
-
-        var constraint = EmitPropertyReceiver(boundIndexerAccessExpression.Receiver, indexerProperty, receiverAlreadyLoaded);
-
-        foreach (var argument in boundIndexerAccessExpression.Arguments)
-        {
-            EmitRequiredValue(argument);
-        }
-
-        if (indexerProperty.GetMethod is null)
-            throw new InvalidOperationException("Indexer does not have a getter");
-
-        EmitAccessorCall(indexerProperty, indexerProperty.GetMethod, boundIndexerAccessExpression.Receiver, constraint);
-    }
-
     private void EmitObjectCreationExpression(BoundObjectCreationExpression objectCreationExpression)
     {
         if (objectCreationExpression.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
@@ -2997,68 +2977,15 @@ internal partial class ExpressionGenerator : Generator
                 }
 
             case BoundPropertyAssignmentExpression propertyAssignmentExpression:
-                {
-                    var propertySymbol = (PropertySymbol)propertyAssignmentExpression.Property;
-                    var right = propertyAssignmentExpression.Right;
-                    var receiver = propertyAssignmentExpression.Receiver;
-                    var isExtensionProperty = propertySymbol.IsExtensionProperty;
-
-                    Type? constraint = null;
-                    if (isExtensionProperty)
-                    {
-                        if (receiver is null)
-                            throw new InvalidOperationException($"Extension property '{propertySymbol.Name}' requires a receiver.");
-
-                        EmitExpression(receiver);
-                    }
-                    else if (!propertySymbol.IsStatic)
-                    {
-                        if (receiver is not null)
-                        {
-                            constraint = EmitPropertyReceiver(receiver, propertySymbol, receiverAlreadyLoaded: false);
-                        }
-                        else
-                        {
-                            // A value-type instance method already receives this by address.
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-                        }
-                    }
-
-                    // Emit RHS value
-                    EmitRequiredValue(right);
-
-                    // Box if assigning value type to reference type
-                    if (right.Type is { } rightType &&
-                        ShouldBoxForReferenceTarget(rightType, propertySymbol.Type))
-                    {
-                        ILGenerator.Emit(OpCodes.Box, ResolveClrType(rightType));
-                    }
-
-                    // Resolve setter
-                    if (propertySymbol.SetMethod is null)
-                        throw new InvalidOperationException($"Property {propertySymbol.Name} does not have a setter");
-
-                    EmitAccessorCall(propertySymbol, propertySymbol.SetMethod, receiver, constraint);
-                    break;
-                }
+                PropertyAccessEmission.Write(this, propertyAssignmentExpression);
+                break;
 
             case BoundArrayAssignmentExpression array:
                 ArrayAccessEmission.Assign(this, array.Left, array.Right);
                 break;
 
             case BoundIndexerAssignmentExpression indexer:
-                var indexerProperty = (PropertySymbol)indexer.Left.Symbol!;
-                var indexConstraint = EmitPropertyReceiver(indexer.Left.Receiver, indexerProperty, receiverAlreadyLoaded: false);
-
-                foreach (var arg in indexer.Left.Arguments)
-                    EmitRequiredValue(arg);
-
-                EmitRequiredValue(indexer.Right);
-
-                if (indexerProperty.SetMethod is null)
-                    throw new InvalidOperationException("Indexer does not have a setter");
-
-                EmitAccessorCall(indexerProperty, indexerProperty.SetMethod, indexer.Left.Receiver, indexConstraint);
+                PropertyAccessEmission.EmitIndexer(this, indexer.Left, indexer.Right, receiverAlreadyLoaded: false);
                 break;
 
             case BoundPatternAssignmentExpression patternAssignmentExpression:
@@ -4041,30 +3968,8 @@ internal partial class ExpressionGenerator : Generator
                     ILGenerator.Emit(OpCodes.Pop);
                 break;
             case PropertySymbol propertySymbol:
-                if (propertySymbol.IsExtensionProperty)
-                {
-                    EmitExtensionPropertyAccess(propertySymbol, receiver, receiverAlreadyLoaded);
-                    break;
-                }
-
-                var accessorConstraint = EmitPropertyReceiver(receiver, propertySymbol, receiverAlreadyLoaded);
-
-                if (receiver?.Type is ArrayTypeSymbol { IsSZArray: true } &&
-                    propertySymbol.ContainingType?.SpecialType == SpecialType.System_Array &&
-                    propertySymbol.Name == "Length")
-                {
-                    ILGenerator.Emit(OpCodes.Ldlen);
-                    ILGenerator.Emit(OpCodes.Conv_I4);
-                    return;
-                }
-
-                if (propertySymbol.GetMethod is null)
-                    throw new InvalidOperationException($"Property '{propertySymbol.Name}' does not have a getter.");
-
-                EmitAccessorCall(propertySymbol, propertySymbol.GetMethod, receiver, accessorConstraint);
-
-                if (ShouldDiscardCurrentResult(memberAccessExpression))
-                    ILGenerator.Emit(OpCodes.Pop);
+                PropertyAccessEmission.Read(this, propertySymbol, receiver, receiverAlreadyLoaded,
+                    ShouldDiscardCurrentResult(memberAccessExpression));
                 break;
 
             case FieldSymbol fieldSymbol:
@@ -4309,7 +4214,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
             case BoundIndexerAccessExpression indexerAccess:
                 EmitWhenNotNull(indexerAccess.Receiver);
-                EmitIndexerAccessExpression(indexerAccess, receiverAlreadyLoaded: true);
+                PropertyAccessEmission.EmitIndexer(this, indexerAccess, null, receiverAlreadyLoaded: true);
                 break;
             case BoundConversionExpression conversion:
                 EmitWhenNotNull(conversion.Expression);
@@ -4327,71 +4232,6 @@ internal partial class ExpressionGenerator : Generator
                 EmitExpression(expression);
                 break;
         }
-    }
-
-    private void EmitExtensionPropertyAccess(PropertySymbol propertySymbol, BoundExpression? receiver, bool receiverAlreadyLoaded)
-    {
-        if (propertySymbol.GetMethod is null)
-            throw new InvalidOperationException($"Property '{propertySymbol.Name}' does not have a getter.");
-
-        if (!receiverAlreadyLoaded)
-        {
-            if (receiver is null)
-                throw new InvalidOperationException($"Extension property '{propertySymbol.Name}' requires a receiver.");
-
-            EmitPreservedValue(receiver);
-        }
-
-        ILGenerator.Emit(OpCodes.Call, GetMethodInfo(propertySymbol.GetMethod));
-    }
-
-    // A constrained call needs the address before the arguments, and the prefix immediately before the call.
-    private Type? EmitPropertyReceiver(BoundExpression? receiver, PropertySymbol property, bool receiverAlreadyLoaded)
-    {
-        if (property.IsStatic)
-            return null;
-
-        if (!property.IsExtensionProperty && receiver?.Type is TypeParameterSymbol parameter &&
-            !BoundReceiverFacts.IsBaseReceiver(receiver))
-        {
-            var type = Generator.InstantiateType(ResolveClrType(parameter));
-            if (property.ContainingType!.TypeKind != TypeKind.Interface ||
-                (parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0)
-            {
-                ReceiverAddressEmission.EmitReceiver(this, receiver, property, receiverAlreadyLoaded);
-                ILGenerator.Emit(OpCodes.Box, type);
-                return null;
-            }
-
-            if (!receiverAlreadyLoaded && ReceiverAddressEmission.TryEmit(this, receiver))
-                return type;
-
-            if (!receiverAlreadyLoaded)
-                EmitPreservedValue(receiver);
-
-            var temporary = ILGenerator.DeclareLocal(type);
-            ILGenerator.Emit(OpCodes.Stloc, temporary);
-            ILGenerator.Emit(OpCodes.Ldloca, temporary);
-            return type;
-        }
-
-        if (property.ContainingType!.IsValueType)
-        {
-            if (!receiverAlreadyLoaded)
-            {
-                if (ReceiverAddressEmission.TryEmit(this, receiver))
-                    return null;
-                if (receiver is null)
-                    throw new InvalidOperationException($"Instance property '{property.Name}' requires a receiver.");
-                EmitPreservedValue(receiver);
-            }
-
-            ReceiverAddressEmission.SpillValue(this, receiver?.Type, property.ContainingType);
-            return null;
-        }
-
-        ReceiverAddressEmission.EmitReceiver(this, receiver, property, receiverAlreadyLoaded);
-        return null;
     }
 
     internal MethodInfo ResolveBaseCall(MethodSymbol method, MethodInfo target)
@@ -4417,23 +4257,6 @@ internal partial class ExpressionGenerator : Generator
         if (receiverType.IsConstructedGenericType)
             bridge = TypeBuilder.GetMethod(receiverType, bridge);
         return generic ? bridge.MakeGenericMethod(target.GetGenericArguments()) : bridge;
-    }
-
-    private void EmitAccessorCall(PropertySymbol property, MethodSymbol accessor, BoundExpression? receiver, Type? constraint)
-    {
-        var method = GetMethodInfo(accessor);
-        if (property.IsStatic && accessor.IsAbstract && property.ContainingType?.TypeKind == TypeKind.Interface &&
-            receiver?.Type is TypeParameterSymbol parameter)
-            constraint = ResolveClrType(parameter);
-
-        if (constraint is not null)
-            ILGenerator.Emit(OpCodes.Constrained, constraint);
-
-        var baseCall = BoundReceiverFacts.IsBaseReceiver(receiver);
-        if (baseCall)
-            method = ResolveBaseCall(accessor, method);
-        var direct = property.IsExtensionProperty || property.IsStatic || property.ContainingType!.IsValueType || baseCall;
-        ILGenerator.Emit(direct ? OpCodes.Call : OpCodes.Callvirt, method);
     }
 
     internal void EmitPreservedValue(BoundExpression expression)
@@ -4720,31 +4543,6 @@ internal partial class ExpressionGenerator : Generator
         return EmitInfo.ForValue(fieldSymbol);
     }
 
-    private void EmitPropertyAccess(BoundPropertyAccess propertyAccess, EmitContext context)
-    {
-        var propertySymbol = propertyAccess.Property;
-
-        if (propertySymbol.IsExtensionProperty)
-            throw new InvalidOperationException($"Extension property '{propertySymbol.Name}' requires an explicit receiver.");
-
-        if (!propertySymbol.IsStatic)
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            if (propertySymbol.ContainingType!.IsValueType)
-                ReceiverAddressEmission.SpillValue(this, MethodSymbol.ContainingType, propertySymbol.ContainingType);
-        }
-
-        if (propertySymbol.GetMethod is null)
-            throw new InvalidOperationException($"Property '{propertySymbol.Name}' does not have a getter.");
-
-        MethodInfo getter = GetMethodInfo(propertySymbol.GetMethod);
-
-        var callOpCode = propertySymbol.IsStatic || propertySymbol.ContainingType!.IsValueType
-            ? OpCodes.Call
-            : OpCodes.Callvirt;
-
-        ILGenerator.Emit(callOpCode, getter);
-    }
 
     internal void EmitDecimalConstant(decimal value) => LiteralEmission.EmitDecimal(ILGenerator, value);
 }

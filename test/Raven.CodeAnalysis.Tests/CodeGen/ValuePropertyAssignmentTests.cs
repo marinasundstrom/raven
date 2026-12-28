@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public class ValuePropertyAssignmentTests
 {
     [Theory]
@@ -25,4 +26,66 @@ public class ValuePropertyAssignmentTests
         var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!;
         Assert.Equal(42, method.Invoke(Activator.CreateInstance(type), null));
     }
+
+    [Theory]
+    [InlineData(OptimizationLevel.Debug, "Property", 42)]
+    [InlineData(OptimizationLevel.Release, "Property", 42)]
+    [InlineData(OptimizationLevel.Debug, "Indexer", 41)]
+    [InlineData(OptimizationLevel.Release, "Indexer", 41)]
+    public void DotNet_ConstrainedAccessorsPreserveArrayStorage(OptimizationLevel optimization, string method, int stored)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import Raven.CodeAnalysis.Tests.*
+
+            class Probe {
+                static func Property<T>(items: T[]) -> int where T: ReceiverProperties {
+                    items[0].Value = 42
+                    return items[0].Value
+                }
+
+                static func Indexer<T>(items: T[]) -> int where T: ReceiverProperties {
+                    items[0][1] = 42
+                    return items[0][1]
+                }
+            }
+            """);
+        MetadataReference[] references =
+        [
+            .. TestMetadataReferences.Default,
+            MetadataReference.CreateFromFile(typeof(ReceiverProperties).Assembly.Location)
+        ];
+        var compilation = Compilation.Create("ArrayAccessors", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var run = loaded.Assembly.GetType("Probe")!.GetMethod(method)!;
+        ValueReceiverProperties[] values = [new()];
+        Assert.Equal(42, run.MakeGenericMethod(typeof(ValueReceiverProperties)).Invoke(null, [values]));
+        Assert.Equal(stored, values[0].Value);
+
+        ReceiverProperties[] covariant = new ReferenceReceiverProperties[] { new() };
+        Assert.Equal(42, run.MakeGenericMethod(typeof(ReceiverProperties)).Invoke(null, [covariant]));
+        Assert.Equal(stored, covariant[0].Value);
+    }
+}
+
+public interface ReceiverProperties
+{
+    int Value { get; set; }
+    int this[int index] { get; set; }
+}
+
+public struct ValueReceiverProperties : ReceiverProperties
+{
+    public int Value { get; set; }
+    public int this[int index] { get => Value + index; set => Value = value - index; }
+}
+
+public sealed class ReferenceReceiverProperties : ReceiverProperties
+{
+    public int Value { get; set; }
+    public int this[int index] { get => Value + index; set => Value = value - index; }
 }

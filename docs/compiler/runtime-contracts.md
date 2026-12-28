@@ -8700,8 +8700,11 @@ class reference still allows the call to mutate the same object.
 For a vector element used as a constrained receiver, the CLI emitter
 uses a controlled-mutability address. This allows a call through an
 interface array backed by a more specific class array without authorizing
-replacement of the element. Ordinary writable element references retain
-the runtime array type check.
+replacement of the element. Property and indexer getters and setters
+use the same rule as methods. For example, `items[0].Value = 42` updates
+the original struct element or the referenced object. The receiver is
+evaluated before index arguments and the assigned value. Ordinary
+writable element references retain the runtime array type check.
 
 ### Portable constrained calls
 

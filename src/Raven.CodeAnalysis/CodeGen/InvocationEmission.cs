@@ -102,20 +102,8 @@ internal static class InvocationEmission
     private static bool TryLoadAddress(ExpressionGenerator host, BoundExpression? receiver, TypeSymbol? type,
         TypeSymbol? owner, bool constrained)
     {
-        // An interface constraint alone does not tell us whether T is a struct.
-        // Mutations must reach the original storage, even for an open T.
         if (constrained && type is TypeParameterSymbol)
-        {
-            if (receiver is BoundArrayAccessExpression element)
-            {
-                ArrayAccessEmission.Address(host, element, constrainedReceiver: true);
-                return true;
-            }
-
-            if (receiver is BoundLocalAccess or BoundFieldAccess or BoundMemberAccessExpression { Member: FieldSymbol }
-                or BoundParameterAccess { Parameter.RefKind: RefKind.None or RefKind.Ref or RefKind.Out })
-                return ReceiverAddressEmission.TryEmit(host, receiver);
-        }
+            return ReceiverAddressEmission.TryEmitConstrained(host, receiver);
 
         return ReceiverAddressEmission.TryEmitValue(host, receiver, receiver?.Type, owner);
     }

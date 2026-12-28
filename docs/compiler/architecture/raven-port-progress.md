@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET property and indexer access (2026-12-28)
+
+`PropertyAccessEmission` handles implicit and explicit property reads,
+writes and indexers in C# and Raven. It evaluates the receiver before the
+arguments and setter value. The host still resolves base-call bridges
+for state machines. Method and accessor calls share the constrained
+receiver address logic.
+
+Four Debug and Release cases reproduced `ArrayTypeMismatchException`
+on the original compiler when the caller supplied a class array through
+an interface array reference. The same tests check that setters update
+struct elements in place and getters observe those updates.
+
+The .NET 11 C# host, Raven hybrid and rebuilt hybrid matched all 207
+focused tests and 7,669 parity tests by name. Both hybrids passed IL
+verification of the Raven component. Forwarding checks confirmed that
+the host calls Raven for property reads, writes and indexer access.
+Native neoCLR execution was outside this CLI emission change.
+
 ## Share portable receiver storage for constrained calls (2026-12-28)
 
 Three source cases failed before the change. The call planner passed
