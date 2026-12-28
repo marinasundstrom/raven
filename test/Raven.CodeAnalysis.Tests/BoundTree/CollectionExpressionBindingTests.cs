@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Targets;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -12,12 +13,46 @@ public sealed class CollectionExpressionBindingTests
     [Theory]
     [InlineData("")]
     [InlineData("key: value")]
+    [InlineData("key: value, ...other: next")]
     public void RuntimeMapCanBindEmptyAndNamedEntries(string entries)
     {
         var services = new Services { UseMap = true };
         Set(services.Provider, "get_IsUnion", false);
-        Assert.Same(services.Provider, Bind(services, entries, services.Provider).Type);
-        Assert.True(services.MapBound);
+        var block = Assert.IsType<BoundBlockExpression>(Bind(services, entries, services.Provider));
+        Assert.Same(services.Provider, block.Type);
+        Assert.Same(services.Provider, services.ConversionTarget);
+        Assert.Empty(services.Diagnostics.AsEnumerable());
+
+        var parts = entries.Split([',', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(name => name.TrimStart('.')).ToArray();
+        Assert.Equal(parts.SelectMany(name => new[] { "bind " + name, "convert " + name }), services.Events);
+        var map = Assert.IsType<BoundObjectCreationExpression>(Assert.IsType<BoundExpressionStatement>(block.Statements.Last()).Expression);
+        Assert.Same(services.MapConstructor, map.Constructor);
+        var list = Assert.IsType<BoundLocalAccess>(map.Arguments.First());
+        Assert.Same(services.Ordinal, Assert.IsType<BoundPropertyAccess>(map.Arguments.Last()).Property);
+
+        var calls = block.Statements.OfType<BoundExpressionStatement>().Select(s => s.Expression).OfType<BoundInvocationExpression>().ToArray();
+        Assert.Equal(parts.Length / 2, calls.Length);
+        Assert.Same(services.Captures[0], list.Local);
+        Assert.Equal(1 + parts.Length, services.Captures.Count);
+        for (var i = 0; i < calls.Length; i++)
+        {
+            Assert.Same(list, calls[i].Receiver);
+            var pair = Assert.IsType<BoundObjectCreationExpression>(Assert.Single(calls[i].Arguments));
+            Assert.Same(services.PairConstructor, pair.Constructor);
+            Assert.Same(services.Captures[1 + 2 * i], Assert.IsType<BoundLocalAccess>(pair.Arguments.First()).Local);
+            Assert.Same(services.Captures[2 + 2 * i], Assert.IsType<BoundLocalAccess>(pair.Arguments.Last()).Local);
+        }
+    }
+
+    [Fact]
+    public void RuntimeMapRejectsWholeSpreadsBeforeBindingLaterEntries()
+    {
+        var services = new Services { UseMap = true };
+        Set(services.Provider, "get_IsUnion", false);
+        Assert.IsType<BoundErrorExpression>(Bind(services, "...items, key: value", services.Provider));
+        Assert.Equal(["invalid ...items"], services.Events);
+        Assert.Null(services.ConversionTarget);
     }
 
     [Theory]
@@ -294,13 +329,37 @@ public sealed class CollectionExpressionBindingTests
         public DiagnosticBag Diagnostics { get; } = new();
 
         public bool UseMap { get; init; }
-        public bool MapBound { get; private set; }
-        public BoundExpression? BindRuntimeMap(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements,
-            NamedTypeSymbol target)
+        public MethodSymbol MapConstructor { get; } = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+        public MethodSymbol PairConstructor { get; } = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+        public PropertySymbol Ordinal { get; } = Make<PropertySymbol>(SymbolKind.Property, "Ordinal");
+        public List<LocalSymbol> Captures { get; } = [];
+
+        public MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target)
         {
-            MapBound = UseMap;
-            return UseMap ? new BoundTypeExpression(target) : null;
+            if (!UseMap)
+                return null;
+
+            Set(target, "get_TypeArguments", ImmutableArray.Create(Key, Value));
+            Set(MapConstructor, "get_ContainingType", target);
+            Set(PairConstructor, "get_ContainingType", Item);
+            Set(Ordinal, "get_Type", Item);
+            var list = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+            Set(list, "get_ContainingType", Span);
+            Set(Item, "get_IsValueType", true);
+            Set(AddMethod, "get_ReturnType", Item);
+            return new(PairConstructor, list, AddMethod, MapConstructor, Ordinal);
         }
+
+        public LocalSymbol MapTemporary(string name, BoundExpression value, SyntaxNode syntax)
+        {
+            var local = Make<LocalSymbol>(SymbolKind.Local, name);
+            Set(local, "get_Type", value.Type);
+            Captures.Add(local);
+            return local;
+        }
+
+        public BoundExpression InvalidMapElement(CollectionElementSyntax element, NamedTypeSymbol target)
+            => InvalidDictionary(element, "invalid " + element.ToString().Trim());
 
         public TypeSymbol? SpanItem(TypeSymbol? target) => ReferenceEquals(target, Span) ? Item : null;
         public bool HasBuilder(NamedTypeSymbol target) => ReferenceEquals(target, Provider);

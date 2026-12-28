@@ -1626,6 +1626,13 @@ constructor must accept `Iterable<KeyValuePair<string, V>>` and
 method leaves this path unavailable. The default .NET contract does
 not supply this binding.
 
+`RuntimeMapBinding` consumes the resolved members without inspecting the
+target platform. Ordinary entries and single-entry spreads evaluate each
+key and value once in source order. Empty maps still call the checked
+constructor. A whole-collection spread or comprehension in this path
+reports a conversion error at the offending element. When no map binding
+is supplied, ordinary collection and dictionary rules continue to apply.
+
 Native interface mutability, comparer selection and construction/insertion gaps
 remain documented in [the CLI bridge](neoclr-cli-bridge.md). Readonly interfaces
 do not promise immutable storage. No new public runtime configuration or native

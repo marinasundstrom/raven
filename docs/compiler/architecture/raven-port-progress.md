@@ -16,13 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port map expression construction (2026-12-28)
+
+`RuntimeMapBinding` builds the expression for a target-selected map.
+The shared algorithm captures the list, converts keys and values in
+source order and invokes the checked bulk constructor with the ordinal
+comparer. Each entry contributes two captures and one insertion. Both
+implementations allocate the statement buffer at its final size and
+transfer it to the bound block without allocating a dictionary entry
+object per pair.
+
+Shared C# tests now run the real construction path instead of returning
+a placeholder expression. They cover empty maps, named entries, a
+single-entry spread and rejection of a whole spread before later entries
+bind. Both hybrid images route the host through Raven
+`CollectionExpressionBinding.Bind` to Raven `RuntimeMapBinding.Bind`.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+286 focused tests and 7,684 parity cases. Both Raven images passed IL
+verification. The tests verify binding and target contracts on .NET.
+Native neoCLR execution remains unverified for this slice.
+
 ## Port target-typed string map resolution (2026-12-28)
 
 `ResolveMapLiteral` now connects the Raven compilation adapter to the
 base and neoCLR contracts. The default .NET implementation returns null.
 The neoCLR override selects the configured iteration assembly's typed
-pair list, ordinal comparer and checked map constructor. The C# binder
-still builds the expression that evaluates each entry once.
+pair list, ordinal comparer and checked map constructor.
 
 All seven added cases failed on the previous host. Both implementations
 now reject a mismatched pair constructor, private or unrelated insertion
@@ -6244,9 +6264,9 @@ was performed.
 
 Published port 8134619bd carries main's target-typed string map behavior
 through the extracted collection binder in both languages. Preserve the
-port's service boundary, symbol names and ordinary .NET defaults. When
-porting BlockBinder.Collections, translate the concrete BindRuntimeMap
-adapter as well. The Runtime Contract owns provider selection.
+port's service boundary, symbol names and ordinary .NET defaults. The
+later `RuntimeMapBinding` slice ports the concrete map construction
+code. The Runtime Contract owns provider selection.
 
 The 62 baseline cases passed. The merged .NET 11 C# host passed 81
 collection, provider selection and property tests. The Raven binder passed

@@ -3,12 +3,15 @@ using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
 internal interface CollectionExpressionServices : DictionaryExpressionServices
 {
-    BoundExpression? BindRuntimeMap(SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, NamedTypeSymbol target);
+    MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target);
+    LocalSymbol MapTemporary(string name, BoundExpression value, SyntaxNode syntax);
+    BoundExpression InvalidMapElement(CollectionElementSyntax element, NamedTypeSymbol target);
     TypeSymbol? SpanItem(TypeSymbol? target);
     bool HasBuilder(NamedTypeSymbol target);
     bool AcceptsArray(NamedTypeSymbol target);
@@ -106,8 +109,8 @@ internal static class CollectionExpressionBinding
         SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array, bool dictionary)
     {
         if (!array && (dictionary || elements.Count == 0) && target is NamedTypeSymbol mapTarget &&
-            services.BindRuntimeMap(syntax, elements, mapTarget) is { } map)
-            return map;
+            services.ResolveMapLiteral(mapTarget) is { } map)
+            return RuntimeMapBinding.Bind(services, syntax, elements, mapTarget, map);
 
         if (elements.Count == 0)
         {

@@ -5,9 +5,14 @@ import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
 
 internal interface CollectionExpressionServices : DictionaryExpressionServices {
-    func BindRuntimeMap(syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: NamedTypeSymbol) -> BoundExpression?
+    func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding?
+
+    func MapTemporary(name: string, value: BoundExpression, syntax: SyntaxNode) -> LocalSymbol
+
+    func InvalidMapElement(element: CollectionElementSyntax, target: NamedTypeSymbol) -> BoundExpression
 
     func SpanItem(target: TypeSymbol?) -> TypeSymbol?
 
@@ -121,8 +126,8 @@ internal static class CollectionExpressionBinding {
         syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool, dictionary: bool) -> BoundExpression {
         if !array && (dictionary || elements.Count == 0) {
             if let mapTarget: NamedTypeSymbol = target {
-                if let map: BoundExpression = services.BindRuntimeMap(syntax, elements, mapTarget) {
-                    return map
+                if let map: MapLiteralBinding = services.ResolveMapLiteral(mapTarget) {
+                    return RuntimeMapBinding.Bind(services, syntax, elements, mapTarget, map)
                 }
             }
         }

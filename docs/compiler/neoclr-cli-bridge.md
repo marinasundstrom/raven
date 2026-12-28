@@ -25550,8 +25550,12 @@ This binding covers target-typed entries, including single-entry spreads.
 Whole-collection spreads, comprehensions and comparer arguments are outside
 this binding. The ordinary .NET dictionary path remains independent.
 
-The Raven collection binder delegates expression construction to the C#
-`BlockBinder` adapter. Both versions of the neoCLR target contract now
+In both compiler implementations, `CollectionExpressionBinding` requests
+a map binding for a dictionary or an empty literal with a named target.
+`RuntimeMapBinding` captures the pair list once, binds and converts each
+key before its value and passes the list and comparer to the checked
+constructor. `BlockBinder` supplies temporary locals, conversions and
+diagnostics. Both versions of the neoCLR target contract
 select the pair constructor, list constructor, typed `Add`, checked map
 constructor and public static `StringComparer.Ordinal` getter. Matching
 the parameter count alone can select an unrelated overload. The resolver
